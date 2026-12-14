@@ -171,20 +171,10 @@ export function usersLabel(count: number, locale: EventsLocale = "en"): string {
   return eventText(locale, "{count} online", { count });
 }
 
-/** `fallback` marks Genesis Plaza shown only because nothing is live; it is not a live item. */
-export type LiveNowItem =
-  | { kind: "event"; event: Event; users: number }
-  | { kind: "place"; place: Place; users: number; fallback?: true };
-
-/** The busy place a live event runs in: the World it names, else the place covering its parcel. */
-function placeOf(event: Event, places: readonly Place[]): Place | undefined {
-  const target = eventTarget(event);
-  if (target.realm) return places.find((place) => place.world && place.world_name?.toLowerCase() === target.realm);
-  const parcel = target.coordinates.join(",");
-  return places.find((place) => !place.world && place.positions.includes(parcel));
-}
-
-/** Genesis Plaza as source shows it when the feed does not list it: the Foundation's, on parcel 0,0, empty. */
+/**
+ * Genesis Plaza, Live Now's place when no event qualifies: the Foundation's, on parcel 0,0. Its player
+ * count is not read, so the card shows none.
+ */
 export const GENESIS_PLAZA: Place = {
   id: "genesis-plaza",
   title: "Genesis Plaza",
@@ -199,7 +189,7 @@ export const GENESIS_PLAZA: Place = {
   categories: [],
   highlighted: false,
   highlighted_image: null,
-  user_count: 0,
+  user_count: null,
   user_visits: 0,
   favorites: 0,
   likes: 0,
@@ -208,54 +198,25 @@ export const GENESIS_PLAZA: Place = {
   world_name: null,
 };
 
-/**
- * Genesis Plaza: the Genesis City scene on parcel 0,0, else one source names so, else the stand-in. The
- * parcel goes first: any scene may carry the name ("Genesis Plaza Afterparty"), only the plaza covers 0,0.
- */
-function genesisPlaza(places: readonly Place[]): Place {
-  const city = places.filter((place) => !place.world);
-  return (
-    city.find((place) => place.positions.includes("0,0")) ??
-    city.find((place) => place.title?.toLowerCase().includes("genesis plaza")) ??
-    GENESIS_PLAZA
-  );
-}
-
-/**
- * Source's Live Now: places with at least `minUsers` players, each shown as the live event running
- * there when there is one: events first, then the other places, each busiest first. A live event counts its place's players, so an event in an
- * empty scene does not make the rail. When nothing qualifies, Genesis Plaza still opens the rail, as source does.
- */
-export function liveNowItems(data: LiveNowData, minUsers = DEFAULT_MIN_USERS): LiveNowItem[] {
-  const items = busyItems(data, minUsers);
-  if (items.length) return items;
-  const plaza = genesisPlaza(data.places);
-  return [{ kind: "place", place: plaza, users: plaza.user_count ?? 0, fallback: true }];
-}
-
-function busyItems(data: LiveNowData, minUsers: number): LiveNowItem[] {
-  const busy = data.places.filter((place) => (place.user_count ?? 0) >= minUsers);
-  const used = new Set<string>();
-  const events: LiveNowItem[] = [];
-  for (const event of data.events) {
-    if (!event.live) continue;
-    const place = placeOf(event, busy);
-    if (!place || used.has(place.id)) continue;
-    used.add(place.id);
-    events.push({ kind: "event", event, users: place.user_count ?? 0 });
-  }
-  const places: LiveNowItem[] = busy
-    .filter((place) => !used.has(place.id))
-    .map((place) => ({ kind: "place" as const, place, users: place.user_count ?? 0 }));
-  const busiest = (a: LiveNowItem, b: LiveNowItem) => b.users - a.users;
-  return [...events.sort(busiest), ...places.sort(busiest)];
+/** Active events ranked by reported presence. A zero minimum also admits events without a count. */
+export function liveNowItems(data: LiveNowData, minUsers = DEFAULT_MIN_USERS): { event: Event; users: number | undefined }[] {
+  return data.events
+    .map((event) => ({ event, users: eventUsers(event) }))
+    .filter(({ users }) => minUsers <= 0 || (users !== undefined && users >= minUsers))
+    .sort((a, b) => (b.users ?? -1) - (a.users ?? -1));
 }
 
 /** A calendar day in a zone, as YYYY-MM-DD. */
+/** One formatter per zone: building one costs far more than formatting with it, and a calendar formats thousands. */
+const dayKeyFormats = new Map<Zone, Intl.DateTimeFormat>();
+
 export function dayKey(instant: Date | number, timeZone: Zone): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    instant,
-  );
+  let format = dayKeyFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayKeyFormats.set(timeZone, format);
+  }
+  return format.format(instant);
 }
 
 /** The `count` calendar days from `offset` days after today, in the zone. */
@@ -303,14 +264,14 @@ export type Occurrence = { event: Event; start: string; finish: string | undefin
  * The event's occurrences inside the visible days: every listed date of a recurring event, else its
  * next start. Occurrences that already ended are left out, as source drops them from Today.
  */
-export function occurrences(event: Event, now: number): Occurrence[] {
+export function occurrences(event: Event, now: number, within?: { from: number; to: number }): Occurrence[] {
   const { start, finish } = eventOccurrence(event);
   const duration = start && finish ? Date.parse(finish) - Date.parse(start) : undefined;
   const dates = event.recurrent && event.recurrent_dates?.length ? event.recurrent_dates : start ? [start] : [];
   const out: Occurrence[] = [];
   for (const date of dates) {
     const at = Date.parse(date);
-    if (Number.isNaN(at)) continue;
+    if (Number.isNaN(at) || (within && (at < within.from || at >= within.to))) continue;
     const end = duration !== undefined && duration > 0 ? at + duration : undefined;
     if (end !== undefined && end < now) continue;
     const live = date === start ? event.live : end !== undefined && at <= now && now <= end;
@@ -333,8 +294,16 @@ export function bucketByDay(
 ): Occurrence[][] {
   const index = new Map(days.map((key, i) => [key, i]));
   const buckets: Occurrence[][] = days.map(() => []);
+  if (days.length === 0) return buckets;
+  // A day starts at most 14 hours before its UTC midnight and ends at most 12 after the next: a day around the
+  // days is enough margin, so a recurring event's dates far from them are never formatted.
+  const keys = [...days].sort();
+  const within = {
+    from: Date.parse(`${keys[0]}T00:00:00Z`) - DAY_MS,
+    to: Date.parse(`${keys[keys.length - 1]}T00:00:00Z`) + 2 * DAY_MS,
+  };
   for (const event of events) {
-    for (const occurrence of occurrences(event, now)) {
+    for (const occurrence of occurrences(event, now, within)) {
       const i = index.get(dayKey(Date.parse(occurrence.start), timeZone));
       if (i !== undefined) buckets[i]!.push(occurrence);
     }

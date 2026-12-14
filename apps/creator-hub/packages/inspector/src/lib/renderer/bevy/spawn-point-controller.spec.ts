@@ -43,6 +43,24 @@ describe('createSpawnPointController', () => {
     });
   });
 
+  describe('when the Scene metadata changes', () => {
+    it('should clear a selection whose spawn point is gone', () => {
+      const events: Array<{ index: number | null; target: string | null }> = [];
+      controller.selectCameraTarget(1);
+      controller.onSelectionChange(e => events.push(e));
+      resolved = null; // an undo removed spawn point 1
+      controller.dropMissingSelection();
+      expect(controller.getSelectedIndex()).toBeNull();
+      expect(events).toEqual([{ index: null, target: null }]);
+    });
+
+    it('should keep a selection whose spawn point is still there', () => {
+      controller.select(0);
+      controller.dropMissingSelection();
+      expect(controller.getSelectedIndex()).toBe(0);
+    });
+  });
+
   describe('visibility state', () => {
     it('should track hidden names and emit on change', () => {
       const events: Array<{ name: string; visible: boolean }> = [];

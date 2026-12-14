@@ -146,7 +146,7 @@ const ROADS = ['Tram Line', 'Long Road']
 /** Roads span the city, so their place is identified by the parcel the player picked. */
 export const isRoad = (title: string): boolean => ROADS.includes(title)
 
-export function likeRate(place: DiscoverPlace): number | null {
+export function likeRate(place: Pick<DiscoverPlace, 'like_rate'>): number | null {
   const raw = place.like_rate
   if (raw == null || raw === '') return null
   const value = typeof raw === 'number' ? raw : Number(raw)

@@ -30,6 +30,12 @@
     background: var(--dcl-transparencies-black-20);
   }
 
+  /* A leading visual takes the field's start: the design's 12px inset, a 20px icon and a 12px gap
+     (searchbar-semi-transparent). The pill reserves its own. */
+  .root[data-leading] .input {
+    padding-inline-start: calc(var(--dcl-space-12) + 20px + var(--dcl-space-12));
+  }
+
   .root[data-appearance='pill'][data-leading] .input {
     padding-inline-start: calc(var(--dcl-space-24) + var(--dcl-space-16));
   }
@@ -67,7 +73,7 @@
     color: rgb(240, 240, 240);
   }
 
-  /* A visual over the leading padding. The pill reserves the space itself. */
+  /* A visual over the leading padding the field reserves. */
   .leading {
     position: absolute;
     top: 50%;
@@ -145,6 +151,28 @@
     border: none;
   }
 
+  /* Not in Figma, which draws no focused white field: the Places field's ring, only for a keyboard focus. A focus a
+     pointer press gave looks as the filled field, as the web search does. */
+  :where(.hud)[data-variant='light']:not([data-pointer-focus]):has(.hudInput:focus-visible) {
+    outline: 2px solid var(--dcl-brand-ruby);
+    outline-offset: 2px;
+  }
+
+  /* Forced colours drop the fill that draws the field's edge, so an outline draws it, and focus however it came. */
+  @media (forced-colors: active) {
+    :where(.hud)[data-variant='light'] {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
+    /* The second selector matches the keyboard ring's, so the forced-colours outline also wins over it. */
+    :where(.hud)[data-variant='light']:focus-within,
+    :where(.hud)[data-variant='light']:not([data-pointer-focus]):has(.hudInput:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 0;
+    }
+  }
+
   :where(.hud)[data-variant='light'] .hudLeading {
     width: 19px;
     height: 18px;
@@ -192,5 +220,170 @@
     height: 22px;
     background: var(--dcl-transparencies-white-10);
     color: var(--dcl-neutrals-snow);
+  }
+}
+
+/* Figma: searchbar-semi-transparent (product=web), set 16809:46167: idle, hover, focused and filled in its four sizes,
+   lg 42px (12/8 padding, 10px gap, 24px search and clear, body/md), md/mobile 40px (lg's padding, gap, clear and type,
+   its search glyph scaled with the bar to 22px), sm 32px (10/6, 8px, 18px and 20px, body/sm) and xs 26px (8/4, 6px,
+   14px and 16px, body/xs), each with a 1.5px stroke: white-40, white-60 on hover, Snow while focused or filled. The
+   stroke is a shadow, so it takes no room. Its 5% white fill, its 10px and 6px spacing and its icon sizes have no
+   token. */
+@layer dcl.components {
+  .semi {
+    --semi-pad-inline: var(--dcl-space-12);
+    --semi-pad-block: var(--dcl-space-8);
+    --semi-gap: 10px;
+    --semi-icon: 24px;
+    --semi-clear: 24px;
+
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--semi-gap);
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dcl-radius-md);
+    box-shadow: inset 0 0 0 1.5px var(--dcl-transparencies-white-40);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--dcl-neutrals-snow);
+    font-size: var(--dcl-font-size-body-md);
+    line-height: normal;
+    transition: box-shadow 200ms ease;
+  }
+
+  .semi[data-size='md'] {
+    --semi-icon: 22px;
+
+    height: 40px;
+  }
+
+  /* A responsive lg field is Figma's md/mobile where Button's responsive viewport takes its mobile size. */
+  @media (max-width: 767px), (pointer: coarse) {
+    .semi[data-size='lg'][data-viewport='responsive'] {
+      --semi-icon: 22px;
+
+      height: 40px;
+    }
+  }
+
+  .semi[data-size='sm'] {
+    --semi-pad-inline: 10px;
+    --semi-pad-block: 6px;
+    --semi-gap: var(--dcl-space-8);
+    --semi-icon: 18px;
+    --semi-clear: 20px;
+
+    height: 32px;
+    border-radius: var(--dcl-radius-sm);
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 20px;
+  }
+
+  .semi[data-size='xs'] {
+    --semi-pad-inline: var(--dcl-space-8);
+    --semi-pad-block: var(--dcl-space-4);
+    --semi-gap: 6px;
+    --semi-icon: 14px;
+    --semi-clear: 16px;
+
+    height: 26px;
+    border-radius: var(--dcl-radius-xs);
+    font-size: var(--dcl-font-size-body-xs);
+    line-height: 1.5;
+  }
+
+  /* The label fills the box up to the clear button, so a press anywhere else in it focuses the input. */
+  .semiField {
+    display: flex;
+    flex: 1;
+    align-self: stretch;
+    align-items: center;
+    gap: var(--semi-gap);
+    min-width: 0;
+    padding: var(--semi-pad-block) var(--semi-pad-inline);
+    cursor: text;
+  }
+
+  .semiField:not(:last-child) {
+    padding-inline-end: 0;
+  }
+
+  @media (hover: hover) {
+    .semi:hover {
+      box-shadow: inset 0 0 0 1.5px var(--dcl-transparencies-white-60);
+    }
+  }
+
+  .semi:focus-within,
+  .semi[data-filled] {
+    box-shadow: inset 0 0 0 1.5px var(--dcl-neutrals-snow);
+  }
+
+  /* Forced colours drop the shadow that draws the field's edge, so an outline draws it. */
+  @media (forced-colors: active) {
+    .semi {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
+    .semi:focus-within {
+      outline: 2px solid Highlight;
+      outline-offset: 0;
+    }
+  }
+
+  .semiLeading {
+    display: flex;
+    flex: none;
+    width: var(--semi-icon);
+    height: var(--semi-icon);
+  }
+
+  .semiLeading > *,
+  .semiClear > svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .semiInput {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: none;
+    color: inherit;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 400;
+    line-height: inherit;
+    text-overflow: ellipsis;
+  }
+
+  .semiInput::placeholder {
+    color: var(--dcl-neutrals-silver);
+  }
+
+  .semiClear {
+    display: flex;
+    flex: none;
+    width: var(--semi-clear);
+    height: var(--semi-clear);
+    padding: 0;
+    border: none;
+    border-radius: var(--dcl-radius-full);
+    background: none;
+    margin-inline-end: var(--semi-pad-inline);
+    color: var(--dcl-neutrals-white);
+    cursor: pointer;
+  }
+
+  .semiClear:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
   }
 }

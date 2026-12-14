@@ -56,6 +56,8 @@ impl DebugLibraryLoader {
     }
 }
 
+// R14 exception: unloads the CEF framework this value loaded. It is held for the life of the
+// process, so this runs at exit.
 impl Drop for DebugLibraryLoader {
     fn drop(&mut self) {
         if unload_library() != 1 {

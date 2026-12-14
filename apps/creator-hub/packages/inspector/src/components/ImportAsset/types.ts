@@ -69,8 +69,8 @@ interface BaseProps {
 
 export interface WrapperModeProps extends BaseProps {
   mode?: 'wrapper';
-  /** Children to wrap (the drop zone area) */
-  children: React.ReactNode;
+  /** Children to wrap; without them the importer only takes files dropped on the editor */
+  children?: React.ReactNode;
   /** Called when import is complete (legacy callback) */
   onSave?: () => void;
 }

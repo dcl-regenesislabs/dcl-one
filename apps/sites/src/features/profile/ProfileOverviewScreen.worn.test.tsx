@@ -94,6 +94,16 @@ describe("profile overview, equipped items", () => {
     expect(within(section()).getByText("Not for sale")).toBeTruthy();
   });
 
+  it("makes no sale claim for a worn item whose resales are unknown, and links it to the Shop", async () => {
+    net.fetchWornCollectibles.mockResolvedValue([card(0, { payment: { kind: "resalesUnknown" } })]);
+
+    show();
+
+    expect(await within(section()).findByRole("link", { name: "View in Shop: Jacket 0" })).toBeTruthy();
+    expect(within(section()).queryByText("Not for sale")).toBeNull();
+    expect(within(section()).queryByRole("link", { name: "Buy Jacket 0" })).toBeNull();
+  });
+
   it("shows the member's own items without the buy actions", async () => {
     net.fetchWornCollectibles.mockResolvedValue([card(0)]);
 

@@ -3,13 +3,14 @@
 What the events-notifier's Segment destination webhooks answer, per request,
 derived from their pinned source `github.com/decentraland/events-notifier@1550a6e8`
 (`src/controllers/handlers/forward-explorer-events.ts`,
-`forward-web-events.ts`, `forward-onboarding-checkpoint.ts`,
+`forward-web-events.ts`,
 `src/logic/event-parser.ts`, `src/utils.ts`, their `*.spec.ts`). The harness
 `tests/notifier_parity.rs` signs every entry's body as Segment signs it
 (`x-signature`: HMAC-SHA1 of the body under `fixture-signing-key`), sends it to
 `social::segment_webhooks::router` nested at `/events-notifier` behind the
 social writes switch, and compares the answer and the effect: the
-`social.client_events` row and the onboarding checkpoint. The bodies under
+`social.client_events` row. Checkpoint onboarding is outside this contract;
+removed routes and unsupported OTP events have separate rejection tests. The bodies under
 `bodies/` are the notifier's own fixtures (`test/fixtures`, IPs masked as the
 notifier masks them); nothing comes from a capture.
 
@@ -22,12 +23,11 @@ CATALYST_TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/postgres \
 ```
 
 Without `CATALYST_TEST_DATABASE_URL` the test skips. Every entry runs with the
-tables truncated and a fresh onboarding state (plus `harness.seed_checkpoint`),
-so entries are independent. The summary line counts the verdicts; the test
+event table truncated, so entries are independent. The summary line counts the verdicts; the test
 prints one line per entry: `PASS`, `FAIL` (fails, not listed), `GAP` (listed and
 failing as recorded), `CHANGED` (listed, failing differently), `FIXED` (listed
 and passing), `BAD` (a defect in the fixture itself: unknown `harness` value, a
-seed the store refuses, an identity without a context, a `source.kind` that is
+an identity without a context, a `source.kind` that is
 neither `source` nor an accepted entry's `accepted`; never a gap).
 
 `known_gaps.json` is the ratchet: the fixture ids the router does not answer
@@ -69,25 +69,7 @@ gap. Every other entry has `source.kind: "source"`.
   `auth_chain_is_valid`), and answers 401 `Invalid AuthChain`, no row: an
   unverified chain proves no owner. A delegation signed with another first
   line is refused the same way; the notifier did not read that line. Every other explorer entry signs a fresh
-  chain (`harness.identity: fresh`), but for `forward.otp.unverified` (no
-  chain) below.
-- `forward.otp.reached`, `forward.otp.reached_bound` and
-  `forward.otp.unverified`: the notifier recorded CP7 reached by the email
-  the OTP event carried, before any check, with the session and launcher id
-  as metadata (`forward-explorer-events.ts:79-105`). dcl-one records the
-  checkpoint only once the event's chain verified, by the chain owner (the
-  wallet is the user identifier) and without the event's email or metadata
-  (`explorer.rs` `forward_otp`): the email is the client's word, so the
-  onboarding store resolves the wallet to the user and email the auth server
-  bound to it (`reached_bound`, seeded) and a wallet without that binding
-  reaches no nudge; without a verified chain it answers 401 `Invalid
-  AuthChain` and records nothing.
-- `checkpoint.string_id`, `checkpoint.full` and `checkpoint.completed`: the
-  notifier lifted the properties of `/forward-onboarding-checkpoint` as the
-  auth server's checkpoint body (`forward-onboarding-checkpoint.ts:44-56`), a
-  body that names any user. dcl-one answers as the notifier did and records
-  nothing: a Segment checkpoint is taken from `/forward` only, after the auth
-  chain (`checkpoint.rs`).
+  chain (`harness.identity: fresh`), with a new ephemeral delegation.
 - `forward.no_received_at` and `forward.no_message_id`: the parser reads
   `receivedAt`/`timestamp` with `new Date(...).getTime()` and `messageId` as
   is (`event-parser.ts:308-309,352`), so an event without them is published
@@ -107,8 +89,8 @@ gap. Every other entry has `source.kind: "source"`.
 
 | File | Content |
 |---|---|
-| `forwarders.fixture.json` | the three routes: signature refusals, the explorer pipeline (parse, context validation, auth chain, the CP7 checkpoints after it, duplicate delivery), the web identify pipeline, the checkpoint route's answers, the writes switch and the unset key |
-| `bodies/*.json` | the notifier's fixture bodies: `logged_in`, `logged_in_cached`, `move_to_parcel`, `web_event`, `web_event_invalid`, `checkpoint` (the checkpoint spec's valid body) |
+| `forwarders.fixture.json` | the two event routes: signature refusals, the explorer pipeline (parse, context validation, auth chain, duplicate delivery), web identify, the writes switch and the unset key |
+| `bodies/*.json` | the notifier's fixture bodies: `logged_in`, `logged_in_cached`, `move_to_parcel`, `web_event`, `web_event_invalid` |
 | `known_gaps.json` | the ratchet |
 
 The notifier's multi-accounting detector (`event-parser.ts:110-179`), its
@@ -126,10 +108,9 @@ and `/forward-web` answers `validationPassed: 1` for every stored identify.
   "request": {"path": "/forward", "body": "$move_to_parcel", "patch": {"context.realm": "worlds", "properties": "$delete"}},
   "harness": {"sign": "valid", "identity": "fresh", "body_form": "compact", "force_context_validation": false,
               "expected_realm": null, "expected_realm_url": null, "writes_enabled": true,
-              "signing_key": true, "repeat": 1, "seed_checkpoint": null},
+              "signing_key": true, "repeat": 1},
   "expected": {"status": 200, "body": {"ok": true}},
-  "effect": {"rows": 1, "row": {"sub_type": "move-to-parcel", "address": "$identity"},
-             "checkpoint": {"user": "$identity", "checkpoint": 7, "recorded": false}},
+  "effect": {"rows": 1, "row": {"sub_type": "move-to-parcel", "address": "$identity"}},
   "source": {"kind": "source", "refs": ["event-parser.ts:348-364"], "note": "why"}
 }
 ```
@@ -143,16 +124,11 @@ and `/forward-web` answers `validationPassed: 1` for every stored identify.
   chain now and writes the owner into `context.dcl_eth_address`,
   `context.auth_chain` and `userId`; `foreign` sends that chain under another
   wallet's address. `$identity` in any expected string is the owner.
-- `harness.seed_checkpoint`: a checkpoint body recorded before the request
-  (`POST /onboarding/checkpoint`'s shape); `completed` on a checkpoint never
-  reached is a no-op in the store, so a `completed` expectation seeds `reached`.
 - `expected.body` compares whole; `expected.body_subset` compares the listed
   members. `effect.rows` is the table's count after the request; `effect.row`
   is a subset of the stored row (`key`, `source`, `sub_type`, `address`,
   `session_id`, `anonymous_id`, `realm`, `ip`, `metadata`, the metadata as a
-  subset too); `effect.checkpoint` names `user` and `checkpoint` and either
-  `recorded: false` or a subset of the state (`completed`, `email`, `wallet`,
-  `metadata`).
+  subset too).
 - `source.kind`: `source` (the expectation is the pinned notifier's answer)
   or `accepted` (dcl-one's answer, one of the accepted entries above);
   `source.refs`: the pinned notifier lines (file:lines) the expectation reads

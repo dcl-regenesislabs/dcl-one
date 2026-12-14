@@ -34,6 +34,7 @@ async fn serve_joins_every_areas_routes_and_answers() {
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("NODE_POSTURE", "journey")
+        .env("SERVE_STANDALONE", "true")
         .env("DATABASE_URL", &url)
         .env("PG_POOL_SIZE", "4")
         .env("HTTP_SERVER_HOST", "127.0.0.1")

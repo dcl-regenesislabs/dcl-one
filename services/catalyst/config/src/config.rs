@@ -14,6 +14,7 @@ pub use crate::{
     price::PriceConfig,
     shop::{EconomyConfig, MarketUpstreamsConfig, MarketplaceConfig, ShopConfig},
     social::{MessageRouterConfig, RoomAuthorityConfig, SocialConfig, presence_badges},
+    storage::StorageConfig,
     worlds::{WorldsConfig, WorldsContentConfig, WorldsFedConfig},
 };
 
@@ -169,6 +170,16 @@ impl Config {
         }
     }
 
+    /// The chains the indexes walk, as [`index_chain_ids`] resolves them from
+    /// this node's `ETH_NETWORK` and chain-id settings.
+    pub fn index_chain_ids(&self) -> (i64, i64) {
+        index_chain_ids(
+            &self.node.eth_network,
+            self.marketplace.marketplace_index_chain_id_ethereum,
+            self.marketplace.marketplace_index_chain_id_matic,
+        )
+    }
+
     /// A mirror's `TRADE_RPC_URLS` is this node's own two endpoints,
     /// `1=<ETH_RPC_URL>,137=<RPC_ENDPOINT_POLYGON>`, derived once the secret
     /// files are read so an endpoint held in `RPC_ENDPOINT_POLYGON_FILE` still
@@ -205,7 +216,7 @@ impl Config {
     /// bearers, service tokens, the console's session key): a short one is
     /// guessable or brute-forced offline, so startup refuses it. Bearers this
     /// node sends elsewhere keep their issuer's length.
-    pub const OPERATOR_SECRETS: [&'static str; 28] = [
+    pub const OPERATOR_SECRETS: [&'static str; 27] = [
         "SESSION_SECRET",
         "CATALYRST_CONTENT_ADMIN_TOKEN",
         "COMMUNITIES_ADMIN_TOKEN",
@@ -232,7 +243,6 @@ impl Config {
         "NOTIFICATION_SERVICE_TOKEN",
         "NOTIFICATIONS_GOVERNANCE_TOKEN",
         "NOTIFICATIONS_REWARDS_TOKEN",
-        "ONBOARDING_API_KEY",
         "DATA_TEAM_AUTH_TOKEN",
     ];
 
@@ -289,7 +299,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 96] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 94] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -410,10 +420,6 @@ impl Config {
             (
                 "WEARABLE_VALIDATOR_CALLBACK_SECRET",
                 &mut self.create.wearable_validator_callback_secret,
-            ),
-            (
-                "BUILDER_POLYGON_RPC_URL",
-                &mut self.create.builder_polygon_rpc_url,
             ),
             (
                 "CATALYRST_CAMERA_REEL_ADMIN_TOKEN",
@@ -551,7 +557,6 @@ impl Config {
                 "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL",
                 &mut self.validator.third_party_registry_l2_subgraph_url,
             ),
-            ("ONBOARDING_API_KEY", &mut self.node.onboarding_api_key),
             ("MAGIC_SECRET_KEY", &mut self.node.magic_secret_key),
             (
                 "PLACES_ADMIN_AUTH_TOKEN",
@@ -638,19 +643,6 @@ impl Config {
         })
     }
 
-    /// The warning for escrow-lease opt-ins set apart: a node that accepts
-    /// a deploy wearing a leased item without listing that item in the
-    /// explorer backpack (or the reverse) shows its user two answers.
-    pub fn escrow_lease_flags_warning(&self) -> Option<String> {
-        let ownership = self.validator.content_escrow_lease_ownership_enabled;
-        let backpack = self.market_upstreams.explorer_escrow_grants_enabled;
-        (ownership != backpack).then(|| {
-            format!(
-                "CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED={ownership} but EXPLORER_ESCROW_GRANTS_ENABLED={backpack}: set both, or neither, so that leased items are both wearable and listed in the explorer backpack"
-            )
-        })
-    }
-
     /// How far CoinGecko's `source_updated_at` trails a poll (about 90 s
     /// measured on the 2026-09-25 review node), with margin.
     pub const PRICE_UPSTREAM_LAG_SECS: i64 = 120;
@@ -683,11 +675,112 @@ impl Config {
         }
     }
 
+    /// Upstream's production `CDN_HOST`: the badge asset base of a node that
+    /// holds no badge art of its own.
+    pub const BADGES_UPSTREAM_ASSET_BASE_URL: &str = "https://assets-cdn.decentraland.org";
+
+    /// The base every badge asset path resolves against, without a trailing
+    /// slash: `BADGES_PUBLIC_ASSET_BASE_URL` when set, else this node's
+    /// `/badges/assets` when `BADGES_ASSETS_DIR` holds the art, else
+    /// upstream's CDN. A blank value of either is unset.
+    pub fn badges_asset_base_url(&self) -> String {
+        if let Some(base) = Self::non_empty(&self.social.badges_public_asset_base_url) {
+            return base.trim_end_matches('/').to_string();
+        }
+        if Self::non_empty(&self.social.badges_assets_dir).is_some() {
+            return format!("{}/badges/assets", self.node.own_url());
+        }
+        Self::BADGES_UPSTREAM_ASSET_BASE_URL.to_string()
+    }
+
+    /// Why the badge asset base derived from `BADGES_ASSETS_DIR` (no
+    /// `BADGES_PUBLIC_ASSET_BASE_URL`) may link art clients cannot load: the
+    /// directory is missing or empty, or `PUBLIC_URL` is unset or names a
+    /// loopback host. Empty when the base is set explicitly or not derived.
+    pub fn badges_derived_asset_base_risks(&self) -> Vec<&'static str> {
+        let mut risks = Vec::new();
+        if Self::non_empty(&self.social.badges_public_asset_base_url).is_some() {
+            return risks;
+        }
+        let Some(dir) = Self::non_empty(&self.social.badges_assets_dir) else {
+            return risks;
+        };
+        let holds_art =
+            std::fs::read_dir(dir.trim()).is_ok_and(|mut entries| entries.next().is_some());
+        if !holds_art {
+            risks.push("BADGES_ASSETS_DIR is missing or empty");
+        }
+        match Self::non_empty(&self.node.public_url) {
+            None => risks.push("PUBLIC_URL is unset"),
+            Some(public) => {
+                let loopback = url::Url::parse(public.trim()).is_ok_and(|url| match url.host() {
+                    Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    None => false,
+                });
+                if loopback {
+                    risks.push("PUBLIC_URL names a loopback host");
+                }
+            }
+        }
+        risks
+    }
+
     /// The commit `/about` and the `/status` routes report: `COMMIT_HASH` when
     /// set and not blank, else the build's `CATALYST_COMMIT_HASH`.
     pub fn commit_hash(&self) -> Option<String> {
         Self::non_empty(&self.node.commit_hash)
             .or_else(|| option_env!("CATALYST_COMMIT_HASH").map(str::to_string))
+    }
+
+    /// A single Serve process may use local messaging if its configured roles allow it.
+    pub fn validate_serve_messaging(&self) -> anyhow::Result<()> {
+        if self.node.connector_role_leased {
+            anyhow::ensure!(
+                self.node.fleet_jobs_enabled,
+                "CONNECTOR_ROLE_LEASED is for the primary: it requires FLEET_JOBS_ENABLED=true"
+            );
+            anyhow::ensure!(
+                self.node.job_leases_enabled,
+                "CONNECTOR_ROLE_LEASED requires JOB_LEASES_ENABLED=true"
+            );
+            anyhow::ensure!(
+                Self::non_empty(&self.worlds.nats_url).is_some(),
+                "CONNECTOR_ROLE_LEASED requires NATS_URL"
+            );
+        }
+        if self.node.fleet_jobs_standby {
+            anyhow::ensure!(
+                !self.node.fleet_jobs_enabled,
+                "FLEET_JOBS_STANDBY is for an API replica: set FLEET_JOBS_ENABLED=false, or unset it on the primary"
+            );
+            // Without leases an eligible job runs unconditionally: every job
+            // would run here and on the primary at once.
+            anyhow::ensure!(
+                self.node.job_leases_enabled,
+                "FLEET_JOBS_STANDBY requires JOB_LEASES_ENABLED=true"
+            );
+        }
+        if Self::non_empty(&self.worlds.nats_url).is_none() {
+            anyhow::ensure!(
+                Self::non_empty(&self.worlds.archipelago_control_v4_audience).is_none(),
+                "ARCHIPELAGO_CONTROL_V4_AUDIENCE requires NATS_URL"
+            );
+            anyhow::ensure!(
+                !self.node.comms_cleanup_standby,
+                "COMMS_CLEANUP_STANDBY requires NATS_URL"
+            );
+            anyhow::ensure!(
+                !self.node.fleet_jobs_standby,
+                "FLEET_JOBS_STANDBY requires NATS_URL"
+            );
+            anyhow::ensure!(
+                self.worlds.serve_standalone,
+                "catalyst serve requires NATS_URL. For a single brokerless process, set SERVE_STANDALONE=true"
+            );
+        }
+        Ok(())
     }
 
     /// An optional secret or token as the old binaries read them: blank is unset.
@@ -822,6 +915,21 @@ impl Config {
     }
 }
 
+/// The chains the indexes walk, Ethereum then Polygon: the explicit
+/// `MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM` and `MARKETPLACE_INDEX_CHAIN_ID_MATIC`,
+/// each falling back to the pair `eth_network` names (mainnet's for a network
+/// it does not name). Every reader of those settings, the server and the
+/// operator commands alike, resolves them here.
+pub fn index_chain_ids(eth_network: &str, ethereum: Option<i64>, matic: Option<i64>) -> (i64, i64) {
+    let (default_ethereum, default_matic) = ChainPair::from_eth_network(eth_network)
+        .unwrap_or(ChainPair::Mainnet)
+        .chain_ids();
+    (
+        ethereum.unwrap_or(default_ethereum),
+        matic.unwrap_or(default_matic),
+    )
+}
+
 fn on_a_wide_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(64 << 20)
@@ -840,6 +948,33 @@ mod tests {
     }
 
     #[test]
+    fn standalone_requires_an_explicit_boolean_or_the_bare_flag() {
+        let database = ("DATABASE_URL", "postgres:///catalyst");
+        let with_env = |value| Config::parse_env_for_tests([database, ("SERVE_STANDALONE", value)]);
+        assert!(
+            !Config::parse_env_for_tests([database])
+                .unwrap()
+                .worlds
+                .serve_standalone
+        );
+        assert!(with_env("true").unwrap().worlds.serve_standalone);
+        assert!(!with_env("false").unwrap().worlds.serve_standalone);
+        for invalid in ["", "1", "TRUE", "typo"] {
+            assert!(with_env(invalid).is_err(), "{invalid:?}");
+        }
+        assert!(
+            parse(&[
+                "x",
+                "--database-url=postgres:///catalyst",
+                "--serve-standalone"
+            ])
+            .unwrap()
+            .worlds
+            .serve_standalone
+        );
+    }
+
+    #[test]
     fn wert_sign_requests_per_minute_defaults_to_ten_and_must_be_positive() {
         let vars = [("DATABASE_URL", "postgres:///catalyst")];
         let default = Config::parse_env_for_tests(vars).unwrap();
@@ -854,6 +989,40 @@ mod tests {
         );
         for bad in ["0", "-1", "invalid", "4294967296"] {
             assert!(with_limit(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn relay_rate_limit_defaults_to_thirty_a_minute_and_must_be_positive() {
+        let vars = [("DATABASE_URL", "postgres:///catalyst")];
+        let default = Config::parse_env_for_tests(vars).unwrap();
+        assert_eq!(
+            (
+                default.economy.rate_limit_max_requests.get(),
+                default.economy.rate_limit_window_ms.get()
+            ),
+            (30, 60_000)
+        );
+        let configured = Config::parse_env_for_tests([
+            vars[0],
+            ("RATE_LIMIT_MAX_REQUESTS", "5"),
+            ("RATE_LIMIT_WINDOW_MS", "1500"),
+        ])
+        .unwrap();
+        assert_eq!(
+            (
+                configured.economy.rate_limit_max_requests.get(),
+                configured.economy.rate_limit_window_ms.get()
+            ),
+            (5, 1_500)
+        );
+        for name in ["RATE_LIMIT_MAX_REQUESTS", "RATE_LIMIT_WINDOW_MS"] {
+            for bad in ["0", "-1", "invalid", "1.5"] {
+                assert!(
+                    Config::parse_env_for_tests([vars[0], (name, bad)]).is_err(),
+                    "{name}={bad}"
+                );
+            }
         }
     }
 
@@ -910,7 +1079,6 @@ mod tests {
         "REWARDS_API_KEY_BY_REFERRAL_INVITED_USERS_75",
         "TURNSTILE_SECRET_KEY",
         "NEWSLETTER_SERVICE_API_KEY",
-        "BUILDER_POLYGON_RPC_URL",
         "ENCRYPTION_KEY",
         "SCENE_HOST_AUTHORITATIVE_KEY",
         "SCENE_HOST_DELEGATION_MINTER_TOKEN",
@@ -1090,31 +1258,6 @@ mod tests {
             .price_staleness_warning()
             .expect("300 s is one poll interval");
         assert!(warning.contains("at least 420"), "{warning}");
-    }
-
-    #[test]
-    fn escrow_lease_opt_ins_set_apart_warn() {
-        let with = |flags: &[&str]| {
-            let mut args = vec!["catalyst", "--database-url", "postgres://x/y"];
-            args.extend_from_slice(flags);
-            parse(&args).unwrap().escrow_lease_flags_warning()
-        };
-        assert!(with(&[]).is_none());
-        let both = [
-            "--content-escrow-lease-ownership-enabled",
-            "true",
-            "--explorer-escrow-grants-enabled",
-            "true",
-        ];
-        assert!(with(&both).is_none());
-        for one in [&both[..2], &both[2..]] {
-            let warning = with(one).expect("one opt-in without the other");
-            assert!(
-                warning.contains("CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED")
-                    && warning.contains("EXPLORER_ESCROW_GRANTS_ENABLED"),
-                "{warning}"
-            );
-        }
     }
 
     #[test]
@@ -1346,6 +1489,102 @@ mod tests {
         assert_eq!(map.land_image_base, "https://node.example.org/api");
     }
 
+    /// An explicit badge asset base wins; a node holding its own badge art
+    /// links it from its `/badges/assets`; any other links upstream's CDN.
+    #[test]
+    fn badge_assets_link_the_nodes_own_art_route_when_it_holds_the_art() {
+        let resolve = |vars: &[(&str, &str)]| {
+            let mut all = vec![("DATABASE_URL", "postgres:///catalyst")];
+            all.extend_from_slice(vars);
+            Config::parse_env_for_tests(all)
+                .unwrap()
+                .badges_asset_base_url()
+        };
+        let node = ("PUBLIC_URL", "https://node.example.org/");
+        let dir = ("BADGES_ASSETS_DIR", "/shared/badge-art");
+        let cdn = Config::BADGES_UPSTREAM_ASSET_BASE_URL;
+        let explicit = ("BADGES_PUBLIC_ASSET_BASE_URL", "https://art.example.org/");
+        assert_eq!(resolve(&[node, dir, explicit]), "https://art.example.org");
+        assert_eq!(resolve(&[node, explicit]), "https://art.example.org");
+        assert_eq!(
+            resolve(&[node, dir]),
+            "https://node.example.org/badges/assets"
+        );
+        assert_eq!(
+            resolve(&[dir]),
+            "http://127.0.0.1:5210/badges/assets",
+            "no PUBLIC_URL: the bind address"
+        );
+        assert_eq!(
+            resolve(&[node, dir, ("BADGES_PUBLIC_ASSET_BASE_URL", " ")]),
+            "https://node.example.org/badges/assets",
+            "a blank base is unset"
+        );
+        assert_eq!(resolve(&[node]), cdn);
+        assert_eq!(resolve(&[]), cdn);
+        assert_eq!(
+            resolve(&[node, ("BADGES_ASSETS_DIR", " ")]),
+            cdn,
+            "a blank directory mounts no art"
+        );
+    }
+
+    /// The derived base is flagged when its directory holds no art or its
+    /// links would name an unset or loopback `PUBLIC_URL`; an explicit or
+    /// upstream base never is.
+    #[test]
+    fn derived_badge_asset_base_flags_missing_art_and_loopback_links() {
+        let art = std::env::temp_dir().join(format!("badge-art-{}", std::process::id()));
+        let empty = art.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(art.join("normal.png"), b"png").unwrap();
+        let (art_dir, empty_dir) = (art.to_str().unwrap(), empty.to_str().unwrap());
+        let risks = |vars: &[(&str, &str)]| {
+            let mut all = vec![("DATABASE_URL", "postgres:///catalyst")];
+            all.extend_from_slice(vars);
+            Config::parse_env_for_tests(all)
+                .unwrap()
+                .badges_derived_asset_base_risks()
+        };
+        let node = ("PUBLIC_URL", "https://node.example.org");
+        let none: Vec<&str> = Vec::new();
+        assert_eq!(risks(&[node, ("BADGES_ASSETS_DIR", art_dir)]), none);
+        assert_eq!(
+            risks(&[node, ("BADGES_ASSETS_DIR", empty_dir)]),
+            ["BADGES_ASSETS_DIR is missing or empty"]
+        );
+        assert_eq!(
+            risks(&[node, ("BADGES_ASSETS_DIR", "/nonexistent/badge-art")]),
+            ["BADGES_ASSETS_DIR is missing or empty"]
+        );
+        assert_eq!(
+            risks(&[("BADGES_ASSETS_DIR", art_dir)]),
+            ["PUBLIC_URL is unset"]
+        );
+        for loopback in [
+            "http://localhost:5210",
+            "http://127.0.0.1:5210/",
+            "http://[::1]:5210",
+        ] {
+            assert_eq!(
+                risks(&[("PUBLIC_URL", loopback), ("BADGES_ASSETS_DIR", art_dir)]),
+                ["PUBLIC_URL names a loopback host"],
+                "{loopback}"
+            );
+        }
+        assert_eq!(
+            risks(&[("BADGES_ASSETS_DIR", empty_dir)]),
+            [
+                "BADGES_ASSETS_DIR is missing or empty",
+                "PUBLIC_URL is unset"
+            ]
+        );
+        let explicit = ("BADGES_PUBLIC_ASSET_BASE_URL", "https://art.example.org");
+        assert_eq!(risks(&[explicit, ("BADGES_ASSETS_DIR", empty_dir)]), none);
+        assert_eq!(risks(&[]), none, "upstream's CDN");
+        std::fs::remove_dir_all(&art).unwrap();
+    }
+
     #[test]
     #[allow(
         unsafe_code,
@@ -1392,10 +1631,7 @@ mod tests {
             !help.contains("[env: LIVEKIT_API_SECRET="),
             "secret env values must be hidden"
         );
-        assert!(
-            !help.contains("[env: BUILDER_POLYGON_RPC_URL=")
-                && !help.contains("[env: NEWSLETTER_SERVICE_API_KEY=")
-        );
+        assert!(!help.contains("[env: NEWSLETTER_SERVICE_API_KEY="));
         assert!(
             !help.contains("[env: ENCRYPTION_KEY=")
                 && !help.contains("[env: SCENE_HOST_AUTHORITATIVE_KEY=")

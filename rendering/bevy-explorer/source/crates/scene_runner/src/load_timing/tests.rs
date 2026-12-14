@@ -7,8 +7,8 @@ use web_time::Instant;
 use super::*;
 use crate::{
     initialize_scene::{
-        LiveScenes, PointerResult, PortableScenes, RequiredScenes, SceneHash, SceneLoading,
-        ScenePointers,
+        LiveScenes, PointerResult, PortableScenes, PortableSource, RequiredScenes, SceneHash,
+        SceneLoading, ScenePointers,
     },
     renderer_context::RendererSceneContext,
 };
@@ -32,6 +32,7 @@ fn world() -> World {
     world.init_resource::<FirstRingTiming>();
     world.init_resource::<Arrivals>();
     world.init_resource::<RequiredScenes>();
+    world.init_resource::<Events<RuntimeAnalytics>>();
     // the lifecycle's last pass was around the player's parcel
     world.resource_mut::<RequiredScenes>().around = Some(IVec2::ZERO);
     let mut pointers = ScenePointers::default();
@@ -113,6 +114,47 @@ fn a_scene_is_logged_once_it_reaches_its_fifth_tick() {
     set_tick(&mut world, loading, 5);
     world.run_system_once(report_scene_load_times).unwrap();
     assert!(world.entity(loading).contains::<ReadyLogged>());
+}
+
+#[test]
+fn scene_load_analytics_reports_terminal_content_scenes_once() {
+    let mut world = world();
+    // URL-shaped preview IDs can be observed here. Analytics validates them before delivery.
+    scene(&mut world, "https://example.net/private", &[IVec2::X], 5);
+    let ready_hash = "bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let failed_hash = "bafkreibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let portable_hash = "bafkreicccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let ready = scene(&mut world, ready_hash, &[IVec2::ZERO], 2);
+    let failed = scene(&mut world, failed_hash, &[IVec2::Y], 2);
+    world.entity_mut(failed).insert(SceneLoading::Failed);
+    // A global portable can fail during entity fetch, before it has a renderer context.
+    world.resource_mut::<PortableScenes>().insert(
+        portable_hash.to_owned(),
+        PortableSource::new(portable_hash.to_owned(), None, None, false),
+    );
+    world.spawn((
+        SpawnedAt(Instant::now()),
+        SceneHash(portable_hash.to_owned()),
+        SceneLoading::Failed,
+    ));
+
+    world.run_system_once(report_scene_load_times).unwrap();
+    set_tick(&mut world, ready, 5);
+    world.run_system_once(report_scene_load_times).unwrap();
+    world.run_system_once(report_scene_load_times).unwrap();
+
+    let events: Vec<_> = world
+        .resource_mut::<Events<RuntimeAnalytics>>()
+        .drain()
+        .collect();
+    assert!(matches!(
+        &events[..],
+        [
+            RuntimeAnalytics::SceneLoadFinished { scene_hash: preview, success: true, .. },
+            RuntimeAnalytics::SceneLoadFinished { scene_hash: failed, success: false, .. },
+            RuntimeAnalytics::SceneLoadFinished { scene_hash: ready, success: true, .. }
+        ] if preview == "https://example.net/private" && failed == failed_hash && ready == ready_hash
+    ));
 }
 
 #[test]

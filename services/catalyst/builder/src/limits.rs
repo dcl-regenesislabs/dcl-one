@@ -228,7 +228,7 @@ struct Tally {
 struct Tallies {
     last: Mutex<Option<Arc<Tally>>>,
     added: Mutex<Held<i64>>,
-    counting: tokio::sync::Mutex<()>,
+    counting: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// `per` tokens every `window`, refilled continuously.
@@ -643,10 +643,13 @@ impl Tallies {
         let Some(last) = lock(&self.last).clone() else {
             return self.fresh(state).await;
         };
-        if !state.limits.fresh(&last, state.now()) && self.counting.try_lock().is_ok() {
+        if !state.limits.fresh(&last, state.now())
+            && let Ok(guard) = self.counting.clone().try_lock_owned()
+        {
             let state = state.clone();
             tokio::spawn(async move {
-                if let Err(error) = state.limits.tallies.fresh(&state).await {
+                let _counting = guard;
+                if let Err(error) = state.limits.tallies.refresh_if_stale(&state).await {
                     tracing::warn!(%error, "builder: counting the unpublished uploads failed");
                 }
             });
@@ -658,6 +661,11 @@ impl Tallies {
     /// running or making one.
     async fn fresh(&self, state: &SharedState) -> Result<Arc<Tally>, ApiError> {
         let _counting = self.counting.lock().await;
+        self.refresh_if_stale(state).await
+    }
+
+    /// Called with the count reserved by the foreground or background caller.
+    async fn refresh_if_stale(&self, state: &SharedState) -> Result<Arc<Tally>, ApiError> {
         if let Some(last) = lock(&self.last).clone()
             && state.limits.fresh(&last, state.now())
         {
@@ -792,14 +800,8 @@ mod tally_tests {
 
     use super::{Held, lock};
 
-    /// A count that fails keeps what this process stored since the last
-    /// one, so the node's figure still holds it.
-    #[tokio::test]
-    async fn a_failed_count_keeps_what_this_process_stored() {
-        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
-            return;
-        };
-        let state = Arc::new(
+    async fn tally_state(pool: sqlx::PgPool) -> crate::SharedState {
+        Arc::new(
             crate::State::new(
                 pool.clone(),
                 crate::tests::support::temp_storage().await,
@@ -812,7 +814,41 @@ mod tally_tests {
                 crate::Settings::default(),
             )
             .unwrap(),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn a_stale_tally_reserves_the_refresh_before_the_task_runs() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let mut state = tally_state(pool).await;
+        let at = state.limits.instant(state.now());
+        Arc::get_mut(&mut state).unwrap().items.clock.now =
+            || chrono::Utc::now() + chrono::Duration::minutes(2);
+        let tallies = &state.limits.tallies;
+        let old = Arc::new(super::Tally {
+            at,
+            generation: 1,
+            node: Held::default(),
+            wallets: Default::default(),
+        });
+        *lock(&tallies.last) = Some(old.clone());
+        for _ in 0..5 {
+            assert!(Arc::ptr_eq(&tallies.latest(&state).await.unwrap(), &old));
+            assert!(tallies.counting.try_lock().is_err());
+        }
+        assert_eq!(tallies.fresh(&state).await.unwrap().generation, 2);
+    }
+
+    /// A count that fails keeps what this process stored since the last
+    /// one, so the node's figure still holds it.
+    #[tokio::test]
+    async fn a_failed_count_keeps_what_this_process_stored() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let state = tally_state(pool.clone()).await;
         let tallies = &state.limits.tallies;
         tallies.count(&state).await.unwrap();
         super::stored(&state, 10, 1);

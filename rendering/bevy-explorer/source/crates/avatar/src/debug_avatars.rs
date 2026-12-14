@@ -241,8 +241,10 @@ impl Plugin for DebugAvatarsPlugin {
     }
 }
 
+/// A demo avatar: the preview's stand-in for a remote player, which the Max Avatars cap counts and
+/// hides as it does one.
 #[derive(Component)]
-struct DemoAvatar;
+pub(crate) struct DemoAvatar;
 
 fn clear_on_logout(
     trigger: Trigger<OnRemove, UserProfile>,

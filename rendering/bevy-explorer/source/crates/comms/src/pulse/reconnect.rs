@@ -135,6 +135,7 @@ impl ReconnectPolicy {
                 | PulseDisconnect::InvalidEmoteField
                 | PulseDisconnect::InvalidTeleportField
                 | PulseDisconnect::HandshakeReplayRejected
+                | PulseDisconnect::SceneListenerGrantRejected
                 | PulseDisconnect::Unknown(_) => return Next::Dead,
                 // A listener's announcement is rebuilt each attempt, so it may pass later.
                 PulseDisconnect::InvalidHandshakeField

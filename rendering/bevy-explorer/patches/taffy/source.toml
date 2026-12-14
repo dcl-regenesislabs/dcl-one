@@ -1,0 +1,13 @@
+name       = "taffy"
+upstream   = "https://github.com/DioxusLabs/taffy"
+commit     = "38c99d9452109f739a5ecebeeba423cacd3a703d"
+ref        = "v0.7.7"
+origin     = "https://github.com/DioxusLabs/taffy"
+origin_rev = "7d31807dffec1a94b68712e93ad66d199cb052f2"
+license    = "MIT"
+paths      = ["."]
+exclude    = [".github"]
+base_tree  = "6b5cc522db2aa885881c55ad39e7207869d63643"
+tree       = "78b9422d53a606f27d804d169bb441e0bf0301f9"
+rev        = "51faa58a6162f96cbd773cfcf5c4bb29dd3d38d5"
+nix_hash   = "sha256-oWunQGnIIRvXCnIBxZe+XzA/3MlYvt5H5gc7C58TnO0="

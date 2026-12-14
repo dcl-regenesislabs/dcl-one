@@ -14,9 +14,9 @@ the avatar and camera render on, and the avatar's feet in the scene's coordinate
 The stage module (`crates/system_ui/src/lobby_stage`) keeps the request on the
 system scene's root and builds the set under that root on the render layer of that
 camera, so it moves with the scene, goes with it, and only that camera sees it. The
-camera shows the stage without tonemapping, grading or bloom: it carries the
-`StageCamera` marker, which the bloom setting leaves alone, and gets the engine's
-processing and the player's settings back once the stage is down. Every frame it
+camera shows the stage without tonemapping, grading or bloom because the system scene
+asks for it: the camera carries `PostProcessing` with `TONEMAP_NONE`, as the scene's
+other avatar cut-outs do, and the stage module leaves the camera's look alone. Every frame it
 refits the backdrop to the camera: the floor dissolves along a band ending at the
 look's screen height, and the backdrop covers the frame above it. The set's surfaces are engine materials (floor,
 mist, dust, contact shadow, vignette, mossy rocks) and embedded GLB props. The
@@ -32,12 +32,13 @@ lobby region (the guest start and welcome pages) show the same stage.
 
 A new look is engine data plus embedded assets, and an id in `lobbyStage.ts`; the
 models come from `tooling/lobby-stage-assets.py`. Unknown ids show the first look,
-so a HUD ahead of or behind the engine still gets a stage.
+so a HUD ahead of or behind the engine still gets a stage. Which looks a session
+offers, and which is the default, is a
+[feature flag's](2026-12-02-lobby-backgrounds-flag.md).
 
 Drawing the stage in the bridge scene was considered: textured planes, scrolled
 textures, the SDK particle system and baked moss would approximate most parts. It
-would still need two new scene capabilities (an unprocessed texture camera and a
-key light of the layer's own), and it would trade the source look for scene
+would still need a new scene capability (a key light of the layer's own), and it would trade the source look for scene
 limitations. The lobby is part of the Explorer's interface, and nothing requires
 its stage to deploy or spawn apart from the engine, so it stays engine data.
 

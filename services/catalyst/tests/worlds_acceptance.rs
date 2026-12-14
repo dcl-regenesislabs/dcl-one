@@ -264,6 +264,7 @@ struct Rig {
     port: u16,
     pulse_port: u16,
     nats_url: Option<String>,
+    livekit_api_url: String,
     livekit_key: String,
     livekit_secret: String,
     service_token: String,
@@ -309,6 +310,7 @@ impl Rig {
             ("ENCRYPTION_KEY", self.encryption_key.clone()),
             ("AUTHORITATIVE_SERVER_ADDRESS", self.authoritative.address()),
             ("LIVEKIT_HOST", "livekit.invalid".into()),
+            ("LIVEKIT_API_HOST", self.livekit_api_url.clone()),
             ("LIVEKIT_API_KEY", self.livekit_key.clone()),
             ("LIVEKIT_API_SECRET", self.livekit_secret.clone()),
             ("COMMS_GATEKEEPER_AUTH_TOKEN", self.service_token.clone()),
@@ -331,6 +333,8 @@ impl Rig {
         .collect();
         if let Some(url) = &self.nats_url {
             env.push(("NATS_URL".into(), url.clone()));
+        } else {
+            env.push(("SERVE_STANDALONE".into(), "true".into()));
         }
         env
     }
@@ -827,8 +831,17 @@ async fn a_world_is_published_hosted_joined_voiced_revoked_persisted_and_pulsed(
     if broker.is_none() {
         eprintln!("no nats-server binary: the Pulse -> archipelago feed assertions are skipped");
     }
+    // The players request voice credentials without joining a media room.
+    let rooms = axum::Router::new().route(
+        "/twirp/livekit.RoomService/ListRooms",
+        axum::routing::post(|| async { axum::Json(json!({"rooms": []})) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let livekit_api_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, rooms).await.unwrap() });
     let rig = Rig {
         bin,
+        livekit_api_url,
         dsn: env("CATALYST_WORLDS_LIVE_DATABASE_URL"),
         root: root.clone(),
         port: env("CATALYST_WORLDS_LIVE_PORT").parse().unwrap(),

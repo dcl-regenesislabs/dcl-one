@@ -265,7 +265,7 @@ class CheckedGraphTests(unittest.TestCase):
         # The dev server starts the scene's live preview beside the bridge scene's (vite.config.ts):
         # the recipe installs the scene for it and exports neither.
         recipe = (Path(__file__).parents[2] / 'rendering/bevy-explorer/source/justfile').read_text()
-        lines = [line.strip() for line in recipe.split('\nwasm: ts-bindings\n', 1)[1].split('\n\n', 1)[0].splitlines()]
+        lines = [line.strip() for line in recipe.split('\nwasm: ts-bindings _web-scene-runtime\n', 1)[1].split('\n\n', 1)[0].splitlines()]
         install = [i for i, line in enumerate(lines)
                    if line == 'cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts']
         serve = [i for i, line in enumerate(lines) if line.endswith('run dev --open')]
@@ -882,7 +882,8 @@ class SceneExportTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.source = Path(temporary.name)
+        # resolved: node reports the real path, and macOS's temporary directory is a symlink
+        self.source = Path(temporary.name).resolve()
         self.script = self.source / 'scripts/scene-export.mjs'
         self.script.parent.mkdir(parents=True)
         shutil.copy(Path(__file__).parents[2] / 'rendering/bevy-explorer/source/scripts/scene-export.mjs', self.script)

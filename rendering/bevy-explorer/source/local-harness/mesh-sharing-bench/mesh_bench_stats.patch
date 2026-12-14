@@ -1,5 +1,5 @@
 diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
-index fead197f3a..8fcd6ec2dd 100644
+index f8505f1f87..6ac3fe7ce1 100644
 --- a/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
 +++ b/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
 @@ -53,6 +53,7 @@ use ui_core::ui_actions::{Click, On};
@@ -10,7 +10,7 @@ index fead197f3a..8fcd6ec2dd 100644
  
  use web_time::Instant;
  
-@@ -484,6 +485,7 @@ impl Plugin for SceneRunnerPlugin {
+@@ -505,6 +506,7 @@ impl Plugin for SceneRunnerPlugin {
          if app.world().get_resource::<NoRenderApp>().is_none() {
              app.add_systems(Update, scene_traffic::track_parcel.in_set(SceneSets::Input));
              app.add_plugins(debug_panel::SceneDebugPanelPlugin);
@@ -20,10 +20,10 @@ index fead197f3a..8fcd6ec2dd 100644
          }
 diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
 new file mode 100644
-index 0000000000..dd1923ceb1
+index 0000000000..811345b0c5
 --- /dev/null
 +++ b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,201 @@
 +//! `/mesh_bench_stats`: the mesh, collision shape and memory readings of the mesh-sharing
 +//! benchmark (`local-harness/mesh-sharing-bench`), as one JSON object. The benchmark applies this
 +//! module as a patch to each build it compares; it is not part of the engine.
@@ -46,7 +46,7 @@ index 0000000000..dd1923ceb1
 +    renderer_context::RendererSceneContext,
 +    update_world::{
 +        gltf_container::{GltfDefinition, GltfProcessed},
-+        mesh_collider::{CtCollider, MeshCollider, MeshColliderShape},
++        mesh_collider::{CtCollider, MeshCollider, MeshColliderShape, MeshShape},
 +        trigger_area::CtTrigger,
 +    },
 +};
@@ -114,12 +114,17 @@ index 0000000000..dd1923ceb1
 +    vertices + indices
 +}
 +
-+/// The address of a collision shape's data: two colliders holding one cached shape share it.
++/// The address of a collision shape's data: two colliders holding one cached shape share it. A
++/// node whose collider dropped its unscaled shape holds none.
 +fn shape_key(shape: &MeshColliderShape) -> Option<usize> {
-+    match shape {
-+        MeshColliderShape::Shape(shape, _) => Some(&**shape as *const _ as *const () as usize),
-+        _ => None,
-+    }
++    let MeshColliderShape::Shape(shape, _) = shape else {
++        return None;
++    };
++    let shape = match shape {
++        MeshShape::Strong(shape) => shape.0.clone(),
++        MeshShape::Weak(shape) => shape.upgrade()?,
++    };
++    Some(std::sync::Arc::as_ptr(&shape) as *const () as usize)
 +}
 +
 +fn mesh_bench_stats(
@@ -221,13 +226,13 @@ index 0000000000..dd1923ceb1
 +    );
 +}
 diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
-index a51d6dd89e..a6eb5e7eb2 100644
+index c507a614ed..72d8ee9e5b 100644
 --- a/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
 +++ b/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
-@@ -1706,6 +1706,8 @@ fn _node_graph(
+@@ -1839,6 +1839,8 @@ fn _node_graph(
  
  /// A mesh's collision shape, or a small placeholder for a mesh with no positions.
- fn collider_shape(mesh_data: &Mesh) -> SharedShape {
+ pub(crate) fn collider_shape(mesh_data: &Mesh) -> SharedShape {
 +    crate::mesh_bench_stats::COLLISION_SHAPES_BUILT
 +        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
      mesh_to_parry_shape(mesh_data).unwrap_or_else(|| {

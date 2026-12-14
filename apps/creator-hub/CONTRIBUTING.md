@@ -175,6 +175,12 @@ Our team will add appropriate labels:
 - \`dependencies\` - Dependency updates
 - \`breaking-change\` - Breaking changes
 
+CI labels run the expensive jobs on demand:
+- \`ci:creator-hub-e2e\` - Runs the e2e suites this pull request requires, as soon as it is added. The \`Creator Hub e2e\` status names them and stays pending until the label runs them; a push or a reopen takes off a label added before it. When the deploy flow changed, the label runs the pull request's own specs and dependencies with the e2e wallet, so add it only once that code is reviewed.
+- \`ci:desktop\` / \`ci:linux\` - Build the desktop app for macOS, Windows and Linux, or Linux alone.
+
+For \`ci:desktop\` and \`ci:linux\`, add the label, then push or reopen.
+
 ## Coding Standards
 
 ### TypeScript/JavaScript
@@ -244,6 +250,10 @@ We follow **semantic commit messages** to automatically generate changelogs and 
 - **test**: Adding or updating tests
 - **chore**: Build process, tooling, dependencies
 - **breaking**: Breaking changes (triggers major version bump)
+- **major**: A new major version, such as `major: release Creator Hub 1.0` (triggers major version bump)
+- **minor**: Triggers a minor version bump without a new feature
+
+A message triggers a bump when its subject or its body starts with the lowercase type, so `feat!:` triggers a minor bump and a `BREAKING CHANGE:` footer triggers none. `breaking:` and `major:` raise the major version of the Creator Hub app only; for the npm packages, only `major(inspector):` and `major(asset-packs):` do. See [Versioning](README.md#versioning).
 
 ### Examples
 

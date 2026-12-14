@@ -7,7 +7,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const shop = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/shop/purchase', () => ({ createShellShop: () => ({ request: shop.request }) }))
-vi.mock('../shell/shop/overlay', () => ({ createShopOverlay: () => ({}) }))
+// The dialog's line to the app for its avatar (shop/purchaseAvatar), kept as the Shop's code gets it.
+const dialog = vi.hoisted(() => ({ preview: undefined as undefined | import('../shell/shop/purchaseAvatar').ShopPreviewLink }))
+vi.mock('../shell/shop/overlay', () => ({
+  createShopOverlay: (_restoreFocus: unknown, preview: typeof dialog.preview) => {
+    dialog.preview = preview
+    return {}
+  }
+}))
 const topUp = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/credits/topUp', () => ({ createShellTopUp: () => ({ request: topUp.request, open: () => false, dialogOpen: () => false }) }))
 vi.mock('../shell/credits/overlay', () => ({ createTopUpOverlay: () => ({}) }))
@@ -20,6 +27,7 @@ const page = vi.hoisted(() => ({ reload: vi.fn() }))
 vi.mock('@explorer-core/lib/reloadPage', () => ({ reloadPage: page.reload }))
 
 import { SHOP_BUSY, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { SHOP_PREVIEW_EVENT, SHOP_PREVIEW_STATE } from '@dcl/one-ui/apps/shop/purchasePreview'
 import { mountPlayShell } from '../shell/mount'
 
 let app: Window
@@ -83,6 +91,40 @@ describe('the Credits balance before the Shop is loaded', () => {
     expect(await ask('shop.balance')).toMatchObject({ result: { v: 1, credits: 700 } })
     expect(shop.request).not.toHaveBeenCalled()
   })
+
+  // Last here: it loads the Shop's code.
+  it('loads the Shop’s code for the header’s ask, which wants the MANA too', async () => {
+    session.login = {}
+    shop.request.mockResolvedValue({ v: 1, credits: 700, mana: '1' })
+    expect(await ask('shop.balance', { mana: true })).toMatchObject({ result: { v: 1, credits: 700, mana: '1' } })
+    expect(shop.request).toHaveBeenCalledWith('shop.balance', { mana: true })
+    expect(light.readShellBalance).not.toHaveBeenCalled()
+  })
+})
+
+describe('the purchase dialog’s avatar', () => {
+  it('asks the app’s frame, and hears only the app’s own well-formed answers while listened to', async () => {
+    shop.request.mockResolvedValue([])
+    await ask('shop.status')
+    const link = dialog.preview!
+    const posted = vi.spyOn(app, 'postMessage').mockImplementation(() => {})
+    const event = { type: SHOP_PREVIEW_EVENT, v: 1, open: null } as const
+    link.post(event)
+    expect(posted).toHaveBeenCalledWith(event, location.origin)
+    const heard = vi.fn()
+    const stop = link.listen(heard)
+    const answer = { type: SHOP_PREVIEW_STATE, v: 1, id: 3, state: 'ready' }
+    const from = (data: unknown, source: Window = app): void => void window.dispatchEvent(new MessageEvent('message', { data, origin: location.origin, source }))
+    from(answer)
+    expect(heard).toHaveBeenCalledWith(answer)
+    from({ ...answer, state: 'maybe' })
+    from({ ...answer, v: 2 })
+    from(answer, window)
+    expect(heard).toHaveBeenCalledTimes(1)
+    stop()
+    from(answer)
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('the shell’s answers to the app', () => {
@@ -143,6 +185,35 @@ describe('the question before the page goes', () => {
   it('takes the word of the app’s frame only', () => {
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:session', live: true }, origin: location.origin, source: window }))
     expect(asks()).toBe(false)
+  })
+
+  it('comes while the app says a bound Ctrl or Cmd is held, when Ctrl+W would close the tab, and not after', () => {
+    const modifier = (held: boolean): void => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:modifier', held }, origin: location.origin, source: app }))
+    }
+    modifier(true)
+    expect(asks()).toBe(true)
+    modifier(false)
+    expect(asks()).toBe(false)
+  })
+
+  it('does not come after the app reloads with the hold it said on: the keyup went unheard', () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:modifier', held: true }, origin: location.origin, source: app }))
+    expect(asks()).toBe(true)
+    document.querySelector('iframe')?.dispatchEvent(new Event('load'))
+    expect(asks()).toBe(false)
+  })
+
+  it('tells the app as it asks after a question the held Ctrl armed, and not after a session’s', () => {
+    const posted = vi.spyOn(app, 'postMessage').mockImplementation(() => {})
+    const told = (): unknown[] => posted.mock.calls.filter(([m]) => (m as { type?: string }).type === 'bevy-shell:browser-chord')
+    sessionLive(true)
+    expect(asks()).toBe(true)
+    expect(told()).toEqual([])
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:modifier', held: true }, origin: location.origin, source: app }))
+    expect(asks()).toBe(true)
+    expect(told()).toEqual([[{ type: 'bevy-shell:browser-chord' }, location.origin]])
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:modifier', held: false }, origin: location.origin, source: app }))
   })
 
   it('does not come on the page’s own exit, and comes again when Back shows the page as it was left', () => {

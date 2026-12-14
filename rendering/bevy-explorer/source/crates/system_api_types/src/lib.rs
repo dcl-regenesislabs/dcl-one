@@ -686,6 +686,8 @@ pub struct TextureOptimizationStatus {
     pub replay: bool,
 }
 
+/// A remote player the HUD must treat differently. `moderated` is set while moderation hides the
+/// player (blocked either way, or banned from the scene room); such a player is left out of Nearby.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 #[derive(ts_rs::TS)]
@@ -695,6 +697,7 @@ pub struct AvatarModifierState {
     pub hide_avatar: bool,
     pub hide_profile: bool,
     pub pulse_absent: bool,
+    pub moderated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -897,6 +900,26 @@ pub struct PlatformBanNotice {
     pub expires_at: Option<String>,
 }
 
+/// What refused the signed-in wallet as banned: the scene, or the world it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(ts_rs::TS)]
+#[ts(export)]
+pub enum SceneBanScope {
+    Scene,
+    World,
+}
+
+/// The current scene's room refused the signed-in wallet as banned from the scene or its
+/// world. `scope` is null while there is no such refusal; a platform ban is not one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(ts_rs::TS)]
+#[ts(export)]
+pub struct SceneBanNotice {
+    pub scope: Option<SceneBanScope>,
+}
+
 /// The engine needs a password to enter a world (see `ipfs::world_access`); answered with
 /// `SetWorldPassword`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -935,6 +958,34 @@ pub enum WorldAccessVerdict {
     Denied,
     Password,
     Failed,
+}
+
+/// A feature flag as the session has it, after the `ff` launch overrides. A name the client doesn't
+/// read is off, with no variant.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, ts_rs::TS)]
+#[ts(export)]
+pub struct FeatureFlag {
+    pub name: String,
+    pub on: bool,
+    pub variant: Option<FeatureFlagVariant>,
+}
+
+/// A flag's variant. Unleash names the variant of a switched-off toggle `disabled`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, ts_rs::TS)]
+#[ts(export)]
+pub struct FeatureFlagVariant {
+    pub name: String,
+    pub enabled: bool,
+    pub payload: Option<FeatureFlagPayload>,
+}
+
+/// A variant's payload. `type` is Unleash's: `string`, `json`, `csv` or `number`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, ts_rs::TS)]
+#[ts(export)]
+pub struct FeatureFlagPayload {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub value: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, ts_rs::TS)]

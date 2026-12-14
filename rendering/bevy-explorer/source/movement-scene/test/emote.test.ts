@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { EMOTE_MOVE_BLEND, emoteWaits } from '../src/animation-parameters'
 import { Animator, Params } from '../src/animator'
-import { CHARACTER_ANIMATOR } from '../src/character-animator'
+import { CHARACTER_ANIMATOR, LOCOMOTION } from '../src/character-animator'
+import { endEmoteOnInput } from '../src/emote'
 
 const DT = 1 / 60
 
@@ -37,4 +38,15 @@ test('an emote waits from a jump through its landing until the cross-fade into l
     const fading = entered < 0 || (n - entered) * DT < fade
     assert.equal(emoteWaits(animator, false, 0), fading, `update ${n} of the landing, in ${pose.state}`)
   }
+})
+
+test('a move the engine makes is not idle, whatever it plays', () => {
+  // a move straight up, or one that covers no ground: the idle clip, and still no emote over it
+  const standing = { src: LOCOMOTION.idle, idle: true, loop: true, speed: 1, sounds: [] }
+  endEmoteOnInput(standing, true)
+  assert.equal(standing.idle, false)
+  // an animation that is already not idle stays so
+  const walking = { src: LOCOMOTION.walk, idle: false, loop: true, speed: 1, sounds: [] }
+  endEmoteOnInput(walking, true)
+  assert.equal(walking.idle, false)
 })

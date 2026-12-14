@@ -248,8 +248,8 @@ impl ItemsComponent {
         &self,
         wallet: &Wallet,
     ) -> Result<Vec<CollectionListingOut>, ApiError> {
-        let mut conn = self.pool.acquire().await?;
-        let view = chain_state::for_read(&mut conn, &self.clock, self.network.chain_id).await?;
+        let (mut tx, view) =
+            chain_state::read_catalogue(&self.pool, &self.clock, self.network.chain_id).await?;
         let rows = sqlx::query_as::<_, CollectionListingRow>(sqlx::AssertSqlSafe(format!(
             "{} WHERE ((c.eth_address = $1 AND c.third_party_id IS NULL) OR c.third_party_id = ANY($2)) \
              AND {} ORDER BY c.updated_at DESC LIMIT $3",
@@ -259,8 +259,9 @@ impl ItemsComponent {
         .bind(wallet.address())
         .bind(wallet.provider_ids())
         .bind(DRAFTS_CAP)
-        .fetch_all(&mut *conn)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(listing_out(&rows))
     }
 
@@ -269,9 +270,9 @@ impl ItemsComponent {
     /// collections it owns (`collections_owner_idx`) and of the providers it
     /// manages.
     pub async fn item_drafts(&self, wallet: &Wallet) -> Result<Vec<Value>, ApiError> {
-        let mut conn = self.pool.acquire().await?;
-        let view = chain_state::for_read(&mut conn, &self.clock, self.network.chain_id).await?;
-        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        let (mut tx, view) =
+            chain_state::read_catalogue(&self.pool, &self.clock, self.network.chain_id).await?;
+        let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "{ITEM_DRAFT_LISTING} WHERE NOT is_published AND {} \
              AND ((collection_id IS NULL AND eth_address = $1) OR collection_id IN (SELECT c.id \
                FROM builder.collections c WHERE (c.eth_address = $1 AND c.third_party_id IS NULL) \
@@ -281,8 +282,10 @@ impl ItemsComponent {
         .bind(wallet.address())
         .bind(wallet.provider_ids())
         .bind(DRAFTS_CAP)
-        .fetch_all(&mut *conn)
-        .await?)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
     }
 
     #[cfg(test)]
@@ -308,6 +311,43 @@ impl ItemsComponent {
     /// answer; `None` when the store holds no bytes for it.
     pub async fn open_file(&self, read: &FileRead) -> Result<Option<OpenedContent>, ApiError> {
         self.blobs.open(read.hash()).await.map_err(ApiError::from)
+    }
+
+    /// The body of the file `opened` by [`open_file`](Self::open_file): `range`, or the whole
+    /// file after `consumed`. Read whole when small, else streamed under a pin of the
+    /// item-files tree that lives as long as the body, so the collector on another process
+    /// does not cut it. `None` when the file is gone; 503 when no pin could be taken.
+    pub async fn file_body(
+        &self,
+        read: &FileRead,
+        opened: OpenedContent,
+        consumed: bytes::Bytes,
+        range: Option<(u64, u64)>,
+    ) -> Result<Option<axum::body::Body>, ApiError> {
+        use crate::storage::gc::{GcError, handoff::Served};
+
+        let served = self
+            .pins
+            .body(
+                &self.pool,
+                &self.blobs,
+                read.hash(),
+                opened,
+                consumed,
+                range,
+            )
+            .await;
+        match served {
+            Ok(Served::Body(body)) => Ok(Some(body)),
+            Ok(Served::Gone) => Ok(None),
+            Err(GcError::Store(error)) => Err(error.into()),
+            Err(error) => {
+                tracing::warn!(hash = read.hash(), %error, "no stream pin; the file is not served");
+                Err(ApiError::service_unavailable(
+                    "the file cannot be served right now; retry",
+                ))
+            }
+        }
     }
 }
 

@@ -1,0 +1,71 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -43796,7 +43796,67 @@
+             goto exception;
+     }
+ 
+-    /* XXX: should special case fast arrays */
++    /* dcl: the entries an array holds are set in place, as JS_SetPropertyValue sets
++       each of them, without the calls that come to it for every one: a scene's physics
++       library clears a list of a hundred thousand numbers on each step. What is beyond
++       those entries, and anything that is not an array, is set as before. (Freeing an
++       entry's old value can run a finaliser, so how many the array holds is read again
++       each time.) */
++    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
++        JSObject *p = JS_VALUE_GET_OBJ(obj);
++        if (p->class_id == JS_CLASS_ARRAY) {
++            while (start < end && start < (int64_t)p->u.array.count) {
++                set_value(ctx, &p->u.array.u.values[start], js_dup(argv[0]));
++                start++;
++            }
++        }
++        /* dcl: an array that was written past its end keeps its entries as properties
++           from then on, and that library's list is one as soon as its last body touches
++           anything. Where every entry of the range is there, as an ordinary property that
++           can be written, setting each by its number comes to storing it where it is kept
++           (the fast case of JS_SetPropertyInternal2): so they are stored by going through
++           the properties, without looking each one up. A range with an entry missing, or
++           with one that is not to be written or has a setter, is set as before, in order:
++           so is the whole range if the array is found changed part of the way through,
++           which storing the same value twice in such entries does not show. */
++        if (start < end && end <= INT32_MAX &&
++            p->class_id == JS_CLASS_ARRAY && !p->fast_array) {
++            JSShape *sh = p->shape;
++            JSShapeProperty *prs = get_shape_prop(sh);
++            int i, count = sh->prop_count;
++            int64_t idx, there = 0;
++
++            for (i = 0; i < count; i++) {
++                if (!__JS_AtomIsTaggedInt(prs[i].atom))
++                    continue;
++                idx = __JS_AtomToUInt32(prs[i].atom);
++                if (idx < start || idx >= end)
++                    continue;
++                if ((prs[i].flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
++                                     JS_PROP_LENGTH)) != JS_PROP_WRITABLE)
++                    break;
++                there++;
++            }
++            if (i == count && there == end - start) {
++                for (i = 0; i < count; i++) {
++                    if (p->shape != sh || p->fast_array || sh->prop_count != count)
++                        break;
++                    prs = get_shape_prop(sh) + i;
++                    if (!__JS_AtomIsTaggedInt(prs->atom))
++                        continue;
++                    idx = __JS_AtomToUInt32(prs->atom);
++                    if (idx < start || idx >= end)
++                        continue;
++                    if ((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
++                                       JS_PROP_LENGTH)) != JS_PROP_WRITABLE)
++                        break;
++                    set_value(ctx, &p->prop[i].u.value, js_dup(argv[0]));
++                }
++                if (i == count)
++                    start = end;
++            }
++        }
++    }
+     while (start < end) {
+         if (JS_SetPropertyInt64(ctx, obj, start, js_dup(argv[0])) < 0)
+             goto exception;

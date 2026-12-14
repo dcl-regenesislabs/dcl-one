@@ -4,7 +4,8 @@ use bevy::{prelude::*, render::view::RenderLayers};
 use common::{
     sets::{SceneSets, SetupSets},
     structs::{
-        AudioEmitter, AudioType, PrimaryCameraRes, SystemAudio, PRIMARY_AVATAR_LIGHT_LAYER_INDEX,
+        AudioEmitter, AudioType, PrimaryCameraRes, Rolloff, SystemAudio,
+        PRIMARY_AVATAR_LIGHT_LAYER_INDEX,
     },
     util::AudioReceiver,
 };
@@ -116,6 +117,7 @@ fn map_scene_audio_sources(
             } else {
                 AudioType::Scene
             },
+            rolloff: Rolloff::Quadratic,
         };
 
         debug!("emitter: {emitter:?}");

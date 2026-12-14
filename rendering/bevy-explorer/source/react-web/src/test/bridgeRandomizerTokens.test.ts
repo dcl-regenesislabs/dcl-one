@@ -34,6 +34,7 @@ vi.mock('../../bridge-scene/src/http', () => ({
 
 vi.mock('../../bridge-scene/src/domains/collections', () => ({
   resolveDefsByUrn: async () => new Map(),
+  resolveDefsByUrnChecked: async () => ({ defs: new Map(), failed: new Set() }),
   thumbnailUrl: () => ''
 }))
 

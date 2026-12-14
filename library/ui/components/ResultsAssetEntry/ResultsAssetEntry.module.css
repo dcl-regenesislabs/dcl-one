@@ -1,0 +1,76 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Figma results-asset-entry: a 72px row, a 56px thumbnail and two lines of text. The row draws its own hover where
+   the pointer can hover; a keyboard-active option, its direct parent with data-active (present, never "false") or
+   aria-selected="true", draws the same state.
+   product=white sits on a light panel (the Explorer's): dark text, a pearl hover.
+   product=semi-transparent sits on the web's dark overlay: secondary text, bg/hover. On both, the matched runs carry
+   the primary colour of that panel, so the rest of the name reads as the part the user did not type. */
+@layer dcl.components {
+  .root {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-16);
+    box-sizing: border-box;
+    min-block-size: 72px;
+    padding: var(--dcl-space-8);
+    border-radius: var(--dcl-radius-sm);
+  }
+
+  .root[data-product='white'] {
+    color: var(--dcl-neutrals-graffito);
+  }
+
+  .root[data-product='white'] .match {
+    color: var(--dcl-neutrals-shadow);
+  }
+
+  .root[data-product='white'] .creator {
+    color: var(--dcl-neutrals-cloudy-sky);
+  }
+
+  :is([data-active]:not([data-active='false']), [aria-selected='true']) > .root[data-product='white'] {
+    background: var(--dcl-neutrals-pearl);
+  }
+
+  .root[data-product='semiTransparent'] {
+    color: var(--dcl-text-secondary);
+  }
+
+  .root[data-product='semiTransparent'] .match {
+    color: var(--dcl-text-primary);
+  }
+
+  :is([data-active]:not([data-active='false']), [aria-selected='true']) > .root[data-product='semiTransparent'] {
+    background: var(--dcl-bg-hover);
+  }
+
+  /* A tap leaves no hover behind on a touch screen. */
+  @media (hover: hover) {
+    .root[data-product='white']:hover {
+      background: var(--dcl-neutrals-pearl);
+    }
+
+    .root[data-product='semiTransparent']:hover {
+      background: var(--dcl-bg-hover);
+    }
+  }
+
+  .text {
+    display: grid;
+    min-inline-size: 0;
+  }
+
+  .name,
+  .creator {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Figma's creator line is body/sm at a 20px line: the two lines make the 44px text block, centred in the row. */
+  .creator {
+    line-height: 20px;
+  }
+}

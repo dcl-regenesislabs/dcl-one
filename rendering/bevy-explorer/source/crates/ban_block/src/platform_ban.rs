@@ -18,12 +18,14 @@ use bevy_console::ConsoleCommand;
 use common::{
     base_domain::{self, Service},
     platform_ban::{PlatformBanInfo, PlatformBanSource, PlatformBanStatus},
+    rpc::RpcResultSender,
     structs::CurrentRealm,
     util::{TaskCompat, TaskExt},
 };
 use comms::access_status::{AccessScope, AccessStatus};
 use console::DoAddConsoleCommand;
 use serde::Deserialize;
+use system_bridge::{PlatformBanNotice, SystemApi};
 use wallet::Wallet;
 
 use crate::{AdmissionView, BanScope, SceneAdmission};
@@ -212,6 +214,10 @@ struct BanCheckSchedule {
     /// The `expires_at` of the known ban that a check was already started for once it passed.
     expiry_checked: Option<String>,
     in_flight: Option<InFlightBanCheck>,
+    /// `CheckPlatformBan` callers no check has started for yet.
+    waiting: Vec<RpcResultSender<PlatformBanNotice>>,
+    /// The callers the request in flight answers: those that asked before it started.
+    answering: Vec<RpcResultSender<PlatformBanNotice>>,
 }
 
 impl BanCheckSchedule {
@@ -231,6 +237,7 @@ impl BanCheckSchedule {
     /// Whether a check starts now: a trigger, the period or the server's delay elapsed, or
     /// `passed_expiry` (the known ban's passed `expires_at`) not yet checked. A kept trigger and a
     /// passed expiry wait out the server's delay; any check started after the expiry covers it.
+    /// The check answers the callers that asked before it.
     fn starts(&mut self, now: f64, triggered: bool, passed_expiry: Option<&str>) -> bool {
         let kept = self.retry_after.is_none() && self.retrigger;
         let expiry_due = passed_expiry.is_some()
@@ -242,11 +249,25 @@ impl BanCheckSchedule {
             self.last_checked = Some(now);
             self.retry_after = None;
             self.retrigger = false;
+            self.answering.append(&mut self.waiting);
             if let Some(expiry) = passed_expiry {
                 self.expiry_checked = Some(expiry.to_owned());
             }
         }
         start
+    }
+
+    /// Keeps `callers` for the next check to start and asks for one as a kept trigger, so a
+    /// caller waits out the server's delay.
+    fn ask(&mut self, callers: Vec<RpcResultSender<PlatformBanNotice>>) {
+        self.retrigger |= !callers.is_empty();
+        self.waiting.extend(callers);
+    }
+
+    fn answer(&mut self, notice: &PlatformBanNotice) {
+        for caller in self.answering.drain(..) {
+            caller.send(notice.clone());
+        }
     }
 
     /// Records a failed check's delay, floored at `MIN_RETRY_SECS`.
@@ -281,7 +302,9 @@ pub fn due(now: f64, last_checked: Option<f64>, retry_after: Option<f64>) -> boo
 
 /// Polls the one request in flight, dropping an answer for an address that is no longer the
 /// wallet's, and starts the next one when a check is due or a known ban's expiry has passed. A
-/// trigger that lands while a request is in flight starts another as soon as it completes.
+/// trigger that lands while a request is in flight starts another as soon as it completes. A
+/// `CheckPlatformBan` asks for a check that waits out the server's delay, and is answered with
+/// the status once a check started after it ends.
 fn check_platform_ban(
     mut status: ResMut<PlatformBanStatus>,
     wallet: Res<Wallet>,
@@ -290,6 +313,7 @@ fn check_platform_ban(
     mut access: ResMut<AccessStatus>,
     time: Res<Time>,
     mut refresh: EventReader<PlatformBanRefreshRequested>,
+    mut requests: EventReader<SystemApi>,
     mut schedule: Local<BanCheckSchedule>,
     client: Local<BanCheckClient>,
 ) {
@@ -297,10 +321,21 @@ fn check_platform_ban(
     if schedule.follow(wallet.address()) {
         status.reset_platform_ban();
     }
+    let asked: Vec<_> = requests
+        .read()
+        .filter_map(|request| match request {
+            SystemApi::CheckPlatformBan(caller) => Some(caller.clone()),
+            _ => None,
+        })
+        .collect();
     let Some(address) = wallet.address() else {
+        for caller in asked {
+            caller.send(PlatformBanNotice::default());
+        }
         return;
     };
     let refresh_requested = refresh.read().count() > 0;
+    schedule.ask(asked);
     let triggered =
         refresh_requested || realm.is_some_and(|realm| realm.is_changed() && realm.connected);
 
@@ -327,6 +362,7 @@ fn check_platform_ban(
                     status.platform_ban_check_failed(failure.error, now);
                 }
             }
+            schedule.answer(&PlatformBanNotice::from(&*status));
         }
     }
 
@@ -726,6 +762,79 @@ mod tests {
         let status = app.world().resource::<PlatformBanStatus>();
         assert_eq!(status.ban(), Some(&record));
         assert_eq!(status.source(), Some(PlatformBanSource::BanStatusEndpoint));
+    }
+
+    #[test]
+    fn a_caller_is_answered_by_a_check_started_after_it_asked() {
+        let banned = PlatformBanNotice {
+            banned: true,
+            ..PlatformBanNotice::default()
+        };
+        let mut schedule = BanCheckSchedule::default();
+        schedule.follow(Some(address(1)));
+        let (first, mut first_answer) = RpcResultSender::channel();
+        schedule.ask(vec![first]);
+        assert!(schedule.starts(0.0, false, None));
+
+        // asked during the request: its answer is not this caller's
+        let (second, mut second_answer) = RpcResultSender::channel();
+        schedule.ask(vec![second]);
+        schedule.answer(&banned);
+        assert_eq!(first_answer.try_recv().ok(), Some(banned));
+        assert!(second_answer.try_recv().is_err());
+
+        // the kept trigger's check answers it
+        assert!(schedule.starts(1.0, false, None));
+        schedule.answer(&PlatformBanNotice::default());
+        assert_eq!(
+            second_answer.try_recv().ok(),
+            Some(PlatformBanNotice::default())
+        );
+
+        // another wallet drops the callers unanswered
+        let (third, mut third_answer) = RpcResultSender::channel();
+        schedule.ask(vec![third]);
+        schedule.follow(Some(address(2)));
+        assert_eq!(third_answer.poll_once(), Err(()));
+    }
+
+    #[test]
+    fn a_caller_waits_out_the_server_delay() {
+        let mut schedule = BanCheckSchedule::default();
+        schedule.follow(Some(address(1)));
+        assert!(schedule.starts(0.0, false, None));
+        schedule.delay(Some(30.0));
+
+        let (caller, mut answer) = RpcResultSender::channel();
+        schedule.ask(vec![caller]);
+        assert!(
+            !schedule.starts(10.0, false, None),
+            "the server delay holds"
+        );
+        schedule.answer(&PlatformBanNotice::default());
+        assert!(answer.try_recv().is_err(), "no check started for it yet");
+
+        assert!(schedule.starts(30.0, false, None));
+        schedule.answer(&PlatformBanNotice::default());
+        assert_eq!(answer.try_recv().ok(), Some(PlatformBanNotice::default()));
+    }
+
+    #[test]
+    fn a_check_asked_for_with_nobody_signed_in_answers_not_banned() {
+        let mut app = bevy::app::App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Wallet>()
+            .init_resource::<SceneAdmission>()
+            .init_resource::<AccessStatus>()
+            .insert_resource(PlatformBanStatus::new())
+            .add_event::<SystemApi>()
+            .add_event::<PlatformBanRefreshRequested>()
+            .add_systems(Update, check_platform_ban);
+        let (caller, mut answer) = RpcResultSender::channel();
+        app.world_mut()
+            .send_event(SystemApi::CheckPlatformBan(caller));
+        app.update();
+        assert_eq!(answer.try_recv().ok(), Some(PlatformBanNotice::default()));
     }
 
     #[test]

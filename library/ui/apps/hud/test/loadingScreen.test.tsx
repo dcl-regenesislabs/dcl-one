@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { SceneLoadingOverlay } from '../features/session/SceneLoadingOverlay'
 import { TIP_ROTATE_MS } from '../features/session/loadingTips'
 import { countLaunch } from '@explorer-core/lib/launchCount'
@@ -17,6 +17,7 @@ afterEach(() => {
 })
 
 const heading = (): string | null => screen.getByRole('heading').textContent
+const tipNames = () => within(screen.getByRole('group', { name: 'Choose a tip' })).getAllByRole('button').map((dot) => dot.getAttribute('aria-label'))
 
 describe('loading screen', () => {
   beforeEach(() => {
@@ -29,14 +30,49 @@ describe('loading screen', () => {
     expect(heading()).toBe('Say Hi!')
     expect(screen.getByRole('img', { name: 'Say Hi!' })).toBeInTheDocument()
     expect(screen.getByText('Enter')).toBeInTheDocument()
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label'))).toEqual(['Say Hi!', 'Live Now', 'Add Friends', 'Make a Move'])
+    expect(tipNames()).toEqual(['Say Hi!', 'Live Now', 'Add Friends', 'Make a Move'])
   })
 
   it('shows returning players their tips, skipping ones we have no feature for', () => {
     localStorage.setItem('launchCount', '2')
     countLaunch()
     render(<SceneLoadingOverlay scene={loading()} progress={0} />)
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label'))).toEqual(['Hang Out', 'Your People', 'Earn Badges', 'Live Now'])
+    expect(tipNames()).toEqual(['Hang Out', 'Your People', 'Earn Badges', 'Live Now'])
+  })
+
+  it('shows the tips the flag lists for the audience, in its order and any case', () => {
+    const tips = { newUsers: ['MAKE_MOVE', 'say_hi'], returningUsers: ['earn_badges'] }
+    render(<SceneLoadingOverlay scene={loading()} progress={0} tips={tips} />)
+    expect(tipNames()).toEqual(['Make a Move', 'Say Hi!'])
+  })
+
+  it('leaves out the keys it has no tip for, and keeps a key listed twice', () => {
+    const tips = { newUsers: ['take_shot', 'constructor', 'live_now', 'unknown', 'live_now'], returningUsers: [] }
+    render(<SceneLoadingOverlay scene={loading()} progress={0} tips={tips} />)
+    expect(tipNames()).toEqual(['Live Now', 'Live Now'])
+  })
+
+  it('requests the yellow pagination tone for loading tips', () => {
+    render(<SceneLoadingOverlay scene={loading()} progress={0} />)
+    expect(screen.getByRole('group', { name: 'Choose a tip' })).toHaveAttribute('data-tone', 'yellow')
+  })
+
+  it('shows a single tip without a tip selector', () => {
+    render(<SceneLoadingOverlay scene={loading()} progress={0} tips={{ newUsers: ['say_hi'], returningUsers: [] }} />)
+    expect(heading()).toBe('Say Hi!')
+    expect(screen.queryByRole('group', { name: 'Choose a tip' })).toBeNull()
+  })
+
+  it('shows the built-in tips when the flag lists none this client has for the audience', () => {
+    const tips = { newUsers: ['take_shot'], returningUsers: ['hang_out'] }
+    render(<SceneLoadingOverlay scene={loading()} progress={0} tips={tips} />)
+    expect(tipNames()).toEqual(['Say Hi!', 'Live Now', 'Add Friends', 'Make a Move'])
+  })
+
+  it('keeps the tips a loading screen opened with when the flag answers later', () => {
+    const { rerender } = render(<SceneLoadingOverlay scene={loading()} progress={0} />)
+    rerender(<SceneLoadingOverlay scene={loading()} progress={0} tips={{ newUsers: ['earn_badges'], returningUsers: [] }} />)
+    expect(tipNames()).toHaveLength(4)
   })
 
   it('starts after the tip the last loading screen ended on', () => {
@@ -63,7 +99,9 @@ describe('loading screen', () => {
     wait(1000)
     expect(heading()).toBe('Make a Move')
     act(() => vi.advanceTimersByTime(5000))
-    fireEvent.click(screen.getAllByRole('tab')[0])
+    const dots = within(screen.getByRole('group', { name: 'Choose a tip' }))
+    fireEvent.click(dots.getByRole('button', { name: 'Say Hi!' }))
+    expect(dots.getByRole('button', { name: 'Say Hi!' })).toHaveAttribute('aria-current', 'true')
     wait(0)
     expect(heading()).toBe('Say Hi!')
     wait(TIP_ROTATE_MS - 5600)

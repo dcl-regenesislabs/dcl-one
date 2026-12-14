@@ -20,6 +20,7 @@ RETRYABLE_HTTP = {408, 429, 500, 502, 503, 504}
 # lanes (install-tools.sh checks the major); choose the runner host, including cross builds.
 ARCHIVES = {
     ('Linux', 'x86_64'): ('linux-x86_64', '121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278'),
+    ('Linux', 'aarch64'): ('linux-aarch_64', '8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a'),
     ('Darwin', 'arm64'): ('osx-aarch_64', '9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466'),
     ('Windows', 'amd64'): ('win64', 'f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3'),
 }

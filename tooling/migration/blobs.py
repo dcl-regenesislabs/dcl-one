@@ -4,8 +4,13 @@ communities' thumbnails into the store (`blobs social-service-ea`), and the impo
 (`blobs events`).
 
 The store layout is `services/catalyst/storage`'s: `<STORAGE_ROOT_FOLDER>/contents/<shard>/<cid>`,
-shard = the first four hex digits of sha1(cid), written through a `<name>.<pid>.<seq>.tmp` staging
-file and a rename (the node's startup sweep removes a staging file a crash leaves behind). Every
+or `<STORAGE_CONTENT_DIR>/<shard>/<cid>` when that setting names the content tree,
+shard = the first four hex digits of sha1(cid), written through a `<name>.import-<token>.<seq>.tmp` staging
+file and a rename. The node's staging sweep does not remove such a file a crash leaves behind: it
+takes only staging files with an owner file (services/catalyst/docs/storage.md, "Collection and
+file use", says how an operator removes these). A source whose blobs live in another tree of
+the volume (the builder's `item-files`) is stored there instead: `<STORAGE_ITEM_FILES_DIR>`, else
+`<STORAGE_ROOT_FOLDER>/item-files`. Every
 object's bytes are re-hashed before they are stored; the CID functions reproduce
 `library/dcl-auth/src/hash.rs`.
 """
@@ -21,11 +26,14 @@ import http.client
 import itertools
 import os
 import re
+import secrets
 import stat
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -46,6 +54,9 @@ S3_RETRYABLE = {'SlowDown', 'InternalError', 'ServiceUnavailable', 'RequestTimeo
                 'ThrottlingException'}
 B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 _seq = itertools.count()
+# Per process, so a rerun in a fresh container (pid 1 again) never meets a staging file a killed
+# run left; `import-` keeps the name outside the node's own `<cid>.<32 hex>.<seq>` staging names.
+STAGING_TOKEN = 'import-' + secrets.token_hex(8)
 
 
 # ── CIDs (library/dcl-auth/src/{hash,cid,unixfs}.rs) ────────────────────────
@@ -231,6 +242,10 @@ class ReadError(Exception):
     """Reading one object failed part-way (timeout, truncated stream); worth a retry."""
 
 
+class TooLarge(Exception):
+    """An object over the size its source reads at most; reported as a failed read, not retried."""
+
+
 def shard(name):
     return hashlib.sha1(name.encode()).hexdigest()[:4]
 
@@ -341,11 +356,116 @@ class S3Source:
         return f's3://{self.bucket}/{self.prefix}'
 
 
+# The largest file the node keeps (`builder.uploaded_contents.size`), and a fixed User-Agent:
+# some CDNs refuse Python's default one.
+MAX_ITEM_FILE_BYTES = 250_000_000
+USER_AGENT = 'dcl-migration'
+
+
+class _HttpBody:
+    """A response body read through `copy_one`: inflated when gzip-encoded, at most `cap` bytes,
+    and a read failure (not a hash mismatch) when the connection drops before its Content-Length."""
+
+    def __init__(self, response, cap):
+        self.response, self.cap, self.size = response, cap, 0
+        headers = getattr(response, 'headers', None) or {}
+        encoding = (headers.get('Content-Encoding') or '').lower()
+        self.body = gzip.GzipFile(fileobj=response) if 'gzip' in encoding else response
+
+    def read(self, n=-1):
+        chunk = self.body.read(n)
+        if not chunk:
+            left = getattr(self.response, 'length', None)
+            if isinstance(left, int) and left > 0:
+                raise ReadError(f'body cut short: {left} of its Content-Length bytes missing')
+        self.size += len(chunk)
+        if self.size > self.cap:
+            raise TooLarge(f'over {self.cap:,} bytes, the largest file the node keeps')
+        return chunk
+
+    def close(self):
+        self.response.close()
+
+
+class HttpSource:
+    """Objects served publicly and unsigned at `<base>/<key>`, such as an S3 website endpoint of
+    the bucket's prefix; no credentials. Answers as `S3Source` does: 404 is absent, 403 is absent
+    only once a probed key read (a public bucket without listing answers 403 for a missing key)."""
+
+    def __init__(self, base, opener=None, cap=MAX_ITEM_FILE_BYTES):
+        parsed = urllib.parse.urlsplit(base)
+        if '@' in parsed.netloc:
+            # Not echoed: it would name the credentials.
+            raise ValueError('the base URL carries a user or password; pass a public URL without credentials')
+        if parsed.query or parsed.fragment:
+            # Not echoed: a query may carry a token.
+            raise ValueError('the base URL carries a query or fragment; pass the URL that ends at the prefix')
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+            raise ValueError(f'{base!r} is not an http(s) base URL')
+        self.base = base.rstrip('/')
+        self.opener = opener or urllib.request.urlopen
+        self.cap = cap
+        self.readable = False
+
+    def open(self, key):
+        url = f'{self.base}/{urllib.parse.quote(key, safe="")}'
+        request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity'})
+        try:
+            response = self.opener(request, timeout=HTTP_TIMEOUT)
+        except urllib.error.HTTPError as e:
+            e.close()
+            if e.code in (404, 410):
+                raise Missing('absent upstream') from e
+            if e.code == 403:
+                if not self.readable:
+                    raise Denied(f'{url}: HTTP 403') from e
+                raise Missing('access denied (absent upstream, or not served publicly)') from e
+            if e.code == 429 or e.code >= 500:
+                raise ReadError(f'HTTP {e.code}') from e
+            raise SourceError(f'{url}: HTTP {e.code}') from e
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+            raise ReadError(f'{type(e).__name__}: {e}') from e
+        length = getattr(response, 'length', None)
+        if isinstance(length, int) and length > self.cap:
+            response.close()
+            raise TooLarge(f'{length:,} bytes: over {self.cap:,} bytes, the largest file the node keeps')
+        return _HttpBody(response, self.cap)
+
+    def describe(self):
+        return self.base + '/'
+
+
 # ── the node's store ────────────────────────────────────────────────────────
 
 class Store:
-    def __init__(self, storage_root):
-        self.contents = Path(storage_root) / 'contents'
+    """A tree of the node's store (`<shard>/<cid>`), the content tree unless `tree` names another
+    (`item-files`). Given a storage root it is `<root>/<tree>`, the legacy layout, created on the
+    first write. Given `content_dir` (the node's `STORAGE_CONTENT_DIR`, or `STORAGE_ITEM_FILES_DIR`
+    for the item-files tree) it is that directory itself, which must be absolute and already exist:
+    a write creates only shard directories inside it, so a missing mount fails the copy instead of
+    leaving the blobs in a new local directory. Neither checks what backs the directory."""
+
+    def __init__(self, storage_root=None, *, content_dir=None, tree='contents'):
+        if (storage_root is None) == (content_dir is None):
+            raise ValueError('pass exactly one of a storage root or a content directory')
+        self.direct, self.tree = content_dir is not None, tree
+        label = 'content' if tree == 'contents' else tree
+        if self.direct:
+            contents = Path(content_dir)
+            if not contents.is_absolute():
+                raise ValueError(f'the {label} directory {str(content_dir)!r} is not an absolute path')
+            if not contents.is_dir():
+                raise ValueError(f'the {label} directory {str(content_dir)!r} does not exist or is not a directory')
+            self.contents = contents
+        else:
+            self.contents = Path(storage_root) / tree
+
+    def verify_args(self):
+        """`blobs.py verify-publication`'s arguments that open this same tree."""
+        if self.direct:
+            return ['--content-dir', str(self.contents.resolve())]
+        root = [str(self.contents.parent.resolve())]
+        return root if self.tree == 'contents' else [*root, '--tree', self.tree]
 
     def path(self, cid):
         return self.contents / shard(cid) / cid
@@ -373,8 +493,8 @@ class Store:
     def staging(self, key):
         """A new staging file (path, open binary file), never an existing file or a symlink."""
         directory = self.contents / shard(key)
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f'{key}.{os.getpid()}.{next(_seq)}.tmp'
+        directory.mkdir(parents=not self.direct, exist_ok=True)
+        path = directory / f'{key}.{STAGING_TOKEN}.{next(_seq)}.tmp'
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         return path, os.fdopen(fd, 'wb')
 
@@ -383,7 +503,7 @@ class Store:
         if final.exists() and not replace:
             staged.unlink()
             return
-        final.parent.mkdir(parents=True, exist_ok=True)
+        final.parent.mkdir(parents=not self.direct, exist_ok=True)
         os.replace(staged, final)
         fd = os.open(final.parent, os.O_RDONLY)
         try:
@@ -409,7 +529,7 @@ def _read_into(source, store, key):
     """One attempt: streams `key` into a staging file; returns (staged path, hasher)."""
     try:
         stream = source.open(key)
-    except (Missing, SourceError, ReadError):
+    except (Missing, SourceError, ReadError, TooLarge):
         raise
     except Exception as e:
         raise ReadError(f'{type(e).__name__}: {e}') from e
@@ -420,6 +540,8 @@ def _read_into(source, store, key):
             while True:
                 try:
                     chunk = stream.read(READ_SIZE)
+                except (ReadError, TooLarge):
+                    raise
                 except Exception as e:
                     raise ReadError(f'{type(e).__name__}: {e}') from e
                 if not chunk:
@@ -450,6 +572,8 @@ def copy_one(source, store, key, *, filename=False):
             break
         except Missing as e:
             return Outcome(key, 'missing', reason=str(e))
+        except TooLarge as e:
+            return Outcome(key, 'failed', reason=str(e))
         except ReadError as e:
             if attempt + 1 == READ_ATTEMPTS:
                 return Outcome(key, 'failed', reason=f'read failed {READ_ATTEMPTS} times: {e}')
@@ -494,6 +618,9 @@ def probe(source, keys, n=PROBE_KEYS, reference=(), n_reference=PROBE_REFERENCE_
         except (Missing, Denied, ReadError) as e:
             result.unreadable[key] = str(e)
             continue
+        except TooLarge:
+            result.readable += 1  # it answered
+            continue
         stream.close()
         result.readable += 1
     if result.readable:
@@ -521,9 +648,13 @@ def copy_all(source, store, keys, workers, window=None, copy=copy_one):
 #
 # Badge art is addressed by path, not by hash: the catalog's `assets` documents hold
 # `<badge>[/<tier slot>]/{2d,3d}/<texture>.png`, relative to upstream's CDN_HOST, and the node
-# serves `BADGES_ASSETS_DIR/<same path>`. Each file is written through a staging file and a rename.
+# serves `BADGES_ASSETS_DIR/<same path>`. `ArtDir` publishes with the node's own rules
+# (`services/catalyst/social/src/badges/assets.rs`, `BadgeArt`): the directory must already exist,
+# no link beneath it is followed, each file goes through a unique synced staging sibling renamed
+# over the target, and the directory sync must succeed before the file counts as copied.
 
-# Upstream's production CDN_HOST, the node's default asset base.
+# Upstream's production CDN_HOST: where the art is copied from, and the node's asset base while it has no
+# BADGES_ASSETS_DIR.
 BADGE_ART_BASE = 'https://assets-cdn.decentraland.org/'
 ART_PATH = re.compile(r'[a-z0-9_-]+(/[a-z0-9_-]+)*/(2d|3d)/[a-z0-9_-]+\.png')
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
@@ -585,18 +716,79 @@ class FolderArtSource:
 class ArtDir:
     """The node's `BADGES_ASSETS_DIR`."""
 
-    def __init__(self, root, refresh=False):
+    def __init__(self, root, refresh=False, sync_dir=None):
         self.root = Path(root)
         self.refresh = refresh
+        self.sync_dir = sync_dir or fsync_dir
 
     def path(self, path):
         return self.root / path
 
+    def _beneath(self, path, create=False):
+        """The directory holding `path`, every directory beneath the root a real one (a link
+        raises); `create` makes the missing ones and syncs each new entry into its parent."""
+        parent = self.root
+        for segment in Path(path).parts[:-1]:
+            child = parent / segment
+            if create:
+                try:
+                    child.mkdir()
+                    self.sync_dir(parent)
+                except FileExistsError:
+                    pass
+            mode = child.lstat().st_mode
+            if not stat.S_ISDIR(mode):
+                raise NotADirectoryError(f'{child} is a link or not a directory')
+            parent = child
+        return parent
+
+    def read(self, path):
+        """The bytes of the regular file at `path`, opened without following a link."""
+        final = self._beneath(path) / Path(path).name
+        fd = os.open(final, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                raise IsADirectoryError(f'{final} is not a regular file')
+            return fh.read()
+
     def has(self, path):
         try:
-            return self.path(path).stat().st_size > 0
+            final = self._beneath(path) / Path(path).name
+            info = final.lstat()
         except (FileNotFoundError, NotADirectoryError):
             return False
+        return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+    def publish(self, path, data):
+        """Writes `data` at `path` whole, through a synced staging sibling renamed over the target,
+        and syncs the directory; then reads it back. Raises when any step, including either sync
+        or the read-back, fails, so a file is never reported copied before it is durable."""
+        if not self.root.is_dir():
+            raise FileNotFoundError(f'{self.root} is missing: mount or create it first')
+        parent = self._beneath(path, create=True)
+        final = parent / Path(path).name
+        staged = parent / f'.{final.name}.{os.getpid()}.{next(_seq)}.{uuid.uuid4().hex}.tmp'
+        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(staged, final)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
+        self.sync_dir(parent)
+        if self.read(path) != data:
+            raise OSError(f'{final} reads back different bytes')
+
+
+def fsync_dir(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def copy_art(source, art_dir, path):
@@ -620,18 +812,10 @@ def copy_art(source, art_dir, path):
             time.sleep(RETRY_DELAY * 2 ** attempt)
     if not data.startswith(PNG_MAGIC):
         return Outcome(path, 'corrupt', reason='not a PNG')
-    final.parent.mkdir(parents=True, exist_ok=True)
-    staged = final.parent / f'.{final.name}.{os.getpid()}.{next(_seq)}.tmp'
-    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     try:
-        with os.fdopen(fd, 'wb') as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(staged, final)
-    except BaseException:
-        staged.unlink(missing_ok=True)
-        raise
+        art_dir.publish(path, data)
+    except OSError as e:
+        return Outcome(path, 'failed', reason=f'not stored: {e}')
     return Outcome(path, 'copied', path, len(data))
 
 
@@ -791,23 +975,38 @@ def copy_filename(source, store, key):
     return copy_one(source, store, key, filename=True)
 
 
-def verify_publication(inventory, storage_root):
+def verify_publication(inventory, storage_root=None, *, content_dir=None, tree='contents', rehash=True):
     """Client-side psql backslash-copy helper. The parent psql holds the GC shared lock.
 
     Fail before emitting any verification receipt if a staged CID vanished or
-    changed. No source access, image transformation, SQL, or network I/O.
+    changed; without `rehash` (`verify-presence`), only if it vanished or changed
+    size. No source access, image transformation, SQL, or network I/O.
     """
-    store = Store(storage_root)
+    store = Store(storage_root, content_dir=content_dir, tree=tree)
     checked = []
     with open(inventory, newline='') as stream:
         for cid, size in csv.reader(stream):
-            if not is_canonical_cid(cid) or store.intact(cid) != int(size):
-                raise RuntimeError('staged blob missing or corrupt; recopy blobs before resuming')
+            if not is_canonical_cid(cid) or (store.intact(cid) != int(size) if rehash else not store.has(cid, int(size))):
+                if rehash:
+                    raise RuntimeError('staged blob missing or corrupt; recopy blobs before resuming')
+                raise RuntimeError(f'{cid}: copied blob missing from {store.contents} or of another size; re-run'
+                                   ' `blobs` (was the storage GC run between `blobs` and `run`?)')
             checked.append((cid, size))
     csv.writer(sys.stdout).writerows(checked)
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4 or sys.argv[1] != 'verify-publication':
-        raise SystemExit('usage: blobs.py verify-publication INVENTORY STORAGE_ROOT')
-    verify_publication(sys.argv[2], sys.argv[3])
+    usage = ('usage: blobs.py (verify-publication | verify-presence) INVENTORY'
+             ' (STORAGE_ROOT [--tree TREE] | --content-dir TREE_DIR)')
+    command, argv = sys.argv[1] if len(sys.argv) > 1 else None, sys.argv[2:]
+    if command not in ('verify-publication', 'verify-presence'):
+        raise SystemExit(usage)
+    rehash = command == 'verify-publication'
+    if len(argv) == 2 and not argv[1].startswith('-'):
+        verify_publication(argv[0], argv[1], rehash=rehash)
+    elif len(argv) == 4 and not argv[1].startswith('-') and argv[2] == '--tree':
+        verify_publication(argv[0], argv[1], tree=argv[3], rehash=rehash)
+    elif len(argv) == 3 and argv[1] == '--content-dir':
+        verify_publication(argv[0], content_dir=argv[2], rehash=rehash)
+    else:
+        raise SystemExit(usage)

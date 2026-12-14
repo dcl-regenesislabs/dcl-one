@@ -170,6 +170,82 @@ async fn active_scenes_lists_every_active_scene_with_its_parcels_and_base() {
     unseed(&pool, tag).await;
 }
 
+/// `base` is `scene.base` only where it is a JSON string, read as its text with
+/// its escapes undone; any other value there, or a `scene` that is not an
+/// object, answers `null`.
+#[tokio::test]
+async fn active_scenes_reads_a_base_only_where_it_is_a_string() {
+    require_test_db!(Some(node) = TestNode::with_db("activescenebase").await);
+    node.state.sync.set_state(SyncState::Syncing);
+    let pool = node.state.pool.clone();
+    let tag = "activescenebase";
+    unseed(&pool, tag).await;
+
+    let cases = [
+        (
+            json!({ "scene": { "base": "7670,7670" } }),
+            json!("7670,7670"),
+        ),
+        (
+            json!({ "scene": { "base": "a \"quoted\" \\ base" } }),
+            json!("a \"quoted\" \\ base"),
+        ),
+        (json!({ "scene": { "base": 7670 } }), Value::Null),
+        (json!({ "scene": { "base": null } }), Value::Null),
+        (json!({ "scene": { "base": { "x": 7670 } } }), Value::Null),
+        (json!({ "scene": { "base": ["7670,7670"] } }), Value::Null),
+        (json!({ "scene": {} }), Value::Null),
+        (json!({ "scene": "7670,7670" }), Value::Null),
+        (json!({ "scene": ["7670,7670"] }), Value::Null),
+    ];
+    let mut expected = Vec::new();
+    for (n, (metadata, base)) in (1..).zip(cases) {
+        let pointer = format!("7670,{}", 7670 + n);
+        let scene = seed(&pool, tag, n, "scene", &[pointer.as_str()], metadata, &[]).await;
+        expected.push(json!({ "id": scene.id, "base": base }));
+    }
+
+    let (status, _, body) = get(&node, "/content/entities/active/scenes").await;
+    assert_eq!(status, StatusCode::OK);
+    let read: Vec<Value> = seeded(&body, tag)
+        .iter()
+        .map(|e| json!({ "id": e["id"], "base": e["base"] }))
+        .collect();
+    assert_eq!(read, expected);
+
+    unseed(&pool, tag).await;
+}
+
+/// The list parses each scene's metadata for its `base` once: the path is
+/// extracted by a plan node of its own, whose value the type check and the
+/// text both read. Inlined into both, it would parse the `json` text twice.
+#[tokio::test]
+async fn active_scenes_extracts_the_base_path_once() {
+    require_test_db!(Some(node) = TestNode::with_db("activesceneplan").await);
+    let plan: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) {}",
+        crate::queries::ACTIVE_SCENES_SQL
+    )))
+    .fetch_one(&node.state.pool)
+    .await
+    .unwrap();
+    fn nodes<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+        out.push(node);
+        for child in node["Plans"].as_array().into_iter().flatten() {
+            nodes(child, out);
+        }
+    }
+    let mut all = Vec::new();
+    nodes(&plan[0]["Plan"], &mut all);
+    let path = "#> '{v,scene,base}'";
+    let alone = all.iter().any(|n| {
+        n["Output"]
+            .as_array()
+            .is_some_and(|o| o.len() == 1 && o[0].as_str().is_some_and(|e| e.contains(path)))
+    });
+    assert!(alone, "{plan:#}");
+}
+
 // The list shares its memo with `/deployments`, whose entries are keyed by the query string: no
 // query string names the list's entry.
 #[tokio::test]

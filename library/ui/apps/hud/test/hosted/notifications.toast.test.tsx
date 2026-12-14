@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import type { AppNotification } from '@explorer-core/engine/protocol'
+import { pending } from '@explorer-core/lib/analytics'
 import {
   NotificationToastHost,
   TOAST_MS,
@@ -10,7 +11,8 @@ import {
 import { ago } from '../../features/notifications/summary'
 import { setBackpackOpener } from '../../features/backpack/backpackOpener'
 import { NOTIFICATIONS_KEPT, type NotificationsState } from '../../features/session/useEngineSession'
-import { fakeSession, renderSession, enterAsGuest } from '../harness'
+import { SessionProvider } from '../../features/session/SessionContext'
+import { fakeSession, renderSession, enterAsGuest, soundsPlayed } from '../harness'
 
 const notif = (id: string, over: Partial<AppNotification> = {}): AppNotification => ({
   id,
@@ -37,6 +39,38 @@ afterEach(() => {
 })
 
 describe('new-notification toasts', () => {
+  it('a toast with a sound plays it once as it shows, each in its turn; the others are silent', () => {
+    const session = fakeSession()
+    const played = (): string[] => soundsPlayed(session)
+    const view = render(
+      <SessionProvider value={session}>
+        <NotificationToastHost notifications={session.notifications} />
+      </SessionProvider>
+    )
+    act(() =>
+      queueNotificationToasts([
+        notif('request', { type: 'social_service_friendship_request' }),
+        notif('accepted', { type: 'social_service_friendship_accepted' }),
+        notif('badge', { type: 'badge_granted' }),
+        notif('goal', { type: 'credits_goal_completed' }),
+        notif('sold'),
+        notif('odd', { type: 'toString' })
+      ])
+    )
+    expect(played()).toEqual(['toastFriendRequest'])
+    // another render of the same toast is not the toast showing again
+    view.rerender(
+      <SessionProvider value={{ ...session }}>
+        <NotificationToastHost notifications={session.notifications} />
+      </SessionProvider>
+    )
+    expect(played()).toEqual([])
+    for (const next of [['toastFriendAccepted'], ['toastReward'], ['toastReward'], [], []]) {
+      act(() => vi.advanceTimersByTime(TOAST_MS))
+      expect(played()).toEqual(next)
+    }
+  })
+
   it('shows one toast at a time, in the order queued, each for TOAST_MS', () => {
     host()
     act(() => queueNotificationToasts([notif('a'), notif('b')]))
@@ -55,6 +89,38 @@ describe('new-notification toasts', () => {
     act(() => screen.getByRole('button', { name: /Title a/ }).click())
     expect(vi.mocked(n.toggle)).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Title b')).toBeTruthy()
+  })
+
+  it('opens Support from a warning toast and counts only that action', () => {
+    const recheck = vi.fn(async () => undefined)
+    const n = { ...fakeSession().notifications, toggle: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const from = pending().length
+    const support = () => pending().slice(from).filter((event) => event.event === 'open_support')
+    try {
+      render(<NotificationToastHost notifications={n} platformBan={{ recheck }} />)
+      act(() => queueNotificationToasts([
+        notif('w', { type: 'ban_warning', metadata: {} }),
+        notif('b', { type: 'banned', metadata: {} }),
+        notif('l', { type: 'ban_lifted', metadata: {} })
+      ]))
+      expect(support()).toHaveLength(0)
+      act(() => screen.getByRole('button', { name: /Policy Violation Detected/ }).click())
+      expect(open).toHaveBeenCalledOnce()
+      expect(open.mock.calls[0][0]).toMatch(/\/help\/$/)
+      expect(support()).toHaveLength(1)
+
+      act(() => screen.getByRole('button', { name: /You Have Been Banned/ }).click())
+      expect(recheck).toHaveBeenCalledOnce()
+      expect(n.toggle).not.toHaveBeenCalled()
+      expect(support()).toHaveLength(1)
+
+      act(() => screen.getByRole('button', { name: /Your Access Has Been Restored/ }).click())
+      expect(n.toggle).toHaveBeenCalledOnce()
+      expect(support().map((event) => event.preAuth)).toEqual([undefined])
+    } finally {
+      open.mockRestore()
+    }
   })
 
   it('clicking a reward that reached the account opens the Backpack on Wearables, not the panel', () => {
@@ -159,3 +225,31 @@ describe('a stream-started toast', () => {
     expect(s.notifications.toggle).not.toHaveBeenCalled()
   })
 })
+
+describe('event notification toasts', () => {
+  const event = (id: string) => notif(id, { type: 'events_started', metadata: { title: `Event ${id}`, description: 'The community event has started.' } })
+
+  it('draws an event as the floating EventEntry', () => {
+    host()
+    act(() => queueNotificationToasts([event('a')]))
+    expect(screen.getByText('Event a').closest('[data-event-entry]')).toHaveAttribute('data-event-entry', 'floating')
+  })
+
+  it('opens the notifications panel from the toast and shows the next one', () => {
+    const n = host()
+    act(() => queueNotificationToasts([event('a'), event('b')]))
+    act(() => screen.getByRole('button', { name: /^Event a/ }).click())
+    expect(vi.mocked(n.toggle)).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Event b')).toBeTruthy()
+  })
+
+  it('dismisses the toast without opening the panel and shows the next one', () => {
+    const n = host()
+    act(() => queueNotificationToasts([event('a'), event('b')]))
+    act(() => screen.getByRole('button', { name: 'Dismiss notification' }).click())
+    expect(vi.mocked(n.toggle)).not.toHaveBeenCalled()
+    expect(screen.queryByText('Event a')).toBeNull()
+    expect(screen.getByText('Event b')).toBeTruthy()
+  })
+})
+

@@ -12,7 +12,7 @@
 
 use crate::ux::{TrySteps, UserError};
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -334,7 +334,6 @@ pub fn open(root: &Path) -> Result<Db> {
     let dir = crate::scene::work_dir(root)
         .with_context(|| format!("creating {}", root.join(".dcl-one").display()))?;
     let file = dir.join(DB_FILE);
-    let fresh = !file.exists();
     let conn = Connection::open(&file).map_err(|e| {
         UserError::new(
             format!("could not open {}", file.display()),
@@ -353,9 +352,7 @@ pub fn open(root: &Path) -> Result<Db> {
     let db = Db {
         conn: std::sync::Mutex::new(conn),
     };
-    if fresh {
-        db.import_legacy(root)?;
-    }
+    db.import_legacy(root)?;
     Ok(db)
 }
 
@@ -406,27 +403,59 @@ impl Db {
     }
 
     fn import_legacy(&self, root: &Path) -> Result<()> {
-        let legacy = legacy_path(root);
-        let Ok(text) = std::fs::read_to_string(&legacy) else {
-            return Ok(());
-        };
-        if text.trim().is_empty() {
+        const MARKER: &str = "legacy_import_complete";
+        if self.setting(MARKER)?.is_some() {
             return Ok(());
         }
-        let store = serde_json::from_str::<Value>(&text)
-            .map_err(anyhow::Error::new)
-            .and_then(Store::from_value)
-            .map_err(|e| {
-                UserError::new(
-                    format!("{} could not be imported", legacy.display()),
-                    TrySteps::one("fix the JSON or move the file aside, then retry"),
-                )
-                .why(e.to_string())
-            })?;
-        self.import(&store, false, "import")?;
-        let kept = legacy.with_extension("json.imported");
-        std::fs::rename(&legacy, &kept)
-            .with_context(|| format!("renaming {} after importing it", legacy.display()))?;
+        let legacy = legacy_path(root);
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // A second opener may have completed the import while we waited. Older
+        // initialized databases can contain newer values, settings, or deletions.
+        let initialized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM kv) OR EXISTS(SELECT 1 FROM activity) OR EXISTS(SELECT 1 FROM settings)",
+            [], |row| row.get(0),
+        )?;
+        let text = if initialized {
+            None
+        } else {
+            match std::fs::read_to_string(&legacy) {
+                // Whitespace represents an empty store. Record completion below so
+                // subsequent openers can use the read-only marker check.
+                Ok(text) if text.trim().is_empty() => None,
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(error).with_context(|| format!("reading {}", legacy.display()));
+                }
+            }
+        };
+        let imported = if let Some(text) = text {
+            let store = serde_json::from_str::<Value>(&text)
+                .map_err(anyhow::Error::new)
+                .and_then(Store::from_value)
+                .map_err(|e| {
+                    UserError::new(
+                        format!("{} could not be imported", legacy.display()),
+                        TrySteps::one("fix the JSON or move the file aside, then retry"),
+                    )
+                    .why(e.to_string())
+                })?;
+            Self::import_into(&tx, &store, false, "import")?;
+            true
+        } else {
+            false
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO settings(key,value) VALUES(?1,'1')",
+            [MARKER],
+        )?;
+        tx.commit()?;
+        if imported {
+            let kept = legacy.with_extension("json.imported");
+            std::fs::rename(&legacy, &kept)
+                .with_context(|| format!("renaming {} after importing it", legacy.display()))?;
+        }
         Ok(())
     }
 
@@ -444,15 +473,18 @@ impl Db {
     }
 
     pub fn set(&self, scope: Scope<'_>, key: &str, value: &Value, source: &str) -> Result<()> {
+        let encoded = value.to_string();
+        check_encoded_value(scope, &encoded).map_err(InvalidValue)?;
         let now = now_ms();
-        let conn = self.conn();
+        let mut conn = self.conn();
         let tx = conn
-            .unchecked_transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("writing a storage value")?;
+        Self::check_fits(&tx, scope, key, encoded.len())?.map_err(InvalidValue)?;
         tx.execute(
             "INSERT INTO kv (scope, address, key, value, updated_at, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (scope, address, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, source = excluded.source",
-            params![scope.name(), scope.address(), key, value.to_string(), now, source],
+            params![scope.name(), scope.address(), key, encoded, now, source],
         )
         .context("writing a storage value")?;
         log_with(&tx, now, scope, key, "set", source)?;
@@ -554,14 +586,13 @@ impl Db {
 
     /// The service's total-size rule: the scope's bytes with `key` replaced
     /// by `size` more must stay within the scope's ceiling.
-    pub fn check_fits(
-        &self,
+    fn check_fits(
+        conn: &Connection,
         scope: Scope<'_>,
         key: &str,
         size: usize,
     ) -> Result<Result<(), String>> {
-        let (used, existing): (i64, i64) = self
-            .conn()
+        let (used, existing): (i64, i64) = conn
             .query_row(
                 "SELECT COALESCE(SUM(length(CAST(value AS BLOB))), 0),
                         COALESCE(SUM(CASE WHEN key = ?3 THEN length(CAST(value AS BLOB)) ELSE 0 END), 0)
@@ -815,6 +846,11 @@ impl Db {
         let tx = conn
             .unchecked_transaction()
             .context("starting the import")?;
+        Self::import_into(&tx, store, merge, source)?;
+        tx.commit().context("committing the import")
+    }
+
+    fn import_into(tx: &Connection, store: &Store, merge: bool, source: &str) -> Result<()> {
         if !merge {
             tx.execute("DELETE FROM kv", [])
                 .context("clearing the tables before the import")?;
@@ -863,7 +899,7 @@ impl Db {
             params![now, if merge { "merge" } else { "import" }, source],
         )
         .context("logging the import")?;
-        tx.commit().context("committing the import")
+        Ok(())
     }
 }
 
@@ -960,22 +996,20 @@ pub fn normalize_address(address: &str) -> Result<String, String> {
     }
 }
 
-/// The value's size as the service measures it: its JSON text in bytes.
-pub fn value_size(value: &Value) -> usize {
-    value.to_string().len()
-}
+/// A value or scope quota refusal returned as a bad request by preview.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct InvalidValue(String);
 
-/// The service's per-value rules for the scope, in its words: a size
-/// ceiling, and no NUL (its database cannot hold one).
-pub fn check_value(scope: Scope<'_>, value: &Value) -> Result<(), String> {
+fn check_encoded_value(scope: Scope<'_>, encoded: &str) -> Result<(), String> {
     let (max_value, _) = scope.limits();
-    let size = value_size(value);
+    let size = encoded.len();
     if size > max_value {
         return Err(format!(
             "Value size ({size} bytes) exceeds the maximum allowed size ({max_value} bytes)"
         ));
     }
-    if value.to_string().contains("\\u0000") {
+    if encoded.contains("\\u0000") {
         return Err("Values must not contain the \\u0000 (NUL) character".to_string());
     }
     Ok(())
@@ -1126,6 +1160,19 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_legacy_store_records_completion() {
+        let root = tmp("legacy-blank");
+        std::fs::create_dir_all(root.join(".dcl-one")).unwrap();
+        std::fs::write(legacy_path(&root), "  \n").unwrap();
+        let db = open(&root).unwrap();
+        assert_eq!(
+            db.setting("legacy_import_complete").unwrap().as_deref(),
+            Some("1")
+        );
+        assert!(db.activity(5).unwrap().is_empty());
+    }
+
+    #[test]
     fn the_legacy_json_store_is_imported_once_into_a_fresh_database() {
         let root = tmp("legacy");
         std::fs::create_dir_all(root.join(".dcl-one")).unwrap();
@@ -1155,8 +1202,117 @@ mod tests {
             .expect("corrupt legacy file refused")
             .to_string();
         assert!(err.contains("could not be imported"), "{err}");
+        let legacy = legacy_path(&root2);
+        let snapshot = r#"{"world":{"recovered":"original"}}"#;
+        std::fs::write(&legacy, snapshot).unwrap();
+        // Fail at the last database write, after the legacy rows and activity
+        // have been staged. The next open must see neither.
+        let interrupted = Connection::open(path(&root2)).unwrap();
+        interrupted
+            .execute_batch(
+                "CREATE TRIGGER interrupt_import BEFORE INSERT ON settings
+            BEGIN SELECT RAISE(ABORT, 'interrupted import'); END;",
+            )
+            .unwrap();
+        assert!(open(&root2).is_err());
+        let rows: i64 = interrupted
+            .query_row(
+                "SELECT (SELECT count(*) FROM kv) + (SELECT count(*) FROM activity)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+        interrupted
+            .execute_batch("DROP TRIGGER interrupt_import")
+            .unwrap();
+        drop(interrupted);
+        let recovered = open(&root2).unwrap();
+        assert_eq!(
+            recovered.get(Scope::Scene, "recovered").unwrap(),
+            Some(json!("original"))
+        );
+        // An interrupted archive rename can leave the legacy file present after commit.
+        std::fs::write(&legacy, snapshot).unwrap();
+        recovered
+            .set(Scope::Scene, "recovered", &json!("newer"), "cli")
+            .unwrap();
+        drop(recovered);
+        assert_eq!(
+            open(&root2)
+                .unwrap()
+                .get(Scope::Scene, "recovered")
+                .unwrap(),
+            Some(json!("newer"))
+        );
+        // An already populated database from a version without the completion marker wins too.
+        open(&root2)
+            .unwrap()
+            .set_setting("legacy_import_complete", None)
+            .unwrap();
+        assert_eq!(
+            open(&root2)
+                .unwrap()
+                .get(Scope::Scene, "recovered")
+                .unwrap(),
+            Some(json!("newer"))
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&root2);
+    }
+
+    #[test]
+    fn concurrent_handles_check_quota_in_the_write_transaction() {
+        use std::sync::{Arc, Barrier};
+        let root = tmp("concurrent-quota");
+        let db = open(&root).unwrap();
+        // Leave 6 KiB free. Either 4 KiB value fits individually.
+        for n in 0..25 {
+            db.env_set(
+                &format!("seed{n}"),
+                &"x".repeat(MAX_ENV_VALUE_BYTES - 2),
+                "seed",
+            )
+            .unwrap();
+        }
+        let handles = [open(&root).unwrap(), open(&root).unwrap()];
+        let barrier = Arc::new(Barrier::new(2));
+        let writers = handles
+            .into_iter()
+            .enumerate()
+            .map(|(n, db)| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    db.env_set(&format!("writer{n}"), &"x".repeat(4094), "writer")
+                })
+            })
+            .collect::<Vec<_>>();
+        let results: Vec<_> = writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap())
+            .collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(
+            results
+                .into_iter()
+                .find_map(Result::err)
+                .unwrap()
+                .is::<InvalidValue>()
+        );
+        assert_eq!(
+            db.usage(Scope::Env).unwrap(),
+            25 * MAX_ENV_VALUE_BYTES + 4096
+        );
+        assert_eq!(
+            db.activity(200)
+                .unwrap()
+                .iter()
+                .filter(|entry| entry.source == "writer")
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1252,7 +1408,7 @@ mod tests {
         assert_eq!(db.player_addresses(5, 9).unwrap(), (Vec::new(), 2));
         assert_eq!(db.counts().unwrap(), (7, 2, 0));
         assert_eq!(
-            db.check_fits(Scope::Player("0xAB"), "a", 5).unwrap(),
+            Db::check_fits(&db.conn(), Scope::Player("0xAB"), "a", 5).unwrap(),
             Ok(())
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1308,11 +1464,29 @@ mod tests {
             Err("Invalid player address".to_string())
         );
         assert!(normalize_address("").is_err());
-        assert!(check_value(Scope::Scene, &json!("x".repeat(MAX_WORLD_VALUE_BYTES))).is_err());
-        assert!(check_value(Scope::Env, &json!("x".repeat(MAX_ENV_VALUE_BYTES - 2))).is_ok());
-        assert!(check_value(Scope::Env, &json!("x".repeat(MAX_ENV_VALUE_BYTES))).is_err());
-        assert!(check_value(Scope::Scene, &json!("a\u{0}b")).is_err());
-        assert!(check_value(Scope::Scene, &json!({ "ok": true })).is_ok());
+        assert!(
+            check_encoded_value(
+                Scope::Scene,
+                &json!("x".repeat(MAX_WORLD_VALUE_BYTES)).to_string()
+            )
+            .is_err()
+        );
+        assert!(
+            check_encoded_value(
+                Scope::Env,
+                &json!("x".repeat(MAX_ENV_VALUE_BYTES - 2)).to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            check_encoded_value(
+                Scope::Env,
+                &json!("x".repeat(MAX_ENV_VALUE_BYTES)).to_string()
+            )
+            .is_err()
+        );
+        assert!(check_encoded_value(Scope::Scene, &json!("a\u{0}b").to_string()).is_err());
+        assert!(check_encoded_value(Scope::Scene, &json!({ "ok": true }).to_string()).is_ok());
         assert_eq!(page_limit(None), MAX_LIMIT);
         assert_eq!(page_limit(Some(0)), MAX_LIMIT);
         assert_eq!(page_limit(Some(500)), MAX_LIMIT);

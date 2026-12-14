@@ -183,18 +183,51 @@ struct RankedMetrics {
     metrics: Metrics,
 }
 
-pub async fn recalculate(pool: &PgPool, now: NaiveDateTime) -> anyhow::Result<u64> {
-    let mut after = Uuid::nil();
-    let mut total = 0;
-    loop {
-        let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM social.communities WHERE origin='local' AND active AND id>$1 ORDER BY id LIMIT 100")
-            .bind(after).fetch_all(pool).await?;
-        let Some(&last) = ids.last() else {
-            return Ok(total);
-        };
-        recalculate_ids(pool, &ids, now).await?;
-        total += ids.len() as u64;
-        after = last;
+#[derive(Default)]
+struct RankingSchedule {
+    next_full: Option<NaiveDateTime>,
+    failed: std::collections::BTreeSet<Uuid>,
+}
+
+impl RankingSchedule {
+    async fn run(&mut self, pool: &PgPool, now: NaiveDateTime) -> anyhow::Result<u64> {
+        let mut total = 0;
+        let mut first_error = None;
+        if self.next_full.is_some_and(|next| now < next) {
+            // A batch failure rolls back every member. Isolate them on retry
+            // so one expensive community cannot indefinitely hold its peers.
+            for id in self.failed.clone() {
+                match recalculate_ids(pool, &[id], now).await {
+                    Ok(()) => {
+                        self.failed.remove(&id);
+                        total += 1;
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+        } else {
+            let mut after = None::<Uuid>;
+            let mut failed = std::collections::BTreeSet::new();
+            loop {
+                let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM social.communities WHERE origin='local' AND active AND ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 100")
+                    .bind(after).fetch_all(pool).await?;
+                let Some(&last) = ids.last() else { break };
+                match recalculate_ids(pool, &ids, now).await {
+                    Ok(()) => total += ids.len() as u64,
+                    Err(error) => {
+                        tracing::warn!(%error, %last, "community ranking batch deferred");
+                        failed.extend(ids);
+                        first_error.get_or_insert(error);
+                    }
+                }
+                after = Some(last);
+            }
+            self.failed = failed;
+            self.next_full = Some(now + chrono::Duration::days(1));
+        }
+        first_error.map_or(Ok(total), Err)
     }
 }
 
@@ -220,7 +253,7 @@ pub(crate) async fn recalculate_ids(
         .collect();
     // The importer compares updated_at to decide which metadata edit is newer.
     sqlx::query("UPDATE social.communities c SET ranking_score=v.score
-        FROM UNNEST($1::uuid[],$2::real[]) v(id,score) WHERE c.id=v.id AND c.origin='local' AND c.active")
+        FROM UNNEST($1::uuid[],$2::real[]) v(id,score) WHERE c.id=v.id AND c.origin='local' AND c.active AND c.ranking_score IS DISTINCT FROM v.score")
         .bind(updates).bind(scores).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -229,165 +262,203 @@ pub(crate) async fn recalculate_ids(
 /// The events producer counts event-attendee rows (events 6a5f33a1,
 /// Event/model.ts#getEventsEndingInRangeWithAttendeeCount). Local going rows are
 /// authoritative here; a mirrored attendee preview never enters this count.
-/// A catalogue cycle revisits edits and newly inserted backdated rows. The
-/// recurrence window rotates only after every source-event page has had a turn.
+///
+/// Writers journal what changed (`social.community_ranking_dirty`, from
+/// triggers). Each pass drains the journal into the occurrences each event
+/// could credit (`social.ranking_drain`), then credits up to
+/// [`CREDITS_PER_PASS`] due occurrences, each verified against the event as
+/// it is now (`social.ranking_credit`). The scan carries what the next pass
+/// resumes from: the live candidates' cursor, the keys another writer's
+/// uncommitted receipt deferred, and the drain's chunk.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EndedScan {
-    after_event: String,
-    occurrence_offset: i32,
-    maximum_occurrences: i32,
+    /// The clock-relative candidates' resume point, `(event, value)`; `None`
+    /// starts from the first.
+    live_after: Option<(String, String)>,
+    /// Keys another writer's uncommitted receipt deferred, each with the pass
+    /// from which it is tried again.
+    deferred: std::collections::HashMap<String, u64>,
+    pass: u64,
+    /// Journal entries per drain transaction (0: [`DRAIN_CHUNK`]), kept
+    /// across passes so a head that times out keeps shrinking pass after
+    /// pass, down to `ranking_shrink_head`.
+    drain_chunk: i32,
 }
 
-const ENDED_EVENT_PAGE_SQL: &str = "WITH page AS MATERIALIZED (
-    SELECT id FROM explore.event WHERE id>$1 ORDER BY id LIMIT 100)
-    SELECT e.id,CASE WHEN e.origin='local' AND jsonb_typeof(e.raw->'recurrent_dates')='array'
-        THEN GREATEST(jsonb_array_length(e.raw->'recurrent_dates'),1) ELSE 1 END
-    FROM page JOIN explore.event e ON e.id=page.id ORDER BY e.id";
-
-const ENDED_OCCURRENCES_SQL: &str = "WITH schedules AS MATERIALIZED (
-    SELECT c.id AS community_id,e.id AS event_id,e.duration_ms,c.ranking_tracking_since,
-        CASE WHEN jsonb_typeof(e.raw->'recurrent_dates')='array'
-        AND e.raw->'recurrent_dates'<>'[]'::jsonb THEN e.raw->'recurrent_dates'
-        ELSE jsonb_build_array(e.raw->'start_at') END AS dates
-    FROM explore.event e JOIN social.communities c ON c.id=CASE WHEN pg_input_is_valid(e.community_id,'uuid') THEN e.community_id::uuid END
-    WHERE e.id=ANY($2) AND e.origin='local' AND c.origin='local' AND e.approved AND e.duration_ms>=0
-    AND e.finish_at>=c.ranking_tracking_since AND e.start_at<=$1
-    AND COALESCE(e.raw->>'rejected','false')<>'true'
-    AND COALESCE(e.raw->>'deleted_by_user','false')<>'true' AND COALESCE(e.raw->>'deleted_by_admin','false')<>'true'),
-    occurrences AS MATERIALIZED (
-        SELECT s.community_id,s.event_id,s.duration_ms,s.ranking_tracking_since,o.ordinal,
-            CASE WHEN pg_input_is_valid(s.dates->>o.ordinal,'timestamp with time zone')
-                THEN (s.dates->>o.ordinal)::timestamptz AT TIME ZONE 'UTC' END AS starts_at
-        FROM schedules s CROSS JOIN LATERAL generate_series($3::int,LEAST(jsonb_array_length(s.dates)-1,$3::bigint+99)::int) o(ordinal)),
-    candidates AS MATERIALIZED (
-    SELECT community_id,event_id,event_id||':'||starts_at::text AS event_key,
-        starts_at+duration_ms*interval '1 millisecond' AS ends_at
-    FROM occurrences o
-    WHERE starts_at+duration_ms*interval '1 millisecond'>=ranking_tracking_since
-    AND starts_at+duration_ms*interval '1 millisecond'<$1
-    AND NOT EXISTS(SELECT 1 FROM social.community_ranking_events r WHERE r.kind='event'
-        AND r.event_key=o.event_id||':'||o.starts_at::text AND r.community_id=o.community_id)
-    ORDER BY event_id,ordinal LIMIT $4)
-    SELECT community_id,event_key,ends_at,
-        (SELECT count(*) FROM explore.event_attendance_local a WHERE a.event_id=candidates.event_id AND a.action='going')
-    FROM candidates";
+/// Credits per pass, as the scan this replaced (and the events producer).
+const CREDITS_PER_PASS: i32 = 100;
+/// Clock-relative candidates examined per pass.
+const LIVE_PAGE: i32 = 100;
+/// A deferred key sits out the next pass; its holder has committed or rolled
+/// back by the one after.
+const DEFER_PASSES: u64 = 2;
+/// Journal entries per drain transaction at most: halved on a statement
+/// timeout, doubled back after each drain that commits.
+const DRAIN_CHUNK: i32 = 200;
+/// Each drain and credit transaction's server-side bound.
+const STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout='2s'";
+/// The drain's budget in a pass. Its last transaction may run past it, up to
+/// its statement timeout: none is dropped midway.
+const DRAIN_BUDGET: Duration = Duration::from_secs(3);
 
 #[cfg(test)]
 tokio::task_local! {
-    static DISABLE_ENDED_STATEMENT_TIMEOUT: ();
+    /// A test's statement timeout in place of [`STATEMENT_TIMEOUT`]'s
+    /// (`'0'`: none).
+    static ENDED_STATEMENT_TIMEOUT: &'static str;
 }
 
-async fn scan_ended_page(
-    pool: &PgPool,
-    now: NaiveDateTime,
-    cursor: &mut EndedScan,
-    limit: i64,
-) -> anyhow::Result<u64> {
+/// A cancelled statement (SQLSTATE 57014). The job never cancels its own
+/// statements (a dropped future sends no cancel), so this is its statement
+/// timeout or an operator's cancel, and both are handled alike: the drain
+/// halves its chunk, the credit credits nothing. The SQLSTATE alone decides,
+/// so a server's `lc_messages` does not matter.
+fn is_statement_timeout(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|error| error.code().as_deref() == Some("57014"))
+}
+
+async fn bounded(pool: &PgPool) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SET LOCAL statement_timeout='2s'")
+    sqlx::query(STATEMENT_TIMEOUT).execute(&mut *tx).await?;
+    #[cfg(test)]
+    if let Ok(timeout) = ENDED_STATEMENT_TIMEOUT.try_with(|t| *t) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL statement_timeout='{timeout}'"
+        )))
         .execute(&mut *tx)
         .await?;
-    #[cfg(test)]
-    if DISABLE_ENDED_STATEMENT_TIMEOUT.try_with(|()| ()).is_ok() {
-        sqlx::query("SET LOCAL statement_timeout=0")
-            .execute(&mut *tx)
-            .await?;
     }
-    // Bound source keys before reading schedules, probing receipts or counting
-    // attendance. Completed history cannot grow the work of this page.
-    let page: Vec<(String, i32)> = sqlx::query_as(ENDED_EVENT_PAGE_SQL)
-        .bind(&cursor.after_event)
-        .fetch_all(&mut *tx)
-        .await?;
-    let ids: Vec<&str> = page.iter().map(|(id, _)| id.as_str()).collect();
-    let rows: Vec<(Uuid, String, NaiveDateTime, i64)> = if page
-        .iter()
-        .all(|(_, length)| *length <= cursor.occurrence_offset)
-    {
-        Vec::new()
-    } else {
-        sqlx::query_as(ENDED_OCCURRENCES_SQL)
-            .bind(now)
-            .bind(&ids)
-            .bind(cursor.occurrence_offset)
-            .bind(limit)
-            .fetch_all(&mut *tx)
-            .await?
-    };
-    for (community, key, end, attendees) in &rows {
-        local_delta(
-            &mut tx,
-            *community,
-            "event",
-            key,
-            *end,
-            [1, 0, 0, (*attendees).min(1000), 0],
-        )
-        .await?;
-    }
-    tx.commit().await?;
-    // A failed/cancelled transaction leaves the cursor unchanged; committed
-    // receipts make replay after a process or lease restart harmless.
-    if let Some((last, _)) = page.last() {
-        cursor.after_event.clone_from(last);
-        cursor.maximum_occurrences = page
-            .iter()
-            .map(|(_, length)| *length)
-            .max()
-            .unwrap_or(0)
-            .max(cursor.maximum_occurrences);
-    } else {
-        cursor.after_event.clear();
-        let next_window = cursor.occurrence_offset.saturating_add(100);
-        cursor.occurrence_offset = if next_window < cursor.maximum_occurrences {
-            next_window
-        } else {
-            0
-        };
-        // Carry the maximum across ordinal windows; otherwise an empty page
-        // could prematurely reset before the longest recurrence is visited.
-        if cursor.occurrence_offset == 0 {
-            cursor.maximum_occurrences = 0;
-        }
-    }
-    Ok(rows.len() as u64)
+    Ok(tx)
 }
 
-/// Share one time and receipt budget across pages. A full ordinary 100k-event
-/// catalogue fits the page cap; a slow/long schedule resumes next minute.
+/// Consumes the journal until it is empty or `deadline` passes, in
+/// transactions of `chunk` entries. A statement timeout halves `chunk`, which
+/// the caller keeps across passes; a single entry that still times out goes
+/// back to the journal's tail with half its window of dates
+/// (`social.ranking_shrink_head`), so one long series never holds the rest.
+/// Each commit doubles `chunk` back, up to [`DRAIN_CHUNK`]. The deadline is
+/// checked between transactions only: a transaction dropped midway would
+/// keep running on the server, holding the lock the credit waits for.
+/// `true`: the journal was emptied.
+async fn drain(
+    pool: &PgPool,
+    deadline: tokio::time::Instant,
+    chunk: &mut i32,
+) -> anyhow::Result<bool> {
+    if *chunk < 1 {
+        *chunk = DRAIN_CHUNK;
+    }
+    loop {
+        let attempt = async {
+            let mut tx = bounded(pool).await?;
+            let consumed: i32 = sqlx::query_scalar("SELECT social.ranking_drain($1)")
+                .bind(*chunk)
+                .fetch_one(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            sqlx::Result::Ok(consumed)
+        };
+        match attempt.await {
+            Ok(0) => return Ok(true),
+            Ok(_) => *chunk = (*chunk * 2).min(DRAIN_CHUNK),
+            Err(error) if is_statement_timeout(&error) && *chunk > 1 => *chunk /= 2,
+            Err(error) if is_statement_timeout(&error) => {
+                let mut tx = bounded(pool).await?;
+                sqlx::query("SELECT social.ranking_shrink_head()")
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+    }
+}
+
+/// One credit transaction at `now`: up to [`CREDITS_PER_PASS`] due
+/// occurrences, outside the deferred keys, from the live cursor on. A
+/// statement timeout credits nothing and leaves the cursor; the next pass
+/// tries again.
+async fn credit(pool: &PgPool, now: NaiveDateTime, cursor: &mut EndedScan) -> anyhow::Result<u64> {
+    cursor.pass += 1;
+    let pass = cursor.pass;
+    cursor.deferred.retain(|_, from| *from > pass);
+    let skip: Vec<String> = cursor.deferred.keys().cloned().collect();
+    let (after_event, after_value) = cursor.live_after.clone().unzip();
+    let attempt = async {
+        let mut tx = bounded(pool).await?;
+        let rows: Vec<(Option<String>, String, Option<String>)> = sqlx::query_as(
+            "SELECT event_key, outcome, value FROM social.ranking_credit($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(now)
+        .bind(CREDITS_PER_PASS)
+        .bind(&skip)
+        .bind(after_event)
+        .bind(after_value)
+        .bind(LIVE_PAGE)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        sqlx::Result::Ok(rows)
+    };
+    let rows = match attempt.await {
+        Ok(rows) => rows,
+        Err(error) if is_statement_timeout(&error) => {
+            tracing::warn!(
+                "community ranking credit timed out; it credited nothing, and the next pass tries again"
+            );
+            return Ok(0);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut credited = 0;
+    for (key, outcome, value) in rows {
+        match outcome.as_str() {
+            "credited" => credited += 1,
+            "deferred" => {
+                if let Some(key) = key {
+                    cursor.deferred.insert(key, pass + DEFER_PASSES);
+                }
+            }
+            "cursor" => cursor.live_after = key.zip(value),
+            _ => {}
+        }
+    }
+    Ok(credited)
+}
+
+/// One pass: the drain, within [`DRAIN_BUDGET`], then one credit. Credits
+/// are verified against the event as it is now, so a pass whose drain ran out
+/// of time, or failed, credits safely from what it reached; the journal's rest
+/// is drained on the next pass. A drain error is returned after the credit.
 pub async fn scan_ended(
     pool: &PgPool,
     now: NaiveDateTime,
     cursor: &mut EndedScan,
 ) -> anyhow::Result<u64> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let mut collected = 0;
-    for _ in 0..1024 {
-        match tokio::time::timeout_at(
-            deadline,
-            scan_ended_page(pool, now, cursor, 100 - crate::casts::count_i64(collected)),
-        )
-        .await
-        {
-            Ok(Ok(count)) => collected += count,
-            Ok(Err(error))
-                if error.downcast_ref::<sqlx::Error>().is_some_and(|error| {
-                    error.as_database_error().is_some_and(|error| {
-                        error.code().as_deref() == Some("57014")
-                            && error.message() == "canceling statement due to statement timeout"
-                    })
-                }) =>
-            {
-                break;
-            }
-            Ok(Err(error)) => return Err(error),
-            Err(_) => break,
-        }
-        if collected == 100 || (cursor.after_event.is_empty() && cursor.occurrence_offset == 0) {
-            break;
-        }
+    let drained = drain(
+        pool,
+        tokio::time::Instant::now() + DRAIN_BUDGET,
+        &mut cursor.drain_chunk,
+    )
+    .await;
+    if let Ok(false) = drained {
+        tracing::warn!(
+            chunk = cursor.drain_chunk,
+            "community ranking journal not emptied within the pass; the next pass goes on"
+        );
     }
-    Ok(collected)
+    let credited = credit(pool, now, cursor).await?;
+    match drained {
+        Err(error) => Err(error.context(format!(
+            "community ranking drain failed; the pass still credited {credited}"
+        ))),
+        Ok(_) => Ok(credited),
+    }
 }
 
 pub fn spawn_jobs(state: &Arc<super::State>, jobs: &crate::jobs::Jobs) {
@@ -417,18 +488,25 @@ pub fn spawn_jobs(state: &Arc<super::State>, jobs: &crate::jobs::Jobs) {
         }
     });
     let pool = state.pool.clone();
-    // Daily, first pass on every lease acquisition; a failed pass waits the
-    // same day as a successful one.
+    // The leased periodic loop retains ownership between hourly ticks. A fresh
+    // process taking over starts with a full reconciliation, then tracks only
+    // its failed IDs until the next daily refresh.
+    let schedule = Arc::new(tokio::sync::Mutex::new(RankingSchedule::default()));
     jobs.spawn_periodic_leased(
         "community-ranking",
-        crate::jobs::PeriodicCfg::every(Duration::from_secs(86_400)),
+        crate::jobs::PeriodicCfg::every(Duration::from_secs(3_600)),
         move |_ctx| {
-            let pool = pool.clone();
+            let (pool, schedule) = (pool.clone(), schedule.clone());
             async move {
-                let count = recalculate(&pool, Utc::now().naive_utc())
+                let count = schedule
+                    .lock()
+                    .await
+                    .run(&pool, Utc::now().naive_utc())
                     .await
                     .context("community ranking calculation failed")?;
-                tracing::info!(count, "community scores calculated");
+                if count > 0 {
+                    tracing::info!(count, "community scores calculated");
+                }
                 Ok(())
             }
         },

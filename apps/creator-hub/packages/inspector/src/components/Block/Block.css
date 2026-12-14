@@ -46,3 +46,71 @@
   flex-wrap: wrap;
   row-gap: 12px;
 }
+
+/* These rules size fields in the entity panel only, the surface they were checked against; the
+   UI Designer's property panel lays out its own rows.
+
+   In a row with a dropdown, each control keeps room for its value (a dropdown for labels such as
+   "Sans Serif"), and the row wraps when they don't fit side by side. The room is a minimum width,
+   not a flex basis: in a section that stacks its fields (Triggers, NFT Shape), the basis would set
+   their height. A section with longer options raises --dropdown-min-inline-size. */
+.EntityInspector .Block .content:has(> .Dropdown.Field) > .Dropdown.Field {
+  flex: 1 1 0;
+  min-inline-size: min(var(--dropdown-min-inline-size, 120px), 100%);
+}
+
+.EntityInspector .Block .content:has(> .Dropdown.Field) > .Text.Field {
+  flex: 1 1 0;
+  min-inline-size: min(80px, 100%);
+}
+
+.EntityInspector .Block .content:has(> .Dropdown.Field) > .Checkbox.Field {
+  flex: 0 0 auto;
+}
+
+/* A row made only of number fields wraps before a field gets too narrow to show its value
+   (80px). The row is a container, so its width picks the layout: three or four fields never
+   wrap into a lone last field. The rules below repeat the row selector to outrank the flex
+   shorthand above. */
+.EntityInspector .Block .content:has(> .Text.Field.number):not(:has(> :not(.Text.Field.number))) {
+  container: number-row / inline-size;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.EntityInspector
+  .Block
+  .content:has(> .Text.Field.number):not(:has(> :not(.Text.Field.number)))
+  > .Text.Field {
+  flex: 1 1 0;
+  min-inline-size: min(80px, 100%);
+}
+
+/* Three fields: three across, else one per row (3 × 80px + 2 gaps = 256px). */
+@container number-row (width < 256px) {
+  .EntityInspector
+    .Block
+    .content:has(> .Text.Field.number:nth-child(3):last-child):not(:has(> :not(.Text.Field.number)))
+    > .Text.Field {
+    flex-basis: 100%;
+  }
+}
+
+/* Four fields: four across, else two per row (4 × 80px + 3 gaps = 344px), else one per row. */
+@container number-row (width < 344px) {
+  .EntityInspector
+    .Block
+    .content:has(> .Text.Field.number:nth-child(4):last-child):not(:has(> :not(.Text.Field.number)))
+    > .Text.Field {
+    flex-basis: calc(50% - 4px);
+  }
+}
+
+@container number-row (width < 168px) {
+  .EntityInspector
+    .Block
+    .content:has(> .Text.Field.number:nth-child(4):last-child):not(:has(> :not(.Text.Field.number)))
+    > .Text.Field {
+    flex-basis: 100%;
+  }
+}

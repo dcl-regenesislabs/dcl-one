@@ -31,13 +31,8 @@ vi.mock("@/data/lib/catalyst/places/events", async (original) => ({
   fetchEvents: vi.fn(),
   fetchEvent: vi.fn(),
 }));
-vi.mock("@/data/lib/catalyst/places/index", async (original) => ({
-  ...(await original<typeof import("@/data/lib/catalyst/places/index")>()),
-  fetchMostActivePlaces: vi.fn(),
-}));
 
 import { fetchEvent, fetchEvents } from "@/data/lib/catalyst/places/events";
-import { fetchMostActivePlaces } from "@/data/lib/catalyst/places/index";
 import { eventsPageKeys } from "@/data/lib/catalyst/places/events-page";
 import { eventRecord } from "@/features/events/fixtures";
 import * as eventsLoader from "../lib/events-loader";
@@ -73,7 +68,6 @@ describe("the /events route, rendered on the server and hydrated", () => {
       data: [eventRecord({ id: "listed", name: "Listed" })],
       total: 1,
     });
-    vi.mocked(fetchMostActivePlaces).mockResolvedValue([]);
     vi.mocked(fetchEvent).mockImplementation(async (id) => eventRecord({ id, name: `Event ${id}` }));
     // Creator faces; never the real network.
     vi.stubGlobal(
@@ -122,7 +116,6 @@ describe("the /events route, rendered on the server and hydrated", () => {
     beforeEach(async () => {
       const data = await load("/events?id=deep");
       vi.mocked(fetchEvents).mockClear();
-      vi.mocked(fetchMostActivePlaces).mockClear();
       vi.mocked(fetchEvent).mockClear();
       const router = createMemoryRouter(
         [{ id: "events", path: "/events", Component: Events as never }],
@@ -158,7 +151,6 @@ describe("the /events route, rendered on the server and hydrated", () => {
     it("should not ask again for what the loader sent", async () => {
       await screen.findByRole("dialog", { name: "Event deep" });
       expect(fetchEvents).not.toHaveBeenCalled();
-      expect(fetchMostActivePlaces).not.toHaveBeenCalled();
       expect(fetchEvent).not.toHaveBeenCalled();
     });
   });

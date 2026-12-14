@@ -18,7 +18,30 @@ describe('EmptyState', () => {
       expect(root.children).toHaveLength(1)
       expect(root).not.toHaveAttribute('data-variant')
       expect(root).not.toHaveAttribute('data-tone')
+      expect(root).not.toHaveAttribute('data-size')
       expect(root).not.toHaveAttribute('style')
+    })
+  })
+
+  describe('when it is the design system\'s large empty state', () => {
+    it('marks its size and keeps its icon, title, subtitle and action', async () => {
+      const onClick = vi.fn()
+      const { container } = render(
+        <EmptyState
+          size="lg"
+          iconWash
+          icon={<svg data-testid="heart" />}
+          title="Nothing saved yet"
+          subtitle="Tap the heart on any item to save it here."
+          actions={[{ label: 'EXPLORE THE SHOP', onClick }]}
+        />
+      )
+      expect(container.firstElementChild).toHaveAttribute('data-size', 'lg')
+      expect(screen.getByTestId('heart')).toBeInTheDocument()
+      expect(screen.getByText('Nothing saved yet')).toBeVisible()
+      expect(screen.getByText('Tap the heart on any item to save it here.')).toBeVisible()
+      await userEvent.click(screen.getByRole('button', { name: 'EXPLORE THE SHOP' }))
+      expect(onClick).toHaveBeenCalledOnce()
     })
   })
 

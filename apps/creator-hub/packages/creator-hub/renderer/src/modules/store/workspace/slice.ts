@@ -32,7 +32,6 @@ const initialState: Async<Workspace> = {
       loadRawGltfs: false,
       client: DEFAULT_PREVIEW_CLIENT,
     },
-    experimental: false,
     renderer: DEFAULT_RENDERER,
     aiAssistant: true,
     exposeMcpServer: false,

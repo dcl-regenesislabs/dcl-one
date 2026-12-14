@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import type { PageToScene, SceneToPage } from '@explorer-core/engine/protocol'
+import { expectConsoleOutput } from '@explorer-core/test/console'
 
 const http = vi.hoisted(() => ({
   serviceBase: vi.fn(async () => 'https://camera-reel.test'),
@@ -62,6 +63,7 @@ describe('bridge gallery', () => {
   it('answers a failed read, the service base included, with ok false under its requestId', async () => {
     http.serviceBase.mockRejectedValueOnce(new Error('no services'))
     const { sent, ask } = start()
+    expectConsoleOutput('error', [['[gallery] page fetch failed', expect.any(Error)]])
     await ask({ kind: 'getGallery', requestId: 3, offset: 0, limit: 100 })
     expect(sent).toEqual([{ kind: 'gallery', requestId: 3, ok: false, photos: [], received: 0, current: 0, max: 0 }])
   })
@@ -130,7 +132,7 @@ describe('bridge gallery', () => {
     expect(wearables.resolveWearables).toHaveBeenCalledWith(['urn:a'], { shopUrls: true, dropFailed: true })
     expect(sent).toEqual([{ kind: 'galleryWearables', requestId: 9, ok: true, wearables: [tiara] }])
 
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expectConsoleOutput('error', [['[gallery] wearables resolve failed', expect.any(Error)]])
     wearables.resolveWearables.mockRejectedValueOnce(new Error('catalyst down'))
     await ask({ kind: 'getGalleryWearables', requestId: 10, urns: ['urn:a'] })
     expect(sent[1]).toEqual({ kind: 'galleryWearables', requestId: 10, ok: false, wearables: [] })
@@ -149,6 +151,7 @@ describe('bridge gallery', () => {
     await ask({ kind: 'setGalleryPhotoPublic', requestId: 6, id: 'a', isPublic: true })
     expect(http.signed).toHaveBeenCalledWith('https://camera-reel.test/api/images/a/visibility', 'PATCH', { is_public: true })
     http.signed.mockRejectedValueOnce(new Error('403'))
+    expectConsoleOutput('error', [['[gallery] visibility update failed', expect.any(Error)]])
     await ask({ kind: 'setGalleryPhotoPublic', requestId: 8, id: 'a', isPublic: false })
     expect(sent).toEqual([
       { kind: 'galleryWrite', requestId: 6, ok: true },

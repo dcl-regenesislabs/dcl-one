@@ -21,7 +21,7 @@ stream from OBS, and talk over voice (nearby, private calls, community voice).
 |---|---|
 | Nearby (proximity) voice in scenes and islands | Server and Bevy client present. No multi-client run against a real LiveKit. |
 | Private 1:1 calls | Server routes and RPCs at parity; client flow in the Bevy engine and the shared HUD. |
-| Community voice (stage, raise hand, promote, mute, kick, end) | Server at parity. The HUD offers a moderator Mute; the client does not yet take a muted speaker's mic down (MV-6). |
+| Community voice (stage, raise hand, promote, mute, kick, end) | Server at parity. The HUD offers a moderator Mute and the client enforces it. |
 | OBS/RTMP stream onto a scene screen | Served: `/scene-stream-access` and LiveKit Ingress into the scene room. The local stack runs the ingress (`tooling/dev.py`); an RTMP push to a key created with the request the API makes reaches the room as H264 and Opus. Not run end to end through the API and a client. |
 | Share a screen or camera from a browser (Decentraland Cast) | Served: every `/cast/*` route, and the `apps/sites` streamer and watcher pages. `pnpm drive:cast` (`apps/sites/scripts/drive/cast.mts`) runs them headless against a real node: a world owner's scene-signed stream link, then stream-info, streamer, watcher and presenters answers from `catalyst serve` and a local LiveKit. No multi-client run in the explorer. |
 | Presentations (slides) and presenters | Presenters routes and the presentation-bot token served; `POST /cast-presenter-service/presentations` presents PDF slides through a `cast-bot` process (MV-5). `pnpm drive:cast` presents a PDF through the node, moves it with `navigate` from a presenter and stops it, and the watcher page shows each slide. Client composition (`slide`, the slide pictures route, `presenterIdentity`, `presenter:claim`) is served with `CAST_PRESENTER_PUBLIC_URL`. No PPTX or embedded video. |
@@ -132,6 +132,10 @@ the mic, hanging up, raising a hand, promoting, demoting, muting, kicking and en
 A moderator's Mute (the `muteSpeaker` action, `/voice mute <address> on|off` in the console) sends
 `MuteSpeaker` over the social RPC; it is offered for a speaker not yet muted, since only the
 speaker can raise its own mic again.
+The gatekeeper sets `muted` in the participant metadata. The client takes the speaker’s mic down
+and keeps it down across a re-dial. Raising the mic sends an unmute and allows two seconds for
+the room metadata to catch up. A mute observed during that window takes effect at the deadline
+if the room still shows the speaker muted. A later mute or a demotion takes effect immediately.
 
 ## Client readiness for video
 
@@ -163,9 +167,9 @@ speaker can raise its own mic again.
 
 Ordered by what a meeting with screen sharing needs. Sizes: S small, M medium, L large.
 
-MV-1 to MV-4 (Cast routes, watcher token, the `apps/sites` streamer and watcher, presenters), MV-7
-(the HUD's moderator Mute) and MV-11 (the Admin Toolkit's base URLs) are done; see the Cast table
-and the client notes above.
+MV-1 to MV-4 (Cast routes, watcher token, the `apps/sites` streamer and watcher, presenters), MV-6
+(the client enforces a moderator mute), MV-7 (the HUD's moderator Mute) and MV-11 (the Admin
+Toolkit's base URLs) are done; see the Cast table and the client notes above.
 
 5. **MV-5: Presenter service.** P1 for slides, M–L. Upstream: `decentraland/cast-presenter-server` @
    `cae7861`. Served for PDF at `POST <node>/cast-presenter-service/presentations`, the path the Admin
@@ -230,11 +234,11 @@ and the client notes above.
      track and no `slideVideos[i].source`.
    - `/api/drive-video` and `/ping`.
    Not run: a scene client presenting through the Admin Toolkit; the Unity Explorer composing a
-   presentation of this node. No client of this tree sends `presenterIdentity` or the claim. The APIs image carries `cast-bot` and
+   presentation of this node. The Cast streamer page of this tree sends the claim when the bot
+   shows a slide whose presenter is not in the room
+   (`apps/sites/src/features/social/cast-live/presenter.ts`); no client of this tree sends
+   `presenterIdentity`. The APIs image carries `cast-bot` and
    sets `CAST_BOT_BIN` (`infra/containers/README.md`).
-6. **MV-6: The Bevy client ignores a moderator mute.** P1, S. `sync_local`
-   (`B/crates/comms/src/voice_chat/state.rs:738-754`) reads role and speaker but not `muted`; a speaker
-   muted by a moderator keeps publishing. Upstream mute is metadata-only, so the client must enforce it.
 8. **MV-8: End-to-end run.** P1, M. Two clients, a real LiveKit with Ingress and the webhook: private
    call, community stage, nearby audio and an RTMP stream on a scene screen. The Cast part runs:
    `pnpm drive:cast` drives the streamer and watcher pages and a PDF presentation against

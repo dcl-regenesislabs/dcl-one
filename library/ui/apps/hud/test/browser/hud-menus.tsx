@@ -84,8 +84,7 @@ createRoot(document.getElementById('root')!).render(
             paddingTop: 30,
             paddingBottom: 30,
             paddingLeft: 30,
-            monthSpacing: 20,
-            optionButtonHeight: 41
+            monthSpacing: 20
           }}
           menu={{ showDelete: true, onSetPublic: async () => true, onDelete: none }}
           onOpen={none}

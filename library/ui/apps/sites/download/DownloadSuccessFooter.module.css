@@ -94,9 +94,7 @@
 .link:focus-visible,
 .menuLink:focus-visible,
 .menuToggle:focus-visible,
-.legalLink:focus-visible,
-.languageTrigger:focus-visible,
-.languageOption:focus-visible {
+.legalLink:focus-visible {
   outline: 2px solid var(--dcl-neutrals-snow);
   outline-offset: 2px;
 }
@@ -250,60 +248,6 @@
   margin: 0;
 }
 
-.language {
-  position: relative;
-}
-
-.languageTrigger {
-  composes: text626f64792f6d642d7374726f6e67 from '../../../foundations/typography/text-styles.module.css';
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-8);
-  padding: 0;
-  border: 0;
-  border-radius: var(--dcl-radius-xs);
-  background: none;
-  color: var(--dcl-neutrals-white);
-  cursor: pointer;
-}
-
-.languageList {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  z-index: 1;
-  min-width: calc(var(--dcl-space-96) + var(--dcl-space-48));
-  margin-bottom: var(--dcl-space-8);
-  padding: var(--dcl-space-4) 0;
-  border: 1px solid var(--dcl-border-default);
-  border-radius: var(--dcl-radius-sm);
-  background: var(--dcl-bg-surface);
-}
-
-.languageOption {
-  composes: text626f64792f736d from '../../../foundations/typography/text-styles.module.css';
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-8);
-  width: 100%;
-  padding: var(--dcl-space-8) var(--dcl-space-16);
-  border: 0;
-  background: none;
-  color: var(--dcl-text-secondary-on-brand);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.languageOption:hover,
-.languageOption:focus-visible {
-  background: var(--dcl-bg-hover);
-}
-
-.languageOption[aria-selected='true'] {
-  color: var(--dcl-neutrals-white);
-  font-weight: 600;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chevron,
   .chevronOpen {
@@ -421,13 +365,6 @@
 .menuToggle {
   line-height: 1.75;
   border-bottom-width: 0.5px;
-}
-.languageTrigger {
-  font-size: 15px;
-  line-height: 24px;
-}
-.flag {
-  border-radius: 2px;
 }
 .legalLink {
   font-size: 14px;

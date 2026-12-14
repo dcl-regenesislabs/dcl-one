@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as auth from '@explorer-core/features/auth/sso'
 import { clearPlacesCache, fetchDestinations, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import { usePlaces, type UsePlaces } from '../../features/places/usePlaces'
+import { pending, sessionId } from '@explorer-core/lib/analytics'
 
 beforeEach(clearPlacesCache)
 
@@ -12,8 +13,9 @@ describe('when browsing additional destinations', () => {
   let filteredPlace: DiscoverPlace
   let hook: { result: { current: UsePlaces }; rerender: (props: { account: string | null }) => void }
   let resolveLatePage: (response: Response) => void
+  let firstEvent: number
 
-  beforeEach(() => {
+  beforeEach(async () => {
     firstPage = Array.from({ length: 48 }, (_, index) => ({
       id: `page-one-${index}`, title: `Place ${index}`, description: '', image: 'cover.png', positions: ['0,0'], owner: null
     }))
@@ -26,7 +28,10 @@ describe('when browsing additional destinations', () => {
       const data = filtered ? [filteredPlace] : url.searchParams.get('offset') === '48' ? [lastPlace] : firstPage
       return Promise.resolve(new Response(JSON.stringify({ ok: true, total: filtered ? 1 : 49, data })))
     }))
-    hook = renderHook(({ account }) => usePlaces(account), { initialProps: { account: null as string | null } })
+    firstEvent = pending().length
+    await act(async () => {
+      hook = renderHook(({ account }) => usePlaces(account, true), { initialProps: { account: null as string | null } })
+    })
   })
 
   afterEach(() => {
@@ -39,6 +44,40 @@ describe('when browsing additional destinations', () => {
     await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
     act(() => hook.result.current.loadMore())
     await waitFor(() => expect(hook.result.current.places.map((place) => place.id)).toEqual([...firstPage.map((place) => place.id), lastPlace.id]))
+  })
+
+  it('reports the returned search count without recording the search text', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    const first = pending().length
+    act(() => hook.result.current.setSearch('some place'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    expect(pending().slice(first).filter((event) => event.event === 'places_searched').map((event) => event.properties)).toEqual([
+      { session_id: sessionId(), results_count: 1 }
+    ])
+  })
+
+  it('reports filter changes without treating an initial Places load as a filter', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    expect(pending().slice(firstEvent).filter((event) => event.event === 'places_filtered')).toEqual([])
+    act(() => hook.result.current.setCategory('music'))
+    await waitFor(() => expect(pending().slice(firstEvent).filter((event) => event.event === 'places_filtered').map((event) => event.properties)).toEqual([
+      { session_id: sessionId(), section: 'browse', category: 'music', sortBy: 'mostactive' }
+    ]))
+  })
+
+  it('distinguishes changing a category during a search from changing the search itself', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    act(() => hook.result.current.setSearch('some place'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    act(() => hook.result.current.setCategory('music'))
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain('categories=music'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    act(() => hook.result.current.setSearch(''))
+    await waitFor(() => expect(hook.result.current.places).toEqual(firstPage))
+    expect(pending().slice(firstEvent).map((event) => ({ event: event.event, properties: event.properties }))).toEqual([
+      { event: 'places_searched', properties: { session_id: sessionId(), results_count: 1 } },
+      { event: 'places_filtered', properties: { session_id: sessionId(), section: 'browse', category: 'music', sortBy: 'mostactive' } }
+    ])
   })
 
   it('should stop offering more pages after reaching the total', async () => {
@@ -202,7 +241,7 @@ describe('when reading personal favourites', () => {
     let view: { result: { current: UsePlaces }; rerender: (props: { account: string }) => void }
     let nextLogin: auth.StoredLogin
 
-    beforeEach(() => {
+    beforeEach(async () => {
       nextLogin = { ...login, address: '0x3333333333333333333333333333333333333333', identity: { ...login.identity, authChain: [{ type: 'SIGNER', payload: '0x3333333333333333333333333333333333333333', signature: '' }] } }
       vi.spyOn(auth, 'getLogin').mockResolvedValue(login)
       request.mockImplementation((input: string, init?: RequestInit) => {
@@ -212,7 +251,9 @@ describe('when reading personal favourites', () => {
         const data = personal ? [{ id: owner, title: 'Saved place', description: '', image: '', positions: [], owner }] : []
         return Promise.resolve(new Response(JSON.stringify({ ok: true, total: data.length, data })))
       })
-      view = renderHook(({ account }) => usePlaces(account), { initialProps: { account: login.address } })
+      await act(async () => {
+        view = renderHook(({ account }) => usePlaces(account), { initialProps: { account: login.address } })
+      })
     })
 
     afterEach(() => cleanup())

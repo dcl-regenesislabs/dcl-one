@@ -26,7 +26,18 @@ async function loadModule() {
   const cache = await import(new URL('content_cache.js', dir).href);
   cache.installContentCachePageFunctions();
   const module = await import(new URL('dcl_avatar_preview.js', dir).href);
-  await module.default(new URL('dcl_avatar_preview_bg.wasm', dir));
+  const wasm = new URL('dcl_avatar_preview_bg.wasm', dir);
+  try {
+    await module.default(wasm);
+  } catch (first) {
+    // any failure is retried once: an aborted download can also surface as a compile error
+    console.warn('avatar preview: module failed to load, retrying once without the cache', first);
+    // Two frames downloading the same module at once can make the browser fail one of them
+    // (net::ERR_CACHE_WRITE_FAILURE with an in-memory cache). A failure before instantiation leaves
+    // the glue without an instance, so a second call starts clean; bypassing the cache avoids the
+    // failed write.
+    await module.default(fetch(wasm, { cache: 'no-store' }));
+  }
   ({ start, preview_command } = module);
 }
 
@@ -122,10 +133,26 @@ const state = {
   overrides: {},
   engineReady: false,
   applying: null,
+  // `apply` runs not yet settled: until they have sent their commands the engine still shows the
+  // earlier options, so a metrics read would count the earlier item
+  applyRuns: 0,
+  // those runs themselves, which a sized capture waits for
+  runs: new Set(),
+  // sized screenshots in flight that hold the item view for their capture
+  itemShots: 0,
+  // sized screenshots in flight (the engine renders each until its bones are at rest), and an
+  // update that came meanwhile, kept aside: it applies when the last of them ends, so it cannot
+  // reach an image, and the options read until then are the ones the engine shows. A capture
+  // asked while an update is being applied starts once that update's commands are sent
+  captures: 0,
+  heldUpdate: false,
+  heldOverrides: undefined,
   emote: { urn: null, playing: false, paused: false, time: 0, length: 0, hasSound: false },
   // emote events wait for `load`: a host expects the avatar before its animation
   loadSent: false,
   heldEvents: [],
+  // the view picked on the switcher: { urn, type (the page's `type` then), item }
+  picked: null,
   pending: new Map(), // request id -> { resolve, reject }
   camera: { alpha: 0, beta: DEFAULT_BETA, radius: DEFAULT_RADIUS, target: [0, DEFAULT_TARGET_Y, 0] },
   log: () => {},
@@ -144,13 +171,16 @@ function command(cmd) {
 function request(op, extra = {}) {
   // the Unity renderer's answer before the preview has loaded
   if (!state.engineReady) return Promise.reject(new Error('The preview is reloading'));
+  // and while an update is being applied; from its commands on, the engine refuses until `load`
+  // (a held update counts: it is still to be applied)
+  if (op === 'metrics' && (state.applyRuns > 0 || state.heldUpdate)) return Promise.reject(new Error('The preview is reloading'));
   const id = nextId();
   return new Promise((resolve, reject) => {
-    state.pending.set(id, { resolve, reject });
-    command({ op, id, ...extra });
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (state.pending.delete(id)) reject(new Error(`${op} timed out`));
     }, 15000);
+    state.pending.set(id, { resolve, reject, timer });
+    command({ op, id, ...extra });
   });
 }
 
@@ -209,10 +239,13 @@ function onEngineEvent(json) {
     }
     case 'screenshot':
     case 'metrics':
+    case 'springBones':
+    case 'springBonePoses':
     case 'requestFailed': {
       const pending = state.pending.get(event.id);
       if (!pending) break;
       state.pending.delete(event.id);
+      clearTimeout(pending.timer);
       if (event.type === 'requestFailed') pending.reject(new Error(event.message));
       else pending.resolve(event);
       break;
@@ -223,28 +256,61 @@ function onEngineEvent(json) {
 // --- resolving options into commands ---
 const hex = (c) => '#' + [c.r, c.g, c.b].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 
+class NotFound extends Error {}
+
 const getJson = async (url) => {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  if (!response.ok) {
+    // the body is not read: let the browser drop it
+    response.body?.cancel().catch(() => {});
+    if (response.status === 404) throw new NotFound(`${url}: 404`);
+    throw new Error(`${url}: ${response.status}`);
+  }
   return response.json();
 };
 
-// `default` picks one of the stock profiles, as wearable-preview does; a content hash is a profile
-// entity; anything else is an address the lambdas resolve
-async function fetchProfile(peer, profile) {
-  if (profile === 'default') profile = `default${Math.floor(Math.random() * 159) + 1}`;
-  const json = /^(bafy|Qm)/.test(profile)
-    ? (await getJson(`${peer}/content/contents/${profile}`)).metadata
-    : await getJson(`${peer}/lambdas/profiles/${profile}`);
-  const avatar = json?.avatars?.[0]?.avatar;
-  if (!avatar) throw new Error(`profile ${profile}: no avatar`);
-  return avatar;
+const STOCK_PROFILES = 159; // default1 .. default159
+
+// `default` or one of the stock profiles' own ids
+const isStock = (id) => id === 'default' || (/^default[1-9]\d*$/.test(id) && Number(id.slice(7)) <= STOCK_PROFILES);
+
+// a stable pick of a stock profile for a profile that does not exist: the same id always gets the
+// same avatar (FNV-1a over the lower-cased id)
+function stockFor(id) {
+  let h = 0x811c9dc5;
+  for (const ch of id.toLowerCase()) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return `default${(h % STOCK_PROFILES) + 1}`;
 }
 
-// a profile's body shape urn, or null when the profile does not resolve or names another shape
+// `default` picks one of the stock profiles at random; a content hash is a profile entity; anything
+// else is an address the lambdas resolve. A profile that does not exist (a 404, or an answer with
+// no avatar), an address or a hash alike, draws the stock profile `stockFor` picks for it: a host
+// showing a person's avatar still has one to show, and always the same one. A lookup that fails any
+// other way is an error. With `fallback: false` a missing profile gives null instead.
+async function fetchProfile(peer, profile, { fallback = true } = {}) {
+  // only `default` and the stock ids end the fallback; any other id the catalyst does not know falls back
+  const stock = isStock(profile);
+  if (profile === 'default') profile = `default${Math.floor(Math.random() * STOCK_PROFILES) + 1}`;
+  let avatar;
+  try {
+    const json = /^(bafy|Qm)/.test(profile)
+      ? (await getJson(`${peer}/content/contents/${profile}`)).metadata
+      : await getJson(`${peer}/lambdas/profiles/${profile}`);
+    avatar = json?.avatars?.[0]?.avatar;
+  } catch (error) {
+    if (!(error instanceof NotFound)) throw error;
+  }
+  if (avatar) return avatar;
+  if (stock) throw new Error(`profile ${profile}: no avatar`);
+  if (!fallback) return null;
+  return fetchProfile(peer, stockFor(profile));
+}
+
+// a profile's body shape urn, or null when the profile does not exist, does not resolve or names
+// another shape (the builder then keeps its male body, not a stock avatar's)
 async function profileBodyShape(peer, profile) {
   try {
-    const shape = String((await fetchProfile(peer, profile)).bodyShape || '').toLowerCase();
+    const shape = String((await fetchProfile(peer, profile, { fallback: false }))?.bodyShape || '').toLowerCase();
     return Object.values(BODY).find((urn) => urn.toLowerCase() === shape) ?? null;
   } catch {
     return null;
@@ -292,6 +358,16 @@ async function fetchItem(o) {
 
 // --- items that are not on the catalyst: registered with the engine by definition and file urls ---
 const registered = new Map(); // urn -> registration key, so an unchanged item is sent once
+// definition id -> urn of the wearables registered so far: a host names an item by the id it gave
+// it, and an unsaved model file gives the definition `<item id>:<content hashes>`
+const definitionUrns = new Map();
+// spring bone params by the item id the host named (lower case): a definition sent later under
+// that id or an extension of it (a newly picked model file) gets them too
+const springParams = new Map();
+const extendsId = (id, hostId) => {
+  const lower = id.toLowerCase();
+  return lower === hostId || lower.startsWith(`${hostId}:`);
+};
 const dataUrl = (json) => `data:application/json,${encodeURIComponent(JSON.stringify(json))}`;
 
 function registerCollectible(kind, urn, metadata, files) {
@@ -336,6 +412,12 @@ function registerDefinition(def) {
     : { ...def, thumbnail: def.thumbnail || '',
         data: { tags: [], hides: [], replaces: [], ...def.data, representations: toNames(def.data?.representations) } };
   const urn = inlineUrn(def.id, isEmote);
+  if (!isEmote && typeof def.id === 'string') {
+    definitionUrns.set(def.id, urn);
+    for (const [hostId, params] of springParams) {
+      if (extendsId(def.id, hostId)) request('springBones', { urn, params }).catch((e) => console.error(e));
+    }
+  }
   registerCollectible(isEmote ? 'emote' : 'wearable', urn, { ...metadata, id: urn }, files);
   const data = isEmote ? def.emoteDataADR74 : def.data;
   return {
@@ -371,8 +453,8 @@ const BUILDER_SKIN = '#cc9b76';
 // page's win a category), dressed with base wearables where nothing covers it (and the face's
 // unless `disableFace`), a male body unless one is asked for, the builder's skin and black hair
 // and eyes. Only an emote of the page's own plays; a urn emote is not worn. A profile gives only
-// its body shape, when the page names none, as wearable-preview hands the renderer the profile's
-// body shape (`options.bodyShape || profile.avatar.bodyShape`); its wearables and colours stay out.
+// its body shape, when the page names none (`options.bodyShape || profile.avatar.bodyShape`); its
+// wearables and colours stay out.
 async function resolveBuilder(o, peer) {
   const bodyShape = o.bodyShape || (o.profile ? await profileBodyShape(peer, o.profile) : null) || BODY.male;
   const male = bodyShape === BODY.male;
@@ -554,7 +636,8 @@ function cameraFrom(o) {
     op: 'camera',
     alpha: c.alpha, beta: c.beta, radius: c.radius, target: c.target,
     orthographic: o.projection === 'orthographic',
-    autoRotate: autoRotateFor(o),
+    // no turn while a sized capture holds the item view; its end turns it back on
+    autoRotate: state.itemShots === 0 && autoRotateFor(o),
     autoRotateSpeed: o.autoRotateSpeed ?? 0.2,
     interactive,
     dragSpeed: ((mode === 'builder' ? 2 : 0.5) * Math.PI) / 180,
@@ -593,8 +676,11 @@ const saveAvatarShown = (shown) => { try { localStorage.setItem(AVATAR_SHOWN, sh
 
 function showView(o, item) {
   state.view = item ? 'item' : 'avatar';
-  command({ op: 'view', item });
-  command({ op: 'camera', autoRotate: autoRotateFor(o) });
+  // a sized capture holds the item view still: the capture's end sends this view and turn
+  if (state.itemShots === 0) {
+    command({ op: 'view', item });
+    command({ op: 'camera', autoRotate: autoRotateFor(o) });
+  }
   ui.switcher(o);
 }
 
@@ -609,6 +695,8 @@ const PROFILE_PITCH = Math.asin(0.1436);
 // the wrapper hid the Unity renderer's controls whenever the host frames the canvas itself
 const hidesControls = (o) => !!o.hideControls || o.zoom != null || o.wheelZoom != null
   || !!o.showThumbnailBoundaries || o.camera === 'static';
+// whether a visitor can pick the view: the switcher shows with the page's controls
+const switcherAvailable = (o) => !o.disableSwitcher && !hidesControls(o);
 
 function sendCamera() {
   const c = state.camera;
@@ -618,6 +706,7 @@ function sendCamera() {
 async function apply() {
   if (!state.engineReady) return;
   const o = options();
+  state.applyRuns += 1;
   const run = (async () => {
     state.loadSent = false;
     state.heldEvents = [];
@@ -627,8 +716,14 @@ async function apply() {
     state.solo = solo;
     state.locked = locked;
     state.lastBodyShape = outfit.bodyShape;
-    // the view the page asks for (`type`), else the one last picked, else the item, as Unity opens
-    const itemView = !!solo && (locked || (o.type === 'wearable' ? true : o.type === 'avatar' ? false : !savedAvatarShown()));
+    // the view picked on the switcher for this item while the page still asks for the same `type`, else the view the
+    // page asks for (`type`), else the one last picked (stored), else the item, as Unity opens. A page with neither
+    // `mode` nor `type` that offers no switcher (the creators' thumbnail editor frames the item under its own
+    // controls) opens on the item instead of the stored view; it has a pick only if an earlier update showed the
+    // switcher for the same item and `type`
+    const picked = state.picked && solo && state.picked.urn === solo.urn && state.picked.type === o.type ? state.picked.item : null;
+    const itemView = !!solo && (locked || (picked ?? (o.type === 'wearable' ? true : o.type === 'avatar' ? false
+      : !o.mode && !switcherAvailable(o) ? true : !savedAvatarShown())));
     state.view = itemView ? 'item' : 'avatar';
     ui.configure(o);
     command(cameraFrom(o));
@@ -659,22 +754,76 @@ async function apply() {
     if (urn) {
       state.emote.urn = urn;
       command({ op: 'emote', urn, loop: false });
+    } else if (state.emote.urn) {
+      // an update that no longer names an emote: the engine keeps playing the last one until told
+      state.emote.urn = null;
+      command({ op: 'stopEmote' });
     }
   })();
   state.applying = run;
-  try { await run; } catch (e) { console.error(e); send('error', { message: String(e?.message ?? e) }); }
+  state.runs.add(run);
+  try { await run; } catch (e) { console.error(e); send('error', { message: String(e?.message ?? e) }); } finally { state.applyRuns -= 1; state.runs.delete(run); }
 }
 
 // --- controller ---
-const unsupported = (what) => Promise.reject(new Error(`${what} is not supported by the ${RENDERER} renderer yet`));
 const controller = {
   scene: {
     // a pixel size renders the view off screen at exactly that size; without one, the canvas as it
     // is, as the Unity renderer's wrapper asks for them
     getScreenshot: async (width, height) => {
       const sized = Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0;
-      const reply = await request('screenshot', sized ? { width, height } : {});
-      return `data:image/png;base64,${reply.png}`;
+      // a page that names neither `mode` nor `type` (the creators pages, which keep a sized
+      // screenshot of each new item as its thumbnail) captures the item on its own, whichever view
+      // the visitor last picked: the view switches at once for the capture and back after it, the
+      // visitor's turn, zoom and pan put back. Overlapping captures share one switch: the view goes
+      // back when the last of them has answered
+      let held = false;
+      let counted = false;
+      try {
+        if (sized) {
+          counted = true;
+          state.captures += 1;
+          // updates already being applied send their outfit and item after their lookups: the
+          // capture starts once all of them have (later updates wait for the capture, as
+          // counted), or after a request's 15 s if a lookup hangs
+          if (state.runs.size > 0) {
+            let timer;
+            const late = new Promise((resolve) => { timer = setTimeout(resolve, 15000); });
+            await Promise.race([Promise.allSettled([...state.runs]), late]);
+            clearTimeout(timer);
+          }
+        }
+        const o = options();
+        const itemShot = sized && !o.mode && !o.type && !!state.solo && !state.locked
+          && (state.view !== 'item' || state.itemShots > 0);
+        if (itemShot) {
+          held = true;
+          if (state.itemShots++ === 0) {
+            command({ op: 'camera', autoRotate: false });
+            command({ op: 'view', item: true, instant: true });
+          }
+        }
+        const reply = await request('screenshot', sized ? { width, height } : {});
+        return `data:image/png;base64,${reply.png}`;
+      } finally {
+        // the capture ends here whatever the view's restore does, or later updates stay held
+        const last = counted && --state.captures === 0;
+        try {
+          // back to the page's view, as an update or a click meanwhile may have set it
+          if (held && --state.itemShots === 0) {
+            command({ op: 'view', item: state.view === 'item', instant: true });
+            command({ op: 'camera', autoRotate: autoRotateFor(options()) });
+          }
+        } finally {
+          // then an update that came during the capture
+          if (last && state.heldUpdate) {
+            state.heldUpdate = false;
+            state.overrides = state.heldOverrides;
+            state.heldOverrides = undefined;
+            apply();
+          }
+        }
+      }
     },
     getMetrics: async () => { const m = await request('metrics'); return { triangles: m.triangles, materials: m.materials, textures: m.textures, meshes: m.meshes, bodies: m.bodies, entities: m.entities }; },
     // Babylon's zoom buttons: the delta feeds an inertial offset that decays by 0.9 a frame, so the
@@ -721,9 +870,33 @@ const controller = {
     getPlayingSocialEmoteAnimation: async () => null,
   },
   physics: {
-    setSpringBonesParams: () => unsupported('physics.setSpringBonesParams'),
+    // `itemHash` is the item as the host names it: its urn, or the id of a definition it sent,
+    // which a definition carrying an unsaved model file extends as `<id>:<content hashes>`. So the
+    // params go to the item's urn and to that of every definition sent under the id or an
+    // extension of it, the id's case aside, including definitions sent after the call. `params` are
+    // `@dcl/schemas` SpringBoneParams by bone name. The engine puts them in place of the ones the
+    // item declares, on every subject that wears it, now and after a reload, and answers once it
+    // holds them
+    setSpringBonesParams: async (itemHash, params) => {
+      if (typeof itemHash !== 'string' || !itemHash) throw new Error('setSpringBonesParams: no item');
+      if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('setSpringBonesParams: params by bone name');
+      const hostId = itemHash.toLowerCase();
+      // the latest call last, so a replay ends on it
+      if (state.engineReady) { springParams.delete(hostId); springParams.set(hostId, params); }
+      const urns = new Set([inlineUrn(itemHash, false)]);
+      for (const [id, urn] of definitionUrns) {
+        if (extendsId(id, hostId)) urns.add(urn);
+      }
+      await Promise.all([...urns].map((urn) => request('springBones', { urn, params })));
+    },
   },
 };
+
+// `?debug=1`: where each spring chain of the subject in view ends, against the bone it hangs off
+// (metres, one point a chain), for checking that the bones swing
+if (new URL(location.href).searchParams.get('debug') === '1') {
+  window.__preview = { springBonePoses: async () => (await request('springBonePoses')).tips };
+}
 
 // --- the Unity renderer's controls (index.html lays them out) ---
 state.bridgeSound = true;
@@ -761,17 +934,26 @@ const ui = (() => {
   });
   const mute = $('mute');
   mute?.addEventListener('click', () => { state.muted = !state.muted; api.sound(); });
+  const switcherGroup = $('switcher');
   const showItem = $('show-item');
   const showAvatar = $('show-avatar');
+  // the view picked here holds for this item until the page asks for another (`type`): a later update that leaves
+  // `type` as it was (a new profile, say) applies again without turning the view back. During a sized capture the
+  // pick and the stored view are set at the click and the switcher shows it, but the engine keeps the capture's
+  // item view: `showView` sends nothing then, and the last capture's end sends this view, refused or not. The
+  // capture's own switch never comes through here, so it neither picks nor stores a view
+  const pick = (item) => {
+    state.picked = { urn: state.solo?.urn ?? null, type: options().type, item };
+    saveAvatarShown(!item);
+    showView(options(), item);
+  };
   showItem?.addEventListener('click', () => {
     if (state.view === 'item') return;
-    saveAvatarShown(false);
-    showView(options(), true);
+    pick(true);
   });
   showAvatar?.addEventListener('click', () => {
     if (state.view === 'avatar' || state.locked) return;
-    saveAvatarShown(true);
-    showView(options(), false);
+    pick(false);
   });
 
   const api = {
@@ -796,12 +978,14 @@ const ui = (() => {
     },
     switcher(o) {
       body.classList.toggle('switcher', !!state.solo && !o.disableSwitcher);
-      showItem?.classList.toggle('selected', state.view === 'item');
-      showAvatar?.classList.toggle('selected', state.view === 'avatar');
+      switcherGroup?.setAttribute('data-view', state.view);
+      showItem?.setAttribute('aria-checked', String(state.view === 'item'));
+      showAvatar?.setAttribute('aria-checked', String(state.view === 'avatar'));
       if (showAvatar) {
         showAvatar.disabled = !!state.locked;
         const shape = /female/i.test(state.lastBodyShape || '') ? 'Female' : 'Male';
-        showAvatar.title = state.locked ? `This wearable does not have a ${shape} representation` : 'Try On';
+        if (state.locked) showAvatar.title = `This wearable does not have a ${shape} representation`;
+        else showAvatar.removeAttribute('title');
       }
     },
     sound() {
@@ -816,8 +1000,16 @@ window.addEventListener('message', async (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
   if (data.type === 'update' && data.payload && typeof data.payload.options === 'object') {
-    state.overrides = { ...state.overrides, ...data.payload.options };
-    apply();
+    // each update is the host's whole set: a key it leaves out falls back to the URL's value, and a
+    // key sent as undefined clears it
+    // during a sized capture it waits for the capture to end (only the latest one is applied)
+    if (state.captures > 0) {
+      state.heldUpdate = true;
+      state.heldOverrides = data.payload.options;
+    } else {
+      state.overrides = data.payload.options;
+      apply();
+    }
   } else if (data.type === 'bevy_effect' && data.payload && typeof data.payload === 'object') {
     // not part of the preview protocol: web/compare.html tunes the jesus particles with it
     command({ op: 'effect', ...data.payload });

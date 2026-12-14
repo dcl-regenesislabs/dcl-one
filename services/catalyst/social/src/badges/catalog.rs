@@ -4,7 +4,7 @@
 //! The body follows upstream's catalog seed (id, name, description,
 //! category, and either `criteria.steps` or tiers of `tierId`, `tierName`,
 //! `description`, `criteria.steps`), in the shape `GET /badges/{id}` reads,
-//! with `assets` as paths relative to `BADGES_PUBLIC_ASSET_BASE_URL`
+//! with `assets` as paths relative to the node's badge asset base
 //! (upstream's CDN layout, the default when omitted). A new badge is
 //! unpublished. The definition row is locked `FOR UPDATE`, so a write waits
 //! for an in-flight [`super::apply_progress`] (which holds it `FOR SHARE`).

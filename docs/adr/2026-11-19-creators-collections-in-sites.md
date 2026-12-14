@@ -25,6 +25,14 @@ The creators pages move into `apps/sites` from `decentraland/creators-website` `
   collection, opens the collections list). The pages share
   `features/creators/CreatorsShell.tsx`: the site chrome, the Create section tabs (which the landing
   shows too) and full-screen pages for the item editor and the live preview.
+- **Help chat.** The landing, every creators page and the Creator Hub download page
+  (`/download/creator-hub`, under the same tabs) show the Intercom launcher, from the workspace
+  `/help` uses (`INTERCOM_APP_ID`; empty turns it off). The root loader hands the page its id, so the
+  landing has it after a client navigation too. The widget loads once the page is idle. A client
+  navigation to another page with the chat (any Create page or `/help`) keeps the same messenger
+  session and moves the launcher with `update`; it shuts down only when no page has claimed it for a
+  second, so a next page whose content mounts after its chunk loads still takes it over. On the
+  full-screen pages it sits above their bottom controls.
 - **Layers.** Fetchers, flows and encoding go in `src/data/lib/creators/`, components and query
   hooks in `src/features/creators/`, following `boundaries.json`.
 - **Rendering.** The server renders the frame and the tabs; each page loads its data in the
@@ -60,7 +68,7 @@ The creators pages move into `apps/sites` from `decentraland/creators-website` `
 - These pages depend on the Foundation services listed in `docs/development.md` until the Rust
   builder service covers them, one endpoint at a time.
 - The landing's first load does not change: the creators code loads only on its own routes, and the
-  curation check loads after the page is idle.
+  curation check and the help chat load after the page is idle.
 - History before the move stays in `decentraland/creators-website`.
 
 ## Follow-ups

@@ -239,7 +239,7 @@ impl Default for Limits {
             discrete_rate_per_sec: hardening::DEFAULT_DISCRETE_RATE_PER_SEC,
             discrete_burst: hardening::DEFAULT_DISCRETE_BURST,
             max_emote_duration_ms: hardening::DEFAULT_MAX_EMOTE_DURATION_MS,
-            max_realm_length: hardening::DEFAULT_MAX_REALM_LENGTH,
+            max_realm_length: catalyst_comms::protocol::realm::DEFAULT_MAX_REALM_LENGTH,
             max_handshake_attempts: hardening::DEFAULT_MAX_HANDSHAKE_ATTEMPTS,
             max_concurrent_pre_auth_per_ip: hardening::DEFAULT_MAX_CONCURRENT_PRE_AUTH_PER_IP,
             max_sockets_per_ip: DEFAULT_MAX_SOCKETS_PER_IP,

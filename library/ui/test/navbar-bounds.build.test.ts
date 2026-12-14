@@ -67,16 +67,7 @@ beforeAll(async () => {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  session = await openSession(
-    await findBrowser([
-      process.env.BROWSER_PATH,
-      process.env.CHROME_PATH,
-      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/usr/bin/google-chrome',
-      '/usr/bin/chromium-browser',
-      '/usr/bin/chromium'
-    ])
-  )
+  session = await openSession(await findBrowser())
   await session.send('Page.enable')
 }, 300_000)
 afterAll(() => releaseHarness({ session, server, scratch }))

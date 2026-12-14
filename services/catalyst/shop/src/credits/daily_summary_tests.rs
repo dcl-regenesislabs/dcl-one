@@ -696,7 +696,6 @@ fn the_hour_is_an_hour_of_the_day() {
     let hour = |h| {
         super::Settings::parse(super::RawSettings {
             writes_enabled: true,
-            require_purchase_intent: false,
             mana_price_max_staleness_secs: 3600,
             daily_summary_hour_utc: h,
             ..super::RawSettings::default()

@@ -16,6 +16,10 @@ import { retry } from '../../../lib/utils/retry';
 import { isMissingSceneFile, isMissingScriptFile } from '../../../lib/utils/script-files';
 import { analytics, Event } from '../../../lib/logic/analytics';
 import { getScriptParams, mergeLayout, parseLayout } from '../../../lib/sdk/script-params';
+import {
+  isTriggerAreaScript,
+  triggerAreaPlaceholderSrc,
+} from '../../../lib/sdk/script-params/trigger-area';
 import { Container } from '../../Container';
 import { ACCEPTED_FILE_TYPES } from '../../ui/FileUploadField/types';
 import { InfoTooltip, FileUploadField } from '../../ui';
@@ -43,10 +47,6 @@ import './ScriptInspector.css';
 
 type ScriptModuleMode = 'create' | 'import' | undefined;
 
-// Only the Trigger Area has a box/sphere placeholder to swap when its `shape` dropdown changes.
-// Matched on the file name like the placed copy (…/TriggerArea.tsx), so a renamed copy counts.
-const TRIGGER_DETECTOR = /(^|\/)TriggerArea\.tsx$/i;
-
 // Human phrasing for each reaction event a smart item can declare (via `@event`), used for the
 // Reactions button labels and the prompt sentences. Unknown events fall back to a generic
 // phrasing so a new `@event` still works without touching this map.
@@ -54,6 +54,7 @@ const EVENT_LABEL: Record<string, string> = {
   enter: 'When a player enters…',
   exit: 'When a player leaves…',
   click: 'When clicked…',
+  approach: 'When approaching…',
   open: 'When it opens…',
   close: 'When it closes…',
   activate: 'When activated…',
@@ -65,6 +66,7 @@ const EVENT_CLAUSE: Record<string, (name: string) => string> = {
   enter: n => `when a player enters ${n}`,
   exit: n => `when a player leaves ${n}`,
   click: n => `when ${n} is clicked`,
+  approach: n => `when a player approaches ${n}`,
   open: n => `when ${n} opens`,
   close: n => `when ${n} closes`,
   activate: n => `when ${n} is activated`,
@@ -402,18 +404,14 @@ export default withSdk<Props>(({ sdk, entity: entityId, initialOpen = true }) =>
         return { value: newList };
       });
 
-      // A Trigger Area's editor placeholder is a static glb and can't react to the script at
-      // edit time, so keep it in sync with the shape dropdown here: swap the Placeholder src
-      // to the box or sphere model (both ship in the smart item, so both are in the scene).
       const script = scripts[index];
-      if (paramName === 'shape' && script && TRIGGER_DETECTOR.test(script.path)) {
+      if (paramName === 'shape' && script && isTriggerAreaScript(script.path)) {
         const nextShape = resolveParamUpdate(update, parsedLayouts[index]?.params?.shape?.value);
         const { Placeholder } = sdk.components;
         const placeholder = Placeholder.getOrNull(entityId);
         if (placeholder) {
-          const file = nextShape === 'sphere' ? 'trigger-area-sphere.glb' : 'trigger-area.glb';
           sdk.operations.updateValue(Placeholder, entityId, {
-            src: placeholder.src.replace(/[^/]+\.glb$/i, file),
+            src: triggerAreaPlaceholderSrc(placeholder.src, nextShape),
           });
           void sdk.operations.dispatch();
         }

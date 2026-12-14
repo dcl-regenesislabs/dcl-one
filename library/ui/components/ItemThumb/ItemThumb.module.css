@@ -1,0 +1,144 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  /* Figma item-card, size=small, at any size: Brand/Purple under two radial glows, the rarity's Light from the top left and the
+     rarity from the bottom right (exotic uses its Light for both; base and a missing rarity are Neutrals/Gray), and a
+     1px shine of the Light along the rim, drawn over the image as Figma draws a frame's stroke. The glows and the
+     shine's conic stops are ShopCard's: the same component at another size. */
+  .root {
+    --item-thumb-rarity: var(--dcl-neutrals-gray);
+    --item-thumb-light: var(--dcl-neutrals-gray);
+    --item-thumb-glow: var(--item-thumb-rarity);
+
+    /* A block in any parent: as an inline span its background would paint only on its empty line boxes, around the
+       image's box rather than under it, wherever the parent isn't a flex or grid container. */
+    display: block;
+    position: relative;
+    flex: none;
+    inline-size: var(--item-thumb-size, 56px);
+    block-size: var(--item-thumb-size, 56px);
+    overflow: hidden;
+    border-radius: var(--dcl-radius-sm);
+    background:
+      radial-gradient(78% 78% at 8% 4%, var(--item-thumb-light) 0%, transparent 100%),
+      radial-gradient(100% 100% at 70% 68%, var(--item-thumb-glow) 0%, transparent 100%),
+      var(--dcl-brand-purple);
+    isolation: isolate;
+  }
+
+  .root[data-rarity='common'] {
+    --item-thumb-rarity: var(--dcl-rarities-common);
+    --item-thumb-light: var(--dcl-rarities-common-light);
+  }
+
+  .root[data-rarity='uncommon'] {
+    --item-thumb-rarity: var(--dcl-rarities-uncommon);
+    --item-thumb-light: var(--dcl-rarities-uncommon-light);
+  }
+
+  .root[data-rarity='rare'] {
+    --item-thumb-rarity: var(--dcl-rarities-rare);
+    --item-thumb-light: var(--dcl-rarities-rare-light);
+  }
+
+  .root[data-rarity='epic'] {
+    --item-thumb-rarity: var(--dcl-rarities-epic);
+    --item-thumb-light: var(--dcl-rarities-epic-light);
+  }
+
+  .root[data-rarity='legendary'] {
+    --item-thumb-rarity: var(--dcl-rarities-legendary);
+    --item-thumb-light: var(--dcl-rarities-legendary-light);
+  }
+
+  .root[data-rarity='exotic'] {
+    --item-thumb-rarity: var(--dcl-rarities-exotic);
+    --item-thumb-light: var(--dcl-rarities-exotic-light);
+  }
+
+  .root[data-rarity='mythic'] {
+    --item-thumb-rarity: var(--dcl-rarities-mythic);
+    --item-thumb-light: var(--dcl-rarities-mythic-light);
+  }
+
+  .root[data-rarity='unique'] {
+    --item-thumb-rarity: var(--dcl-rarities-unique);
+    --item-thumb-light: var(--dcl-rarities-unique-light);
+  }
+
+  .root[data-rarity='exotic'] {
+    --item-thumb-glow: var(--item-thumb-light);
+  }
+
+  .root::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: inherit;
+    background: conic-gradient(
+        from 220.7deg at 52.74% 52.49%,
+        var(--item-thumb-light) 0deg,
+        transparent 131.44deg,
+        transparent 154.86deg,
+        var(--item-thumb-light) 180deg,
+        color-mix(in srgb, var(--item-thumb-light) 50%, transparent) 218.62deg,
+        color-mix(in srgb, var(--item-thumb-light) 50%, transparent) 308.73deg,
+        var(--item-thumb-light) 360deg
+      )
+      border-box;
+    mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) padding-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .root .image {
+    background: transparent;
+  }
+
+  /* Figma item-card's category flap (size=regular): the rarity's 45px corner over the image and the shine, its glyph 16px
+     at 4px from the corner. Exotic keeps the rarity itself here, as Figma's flap does. */
+  .flap {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: 45.28px;
+    height: 45.12px;
+    padding: var(--dcl-space-4) 0 0 var(--dcl-space-4);
+  }
+
+  .flapShape {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .flapSolid {
+    fill: var(--item-thumb-rarity);
+  }
+
+  .flapShadow {
+    fill: var(--dcl-neutrals-shadow);
+    opacity: 0.2;
+  }
+
+  .flapIcon {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    width: 16px;
+    height: 16px;
+  }
+
+  .flapIcon > * {
+    width: 100%;
+    height: 100%;
+  }
+}

@@ -5,6 +5,7 @@ import { CardActionButton } from '../../../components/CardActionButton/CardActio
 import { WebSelect } from '../../../components/InputField/InputFieldWebControls'
 import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'
 import { Modal } from '../../../components/Modal/Modal'
+import { Spinner } from '../../../components/Spinner/Spinner'
 import { textClasses } from '../../../text-styles'
 import {
   GeneralCopy,
@@ -52,6 +53,8 @@ type PlaceDetailProps = {
   chat?: SceneChatView
   /** The signed-in account's own like and save; null until the host has read them. */
   viewer?: { liked: boolean | null; favorite: boolean } | null
+  viewerLoading?: boolean
+  onViewerRetry?: () => void
   /** The account `viewer` and the writes belong to; a choice made under another account is forgotten. */
   account?: string | null
   /** Saves a like (true), a dislike (false) or neither (null); when it rejects, the button goes back. */
@@ -135,7 +138,10 @@ function JumpIn({
   )
 }
 
-type RatingProps = Pick<PlaceDetailProps, 'place' | 'viewer' | 'account' | 'onLike' | 'onFavorite'>
+type RatingProps = Pick<
+  PlaceDetailProps,
+  'place' | 'viewer' | 'viewerLoading' | 'onViewerRetry' | 'account' | 'onLike' | 'onFavorite'
+>
 /** What the visitor pressed under one account; a field they did not press follows the account's saved state. */
 type OwnRating = { account: string | null; liked?: boolean | null; favorite?: boolean }
 
@@ -148,6 +154,8 @@ const glyph = { focusable: false, 'aria-hidden': true } as const
 function usePlaceRating({
   place,
   viewer = null,
+  viewerLoading,
+  onViewerRetry,
   account = null,
   onLike,
   onFavorite
@@ -157,8 +165,11 @@ function usePlaceRating({
   const mine = own.account === account ? own : { account }
   const liked = mine.liked !== undefined ? mine.liked : (viewer?.liked ?? null)
   const favorite = mine.favorite ?? viewer?.favorite ?? false
+  const unknown = Boolean(account) && !viewer
+  const loading = unknown && viewerLoading
   const id = place.id
   const like = (value: boolean) => {
+    if (unknown) return onViewerRetry?.()
     const next = liked === value ? null : value
     setOwn({ ...mine, liked: next })
     onLike(id, next).catch(() =>
@@ -166,6 +177,7 @@ function usePlaceRating({
     )
   }
   const save = () => {
+    if (unknown) return onViewerRetry?.()
     setOwn({ ...mine, favorite: !favorite })
     onFavorite(id, !favorite).catch(() =>
       setOwn((now) => (now.account === account ? { ...now, favorite: mine.favorite } : now))
@@ -173,25 +185,40 @@ function usePlaceRating({
   }
   const favorites = place.favorites ?? 0
   return (
-    <div className={styles.rating} role="group" aria-label="Rate and save this place">
+    <div
+      className={styles.rating}
+      role="group"
+      aria-label="Rate and save this place"
+      aria-busy={loading || undefined}
+    >
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Like"
-        aria-pressed={liked === true}
+        aria-disabled={unknown || undefined}
+        aria-pressed={unknown ? undefined : liked === true}
         onClick={() => like(true)}
         icon={liked === true ? <GeneralLikeFilled {...glyph} /> : <GeneralLike {...glyph} />}
       />
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Dislike"
-        aria-pressed={liked === false}
+        aria-disabled={unknown || undefined}
+        aria-pressed={unknown ? undefined : liked === false}
         onClick={() => like(false)}
         icon={liked === false ? <GeneralDislikeFilled {...glyph} /> : <GeneralDislike {...glyph} />}
       />
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Favorite"
-        aria-pressed={favorite}
+        aria-disabled={unknown || undefined}
+        aria-pressed={unknown ? undefined : favorite}
         onClick={save}
         icon={favorite ? <GeneralFavoritesFilled {...glyph} /> : <GeneralFavorites {...glyph} />}
       />
+      {loading && <Spinner size={16} variant="light" label="Loading saved place actions" />}
       <p className={styles.ratingCounts}>
         {place.approval != null && <span>{place.approval}% likes</span>}
         <span>
@@ -526,12 +553,22 @@ function PlaceDetail({
   scenePicker,
   chat = CHAT_LOADING,
   viewer,
+  viewerLoading,
+  onViewerRetry,
   account,
   onLike,
   onFavorite
 }: PlaceDetailProps) {
   // One state for both layouts: a press stays when the page changes between the card and the live view.
-  const rating = usePlaceRating({ place, viewer, account, onLike, onFavorite })
+  const rating = usePlaceRating({
+    place,
+    viewer,
+    viewerLoading,
+    onViewerRetry,
+    account,
+    onLike,
+    onFavorite
+  })
   const creatorAddress = creator?.address
   if (notFound || !place) {
     return (

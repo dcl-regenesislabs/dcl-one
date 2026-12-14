@@ -14,9 +14,10 @@
     let
       systems = [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
       eachSystem = nixpkgs.lib.genAttrs systems;
+      pnpmOverlay = import ./infra/dev/pnpm-overlay.nix;
       rustPackages = system:
         let
-          pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) ]; };
+          pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) pnpmOverlay ]; };
           rust = pkgs.rust-bin.fromRustupToolchainFile ./services/catalyst/rust-toolchain.toml;
         in { inherit pkgs; craneLib = (crane.mkLib pkgs).overrideToolchain rust; };
       # Three chained layers: third-party crates, Bevy and the crates that use it, the Explorer.
@@ -41,22 +42,36 @@
 
       # `nix build .#bevy-explorer` and `.#bevy-explorer.tests`. An evaluation of the Explorer
       # builds its patched sources, and `nix flake check` evaluates every attribute of
-      # `packages` and `checks`, so the Explorer is in neither.
-      legacyPackages.x86_64-linux = {
-        inherit bevy-explorer;
-        bevy-explorer-deps = bevy-explorer.deps;
-        bevy-explorer-bevy = bevy-explorer.bevy;
-      };
+      # `packages` and `checks`, so the Explorer is in neither. The same holds for its avatar
+      # renderer and the profile-images image that carries it (`nix build .#image-profile-images`),
+      # built for both Linux systems.
+      legacyPackages = nixpkgs.lib.genAttrs [ "aarch64-linux" "x86_64-linux" ] (system:
+        let
+          rust = rustPackages system;
+          avatar-render = import ./infra/packages/avatar-render.nix rust;
+        in { inherit avatar-render; }
+          // import ./infra/containers/profile-images.nix {
+            inherit (rust) pkgs;
+            inherit avatar-render;
+            inherit (self.packages.${system}) catalyst;
+            revision = self.rev or self.dirtyRev or "unversioned";
+          }
+          // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+            inherit bevy-explorer;
+            bevy-explorer-deps = bevy-explorer.deps;
+            bevy-explorer-bevy = bevy-explorer.bevy;
+          });
 
       checks.x86_64-linux.dev-service = import ./infra/dev/service-test {
-        pkgs = import nixpkgs { system = "x86_64-linux"; };
+        pkgs = import nixpkgs { system = "x86_64-linux"; overlays = [ pnpmOverlay ]; };
         devShell = self.devShells.x86_64-linux.default;
         inputs = { inherit nixpkgs rust-overlay crane; };
       };
 
       devShells = eachSystem (system:
         let
-          pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) ]; };
+          pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) pnpmOverlay ]; };
+          shellPnpm = pkgs.pnpm-fleet.override { pnpm_12 = pkgs.pnpm_12.override { nodejs-slim = pkgs.nodejs-slim_26; }; };
           rust = pkgs.rust-bin.fromRustupToolchainFile ./services/catalyst/rust-toolchain.toml;
           dev = pkgs.writeShellScriptBin "foundation-dev" ''
             exec python3 "''${FOUNDATION_DEV_ROOT:?Enter nix develop first}/tooling/dev.py" "$@"
@@ -77,8 +92,9 @@
           };
           default = pkgs.mkShell (environment // {
             packages = with pkgs; [
-              rust nodejs_26 (pnpm.override { nodejs-slim = nodejs-slim_26; })
-              postgresql_18 process-compose watchexec livekit livekit-ingress valkey nats-server python3 bashInteractive
+              rust nodejs_26 shellPnpm
+              postgresql_18 process-compose watchexec livekit livekit-ingress valkey nats-server bashInteractive
+              (python3.withPackages (ps: [ ps.pillow ]))
               gitMinimal git-lfs gh ripgrep libarchive pkg-config cmake clang protobuf curl jq ffmpeg-headless dev
             ];
             LOCALE_ARCHIVE = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.glibcLocales}/lib/locale/locale-archive";
@@ -94,25 +110,32 @@
               pkgs.glibcLocales.override { allLocales = false; locales = [ "C.UTF-8/UTF-8" "en_US.UTF-8/UTF-8" ]; }
             }/lib/locale/locale-archive";
           });
+          # The scene runtime's QuickJS is C built for wasm32 (`just scene-runtime`, which `just wasm`
+          # also runs while it is not built; rendering/bevy-explorer/scene-runtime/build_js_guest.sh).
+          # It takes an unwrapped clang, which adds no flags for the host, and llvm-ar.
+          wasm32C = {
+            CC_wasm32_unknown_unknown = "${pkgs.llvmPackages_21.clang-unwrapped}/bin/clang";
+            AR_wasm32_unknown_unknown = "${pkgs.llvmPackages_21.llvm}/bin/llvm-ar";
+          };
           # The web explorer's loop, `just wasm` in rendering/bevy-explorer/source: the nightly its
           # justfile pins, and wasm-bindgen at that workspace's Cargo.lock version, so wasm-pack
           # downloads neither it nor wasm-opt. No services: the shell hook is the default shell's.
           # Node 26 has no corepack, so the shell carries pnpm and the justfile reads PNPM. This
           # pnpm must not fetch the version a package.json pins: that binary cannot start on NixOS.
-          wasm = pkgs.mkShell {
+          wasm = pkgs.mkShell (wasm32C // {
             packages = with pkgs; [
               (rust-bin.nightly."2026-04-15".default.override {
                 targets = [ "wasm32-unknown-unknown" ];
                 extensions = [ "rust-src" ];
               })
               just wasm-pack wasm-bindgen-cli_0_2_114 binaryen nodejs_26 python3 gitMinimal
-              (pnpm.override { nodejs-slim = nodejs-slim_26; })
+              shellPnpm
               pkg-config cmake clang protobuf
             ] ++ lib.optionals stdenv.hostPlatform.isLinux [ udev ];
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             PNPM = "pnpm";
             pnpm_config_manage_package_manager_versions = "false";
-          };
+          });
           # The native Explorer's loop, `cargo build` and `just native-debug` in
           # rendering/bevy-explorer/source: the toolchain, the build tools and the libraries of the
           # Nix package (infra/packages/bevy-explorer-native.nix). No services. Linux compiles with
@@ -122,16 +145,16 @@
           native = import ./infra/packages/bevy-explorer-native.nix { inherit pkgs; };
           explorerHook = builtins.readFile ./infra/dev/explorer-shell-hook.sh;
           explorerTools = with pkgs; native.tools ++ [
-            rust just python3 gitMinimal nodejs_26 (pnpm.override { nodejs-slim = nodejs-slim_26; })
+            rust just python3 gitMinimal nodejs_26 shellPnpm
           ];
           explorerNode = { PNPM = "pnpm"; pnpm_config_manage_package_manager_versions = "false"; };
           explorer =
-            if pkgs.stdenv.hostPlatform.isDarwin then pkgs.mkShellNoCC (explorerNode // {
+            if pkgs.stdenv.hostPlatform.isDarwin then pkgs.mkShellNoCC (explorerNode // wasm32C // {
               packages = explorerTools;
               buildInputs = [ pkgs.ffmpeg_6-headless ];
               shellHook = explorerHook;
             })
-            else (pkgs.mkShell.override { inherit (native) stdenv; }) (explorerNode // {
+            else (pkgs.mkShell.override { inherit (native) stdenv; }) (explorerNode // wasm32C // {
               packages = explorerTools ++ [ pkgs.rustPlatform.bindgenHook ];
               buildInputs = native.libraries;
               # What the client loads at run time and no binary names: the window system, Vulkan, audio.

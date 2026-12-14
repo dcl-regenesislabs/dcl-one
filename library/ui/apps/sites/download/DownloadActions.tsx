@@ -1,9 +1,7 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { Button } from '../../../components/Button/Button'
+import { ButtonDownload } from '../../../components/ButtonDownload/ButtonDownload'
 import { GeneralApple, GeneralWindows } from '../../../foundations/icons'
-import appStoreBadge from '../assets/download-on-the-app-store.svg'
-import epicIcon from '../assets/epic_icon.svg'
-import googlePlayBadge from '../assets/google_play_cta.svg'
 import googlePlayIcon from '../assets/google_play_icon.svg'
 import iosIcon from '../assets/ios-logo.svg'
 import styles from './DownloadActions.module.css'
@@ -25,9 +23,8 @@ type DownloadAlternative = {
 type DownloadActionsProps = {
   /** Opt into the landing layout (the reference's CTA widths and spacing) without changing other download contexts. */
   appearance?: DownloadAppearance
-  /** The installer for the visitor's OS; absent when none can run there. Without `os` (a desktop
-      the installers do not cover) the label keeps source's blank icon slot. */
-  primary?: { label: ReactNode; os?: DesktopOs; osName?: string; href: string; onClick?: Click }
+  /** The installer for the visitor's OS, named by its mark; absent when none can run there. */
+  primary?: { label: ReactNode; os: DesktopOs; osName?: string; href: string; onClick?: Click }
   epic?: { label: ReactNode; iconLabel: string; href: string; onClick?: Click }
   /** The download counter line, e.g. "Total Downloads: +400K". */
   downloads?: ReactNode
@@ -95,36 +92,25 @@ function DownloadActions({
             .join(' ')}
         >
           {primary ? (
-            <Button className={actionClass} href={primary.href} onClick={primary.onClick}>
-              {/* The OS mark names the platform, so it stays in the label rather than a decorative icon slot.
-                  The space keeps the accessible name "Download for Windows", not "forWindows". */}
-              <span className={styles.label}>
-                {primary.label}{' '}
-                {primary.os ? (
-                  <OsIcon os={primary.os} label={primary.osName} />
-                ) : (
-                  <span className={styles.osSlot} aria-hidden="true" />
-                )}
-              </span>
-            </Button>
+            <ButtonDownload
+              className={actionClass}
+              href={primary.href}
+              onClick={primary.onClick}
+              label={primary.label}
+              platform={primary.os === 'macos' ? 'apple' : 'windows'}
+              platformLabel={primary.osName}
+            />
           ) : null}
           {epic ? (
-            <Button
+            <ButtonDownload
               className={actionClass}
-              variant="inverse"
+              variant="secondary"
               href={epic.href}
               target="_blank"
               onClick={epic.onClick}
-            >
-              <span className={styles.label}>
-                {epic.label}{' '}
-                <img
-                  className={source ? styles.sourceEpicIcon : styles.epic}
-                  src={epicIcon}
-                  alt={epic.iconLabel}
-                />
-              </span>
-            </Button>
+              label={epic.label}
+              platformLabel={epic.iconLabel}
+            />
           ) : null}
         </div>
       ) : null}
@@ -187,30 +173,32 @@ function DownloadActions({
 type StoreBadgeProps = {
   appearance?: DownloadAppearance
   badge: 'app_store' | 'google_play'
-  label: string
+  label?: string
   href: string
   onClick?: Click
 }
 
-/** The official store badge on the primary action, as a new-tab link; the image is decorative, the
-    link is named. */
-function StoreBadge({ badge, label, href, onClick, appearance = 'default' }: StoreBadgeProps) {
+/** The phone's store download, as a new-tab link across its column: "Download on" and the store's mark. */
+function StoreBadge({
+  badge,
+  href,
+  onClick,
+  appearance = 'default',
+  label = 'Download on'
+}: StoreBadgeProps) {
+  const googlePlay = badge === 'google_play'
   return (
-    <Button
+    <ButtonDownload
       className={[styles.store, appearance === 'source' && styles.sourceStore]
         .filter(Boolean)
         .join(' ')}
-      aria-label={label}
       href={href}
       target="_blank"
       onClick={onClick}
-    >
-      <img
-        className={appearance === 'source' ? styles.sourceBadge : styles.badge}
-        src={badge === 'app_store' ? appStoreBadge : googlePlayBadge}
-        alt=""
-      />
-    </Button>
+      platform={googlePlay ? 'google-play' : 'apple'}
+      label={label}
+      platformLabel={googlePlay ? 'Google Play' : 'App Store'}
+    />
   )
 }
 

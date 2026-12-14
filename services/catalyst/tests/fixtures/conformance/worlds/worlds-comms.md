@@ -172,7 +172,7 @@ MISSING 0. The three mints follow upstream's decision order (WC-09).
 | 5 | name owner or `checkAccess` → else 401 (403 on a shared-secret world) | `decide_access` (`can_access`: platform/device and scene bans, setting, then owner; the throttle reservation only for an invalid or failed secret) → 401/403/429 |
 | 6 | scene: `getWorldSceneBaseParcelIncludingUndeployed` → else 404 | scene: `SceneId::parse` + `resolve(WorldScene)` (retired scenes included, `worlds/src/rooms.rs:125-143`); a missing scene answers the world's access (step 5 without the scene) first, then 404 |
 | 7 | scene: comms-gatekeeper scene ban by base parcel (fail-open) → 401 | `decide_access` with the scene: its bans (lobby too, WC-10) → 401 |
-| 8 | capacity: lobby from the 60 s cached LiveKit status, scenes live, `>= MAX_USERS_PER_WORLD` (100) → 503 | capacity from the live presence (`admission_occupancy`, ≤5 s sample), fail closed → 503 |
+| 8 | capacity: lobby from the 60 s cached LiveKit status, scenes live, `>= MAX_USERS_PER_WORLD` (100) → 503 | LiveKit participants (≤5 s sample) and outstanding player grants share the lobby or aggregate scene budget across replicas. A full scope or unavailable authority returns 503. The wallet or source pending-grant quota returns 429 with `Retry-After: 1` |
 | 9 | token | token + `dcl.worldAuthorization` attribute |
 | 10 | clear the throttle on success | clear the throttle when the secret admitted the caller (WC-11) |
 

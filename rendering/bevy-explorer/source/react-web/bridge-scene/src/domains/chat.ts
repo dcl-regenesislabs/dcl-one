@@ -18,7 +18,7 @@ export function registerChat(ctx: Ctx, avatarModifiers: () => AvatarModifierSnap
     BevyApi.sendChat(msg.message, msg.channel)
   })
   ctx.on('sendChatReaction', (msg) => {
-    BevyApi.sendChatReaction(msg.channel, msg.messageId, msg.emoji, msg.remove)
+    BevyApi.sendChatReaction(msg.channel, msg.messageId, msg.emoji, msg.remove, msg.participated)
   })
   // The engine draws the chat bubbles; a translation (or the original back) replaces the text of
   // the one still showing this message.
@@ -80,12 +80,13 @@ export function registerChat(ctx: Ctx, avatarModifiers: () => AvatarModifierSnap
   })
   let lastKey = ''
   ctx.push(throttleByDt(3, () => {
-    const { pulseAbsent } = avatarModifiers()
+    const { pulseAbsent, moderated } = avatarModifiers()
     const members: NearbyMember[] = []
     for (const [, data] of engine.getEntitiesWith(PlayerIdentityData)) {
       const address = data.address
       const key = profileKey(address)
-      if (pulseAbsent.has(key)) continue
+      // nor a player the engine hides from the local user (blocked either way, or banned here)
+      if (pulseAbsent.has(key) || moderated.has(key)) continue
       if (!faces.has(key) || stale.has(key)) {
         const refreshing = faces.has(key)
         stale.delete(key)

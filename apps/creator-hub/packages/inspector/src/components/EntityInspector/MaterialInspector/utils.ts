@@ -33,10 +33,14 @@ export const usesAlphaTest = (transparencyMode: string | number | undefined): bo
   );
 };
 
+// `PBMaterial.gltf` has no field in the form. The input carries it, so a save keeps it.
+const keepGltf = (gltf: PBMaterial['gltf']) => (gltf ? { gltf: { ...gltf } } : {});
+
 export const fromMaterial = (value: PBMaterial): MaterialInput => {
   switch (value.material?.$case) {
     case 'unlit':
       return {
+        ...keepGltf(value.gltf),
         type: MaterialType.MT_UNLIT,
         alphaTest: String(value.material.unlit.alphaTest ?? 0.5),
         castShadows: !!(value.material.unlit.castShadows ?? true),
@@ -48,6 +52,7 @@ export const fromMaterial = (value: PBMaterial): MaterialInput => {
     case 'pbr':
     default:
       return {
+        ...keepGltf(value.gltf),
         type: MaterialType.MT_PBR,
         alphaTest: String(value.material?.pbr.alphaTest ?? 0.5),
         castShadows: !!(value.material?.pbr.castShadows ?? true),
@@ -76,6 +81,7 @@ export const toMaterial = (value: MaterialInput): PBMaterial => {
   switch (value.type) {
     case MaterialType.MT_UNLIT:
       return {
+        ...keepGltf(value.gltf),
         material: {
           $case: 'unlit',
           unlit: {
@@ -94,6 +100,7 @@ export const toMaterial = (value: MaterialInput): PBMaterial => {
         MaterialTransparencyMode.MTM_AUTO,
       );
       return {
+        ...keepGltf(value.gltf),
         material: {
           $case: 'pbr',
           pbr: {

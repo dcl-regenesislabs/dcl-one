@@ -49,7 +49,7 @@ class InTreeCrateTests(unittest.TestCase):
             self.assertEqual([line.split()[1] for line in result.stdout.splitlines()], DIRECTORIES)
 
     def test_command_fails_on_a_directory_with_no_anchor(self):
-        for directory in ("library/vendor/rusty_enet", "rendering/bevy-explorer/source/vendor/basisu"):
+        for directory in ("library/vendor/rusty_enet", "library/vendor/basisu"):
             result = self.run_tool("--offline", directory)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(f"In-tree crate provenance: {directory}: no recorded repository", result.stderr)

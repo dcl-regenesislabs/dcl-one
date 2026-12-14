@@ -20,7 +20,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, address, committee_index, fresh_pass, request, signed, temp_storage, unique,
+    FakeCommittee, address, fresh_pass, index_without_subgraphs, request, signed, temp_storage,
+    unique,
 };
 use crate::storage::Storage;
 
@@ -523,7 +524,7 @@ async fn files(committee: &FakeCommittee) -> Option<Files> {
             denylist.clone(),
             dcl_http::Outbound::for_tests(),
             dcl_http::Outbound::for_tests(),
-            Some(committee_index(committee).await),
+            Some(index_without_subgraphs().await),
             None,
             std::sync::Arc::default(),
             crate::Settings {
@@ -533,7 +534,7 @@ async fn files(committee: &FakeCommittee) -> Option<Files> {
         )
         .unwrap(),
     );
-    let app = super::support::mounted(&state);
+    let app = committee.published(&pool, super::support::mounted(&state));
     Some(Files {
         pool,
         app,
@@ -761,6 +762,72 @@ async fn a_range_is_answered_from_the_file_and_one_past_its_end_is_refused() {
         StatusCode::NOT_FOUND,
         "a range opens nothing private"
     );
+}
+
+/// A file over the inline limit is streamed under a pin of the item-files tree, which the
+/// collector on any process honours; a small one is read whole and pins nothing.
+#[tokio::test]
+async fn a_large_file_is_streamed_under_a_pin_of_its_tree() {
+    let committee = FakeCommittee::down();
+    let Some(f) = files(&committee).await else {
+        return;
+    };
+    let pins = |hash: String| {
+        let pool = f.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM ops.blob_handoff_pins \
+                 WHERE namespace = 'item-files' AND cid = $1 \
+                   AND expires_at > timezone('UTC', clock_timestamp())",
+            )
+            .bind(hash)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (small, _) = file(&f.pool, &f.store, Minted).await;
+    let got = send(
+        &f.app,
+        Anonymous,
+        "GET",
+        &format!("/v1/storage/contents/{small}"),
+        &[],
+    )
+    .await;
+    assert_eq!(got.status, StatusCode::OK);
+    assert_eq!(pins(small).await, 0);
+
+    let mut bytes = unique("large-item-file");
+    bytes.resize(600 * 1024, 3);
+    let hash = dcl_auth::hash_bytes_v1(&bytes);
+    f.store.store(&hash, bytes.clone().into()).await.unwrap();
+    let c = collection(&f.pool, Owner, false, Some(&contract())).await;
+    item(&f.pool, Owner, Some(c), true, false, &hash, Owner).await;
+    record(&f.pool, &hash, bytes.len(), Owner).await;
+    for range in [None, Some("bytes=1-")] {
+        let mut request = request(
+            Anonymous.key(),
+            "GET",
+            &format!("/v1/storage/contents/{hash}"),
+        )
+        .await;
+        if let Some(range) = range {
+            request = request.header("range", range);
+        }
+        let response = f
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+        assert_eq!(pins(hash.clone()).await, 1, "pinned while the body lives");
+        let body = axum::body::to_bytes(response.into_body(), 64 << 20)
+            .await
+            .unwrap();
+        assert_eq!(body, bytes[range.map_or(0, |_| 1)..]);
+    }
 }
 
 #[tokio::test]

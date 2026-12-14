@@ -178,6 +178,7 @@ fn terminal_reasons_park_the_session() {
         PulseDisconnect::InvalidHandshakeField,
         PulseDisconnect::PacketCorrupted,
         PulseDisconnect::InvalidSceneListenerField,
+        PulseDisconnect::SceneListenerGrantRejected,
         PulseDisconnect::Unknown(42),
     ];
 
@@ -258,6 +259,10 @@ fn codes_17_and_18_are_named() {
     assert_eq!(
         PulseDisconnect::from_code(18),
         PulseDisconnect::SceneListenerIpLimitExceeded
+    );
+    assert_eq!(
+        PulseDisconnect::from_code(20),
+        PulseDisconnect::SceneListenerGrantRejected
     );
     assert_eq!(PulseDisconnect::from_code(42), PulseDisconnect::Unknown(42));
 }

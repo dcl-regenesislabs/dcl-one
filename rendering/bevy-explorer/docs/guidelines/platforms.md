@@ -36,8 +36,8 @@ sees a `cfg`. Backend functionality that only one caller needs lives next to tha
   runs the app world; the render world lives in its own worker. The scene loop may sleep for a
   bounded wait between passes (`SCENE_REPLY_POLL`) because it runs on the engine worker; other
   systems and tasks may not block.
-- **The log level is compiled in.** `RUST_LOG` does nothing at runtime on wasm. A debug log you
-  want to see needs a rebuild with the filter changed.
+- **The startup filter is compiled in.** `RUST_LOG` does nothing at runtime on wasm; replace the
+  filter with `/log_filter` instead.
 - **Engine switches are page params, not launch options.** A web-only knob is a `?param=` the
   page reads and hands to a wasm export, like `?guest=`. Adding it to `LaunchOptions` pollutes
   the native `--help` for something native can't use.
@@ -67,6 +67,16 @@ sees a `cfg`. Backend functionality that only one caller needs lives next to tha
   outgrow its cap unnoticed, and the entry ranks as unused until it is read. Reads go through
   `web_cache::find`, which records the use. How the cap and the least-recently-used eviction
   work is in `web_cache.rs` and `deploy/web/service_worker.js`.
+- **A url download leaves the browser's cache out, until the profile image host is fixed.** A
+  stopgap, to remove with decentraland/dcl-one#3483. A download keyed by its url (a profile's
+  face, a url a scene gives) is sent with the `reload` cache mode (`skips_browser_cache` in
+  `crates/ipfs/src/download.rs`). `profile-images.decentraland.org` redirects a face to a bucket
+  that sends its CORS headers only to a request with an `Origin`, and `Vary: Origin` on no other
+  answer. The page shows the player's own face in an `<img>`, a request without an `Origin`, so
+  the browser holds a copy without the headers and answers the engine's request with it, which
+  fails. The engine's own cache is read first, so a url it holds is not downloaded again. A
+  download named by a content hash, and one with no cache key (preview content, an inline
+  entity's files), keep the browser's cache.
 - **Two GPUs: Chrome takes the low-power one.** On a laptop with integrated and discrete GPUs,
   Chrome's WebGPU renders on the integrated one while native wgpu takes the discrete one: on one
   laptop the same web build ran much slower (measurements (evidence supplied for the task)).
@@ -222,3 +232,27 @@ Explorer's wgpu (upstream `v24.0.5` plus the series in `rendering/bevy-explorer/
   first run. Run the headless binary against a scene before pushing anything that touches
   shared systems.
 - Every scene-facing capability needs the headless question answered: see the security page.
+
+### Runtime settings
+
+The headless binary applies these at startup (`src/bin/headless.rs`); the server image sets
+none of them. The settings marked `--orchestrated` spend CPU to hold less memory, which pays on
+a packed server node: a production server is always orchestrated, and a local run keeps the
+allocators' default tuning.
+
+| Setting | What it is | Default | Applies to | Override |
+|---|---|---|---|---|
+| Memory sampling | None (`src/headless/app.rs`): natively the clients read the process's memory four times a second for the debug panel, performance sampler and frame analytics, none of which a run without a renderer has. `MemoryStatus` has no reading | off | every run without a renderer | none |
+| Transparent huge pages | Off for the engine process (`PR_SET_THP_DISABLE`) and, inherited, the sidecar. On a node with THP `always`, the engine otherwise commits several times the memory it uses | off | every headless run on Linux | none |
+| Engine allocator | glibc malloc in a linux-gnu build, mimalloc in the others, chosen at compile time. mimalloc held more of the engine's freed memory than glibc with two arenas and the trim. The sidecar is on mimalloc in every build | per build | every run of that build | none |
+| Engine malloc arenas | The engine's limit on glibc arenas (`mallopt(M_ARENA_MAX)`). glibc's own is 8 per core, and each arena keeps its own free memory | 2 | `--orchestrated`, linux-gnu | none |
+| Engine mmap threshold | The engine's threshold for mapping an allocation on its own is fixed at 128 KiB, glibc's starting value (`mallopt(M_MMAP_THRESHOLD)`). glibc otherwise raises it, up to 32 MiB, each time a mapped block is freed, and a scene's load-time buffers then stay in the heap until the next trim. Fixed, every allocation of that size and over costs an `mmap` and a `munmap`, with fresh zeroed pages. Fixing it also stops glibc raising the trim threshold, so `free` returns the top of an arena over 128 KiB | 128 KiB | `--orchestrated`, linux-gnu | none: overrides glibc's `MALLOC_MMAP_THRESHOLD_` and `glibc.malloc.mmap_threshold` in the engine |
+| Engine memory trim | A thread of the engine calls `malloc_trim`, which returns the freed memory glibc keeps in its arenas | every 10 s | `--orchestrated`, linux-gnu | none |
+| Sidecar purge delay | The sidecar's mimalloc hands freed memory back to the system at once (`MIMALLOC_PURGE_DELAY=0`, set when the engine starts it). mimalloc otherwise waits 10 ms and purges only on the freeing thread's next allocation, which a scene thread that has finished loading may never make, so what a scene's load frees stays resident | 0 ms | `--orchestrated` | none |
+| Tick rate | How many times a second a headless run, server or client, runs its scenes and sends their messages. 60 halves the wait a message spends for the next tick, at about half again the CPU of 30 | 60 | every headless run and the web preview server | `--tick-hz` |
+
+A memory or CPU profile from the desktop client, or from a headless run on macOS, does not
+match the linux server: the allocator, the arenas and the trim differ.
+
+The single-threaded schedules of server mode and `--compute-threads` are described under
+[scheduling](scheduling.md#headless).

@@ -45,7 +45,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDateTime, Utc};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -54,7 +54,7 @@ use super::http::err_json;
 use crate::Address;
 use crate::explore::MirrorSource;
 use crate::http::{Outbound, read_body_capped};
-use crate::jobs::{Jobs, PeriodicCfg};
+use crate::jobs::{Fence, FenceError, Jobs, PeriodicCfg, check_fence};
 
 /// Upstream clamps `limit` to 100.
 pub const PAGE: i64 = 100;
@@ -207,6 +207,15 @@ pub async fn upsert_page(
     rows: &[UpstreamCommunity],
     now: NaiveDateTime,
 ) -> sqlx::Result<u64> {
+    upsert_page_on(&mut *pool.acquire().await?, source, rows, now).await
+}
+
+async fn upsert_page_on(
+    conn: &mut PgConnection,
+    source: &str,
+    rows: &[UpstreamCommunity],
+    now: NaiveDateTime,
+) -> sqlx::Result<u64> {
     let mut by_id: HashMap<Uuid, usize> = HashMap::new();
     let mut unique: Vec<&UpstreamCommunity> = Vec::with_capacity(rows.len());
     for r in rows {
@@ -241,7 +250,7 @@ pub async fn upsert_page(
         .bind(unique.iter().map(|r| r.members_count).collect::<Vec<_>>())
         .bind(now)
         .bind(source)
-        .execute(pool)
+        .execute(conn)
         .await?;
     Ok(res.rows_affected())
 }
@@ -253,15 +262,34 @@ struct PassStart {
     resumed: bool,
 }
 
-async fn begin_pass(pool: &PgPool, source: &str, now: NaiveDateTime) -> sqlx::Result<PassStart> {
+async fn commit(mut tx: Transaction<'_, Postgres>, fence: Option<&Fence>) -> Result<()> {
+    check_fence(fence, &mut tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+fn lease_was_replaced(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<FenceError>()
+        .is_some_and(FenceError::is_fenced)
+}
+
+async fn begin_pass(
+    pool: &PgPool,
+    source: &str,
+    now: NaiveDateTime,
+    fence: Option<&Fence>,
+) -> Result<PassStart> {
+    let mut tx = pool.begin().await?;
     let row: Option<(Option<NaiveDateTime>, Option<i64>, i64)> = sqlx::query_as(
         "SELECT pass_started_at, next_offset, pass_rows \
          FROM social.community_mirror_state WHERE source_url = $1",
     )
     .bind(source)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if let Some((Some(started_at), Some(offset), rows)) = row {
+        commit(tx, fence).await?;
         return Ok(PassStart {
             started_at,
             offset,
@@ -279,8 +307,9 @@ async fn begin_pass(pool: &PgPool, source: &str, now: NaiveDateTime) -> sqlx::Re
     )
     .bind(source)
     .bind(now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    commit(tx, fence).await?;
     Ok(PassStart {
         started_at: now,
         offset: 0,
@@ -289,7 +318,12 @@ async fn begin_pass(pool: &PgPool, source: &str, now: NaiveDateTime) -> sqlx::Re
     })
 }
 
-async fn advance(pool: &PgPool, source: &str, next_offset: i64, rows: i64) -> sqlx::Result<()> {
+async fn advance(
+    conn: &mut PgConnection,
+    source: &str,
+    next_offset: i64,
+    rows: i64,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE social.community_mirror_state \
          SET next_offset = $2, pass_rows = $3, updated_at = $4 WHERE source_url = $1",
@@ -298,24 +332,50 @@ async fn advance(pool: &PgPool, source: &str, next_offset: i64, rows: i64) -> sq
     .bind(next_offset)
     .bind(rows)
     .bind(Utc::now().naive_utc())
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
 
-async fn record_error(pool: &PgPool, source: &str, error: &str) {
-    let _ = sqlx::query(
-        "UPDATE social.community_mirror_state SET last_error = $2, updated_at = $3 \
-         WHERE source_url = $1",
+async fn record_page_error(
+    pool: &PgPool,
+    source: &str,
+    error: &str,
+    next_offset: Option<i64>,
+    fence: Option<&Fence>,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE social.community_mirror_state SET last_error = $2, updated_at = $3, \
+         next_offset = COALESCE($4, next_offset) WHERE source_url = $1",
     )
     .bind(source)
     .bind(error)
     .bind(Utc::now().naive_utc())
-    .execute(pool)
-    .await;
+    .bind(next_offset)
+    .execute(&mut *tx)
+    .await?;
+    commit(tx, fence).await
 }
 
-async fn finish_pass(pool: &PgPool, source: &str, out: &PassOutcome) -> sqlx::Result<()> {
+async fn finish_pass(
+    pool: &PgPool,
+    source: &str,
+    out: &mut PassOutcome,
+    cutoff: Option<NaiveDateTime>,
+    fence: Option<&Fence>,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    if let Some(cutoff) = cutoff {
+        match sweep_unlisted_on(&mut tx, cutoff).await? {
+            SweepOutcome::Deactivated(ids) => {
+                out.deactivated = ids.len() as u64;
+                out.deactivated_ids = ids;
+            }
+            SweepOutcome::Refused { .. } => out.sweep_refused = true,
+        }
+    }
+
     let error = (!out.complete).then(|| {
         let mut reason = format!(
             "{} failed pages{}",
@@ -342,9 +402,9 @@ async fn finish_pass(pool: &PgPool, source: &str, out: &PassOutcome) -> sqlx::Re
     .bind(crate::casts::len_i64(out.upserted))
     .bind(crate::casts::count_i64(out.deactivated))
     .bind(error)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    commit(tx, fence).await
 }
 
 async fn fetch_page(client: &Outbound, url: &str) -> Result<(Vec<Value>, Option<i64>)> {
@@ -372,8 +432,19 @@ pub async fn run_pass(
     grace: Duration,
     cancel: &CancellationToken,
 ) -> Result<PassOutcome> {
+    run_pass_fenced(client, pool, cfg, grace, cancel, None).await
+}
+
+async fn run_pass_fenced(
+    client: &Outbound,
+    pool: &PgPool,
+    cfg: &MirrorConfig,
+    grace: Duration,
+    cancel: &CancellationToken,
+    fence: Option<&Fence>,
+) -> Result<PassOutcome> {
     let base = cfg.source.base();
-    let start = begin_pass(pool, base, Utc::now().naive_utc()).await?;
+    let start = begin_pass(pool, base, Utc::now().naive_utc(), fence).await?;
     let mut out = PassOutcome {
         // The cursor does not record the pages skipped before the
         // interruption, so a resumed pass never counts as complete.
@@ -415,12 +486,14 @@ pub async fn run_pass(
                 let listed = crate::casts::len_i64(rows.len());
                 let parsed: Vec<UpstreamCommunity> = rows.iter().filter_map(extract).collect();
                 out.skipped_rows += rows.len() - parsed.len();
-                let landed = upsert_page(pool, base, &parsed, Utc::now().naive_utc()).await?;
+                let mut tx = pool.begin().await?;
+                let landed = upsert_page_on(&mut tx, base, &parsed, Utc::now().naive_utc()).await?;
                 let unique = parsed.iter().map(|r| r.id).collect::<HashSet<_>>().len();
                 out.local_conflicts += unique.saturating_sub(crate::casts::to_usize(landed));
                 out.upserted += crate::casts::to_usize(landed);
                 offset += PAGE;
-                advance(pool, base, offset, crate::casts::len_i64(out.upserted)).await?;
+                advance(&mut tx, base, offset, crate::casts::len_i64(out.upserted)).await?;
+                commit(tx, fence).await?;
                 if listed < PAGE || total.is_some_and(|t| offset >= t) {
                     break;
                 }
@@ -431,30 +504,28 @@ pub async fn run_pass(
                 out.complete = false;
                 failures += 1;
                 tracing::warn!(error = %e, url = %url, "community mirror: page fetch failed");
-                record_error(pool, base, &format!("{e:#}")).await;
-                if failures >= MAX_CONSECUTIVE_PAGE_FAILURES {
-                    break;
+                let next = (failures < MAX_CONSECUTIVE_PAGE_FAILURES).then_some(offset + PAGE);
+                if let Err(err) =
+                    record_page_error(pool, base, &format!("{e:#}"), next, fence).await
+                {
+                    if next.is_some() || lease_was_replaced(&err) {
+                        return Err(err);
+                    }
+                    tracing::warn!(error = %err, "community mirror: final page diagnostic write failed");
                 }
-                offset += PAGE;
-                advance(pool, base, offset, crate::casts::len_i64(out.upserted)).await?;
+                let Some(next) = next else { break };
+                offset = next;
             }
         }
     }
 
-    out.thumbnails_found = probe_thumbnails(client, pool, &cfg.thumbnail_base, cancel).await;
-
-    if out.complete && out.upserted > 0 {
+    out.thumbnails_found =
+        probe_thumbnails(client, pool, &cfg.thumbnail_base, cancel, fence).await?;
+    let cutoff = (out.complete && out.upserted > 0).then(|| {
         let grace = chrono::Duration::from_std(grace).unwrap_or(chrono::Duration::hours(2));
-        let cutoff = start.started_at - grace;
-        match sweep_unlisted(pool, cutoff).await? {
-            SweepOutcome::Deactivated(ids) => {
-                out.deactivated = ids.len() as u64;
-                out.deactivated_ids = ids;
-            }
-            SweepOutcome::Refused { .. } => out.sweep_refused = true,
-        }
-    }
-    finish_pass(pool, base, &out).await?;
+        start.started_at - grace
+    });
+    finish_pass(pool, base, &mut out, cutoff, fence).await?;
     Ok(out)
 }
 
@@ -466,7 +537,8 @@ async fn probe_thumbnails(
     pool: &PgPool,
     base: &MirrorSource,
     cancel: &CancellationToken,
-) -> usize {
+    fence: Option<&Fence>,
+) -> Result<usize> {
     let ids: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT community_id FROM social.community_mirror WHERE thumbnail_url IS NULL \
          ORDER BY community_id LIMIT $1",
@@ -478,7 +550,7 @@ async fn probe_thumbnails(
         Ok(ids) => ids,
         Err(e) => {
             tracing::warn!(error = %e, "community mirror: thumbnail candidates query failed");
-            return 0;
+            return Ok(0);
         }
     };
     let mut found = 0;
@@ -501,20 +573,27 @@ async fn probe_thumbnails(
                 false
             }
         };
-        if is_image
-            && sqlx::query(
-                "UPDATE social.community_mirror SET thumbnail_url = $2 WHERE community_id = $1",
-            )
-            .bind(id)
-            .bind(&url)
-            .execute(pool)
-            .await
-            .is_ok()
-        {
-            found += 1;
+        if is_image {
+            let stored = async {
+                let mut tx = pool.begin().await?;
+                sqlx::query(
+                    "UPDATE social.community_mirror SET thumbnail_url = $2 WHERE community_id = $1",
+                )
+                .bind(id)
+                .bind(&url)
+                .execute(&mut *tx)
+                .await?;
+                commit(tx, fence).await
+            }
+            .await;
+            match stored {
+                Ok(()) => found += 1,
+                Err(e) if lease_was_replaced(&e) => return Err(e),
+                Err(e) => tracing::warn!(error = %e, "community mirror: thumbnail write failed"),
+            }
         }
     }
-    found
+    Ok(found)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -527,13 +606,20 @@ pub enum SweepOutcome {
 /// keeping their local members, behind the volume fuse. Local communities
 /// are never candidates.
 pub async fn sweep_unlisted(pool: &PgPool, cutoff: NaiveDateTime) -> sqlx::Result<SweepOutcome> {
+    sweep_unlisted_on(&mut *pool.acquire().await?, cutoff).await
+}
+
+async fn sweep_unlisted_on(
+    conn: &mut PgConnection,
+    cutoff: NaiveDateTime,
+) -> sqlx::Result<SweepOutcome> {
     let (candidates, mirrored): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE m.fetched_at < $1), count(*) \
          FROM social.community_mirror m JOIN social.communities c ON c.id = m.community_id \
          WHERE c.active AND c.origin = 'upstream'",
     )
     .bind(cutoff)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
     let threshold = SWEEP_FUSE_MIN_CANDIDATES.max(mirrored / 5);
     if candidates > threshold {
@@ -556,7 +642,7 @@ pub async fn sweep_unlisted(pool: &PgPool, cutoff: NaiveDateTime) -> sqlx::Resul
     )
     .bind(cutoff)
     .bind(Utc::now().naive_utc())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     Ok(SweepOutcome::Deactivated(deactivated))
 }
@@ -658,7 +744,8 @@ pub fn spawn_job(state: SharedState, client: Outbound, cfg: MirrorConfig, jobs: 
         let (client, pool, cfg, state) = (client.clone(), pool.clone(), cfg.clone(), state.clone());
         async move {
             let grace = cfg.interval.saturating_mul(2);
-            let out = run_pass(&client, &pool, &cfg, grace, &ctx.cancel).await?;
+            let out =
+                run_pass_fenced(&client, &pool, &cfg, grace, &ctx.cancel, ctx.fence()).await?;
             for id in &out.deactivated_ids {
                 state.community_closed_to_worlds(crate::shared::identity::CommunityId::from_uuid(
                     *id,

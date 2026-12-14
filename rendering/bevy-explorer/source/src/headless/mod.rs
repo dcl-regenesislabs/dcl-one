@@ -7,10 +7,12 @@
 
 mod app;
 mod logs;
+mod pulse_grant;
+pub use pulse_grant::{add_scene_grant, grant_control_event, grant_response, starting_event};
 mod stats;
 pub use stats::{scene_stats_sample, source_window_seconds, EmittedSceneStats};
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-pub use app::{assemble, config, scene_runtime_resources};
+pub use app::{assemble, config, scene_runtime_resources, setup_runtime_entities};
 pub use logs::{drain_scene_logs, scene_log_level, SceneLogReceivers};

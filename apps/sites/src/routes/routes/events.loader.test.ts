@@ -3,10 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CatalystError } from "@/data/lib/catalyst/client";
 import { fetchEvent, fetchEvents } from "@/data/lib/catalyst/places/events";
-import { fetchMostActivePlaces } from "@/data/lib/catalyst/places/index";
 import { loadJumpPlace } from "@/data/lib/catalyst/jump/place-lookup";
 import { eventsPageKeys } from "@/data/lib/catalyst/places/events-page";
-import { eventRecord, placeRecord } from "@/features/events/fixtures";
+import { eventRecord } from "@/features/events/fixtures";
 import { requestSessionContext } from "@/core/lib/telemetry/session";
 import { headers, loader } from "./events";
 
@@ -14,10 +13,6 @@ vi.mock("@/data/lib/catalyst/places/events", async (original) => ({
   ...(await original<typeof import("@/data/lib/catalyst/places/events")>()),
   fetchEvents: vi.fn(),
   fetchEvent: vi.fn(),
-}));
-vi.mock("@/data/lib/catalyst/places/index", async (original) => ({
-  ...(await original<typeof import("@/data/lib/catalyst/places/index")>()),
-  fetchMostActivePlaces: vi.fn(),
 }));
 vi.mock("@/data/lib/catalyst/jump/place-lookup", () => ({
   loadJumpPlace: vi.fn(),
@@ -53,7 +48,6 @@ describe("the /events loader", () => {
   beforeEach(() => {
     vi.mocked(fetchEvents).mockResolvedValue({ data: [eventRecord()], total: 1 });
     vi.mocked(fetchEvent).mockResolvedValue(eventRecord({ id: "deep" }));
-    vi.mocked(fetchMostActivePlaces).mockResolvedValue([placeRecord()]);
     vi.mocked(loadJumpPlace).mockResolvedValue(null);
   });
 
@@ -87,6 +81,54 @@ describe("the /events loader", () => {
     });
   });
 
+  describe("when the URL names a date range", () => {
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2099-06-01T12:00:00Z"));
+      result = await load("/events?from=2099-06-03&to=2099-06-04");
+      vi.useRealTimers();
+    });
+
+    it("should read the calendar up to two days past the range, without a lower bound", () => {
+      expect(vi.mocked(fetchEvents)).toHaveBeenCalledWith(
+        { list: "active", to: "2099-06-06T00:00:00.000Z", recurrent: false, limit: 500, offset: 0 },
+        expect.anything(),
+      );
+    });
+
+    it("should hand the page the dated calendar read the page asks for", () => {
+      expect(keys(result.data)).toContain(JSON.stringify(eventsPageKeys.calendar("2099-06-06T00:00:00.000Z")));
+      expect(keys(result.data)).not.toContain(JSON.stringify(eventsPageKeys.calendar()));
+    });
+  });
+
+  describe("when the URL's date range is invalid", () => {
+    it("should read the undated calendar", async () => {
+      result = await load("/events?from=2099-02-30&to=nope");
+      expect(keys(result.data)).toContain(JSON.stringify(eventsPageKeys.calendar()));
+    });
+  });
+
+  describe("when a dated calendar read fails on a later page", () => {
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2099-06-01T12:00:00Z"));
+      vi.mocked(fetchEvents).mockImplementation(async (params) => {
+        if (params?.list !== "active") return { data: [eventRecord()], total: 1 };
+        if (params.offset) throw new CatalystError("down", "/events/v1/events", 502);
+        const limit = params.limit ?? 0;
+        return { data: Array.from({ length: limit }, (_, i) => eventRecord({ id: `e${i}` })), total: limit, received: limit };
+      });
+      result = await load("/events?from=2099-06-03&to=2099-06-04");
+      vi.useRealTimers();
+    });
+
+    it("should answer 503 rather than a partial calendar", () => {
+      expect(result.status).toBe(503);
+      expect(keys(result.data)).not.toContain(JSON.stringify(eventsPageKeys.calendar("2099-06-06T00:00:00.000Z")));
+    });
+  });
+
   describe("when the calendar's upstream fails", () => {
     beforeEach(async () => {
       vi.mocked(fetchEvents).mockImplementation(async (params) => {
@@ -116,9 +158,10 @@ describe("the /events loader", () => {
 
   describe("when only Live Now fails", () => {
     beforeEach(async () => {
-      vi.mocked(fetchMostActivePlaces).mockRejectedValue(
-        new CatalystError("down", "/places", 502),
-      );
+      vi.mocked(fetchEvents).mockImplementation(async (params) => {
+        if (params?.list === "live") throw new CatalystError("down", "/events/v1/events", 502);
+        return { data: [eventRecord()], total: 1 };
+      });
       result = await load("/events");
     });
 

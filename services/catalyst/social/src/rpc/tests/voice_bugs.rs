@@ -409,7 +409,7 @@ async fn accept_and_reject_race_has_one_winner_without_resurrection() {
         );
         assert!(
             rig.db
-                .incoming_private_voice_chat(&callee)
+                .incoming_private_voice_chat(&callee, EXPIRATION_MS)
                 .await
                 .unwrap()
                 .is_none()

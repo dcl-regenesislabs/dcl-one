@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import * as auth from '@explorer-core/features/auth/sso'
 import { PlacesBrowser } from '../features/places/PlacesBrowser'
 import { clearPlacesCache, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { isEditableTarget } from '../lib/bindingLabels'
+import { renderSettled } from './harness'
 
 const place = (id: string, title: string, extra: Partial<DiscoverPlace> = {}): DiscoverPlace => ({
   id,
@@ -40,6 +42,124 @@ function servePlaces(): void {
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 beforeEach(clearPlacesCache)
+
+describe('when a Places section tab is chosen', () => {
+  beforeEach(servePlaces)
+
+  it('should select the next section with ArrowRight and keep the selected tab in the tab order', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    const user = userEvent.setup()
+    const tabs = within(screen.getByRole('tablist', { name: 'Places sections' }))
+    const explore = tabs.getByRole('tab', { name: 'Explore' })
+    const recent = tabs.getByRole('tab', { name: 'Recent' })
+    explore.focus()
+
+    await user.keyboard('{ArrowRight}')
+
+    expect(recent).toHaveFocus()
+    expect(recent).toHaveAttribute('aria-selected', 'true')
+    expect(recent.tabIndex).toBe(0)
+    expect(explore.tabIndex).toBe(-1)
+  })
+
+  it('should release focus from a section the pointer clicks, so a later ArrowRight switches no section', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    const user = userEvent.setup()
+    const tabs = within(screen.getByRole('tablist', { name: 'Places sections' }))
+    const recent = tabs.getByRole('tab', { name: 'Recent' })
+
+    await user.click(recent)
+    await user.keyboard('{ArrowRight}')
+
+    expect(recent).not.toHaveFocus()
+    expect(recent).toHaveAttribute('aria-selected', 'true')
+    expect(tabs.getByRole('tab', { name: 'Favorites' })).toHaveAttribute('aria-selected', 'false')
+  })
+})
+
+describe('when the Places browser shows its category chips', () => {
+  beforeEach(servePlaces)
+
+  it('should list them in the product order, with All first, Featured after it and Shop last', async () => {
+    await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
+
+    const chips = within(screen.getByRole('group', { name: 'Categories' })).getAllByRole('button')
+
+    expect(chips.map((chip) => chip.textContent)).toEqual(['all', 'featured', 'social', 'game', 'music', 'art', 'fashion', 'sports', 'education', 'business', 'shop'])
+  })
+})
+
+describe('when the Featured chip is chosen', () => {
+  const requests = (): string[] => vi.mocked(fetch).mock.calls.map(([url]) => String(url))
+  const chip = (name: string): HTMLElement => within(screen.getByRole('group', { name: 'Categories' })).getByRole('button', { name })
+
+  beforeEach(servePlaces)
+
+  it('should show the curated places only, read from the destinations feed with no category', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    const results = screen.getByRole('region', { name: 'Places results' })
+    expect(await within(results).findByRole('button', { name: /Busy Club/ })).toBeInTheDocument()
+
+    await userEvent.click(chip('featured'))
+
+    expect(await within(results).findByRole('button', { name: /Curated World/ })).toBeInTheDocument()
+    expect(within(results).queryByRole('button', { name: /Busy Club/ })).not.toBeInTheDocument()
+    expect(chip('featured')).toHaveAttribute('aria-pressed', 'true')
+    const read = requests().at(-1)!
+    expect(read).toContain('/destinations?')
+    expect(read).toContain('only_highlighted=true')
+    expect(read).not.toContain('categories=')
+  })
+
+  it('should turn Filter & Sort off, and on again with another chip', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    const sort = screen.getByRole('button', { name: /Filter & Sort/ })
+    expect(sort).toBeEnabled()
+
+    await userEvent.click(chip('featured'))
+    expect(sort).toBeDisabled()
+
+    await userEvent.click(chip('all'))
+    expect(sort).toBeEnabled()
+  })
+
+  it('should leave the sort chosen before it aside, and take it up again with another chip', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: /Filter & Sort/ }))
+    await userEvent.click(screen.getByRole('option', { name: 'Most liked' }))
+    await waitFor(() => expect(requests().at(-1)).toContain('order_by=like_score_best'))
+
+    await userEvent.click(chip('featured'))
+    await waitFor(() => expect(requests().at(-1)).toContain('only_highlighted=true'))
+    expect(requests().at(-1)).toContain('/destinations?')
+    expect(requests().at(-1)).not.toContain('like_score_best')
+
+    await userEvent.click(chip('art'))
+    await waitFor(() => expect(requests().at(-1)).toContain('categories=art'))
+    expect(requests().at(-1)).toContain('order_by=like_score_best')
+  })
+
+  it('should leave the Recent section for Explore, and Recent should leave it for All', async () => {
+    render(<PlacesBrowser onPick={vi.fn()} />)
+    const tab = (name: string): HTMLElement => screen.getByRole('tab', { name })
+    await userEvent.click(tab('Recent'))
+    await waitFor(() => expect(requests().at(-1)).toContain('order_by=created_at'))
+
+    await userEvent.click(chip('featured'))
+    expect(tab('Explore')).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(requests().at(-1)).toContain('only_highlighted=true'))
+
+    const results = screen.getByRole('region', { name: 'Places results' })
+    expect(await within(results).findByRole('button', { name: /Curated World/ })).toBeInTheDocument()
+    expect(within(results).queryByRole('button', { name: /Busy Club/ })).not.toBeInTheDocument()
+
+    await userEvent.click(tab('Recent'))
+    expect(chip('all')).toHaveAttribute('aria-pressed', 'true')
+    expect(chip('featured')).toHaveAttribute('aria-pressed', 'false')
+    // the newest places again, which the cache still holds
+    expect(await within(results).findByRole('button', { name: /Busy Club/ })).toBeInTheDocument()
+  })
+})
 
 describe('places browser', () => {
   it('shows the places a search finds when the worlds search is down', async () => {
@@ -235,5 +355,85 @@ describe('places browser', () => {
     expect(await within(results).findByText('No results', undefined, { timeout: 2000 })).toBeInTheDocument()
     expect(within(results).getByText('Nothing matched your search.')).toBeInTheDocument()
     expect(within(results).queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  describe('when the player uses the search field', () => {
+    let fetchMock: ReturnType<typeof vi.fn>
+    const searched = (term: string): unknown[] => fetchMock.mock.calls.filter(([url]) => String(url).includes(`search=${term}`))
+
+    beforeEach(() => {
+      fetchMock = vi.fn((url: string) => {
+        const data = url.includes('search=plaza') ? [other] : [busy]
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, total: data.length, data })))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+    })
+
+    it('should be the search box named Search places, a text field that keeps typed keys from the game', async () => {
+      await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      expect(field).toHaveAttribute('placeholder', 'Search')
+      expect(isEditableTarget(field)).toBe(true)
+    })
+
+    it('should focus the field from a pointer click anywhere on its box', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.click(field.parentElement!)
+      expect(field).toHaveFocus()
+    })
+
+    it('should run the search on Enter without waiting out the debounce', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      fireEvent.change(field, { target: { value: 'plaza' } })
+      expect(searched('plaza')).toEqual([])
+      fireEvent.keyDown(field, { key: 'Enter' })
+      await waitFor(() => expect(searched('plaza')).toHaveLength(1), { timeout: 150 })
+    })
+
+    it('should empty the query on Escape, as the native search field did, and bring the places back', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await userEvent.keyboard('{Escape}')
+      expect(field).toHaveValue('')
+      expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 2000 })).toBeInTheDocument()
+    })
+
+    it('should leave Enter and Escape of an IME composition to the composition: no early search, no emptied query', async () => {
+      await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      fireEvent.change(field, { target: { value: 'plaza' } })
+      fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', isComposing: true })
+      fireEvent.keyDown(field, { key: 'Escape', code: 'Escape', keyCode: 229 })
+      expect(field).toHaveValue('plaza')
+      expect(searched('plaza')).toEqual([])
+    })
+
+    it('should empty the field from its clear button, bring the places back and give the keys back to the game', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull()
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+      expect(field).toHaveValue('')
+      expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 2000 })).toBeInTheDocument()
+      expect(isEditableTarget(document.activeElement)).toBe(false)
+    })
+
+    it('should not search for a query of spaces only', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const results = screen.getByRole('region', { name: 'Places results' })
+      await within(results).findByRole('button', { name: /Busy Club/ })
+      const before = fetchMock.mock.calls.length
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search places' }), { target: { value: '   ' } })
+      fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search places' }), { key: 'Enter' })
+      expect(results).toHaveAttribute('aria-busy', 'false')
+      expect(fetchMock.mock.calls.slice(before).filter(([url]) => String(url).includes('search='))).toEqual([])
+      expect(within(results).getByRole('button', { name: /Busy Club/ })).toBeInTheDocument()
+    })
   })
 })

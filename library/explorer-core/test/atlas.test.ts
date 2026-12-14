@@ -273,28 +273,30 @@ describe('rect helpers', () => {
 })
 
 describe('the tile manifest', () => {
-  const manifest = parseSatelliteManifest({ sections: { '0,0': 'v 1', '3,4': '2026-11-19' } })
+  const manifest = parseSatelliteManifest({ sections: { '0,0': 'v_1', '3,4': '2026-11-19' } })
 
   it('keeps the sections with a version', () => {
     expect(manifest).toEqual(
       new Map([
-        ['0,0', 'v 1'],
+        ['0,0', 'v_1'],
         ['3,4', '2026-11-19']
       ])
     )
   })
 
   it('drops malformed sections and rejects other documents', () => {
-    expect(parseSatelliteManifest({ sections: { '0,0': 'v1', x: 'v1', '1,1': 3, '2,2': '' } })).toEqual(new Map([['0,0', 'v1']]))
+    expect(parseSatelliteManifest({ sections: { '0,0': 'v1', x: 'v1', '1,1': 3, '2,2': '', '5,5': '..', '8,1': 'v1', '3,3': '../v1', '4,4': 'v 1' } })).toEqual(new Map([['0,0', 'v1']]))
     expect(parseSatelliteManifest(null)).toBeNull()
     expect(parseSatelliteManifest({})).toBeNull()
+    expect(parseSatelliteManifest({ sections: [] })).toBeNull()
+    expect(parseSatelliteManifest({ sections: {} })).toEqual(new Map())
     expect(parseSatelliteManifest('sections')).toBeNull()
   })
 
   it('builds the tile path from its section, version, level and position', () => {
-    expect(satelliteTilePath(manifest as ReadonlyMap<string, string>, { level: 3, i: 0, j: 0 })).toBe('sections/0%2C0/v%201/3/0%2C0.ktx2')
+    expect(satelliteTilePath(manifest as ReadonlyMap<string, string>, { level: 3, i: 0, j: 0 })).toBe('sections/0%2C0/v_1/3/0%2C0.jpg')
     // level 5 tile (13, 17) lies in section (3, 4)
-    expect(satelliteTilePath(manifest as ReadonlyMap<string, string>, { level: 5, i: 13, j: 17 })).toBe('sections/3%2C4/2026-11-19/5/13%2C17.ktx2')
+    expect(satelliteTilePath(manifest as ReadonlyMap<string, string>, { level: 5, i: 13, j: 17 })).toBe('sections/3%2C4/2026-11-19/5/13%2C17.jpg')
   })
 
   it('has no path for a section the manifest lacks', () => {

@@ -4,7 +4,7 @@ import "../../test-setup";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PRIMARY_WEARABLE, ShopHarness, type CatalogAnswers } from "../fixtures";
+import { catalogRow, defaultAnswers, PRIMARY_WEARABLE, ShopHarness, type CatalogAnswers } from "../fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import OverviewOutfitsRow, { orderOutfitsByRecency } from "./OverviewOutfitsRow";
 
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const look = (id: string, name: string, items: { contractAddress: string; itemId: string }[]) => ({
+const look = (id: string, name: string, items: { contractAddress: string; itemId: string; network?: string }[]) => ({
   id,
   name,
   thumbnailHash: "",
@@ -51,6 +51,20 @@ describe("the overview's Buy the Look row", () => {
     expect(within(cards[0]!).getByText("12 Credits")).toBeTruthy();
     expect(getComputedStyle(within(cards[0]!).getByText("12 Credits"))).toMatchObject({ position: "absolute", width: "1px", overflow: "hidden" });
     expect(cards[0]!.getAttribute("href")).toBe("/shop/items/outfits/o1");
+  });
+
+  it("leaves out a look whose item, saved without its network, has an item on both networks; offers one that names its network", async () => {
+    const hat = { contractAddress: PRIMARY_WEARABLE.contractAddress, itemId: PRIMARY_WEARABLE.itemId! };
+    const items = defaultAnswers()["/v3/catalog/items"]!(new URL("http://shop.test/v3/catalog/items")) as { data: unknown[] };
+    // The catalogue's item 7 on Polygon, and the Ethereum item at the same address and ID.
+    const twin = catalogRow({ ...PRIMARY_WEARABLE, chainId: 1, network: "ETHEREUM", name: "Ethereum Twin" });
+    row({
+      "/v1/outfits": { outfits: [look("o1", "Ambiguous Look", [hat]), look("o2", "Named Look", [{ ...hat, network: "MATIC" }])] },
+      "/v3/catalog/items": { data: [...items.data, twin], total: items.data.length + 1 },
+    });
+    const section = await screen.findByTestId("outfits-row");
+    await waitFor(() => expect(within(section).getAllByTestId("outfit-card")).toHaveLength(1));
+    expect(within(section).getByTestId("outfit-card")).toHaveTextContent("Named Look");
   });
 });
 

@@ -19,6 +19,12 @@ corepack pnpm@12.21.0 run build
 
 `build` bundles `src/index.ts` into `bin/game.js` and type-checks it.
 
+The scene builds with the SDK published from the `experimental-bevy`
+branch of `decentraland/js-sdk-toolchain`, its final build (the version is in `package.json`).
+The SDK in `library/js-sdk-toolchain` does not export `AvatarMovement` or
+`AvatarMovementInfo`, and its `raycastSystem` has no `shape` or `includeWorld` option
+([decision](../../../../docs/adr/2026-10-26-sdk-in-dcl-one.md)); the scene uses all of them.
+
 ## Tests
 
 ```sh
@@ -32,11 +38,17 @@ imports, by esbuild, a development dependency pinned to the version the SDK's `s
 builds the scene with. The SDK's runtime entry (`@dcl/sdk`) and the engine's `~system/*` modules
 exist only inside the engine, so the bundle replaces them with empty modules. A test reaches the
 scene's logic through its exported functions: the vertical model's state and step
-(`src/vertical.ts`), the gait each key moves at under an input modifier (`src/parameters.ts`), the
+(`src/vertical.ts`), the steep face the ground casts find and the slope state (`src/ground.ts`,
+`src/slope.ts`), the gait each key moves at under an input modifier (`src/parameters.ts`), the
 reply's horizontal velocity and the move speed the animation reads (`src/horizontal.ts`), the
-animator and its state machine (`src/animator.ts`, `src/character-animator.ts`), and the
-animator's parameters as the scene derives them from the movement model, with the jump, glide and
-emote rules (`src/animation-parameters.ts`).
+animator and its state machine (`src/animator.ts`, `src/character-animator.ts`), the animator's
+parameters as the scene derives them from the movement model, with the jump, glide, slope slide and
+emote rules and the gait of a move the engine makes itself (`src/animation-parameters.ts`), that
+move's emote rule (`src/emote.ts`), the 0.25 s blend out of standing when the animation turns
+non-idle, a playing emote included (`src/start-blend.ts`), the movement sounds each tick lists, with the glider's opening
+and closing timed with the clips that open and close it (`src/sounds.ts`), the glider's loops, their
+volumes and where they play (`src/glider-sound.ts`), and the files the scene preloads, which must
+hold every audio file under `assets/` (`src/index.ts`).
 
 `typecheck` checks the scene (`tsconfig.json`, which covers `src/`) and then the tests with the
 modules they import (`test/tsconfig.json`), with Node.js's types in place of the scene runtime's.
@@ -59,7 +71,13 @@ on the ground in its reply (`src/vertical.ts`, `src/horizontal.ts`):
   edge it walks off;
 - step up: the avatar climbs a riser from 0.05m to 0.45m high. A move at 5.5m/s or faster climbs
   ahead of the riser and reaches the tread with the face; a slower one climbs once it touches the
-  face, over 0.1s.
+  face, over 0.1s;
+- steep face: off walkable ground, on a face steeper than 46.5 degrees, the avatar slides down
+  at g along the face, less a scene's steady force up (`src/slope.ts`); faces that hold it still
+  leave it stuck, which counts as ground for the jump, the fall and the pose, not for the
+  horizontal move. The rules and their numbers are in the
+  [decisions guide](../../docs/guidelines/decisions.md#deliberate-divergences-from-unity), under
+  "The local player slides down a face too steep to stand on".
 
 It reads the ground with four casts a tick: the avatar's capsule and a ray down from the feet,
 the capsule along the facing (1.3m) and a ray down onto the tread past the face that cast finds.

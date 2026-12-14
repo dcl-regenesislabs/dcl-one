@@ -9,6 +9,7 @@ import type { Item } from '@/data/lib/creators/items'
 import type { Collection } from '@/data/lib/creators/collections'
 import type { CollectionCuration } from '@/data/lib/creators/curation'
 import { collectionCurationKey, collectionEventsKey } from './useCuration'
+import { manaBalanceKey } from '@shop/credits/mana-balance-query'
 
 const api = vi.hoisted(() => ({
   fetchCollectionCuration: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('@/data/lib/creators/builder', async importOriginal => ({ ...(await impo
 vi.mock('@/data/lib/creators/monitoring', () => monitoring)
 
 const { BuilderServerError } = await import('@/data/lib/creators/builder')
-const { requestFirstReview, useSyncPublishedItems } = await import('./usePublishCollection')
+const { minedThenRefreshMana, requestFirstReview, useSyncPublishedItems } = await import('./usePublishCollection')
 
 const address = '0xme'
 const collection = { id: 'c1', urn: 'urn:decentraland:amoy:collections-v2:0xabc' } as Collection
@@ -39,6 +40,23 @@ beforeEach(() => {
   queryClient.setQueryData(collectionCurationKey(address, collection.id), null)
   queryClient.setQueryData(privateKey(address, 'curations'), [other])
   api.fetchCollectionCuration.mockResolvedValue(null)
+})
+
+describe('minedThenRefreshMana', () => {
+  it("reads the header's MANA balances again only once the publish is mined", async () => {
+    const key = manaBalanceKey(address, 137)
+    queryClient.setQueryData(key, 5n)
+    let mine!: (mined: boolean) => void
+    const wait = minedThenRefreshMana(queryClient, () => new Promise<boolean>(resolve => (mine = resolve)))
+
+    const waiting = wait('0xhash')
+    await Promise.resolve()
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false)
+
+    mine(true)
+    await expect(waiting).resolves.toBe(true)
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
+  })
 })
 
 describe('requestFirstReview', () => {

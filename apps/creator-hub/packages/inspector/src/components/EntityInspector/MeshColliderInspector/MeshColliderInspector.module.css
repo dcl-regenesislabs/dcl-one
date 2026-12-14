@@ -1,0 +1,5 @@
+/* Shape and Collision layer share a row while both fit their longest option ("Physics and
+   Pointer"), and stack otherwise. Block.css reads this width for the row's dropdowns. */
+.shapeRow {
+  --dropdown-min-inline-size: 160px;
+}

@@ -1,81 +1,41 @@
-/* from: shop@94584a5c:app/src/components/SearchDropdown/SearchDropdown.styles.ts (the box);
-         shop@3a322cf9:app/src/components/SearchDropdown/SearchDropdown.styles.ts (the panel, on darkSurface's darkCard).
-   The Shop-specific panel, border and link colors match its storefront theme. */
+/* Figma searchbar-semi-transparent, product=web (DCL ONE Design System). The field is SearchBar's semiTransparent
+   appearance; this sheet draws the panel of its open states:
+   - results-shop: 10px under the field, padding 8, label/sm-caps headings 34px tall (text 12px down, 8px in),
+     72px results-asset-entry rows, then a divider and a 44px "See all" in body/md-strong action/primary;
+   - history: 12px under the field, a body/md-strong heading with "Clear all" in body/sm-strong action/primary,
+     36px rows of a visited icon, the term in 16px semibold and its 20px remove cross, bg/hover on the hovered row
+     (the keyboard's row adds a 2px text/primary ring, see below);
+   - not-found: one centred 16px line in text/secondary, 20px from the panel's edges.
+   Facets, creators and popular searches are the Shop's own sections, drawn in the same type and spacing. */
 .root {
-  --search-panel: #3c1556; /* Shop raised panel, no token */
-  --search-border: rgb(255 255 255 / 12%); /* Shop panel hairline, no token */
-  --search-link: #a0abff; /* Shop link, no token */
-  --search-muted: rgb(255 255 255 / 70%); /* Shop muted text, no token */
   position: relative;
   width: 100%;
   max-width: 560px;
 }
-.root form {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-8);
-  height: 40px;
-  padding: 0 var(--dcl-space-12);
-  border-radius: var(--dcl-radius-full);
-  border: 1px solid #c6bcd7; /* Shop search field border, no token */
-  background: var(--dcl-transparencies-white-10);
-}
-.root input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: var(--dcl-neutrals-white);
-  font: inherit;
-  font-family: revert;
-  font-size: 17px; /* Shop desktop field text, no token */
-  letter-spacing: -0.2px;
-  outline: none;
-  appearance: none;
-}
-.root input::placeholder {
-  color: var(--dcl-neutrals-gray);
-  opacity: 1;
-}
-/* The form has its own clear button; drop the browser's. */
-.root input::-webkit-search-cancel-button,
-.root input::-webkit-search-decoration {
-  -webkit-appearance: none;
-  display: none;
-}
-.root form:focus-within {
-  border-color: var(--dcl-neutrals-white);
-}
-.icon {
-  color: var(--dcl-text-primary);
-}
-.clear {
-  border: 0;
-  background: none;
-  color: var(--dcl-neutrals-gray);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
 
-/* Anchored under the box, left-aligned; the sections can stack tall, so the panel caps its height and scrolls. */
+/* bg/surface-overlay with elevation/menu-blur: a 0 4 8 black-40 shadow and a 25px background blur (12.5px in CSS). */
 .panel {
   position: absolute;
-  top: calc(100% + var(--dcl-space-8));
+  top: calc(100% + 10px);
   left: 0;
   right: 0;
   z-index: 60;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
+  max-height: min(80vh, 704px);
+  overflow: hidden;
   padding: var(--dcl-space-8);
-  border: 1px solid var(--search-border);
   border-radius: var(--dcl-radius-md);
-  background: var(--search-panel);
+  background: var(--dcl-bg-surface-overlay);
+  -webkit-backdrop-filter: blur(12.5px);
+  backdrop-filter: blur(12.5px);
+  box-shadow: 0 4px 8px var(--dcl-transparencies-black-40);
   color: var(--dcl-text-primary);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); /* Shop panel shadow, no token */
   animation: shop-search-pop 0.16s ease;
+}
+.panel[data-state='history'] {
+  top: calc(100% + var(--dcl-space-12));
 }
 @keyframes shop-search-pop {
   from {
@@ -93,70 +53,94 @@
   }
 }
 
+/* A results heading: Figma's 34px "Header · Items", its text 12px down and 8px in. */
 .head {
+  composes: text6c6162656c2f736d2d63617073 from '../../foundations/typography/text-styles.module.css';
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: var(--dcl-space-12) var(--dcl-space-8) var(--dcl-space-4);
+  color: var(--dcl-text-secondary);
+}
+
+/* "Recent searches" and "Popular searches": Figma's 40px history header. */
+.historyHead {
+  composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 10px var(--dcl-space-4);
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--search-muted);
+  gap: var(--dcl-space-8);
+  padding: var(--dcl-space-8) var(--dcl-space-4);
+  color: var(--dcl-text-secondary);
 }
 
 .link {
+  composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+  flex: none;
   border: 0;
   padding: 0;
   background: none;
-  color: var(--search-link);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: normal;
+  color: var(--dcl-action-primary);
   cursor: pointer;
 }
 
-/* The keyboard's row looks like the hovered one, plus a ring, so a keyboard user can tell where they are. */
 .row,
+.entry,
 .recent,
 .chip,
 .seeall {
   cursor: pointer;
 }
-.row:hover,
-.recent:hover,
-.chip:hover {
-  background: var(--dcl-transparencies-white-10);
-}
-.row[data-active],
-.recent[data-active],
-.chip[data-active] {
-  background: var(--dcl-transparencies-white-10);
-  box-shadow: inset 0 0 0 2px var(--dcl-text-primary);
-}
 
-/* Recent searches beside their removal controls, row for row. */
+/* The scroll region. With a query the listbox scrolls its sections and keeps See all under them, in view; without
+   one the recent rows and their removal crosses scroll together. */
+.resultarea,
+.recentarea {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.resultarea {
+  display: flex;
+  flex-direction: column;
+}
+.resultarea .listbox {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.resultarea .scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .recentarea {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  grid-template-areas: 'stack';
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
+.recentarea > * {
+  grid-area: stack;
+}
+
+/* A recent search: Figma's 36px row; its cross is a control beside the listbox, laid over the row's right end. */
 .recent {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 10px;
-  border-radius: 10px;
-  font-size: 14px;
+  gap: var(--dcl-space-8);
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 calc(var(--dcl-space-4) + 20px + var(--dcl-space-8)) 0 var(--dcl-space-4);
+  border-radius: var(--dcl-radius-sm);
   color: var(--dcl-text-primary);
+  font-family: 'Inter', sans-serif;
+  font-size: var(--dcl-font-size-body-md-strong);
+  font-weight: 600;
+  line-height: normal;
   overflow: hidden;
 }
 .recenticon {
   flex: none;
-  color: var(--search-muted);
+  color: var(--dcl-text-secondary);
 }
 .recenttext {
   min-width: 0;
@@ -165,25 +149,29 @@
   white-space: nowrap;
 }
 .removes {
+  justify-self: end;
+  align-self: start;
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 var(--dcl-space-4) 0 0;
+  pointer-events: none;
 }
 .removes li {
   display: flex;
   align-items: center;
-  height: 40px;
+  height: 36px;
 }
 .remove {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
   border: 0;
-  padding: 6px 10px;
+  padding: 0;
   background: none;
-  color: var(--search-muted);
-  line-height: 1;
-  cursor: pointer;
-}
-.remove:hover {
   color: var(--dcl-text-primary);
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 /* Popular searches, as chips that wrap. */
@@ -191,106 +179,125 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--dcl-space-8);
-  padding: var(--dcl-space-4) 10px 10px;
+  padding: var(--dcl-space-4) var(--dcl-space-4) var(--dcl-space-8);
 }
 .chip {
+  composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: 32px;
   box-sizing: border-box;
-  padding: 0 14px;
-  border: 1px solid var(--search-border);
+  padding: 0 var(--dcl-space-12);
+  border: 1px solid var(--dcl-border-subtle);
   border-radius: var(--dcl-radius-full);
-  background: rgb(255 255 255 / 6%); /* Shop popular chip surface, no token */
+  background: var(--dcl-bg-pressed);
   color: var(--dcl-text-primary);
-  font-size: 14px;
 }
 
+/* The keyboard's row (data-active follows the arrow keys, never the pointer) draws Figma's state=hover plus a 2px
+   text/primary ring, so a keyboard user can tell where they are: bg/hover alone is too faint on this panel. An item or
+   collection entry draws its own hover, so the ring goes on that entry. Pointer hover is bg/hover only, as Figma draws
+   it, and a tap leaves no hover behind. */
+.recent[data-active],
+.chip[data-active],
+.row[data-active],
+.seeall[data-active] {
+  background: var(--dcl-bg-hover);
+}
+.recent[data-active],
+.chip[data-active],
+.row[data-active],
+.seeall[data-active],
+.entry[data-active] > * {
+  box-shadow: inset 0 0 0 2px var(--dcl-text-primary);
+}
+/* Forced colours drop both the ring and the background, so the keyboard's row takes a system outline instead. */
+@media (forced-colors: active) {
+  .recent[data-active],
+  .chip[data-active],
+  .row[data-active],
+  .seeall[data-active],
+  .entry[data-active] > * {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (hover: hover) {
+  .recent:hover,
+  .chip:hover,
+  .row:hover,
+  .seeall:hover {
+    background: var(--dcl-bg-hover);
+  }
+  .remove:hover {
+    color: var(--dcl-text-secondary);
+  }
+}
+
+/* A facet or creator: the geometry of results-asset-entry around a 40px thumb. */
 .row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: var(--dcl-space-16);
   align-items: center;
-  padding: var(--dcl-space-8) 10px;
-  border-radius: 10px;
-  color: var(--dcl-text-primary);
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: var(--dcl-space-8);
+  border-radius: var(--dcl-radius-sm);
+  color: var(--dcl-text-secondary);
 }
-
 .text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
 }
 .name {
+  composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
   min-width: 0;
-  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* What the query matched: weight, not a highlighter. */
+/* What the query matched: body/md-strong in text/primary, as results-asset-entry draws it. */
 .name mark {
   background: none;
-  color: inherit;
-  font-weight: 700;
+  color: var(--dcl-text-primary);
+  font-weight: 600;
 }
 .sub {
+  composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
   min-width: 0;
-  font-size: 12px;
-  color: var(--search-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Pinned to the panel's bottom once the list overflows; opaque, since rows scroll under it. */
+/* Under the sections: Figma's 44px "See all", its text 12px down, the border/subtle divider drawn inside its top edge. */
 .seeall {
-  position: sticky;
-  bottom: calc(-1 * var(--dcl-space-8));
-  z-index: 1;
-  margin: var(--dcl-space-4) calc(-1 * var(--dcl-space-8)) calc(-1 * var(--dcl-space-8));
-  padding: 10px 10px 18px;
-  border-top: 1px solid var(--search-border);
-  background: var(--search-panel);
-  color: var(--search-link);
-  font-size: 13px;
-  font-weight: 700;
+  composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+  flex: none;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: var(--dcl-space-12) var(--dcl-space-8) var(--dcl-space-8);
+  border-radius: 0 0 var(--dcl-radius-sm) var(--dcl-radius-sm);
+  box-shadow: inset 0 1px 0 var(--dcl-border-subtle);
+  color: var(--dcl-action-primary);
   text-align: center;
 }
-.seeall:hover,
-.seeall[data-active] {
-  background:
-    linear-gradient(var(--dcl-transparencies-white-10), var(--dcl-transparencies-white-10)),
-    var(--search-panel);
-}
-.seeall[data-active] {
-  box-shadow: inset 0 0 0 2px var(--dcl-text-primary);
-}
 
+/* Figma's not-found: one centred line, 20px from the panel's top and bottom with the panel's 8px padding. */
 .empty {
   margin: 0;
-  padding: var(--dcl-space-16) 10px;
-  font-size: 14px;
-  color: var(--search-muted);
+  padding: var(--dcl-space-12) var(--dcl-space-8);
+  color: var(--dcl-text-secondary);
+  font-family: 'Inter', sans-serif;
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.2;
   text-align: center;
 }
 
 @media (max-width: 768px) {
-  .root form {
-    border-radius: var(--dcl-radius-md);
-  }
-  .root input {
-    font-size: 14px;
-  }
   .panel {
     max-height: min(70vh, 480px);
-  }
-}
-
-/* iOS zooms in when a focused input uses a font smaller than 16px. */
-@media (pointer: coarse) {
-  .root input {
-    font-size: 16px;
   }
 }

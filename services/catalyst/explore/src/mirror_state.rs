@@ -15,6 +15,18 @@
 //! keeps its catalogue unavailable, for one more interval. The strict places
 //! leg never skips a page or row before advancing the cursor, so its resumed
 //! pass can complete.
+//!
+//! A restart does not repeat a pass ([`scheduled`]): while a mirror's last
+//! pass completed from the same source less than an interval ago and no pass
+//! is in flight, its job runs none and waits out the rest of the interval
+//! ([`deferral`]). The catalogue is then as fresh as for a process that never
+//! restarted, and a deploy no longer pages through the whole upstream
+//! listing and rewrites every row. A pass in flight still resumes at once,
+//! and after an incomplete pass (a fail-open leg's failed or resumed pass) a
+//! new process still passes at once, as every start did before.
+
+use std::future::Future;
+use std::time::Duration;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
@@ -147,6 +159,87 @@ pub async fn finish_pass<'e>(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The age in milliseconds of `mirror`'s last pass, on the database clock
+/// that wrote `last_pass_at` (a UTC `timestamp`, so `now()` is read in UTC
+/// too), when that pass completed from `$2` and no pass is in flight; no row
+/// otherwise.
+const DEFERRABLE_PASS_AGE_SQL: &str = "\
+SELECT (extract(epoch FROM timezone('UTC', now()) - last_pass_at) * 1000)::bigint
+FROM explore.mirror_state
+WHERE mirror = $1 AND source_url = $2 AND next_offset IS NULL
+  AND last_pass_complete IS TRUE AND last_pass_at IS NOT NULL";
+
+/// How long `mirror`'s next pass may wait: the rest of `interval` since its
+/// last pass, when that pass completed from `source_url` and none is in
+/// flight. `None`, pass now: no pass yet, a cursor in flight (the interrupted
+/// pass resumes), another source, an incomplete last pass, or one an
+/// interval old.
+pub async fn deferral(
+    pool: &PgPool,
+    mirror: &str,
+    source_url: &str,
+    interval: Duration,
+) -> sqlx::Result<Option<Duration>> {
+    let age_ms: Option<i64> = sqlx::query_scalar(DEFERRABLE_PASS_AGE_SQL)
+        .bind(mirror)
+        .bind(source_url)
+        .fetch_optional(pool)
+        .await?;
+    Ok(age_ms.and_then(|age| rest_of_interval(age, interval)))
+}
+
+/// The rest of `interval` after a pass `age_ms` old; `None` once it is due.
+/// A negative age (the database clock stepped back, a failover) is due too,
+/// so deferrals never chain until the clock catches up: a rare extra pass
+/// costs less than that stall.
+fn rest_of_interval(age_ms: i64, interval: Duration) -> Option<Duration> {
+    let age = Duration::from_millis(u64::try_from(age_ms).ok()?);
+    interval.checked_sub(age).filter(|rest| !rest.is_zero())
+}
+
+/// What a mirror job's run did ([`scheduled`]).
+#[derive(Debug)]
+pub enum Scheduled<T> {
+    /// The last pass is younger than the interval: nothing was read or
+    /// written, and the next run is due after this wait.
+    Deferred(Duration),
+    /// The pass ran, with its outcome.
+    Ran(T),
+}
+
+/// Runs `pass` unless [`deferral`] finds `mirror`'s last complete pass from
+/// `source_url` younger than `interval`. Then it runs nothing (no read of
+/// the upstream, no write) and answers the rest of the interval.
+pub async fn scheduled<T, F, Fut>(
+    pool: &PgPool,
+    mirror: &str,
+    source_url: &str,
+    interval: Duration,
+    pass: F,
+) -> anyhow::Result<Scheduled<T>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = anyhow::Result<T>>,
+{
+    if let Some(wait) = deferral(pool, mirror, source_url, interval).await? {
+        tracing::info!(
+            mirror,
+            wait_s = wait.as_secs(),
+            "mirror pass deferred: a complete pass ran within the interval"
+        );
+        return Ok(Scheduled::Deferred(wait));
+    }
+    pass().await.map(Scheduled::Ran)
+}
+
+/// The job progress line of a deferred run.
+pub fn deferred_progress(wait: Duration) -> String {
+    format!(
+        "deferred: a complete pass ran within the interval; next run in {} s",
+        wait.as_secs()
+    )
 }
 
 /// When `mirror` last completed a pass; `None` before the first.
@@ -329,4 +422,37 @@ pub async fn finish_pass_fenced(
     check_fence(fence, &mut tx).await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn a_pass_waits_out_only_the_rest_of_the_interval() {
+        assert_eq!(
+            rest_of_interval(20 * 60 * 1000, HOUR),
+            Some(Duration::from_secs(40 * 60))
+        );
+        assert_eq!(
+            rest_of_interval(1, HOUR),
+            Some(HOUR - Duration::from_millis(1))
+        );
+        assert_eq!(
+            rest_of_interval(3_600_000, HOUR),
+            None,
+            "due at the interval"
+        );
+        assert_eq!(rest_of_interval(7_200_000, HOUR), None, "and past it");
+    }
+
+    #[test]
+    fn a_clock_stepped_back_passes_at_once() {
+        assert_eq!(rest_of_interval(0, HOUR), Some(HOUR));
+        assert_eq!(rest_of_interval(-1, HOUR), None);
+        assert_eq!(rest_of_interval(-5_000, HOUR), None);
+        assert_eq!(rest_of_interval(i64::MIN, HOUR), None);
+    }
 }

@@ -1,5 +1,5 @@
 use bevy::ecs::system::RunSystemOnce;
-use common::structs::ServerConfiguration;
+use common::{runtime_analytics::LoadingEvent, structs::ServerConfiguration};
 use comms::SetCurrentScene;
 
 use super::*;
@@ -29,6 +29,7 @@ fn setup_lifecycle(world: &mut World) {
     world.init_resource::<LiveScenes>();
     world.init_resource::<RequiredScenes>();
     world.init_resource::<Events<LoadSceneEvent>>();
+    world.init_resource::<Events<RuntimeAnalytics>>();
     world.init_resource::<CurrentImposterScene>();
     world.init_resource::<PreviewMode>();
     world.init_resource::<CurrentSceneLoading>();
@@ -898,7 +899,7 @@ fn landing_spawn_point(app: &App, player: Entity) -> Option<Option<String>> {
     app.world()
         .entity(player)
         .get::<OutOfWorld>()
-        .map(|out_of_world| out_of_world.spawn_point.clone())
+        .map(|out_of_world| out_of_world.spawn_point().cloned())
 }
 
 /// Where a landing put the player; `None` when none has moved them.
@@ -1014,9 +1015,9 @@ fn a_realm_change_to_a_world_without_a_spawn_parcel_names_the_spawn_point_once_i
         }),
         ..Default::default()
     });
-    app.world_mut().entity_mut(player).insert(OutOfWorld {
-        spawn_point: Some("roof".to_owned()),
-    });
+    app.world_mut()
+        .entity_mut(player)
+        .insert(OutOfWorld::at_spawn_point(Some("roof".to_owned())));
 
     change_realm_to(&mut app, live_realm(&[&urn], None));
 
@@ -1050,9 +1051,7 @@ fn a_landing_under_way_keeps_its_spawn_point_through_a_realm_change_without_a_ta
     let asked = Vec3::new(24.0, 0.0, -40.0);
     app.world_mut().entity_mut(player).insert((
         Transform::from_translation(asked),
-        OutOfWorld {
-            spawn_point: Some("roof".to_owned()),
-        },
+        OutOfWorld::at_spawn_point(Some("roof".to_owned())),
     ));
 
     change_realm_to(
@@ -1084,7 +1083,8 @@ fn realm_app_taking_changes() -> (App, Entity) {
     use ipfs::{world_access::WorldCommsSecret, ChangeRealmEvent, IpfsResource, ServerAbout};
 
     let (mut app, player) = realm_app(RealmInitialLocation::None);
-    app.add_event::<ChangeRealmEvent>()
+    app.add_event::<LoadingEvent>()
+        .add_event::<ChangeRealmEvent>()
         .add_event::<PrintConsoleLine>()
         .init_resource::<WorldCommsSecret>()
         .add_systems(Update, ipfs::change_realm);

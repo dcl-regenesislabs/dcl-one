@@ -1,5 +1,5 @@
-// Toast — the HUD's queue of transient notices at the top of the screen (friend blocked, "X is online", a
-// failed action), each drawn by the shared Toast. Imperative like the popups: showToast() from anywhere,
+// Toast — the HUD's queue of transient notices at the top of the screen (friend blocked, a failed action),
+// each drawn by the shared Toast. Imperative like the popups: showToast() from anywhere,
 // <ToastHost/> mounted once. Unlike a popup it holds no input focus and never counts as an open popup.
 //
 // A keyed toast is one notice that changes: showing it again under the same key replaces it in

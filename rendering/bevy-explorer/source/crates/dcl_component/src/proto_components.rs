@@ -19,6 +19,11 @@ pub mod sdk {
     pub mod development {
         include!(concat!(env!("OUT_DIR"), "/decentraland.sdk.development.rs"));
     }
+
+    #[allow(clippy::all)]
+    pub mod ecs6 {
+        include!(concat!(env!("OUT_DIR"), "/decentraland.sdk.ecs6.rs"));
+    }
 }
 
 pub mod kernel {
@@ -49,6 +54,10 @@ pub mod kernel {
 #[allow(clippy::all)]
 pub mod common {
     include!(concat!(env!("OUT_DIR"), "/decentraland.common.rs"));
+
+    pub mod sdk {
+        include!(concat!(env!("OUT_DIR"), "/decentraland.common.sdk.rs"));
+    }
 }
 
 #[allow(clippy::all)]
@@ -134,6 +143,7 @@ impl DclProtoComponent for sdk::components::PbTween {}
 impl DclProtoComponent for sdk::components::PbTweenState {}
 impl DclProtoComponent for sdk::components::PbLightSource {}
 impl DclProtoComponent for sdk::components::PbGlobalLight {}
+impl DclProtoComponent for sdk::components::PbPostProcessing {}
 impl DclProtoComponent for sdk::components::PbTextureCamera {}
 impl DclProtoComponent for sdk::components::PbCameraLayers {}
 impl DclProtoComponent for sdk::components::PbPrimaryPointerInfo {}

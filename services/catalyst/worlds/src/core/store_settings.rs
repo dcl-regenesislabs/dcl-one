@@ -129,6 +129,40 @@ pub async fn update_world_settings(
     thumbnail: Option<(&catalyst_storage::Storage, bytes::Bytes)>,
 ) -> Result<(WorldSettingsRow, Option<String>), ApiError> {
     let mut tx = pool.begin().await?;
+    if input.realm_name_override_provided
+        && let Some(name) = input.realm_name_override.as_deref()
+    {
+        // Serialize claims from different World rows. Each contender must
+        // see the previous contender's commit after obtaining the label lock.
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *tx)
+            .await?;
+        let label = crate::queries::realm_label_key(name);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("world-realm-override:{label}"))
+            .execute(&mut *tx)
+            .await?;
+        let taken: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (
+                 SELECT 1 FROM worlds.worlds w
+                 WHERE w.realm_name_override IS NOT NULL
+                   AND lower(btrim(w.realm_name_override) COLLATE "C") = $1
+                   AND w.name <> $2
+               ) AND NOT EXISTS (
+                 SELECT 1 FROM worlds.worlds w
+                 WHERE w.name = $2 AND lower(btrim(w.realm_name_override) COLLATE "C") = $1
+               )"#,
+        )
+        .bind(&label)
+        .bind(world.key())
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken {
+            return Err(ApiError::bad_request(format!(
+                "Invalid realm_name_override: \"{name}\" is already assigned to another world."
+            )));
+        }
+    }
     if let Some((storage, bytes)) = thumbnail {
         let hash = crate::auth::hash_bytes_v1(&bytes);
         catalyst_storage::gc::store_for_row(&mut tx, storage, &hash, bytes)

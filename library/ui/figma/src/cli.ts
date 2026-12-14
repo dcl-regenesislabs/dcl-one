@@ -425,10 +425,20 @@ const batchMode = process.argv
   .slice(2)
   .some((arg) => arg === '--batch' || arg.startsWith('--batch='))
 
-main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    process.stderr.write(`${errorText(error)}\n`)
-    process.exit(batchMode ? 2 : 1)
+// process.exit drops what a pipe has not taken yet, so a report longer than the pipe buffer reached a reading
+// process cut short (port verify parsed 64 KiB of the check-mappings report). Exit once both streams have
+// flushed everything written before.
+const exitAfterFlush = (code: number) => {
+  let pending = 2
+  const flushed = () => {
+    pending -= 1
+    if (pending === 0) process.exit(code)
   }
-)
+  process.stdout.write('', flushed)
+  process.stderr.write('', flushed)
+}
+
+main(process.argv.slice(2)).then(exitAfterFlush, (error: unknown) => {
+  process.stderr.write(`${errorText(error)}\n`)
+  exitAfterFlush(batchMode ? 2 : 1)
+})

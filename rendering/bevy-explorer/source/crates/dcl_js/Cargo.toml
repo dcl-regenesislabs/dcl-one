@@ -10,6 +10,8 @@ workspace = true
 
 [features]
 span_scene_loop = []
+# the scene state as V8's host keeps it (dcl_deno)
+deno = ["dep:deno_core"]
 
 [dependencies]
 common = { workspace = true }
@@ -24,9 +26,28 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 strum = { workspace = true }
+prost = { workspace = true }
 
 alloy-rpc-client = { workspace = true, features = ["ws-ring"] }
 anyhow = { workspace = true }
+# a scene's allowance of requests and sockets (request_policy, socket_policy)
+url = { workspace = true }
+http = { workspace = true }
+async-std = { workspace = true }
+
+[build-dependencies]
+# the scene host's own services (proto/)
+prost-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-deno_core = { workspace = true }
+deno_core = { workspace = true, optional = true }
+# what sends a scene's requests and carries its sockets on native, whichever engine runs the
+# scene (fetch_transport, socket_transport)
+platform = { workspace = true }
+reqwest = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+native-tls = { workspace = true }
+tokio-native-tls = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tokio = { workspace = true, features = ["net", "time", "io-util"] }

@@ -87,7 +87,8 @@ export const CATEGORIES: Top[] = [
       {
         key: "Accessories",
         labelKey: "categories.accessories",
-        icon: "cat-accessories",
+        // The design's filter-wearables draws Accessories with the two stars of Earring.
+        icon: "cat-earring",
         expandable: true,
         subs: [
           { key: "Earring", labelKey: "categories.earring", icon: "cat-earring" },

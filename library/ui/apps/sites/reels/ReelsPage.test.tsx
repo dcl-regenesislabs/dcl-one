@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { PlaceCardLinkProps } from '../../../index'
 import { PhotoViewer } from '../profile/PhotoViewer'
-import { ReelsGallery, ReelsPage } from './ReelsPage'
+import { ReelsEmpty, ReelsGallery, ReelsPage } from './ReelsPage'
 
 function Link({ to, ...props }: PlaceCardLinkProps) {
   return <a href={to} {...props} />
@@ -70,6 +70,27 @@ describe('Reels', () => {
       fireEvent.error(thumbnail)
       expect(within(link).getByAltText('')).toHaveAttribute('src', '/full.jpg')
       expect(link).toHaveAttribute('href', '/reels/1')
+    })
+  })
+
+  describe('when there is nothing to show', () => {
+    it('should draw the design system empty state, with the reason and no action to take', () => {
+      const { container } = render(<ReelsEmpty reason="gallery" />)
+      const title = screen.getByText('No public photos', { selector: 'p' })
+      expect(title.closest('[data-size="lg"]')).not.toBeNull()
+      expect(screen.getByText('This gallery has no public photos yet.')).toBeInTheDocument()
+      expect(container.querySelector('button, a')).toBeNull()
+    })
+
+    it('should offer to try again when Reels could not answer', async () => {
+      const retry = vi.fn()
+      render(<ReelsEmpty reason="unavailable" onRetry={retry} />)
+      expect(screen.getByText('Reels is temporarily unavailable')).toBeInTheDocument()
+      const tryAgain = screen.getByRole('button', { name: 'Try again' })
+      // The large empty state's action is the 48px button, as on the other profile tabs.
+      expect(tryAgain).toHaveAttribute('data-size', 'lg')
+      await userEvent.click(tryAgain)
+      expect(retry).toHaveBeenCalledTimes(1)
     })
   })
 })

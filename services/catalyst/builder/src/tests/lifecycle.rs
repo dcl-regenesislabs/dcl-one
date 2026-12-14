@@ -14,8 +14,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, FakeOracle, OWNER_KEY, address, blocked_by, call, committee_index, contents_of,
-    own_pool, request, save_collection, saved_item, unique, upload,
+    FakeCommittee, FakeOracle, OWNER_KEY, address, blocked_by, call, contents_of,
+    index_without_subgraphs, own_pool, request, save_collection, saved_item, unique, upload,
 };
 
 const STRANGER_KEY: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
@@ -95,10 +95,15 @@ async fn node_over(pool: PgPool, options: Options) -> Node {
     .execute(&pool)
     .await
     .unwrap();
-    let market = match &options.committee {
-        Some(committee) => Some(committee_index(committee).await),
-        None => Some(super::support::registry_only_index().await),
-    };
+    let market = Some(index_without_subgraphs().await);
+    let committee = options.committee.clone();
+    if let Some(committee) = &committee {
+        committee.on_chain(options.network.chain_id);
+    }
+    if options.network != crate::network::POLYGON {
+        let mut conn = pool.acquire().await.unwrap();
+        super::support::publish_registry_index_on(&mut conn, false, options.network.chain_id).await;
+    }
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         super::support::temp_storage().await,
@@ -121,6 +126,13 @@ async fn node_over(pool: PgPool, options: Options) -> Node {
         },
     )
     .await;
+    let app = match &committee {
+        Some(committee) => {
+            committee.publish(&pool).await;
+            committee.published(&pool, app)
+        }
+        None => app,
+    };
     Node {
         pool,
         app,
@@ -129,8 +141,15 @@ async fn node_over(pool: PgPool, options: Options) -> Node {
     }
 }
 
+/// A node over a database of its own where it publishes a committee or a
+/// registry index of its own chain, over the shared one otherwise.
 async fn node(options: Options) -> Option<Node> {
-    Some(node_over(super::support::scratch_pool(8).await?, options).await)
+    let own = options.committee.is_some() || options.network != crate::network::POLYGON;
+    let pool = match own {
+        true => super::support::own_pool(8).await?,
+        false => super::support::scratch_pool(8).await?,
+    };
+    Some(node_over(pool, options).await)
 }
 
 /// A standard draft of the owner's, with `items` items created in order, each
@@ -1404,7 +1423,7 @@ async fn the_terms_route_takes_upstreams_schema_after_the_role_check() {
 #[tokio::test]
 async fn publish_answers_not_published_until_the_chain_holds_the_collection() {
     let oracle = FakeOracle::default();
-    let Some(pool) = super::support::scratch_pool(8).await else {
+    let Some(pool) = own_pool(8).await else {
         return;
     };
     let committee = FakeCommittee::with(&[&address(COMMITTEE_KEY)]);
@@ -2263,9 +2282,11 @@ async fn an_acceptance_waiting_for_the_warehouse_keeps_every_batch_it_covers() {
 /// leaves the merged acceptance waiting for its own delivery.
 #[tokio::test]
 async fn a_delivery_that_predates_a_merge_leaves_the_merged_acceptance_waiting() {
-    let Some(node) = node(Options::default()).await else {
+    // claim_due selects the oldest eligible acceptance across all collections.
+    let Some(pool) = own_pool(6).await else {
         return;
     };
+    let node = node_over(pool, Options::default()).await;
     let (id, _, _) = draft(&node, 2).await;
     let path = format!("/v1/collections/{id}/tos");
     let accept = |hash: char| json!({ "email": "jane.doe@example.com", "event": "publish_third_party_items_tos", "hashes": [hash.to_string().repeat(64)] });
@@ -2275,22 +2296,120 @@ async fn a_delivery_that_predates_a_merge_leaves_the_merged_acceptance_waiting()
             .0,
         200
     );
-    let (row, sent): (Uuid, Value) =
-        sqlx::query_as("SELECT id, body FROM builder.terms_acceptances WHERE collection_id = $1")
-            .bind(id)
-            .fetch_one(&node.pool)
-            .await
-            .unwrap();
+    let stale = Uuid::new_v4();
+    let (row, _, sent) = crate::terms::claim_due(&node.pool, stale, &[])
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         call(&node.app, Some(OWNER_KEY), "POST", &path, Some(accept('b')))
             .await
             .0,
         200
     );
-    crate::terms::delivered(&node.state, row, &sent)
+    // A replica running the older acceptance upsert changes the body while leaving
+    // the new worker's reservation in place.
+    sqlx::query("UPDATE builder.terms_acceptances SET forward_claim=$2 WHERE id=$1")
+        .bind(row)
+        .bind(stale)
+        .execute(&node.pool)
         .await
         .unwrap();
+    assert!(
+        !crate::terms::settle(&node.pool, row, stale, &sent, crate::terms::Sent::Delivered)
+            .await
+            .unwrap()
+    );
     assert_eq!(pending_terms(&node.pool, id).await, vec![(false, 0)]);
+}
+
+#[tokio::test]
+async fn interrupted_terms_claim_preserves_attempts_and_fences_the_replaced_worker() {
+    let Some(pool) = own_pool(3).await else {
+        return;
+    };
+    let ids = [Uuid::new_v4(), Uuid::new_v4()];
+    for (pos, id) in ids.iter().enumerate() {
+        sqlx::query("INSERT INTO builder.terms_acceptances(id,collection_id,signer,event,body,attempts,next_attempt_at)
+            VALUES($1,$1,'tester','publish_collection_tos','{}',5,timestamp '2020-01-01'+make_interval(mins=>$2))")
+            .bind(id).bind(i32::try_from(pos).unwrap()).execute(&pool).await.unwrap();
+    }
+    let stale = Uuid::new_v4();
+    let (id, _, sent) = crate::terms::claim_due(&pool, stale, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(id, ids[0]);
+    let budget: Vec<(i32, bool)> = sqlx::query_as(
+        "SELECT attempts, forward_claim IS NULL FROM builder.terms_acceptances WHERE id=ANY($1)",
+    )
+    .bind(ids.as_slice())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(budget.contains(&(5, false)) && budget.contains(&(5, true)));
+    sqlx::query(
+        "UPDATE builder.terms_acceptances SET next_attempt_at=timestamp '2010-01-01' WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let replacement = Uuid::new_v4();
+    let (retried, _, _) = crate::terms::claim_due(&pool, replacement, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried, id);
+    assert!(
+        !crate::terms::settle(&pool, id, stale, &sent, crate::terms::Sent::Delivered)
+            .await
+            .unwrap()
+    );
+    assert!(
+        crate::terms::settle(&pool, id, replacement, &sent, crate::terms::Sent::Delivered)
+            .await
+            .unwrap()
+    );
+    let next = Uuid::new_v4();
+    assert_eq!(
+        crate::terms::claim_due(&pool, next, &[])
+            .await
+            .unwrap()
+            .unwrap()
+            .0,
+        ids[1]
+    );
+}
+
+#[tokio::test]
+async fn only_a_write_capable_builder_with_a_warehouse_registers_the_terms_forwarder() {
+    let Some(pool) = own_pool(3).await else {
+        return;
+    };
+    for (url, writes, registered) in [
+        (None, true, false),
+        (Some("http://localhost"), false, false),
+        (Some("http://localhost"), true, true),
+    ] {
+        let node = node_over(
+            pool.clone(),
+            Options {
+                warehouse: url.map(str::to_owned),
+                writes,
+                ..Options::default()
+            },
+        )
+        .await;
+        let jobs = catalyst_jobs::Jobs::new().with_fleet_jobs(false);
+        node.state.spawn_jobs(&jobs);
+        assert_eq!(
+            jobs.report()
+                .iter()
+                .any(|j| j.name == "builder-terms-forward"),
+            registered
+        );
+    }
 }
 
 /// A committee member dropped from the committee between the publication's
@@ -2321,6 +2440,7 @@ async fn a_committee_member_dropped_before_the_publish_writes_nothing() {
         .unwrap();
         if dropped {
             committee.set(Some(&[]));
+            committee.publish(&node.pool).await;
         }
         let headers = axum::http::HeaderMap::new();
         let listing = crate::limits::Listing {

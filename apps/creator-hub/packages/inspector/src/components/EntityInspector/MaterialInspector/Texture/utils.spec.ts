@@ -402,6 +402,59 @@ describe('isModel', () => {
   });
 });
 
+describe('uiTexture pass-through', () => {
+  it('should read a uiTexture as its own type', () => {
+    const value: TextureUnion = {
+      tex: {
+        $case: 'uiTexture',
+        uiTexture: { uiCanvasEntity: 513, wrapMode: TextureWrapMode.TWM_MIRROR },
+      },
+    };
+
+    expect(fromTexture(value)).toEqual({
+      type: Texture.TT_UI_TEXTURE,
+      uiCanvasEntity: '513',
+      wrapMode: String(TextureWrapMode.TWM_MIRROR),
+      filterMode: '',
+    });
+  });
+
+  it('should save a uiTexture as it was read, with unset modes left unset', () => {
+    const values: TextureUnion[] = [
+      { tex: { $case: 'uiTexture', uiTexture: { uiCanvasEntity: 513 } } },
+      {
+        tex: {
+          $case: 'uiTexture',
+          uiTexture: {
+            uiCanvasEntity: 0,
+            wrapMode: TextureWrapMode.TWM_REPEAT,
+            filterMode: TextureFilterMode.TFM_POINT,
+          },
+        },
+      },
+    ];
+
+    for (const value of values) {
+      expect(toTexture(fromTexture(value))).toStrictEqual(value);
+    }
+  });
+
+  it('should save a mode that the user picks for a uiTexture', () => {
+    const input = fromTexture({
+      tex: { $case: 'uiTexture', uiTexture: { uiCanvasEntity: 513 } },
+    });
+
+    expect(
+      toTexture({ ...input, filterMode: String(TextureFilterMode.TFM_TRILINEAR) }),
+    ).toStrictEqual({
+      tex: {
+        $case: 'uiTexture',
+        uiTexture: { uiCanvasEntity: 513, filterMode: TextureFilterMode.TFM_TRILINEAR },
+      },
+    });
+  });
+});
+
 describe('isValidTexture', () => {
   it('should return true for a valid texture value', () => {
     const value = 'image.png';

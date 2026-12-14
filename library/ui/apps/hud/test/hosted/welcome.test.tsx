@@ -119,9 +119,11 @@ describe('welcome page', () => {
     await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
     act(() => h.session().login.exploreAsGuest())
     await waitFor(() => expect(h.session().login.error).toBe('guest wallet unavailable'))
+    expect(h.session().login.authenticated).toBe(false)
 
     act(() => h.session().login.startWithAccount())
     await waitFor(() => expect(h.driver.sentOf('getWelcome')).toHaveLength(1))
+    expect(h.session().login.authenticated).toBe(true)
     h.driver.emit({ kind: 'welcome', terms: true, newProfile: true })
     await waitFor(() => expect(h.session().welcome.pending).toBe(false))
     expect(h.driver.sentOf('acceptWelcome')).toEqual([])
@@ -160,6 +162,50 @@ describe('welcome page', () => {
       h.driver.emit({ kind: 'welcomeAccepted', ok: true })
       await waitFor(() => expect(h.session().phase).toBe('entering'))
       expect(h.driver.last('teleport')).toMatchObject({ realm: 'foo.dcl.eth', x: 3, y: 4 })
+    })
+  })
+
+  // Desktop: the engine holds the world on its home realm rather than enter a launch realm its rule
+  // does not trust, and says so with realmHeld (lib/trustedRealm.ts). The launch gate let the realm
+  // through before the session existed, so the session travels there, as for a link held for the terms.
+  it('travels to a realm the engine held the world over, with nothing to accept', async () => {
+    await withUrl('/?realm=https%3A%2F%2Frealm.example&realmHeld=1', async () => {
+      const h = renderSession({ userId: null }, manual())
+      await signIn(h)
+      expect(h.driver.sentOf('changeRealm')).toHaveLength(0)
+      h.driver.emit({ kind: 'welcome', terms: false, newProfile: false })
+      await waitFor(() => expect(h.driver.last('changeRealm')).toMatchObject({ realm: 'https://realm.example' }))
+    })
+  })
+
+  it('travels to a realm the engine held the world over once the terms are accepted', async () => {
+    await withUrl('/?realm=https%3A%2F%2Frealm.example&position=3,4&realmHeld=1', async () => {
+      const h = renderSession({ userId: null }, manual())
+      await signIn(h)
+      h.driver.emit({ kind: 'welcome', terms: true, newProfile: false })
+      await waitFor(() => expect(h.driver.last('acceptWelcome')).toEqual({ kind: 'acceptWelcome', name: undefined }))
+      expect(h.driver.sentOf('teleport')).toHaveLength(0)
+      h.driver.emit({ kind: 'welcomeAccepted', ok: true })
+      await waitFor(() => expect(h.driver.last('teleport')).toMatchObject({ realm: 'https://realm.example', x: 3, y: 4 }))
+    })
+  })
+
+  it('keeps the realm the engine booted into: without the mark there is nowhere to travel', async () => {
+    await withUrl('/?realm=https%3A%2F%2Frealm.example', async () => {
+      const h = renderSession({ userId: null }, manual())
+      await signIn(h)
+      // the answer releases a held realm as it is handled (the two tests above): none is held here
+      h.driver.emit({ kind: 'welcome', terms: false, newProfile: false })
+      expect(h.driver.sentOf('changeRealm')).toHaveLength(0)
+      expect(h.driver.sentOf('teleport')).toHaveLength(0)
+    })
+  })
+
+  it('travels to a held realm itself when no welcome page will', async () => {
+    await withUrl('/?hud=0&guest=1&realm=https%3A%2F%2Frealm.example&realmHeld=1', async () => {
+      const h = renderSession({ userId: null }, manual())
+      await waitFor(() => expect(h.driver.last('changeRealm')).toMatchObject({ realm: 'https://realm.example' }))
+      expect(h.driver.sentOf('getWelcome')).toHaveLength(0)
     })
   })
 

@@ -139,6 +139,31 @@ async fn retry_access_rechecks(
     Ok(())
 }
 
+/// Queues `world`'s access recheck for an edit of its access: a new revision and cutoff,
+/// due now. Runs on `conn`, the transaction that makes the edit.
+pub async fn queue_access_recheck(
+    conn: &mut sqlx::PgConnection,
+    world: &WorldName,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO social.world_access_rechecks(world_name,changed_at) VALUES($1,timezone('UTC',clock_timestamp())) ON CONFLICT(world_name) DO UPDATE SET revision=gen_random_uuid(),changed_at=timezone('UTC',clock_timestamp()),next_attempt_at=timezone('UTC',now())")
+        .bind(world.key()).execute(conn).await?;
+    Ok(())
+}
+
+/// Makes the access recheck of each of `worlds` due now, in one statement, for a change
+/// outside the worlds' own settings (a community they list closed). A queued world keeps its
+/// revision and cutoff, so a late wakeup neither revokes admissions made after an edit nor
+/// erases a newer edit's obligation.
+pub async fn wake_access_rechecks(
+    pool: &sqlx::PgPool,
+    worlds: &[WorldName],
+) -> Result<(), sqlx::Error> {
+    let names: Vec<&str> = worlds.iter().map(WorldName::key).collect();
+    sqlx::query("INSERT INTO social.world_access_rechecks AS q(world_name) SELECT unnest($1::text[]) ON CONFLICT(world_name) DO UPDATE SET next_attempt_at=LEAST(q.next_attempt_at,timezone('UTC',now()))")
+        .bind(names).execute(pool).await?;
+    Ok(())
+}
+
 type ClaimedRecheck = (
     String,
     uuid::Uuid,

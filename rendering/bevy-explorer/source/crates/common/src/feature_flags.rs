@@ -29,7 +29,6 @@ use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task},
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{
     base_domain::{self, Service},
@@ -46,14 +45,20 @@ use crate::{
 /// whose names show the official badge (the avatar crate's nametags). `bevy-variants-endpoint`
 /// routes the Bevy variants (`ipfs::bevy_variants::flagged_base`).
 /// `alfa-global-portable-experiences` lists the global portable experiences that run at startup,
-/// the quests' among them (`restricted_actions::flagged_portables`).
+/// the quests' among them (`restricted_actions::flagged_portables`). `alfa-lobby-backgrounds`
+/// names the lobby backgrounds on offer and the default one; the system scene reads it
+/// (`offeredStagePresets` in `library/explorer-core/engine/lobbyStage.ts`).
 /// `alfa-stop-on-duplicate-identity` turns on the HUD's Session Ended dialog (`comms::connectivity`).
+/// `alfa-audience-loading-screen-tips` lists the loading screen's tips for new and returning
+/// players (the HUD reads it, `library/ui/apps/hud/features/session/loadingTips.ts`).
 pub const FLAGS: &[&str] = &[
     "bevy-test",
     "alfa-official-wallets",
     "bevy-variants-endpoint",
     "alfa-global-portable-experiences",
+    "alfa-lobby-backgrounds",
     "alfa-stop-on-duplicate-identity",
+    "alfa-audience-loading-screen-tips",
 ];
 
 /// The application's prefix on every key of the file.
@@ -93,20 +98,8 @@ impl FlagsSource {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct FlagPayload {
-    /// Unleash's payload type: `string`, `json`, `csv` or `number`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub value: String,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct FlagVariant {
-    pub name: String,
-    pub enabled: bool,
-    pub payload: Option<FlagPayload>,
-}
+/// A flag's variant and its payload, as the system scene also reads them.
+pub use system_api_types::{FeatureFlagPayload as FlagPayload, FeatureFlagVariant as FlagVariant};
 
 /// The `ff` overrides.
 #[derive(Default, Clone, PartialEq, Eq, Debug)]

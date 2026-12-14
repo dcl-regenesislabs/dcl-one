@@ -15,7 +15,18 @@ async function renderSettled(ui: React.ReactElement): Promise<void> {
 const scrollTo = HTMLElement.prototype.scrollTo
 beforeEach(() => {
   HTMLElement.prototype.scrollTo = function (): void {}
+  rectsFromWidths()
 })
+
+/** The fractional widths PagedRail reads, which jsdom lacks, as the mocked `clientWidth` (the viewport) and `offsetWidth` (a card) give them. */
+function rectsFromWidths() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const el = this as HTMLElement
+    const width = /viewport/.test(el.className) ? el.clientWidth : el.offsetWidth
+    return { width, height: 0, x: 0, y: 0, left: 0, top: 0, right: width, bottom: 0, toJSON: () => ({}) } as DOMRect
+  })
+}
+
 afterEach(() => {
   HTMLElement.prototype.scrollTo = scrollTo
   vi.restoreAllMocks()

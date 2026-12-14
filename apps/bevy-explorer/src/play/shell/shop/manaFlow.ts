@@ -8,12 +8,15 @@
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { ShopClient } from '@shop/api/shop'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
+import { presentPayment } from '@shop/payment/present'
 import type { CartStore } from '@shop/cart/store'
 import type { ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import { reviewCart, type ResolvedLine } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
 import type { ApprovalRequest, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import { gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { chainLabel } from '@shop/model/chain'
 import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
@@ -51,15 +54,15 @@ const MANA_NOT_SENT_PART = 'one of its transactions couldn’t go out; no MANA w
 /** A MANA sale that provably never left this page, as one transaction of a checkout. */
 const MANA_NEVER_WENT_PART = 'one of its transactions never went out; no MANA was spent for it.'
 /** How a MANA checkout says the rest waited for a sale the executor didn't see confirmed. */
-const MANA_AFTER_PENDING_PART = 'the rest wasn’t sent while an earlier part was still being confirmed; no MANA was spent for it.'
+export const MANA_AFTER_PENDING_PART = 'the rest wasn’t sent while an earlier part was still being confirmed; no MANA was spent for it.'
 /** How a MANA checkout says the rest was cancelled on Authorize MANA. */
-const MANA_REST_CANCELLED_PART = 'the rest was cancelled before it was paid; no MANA was spent for it.'
+export const MANA_REST_CANCELLED_PART = 'the rest was cancelled before it was paid; no MANA was spent for it.'
 /** What a step in progress adds while part of its checkout is held behind a sale not yet on chain: it never went. */
 const restHeld = (cart: boolean): string => ` Part of this purchase wasn’t sent while another part is being confirmed${cart ? '; it’s still in your cart' : ''}.`
 /** How a MANA checkout says this page couldn't hold the rest's own operation. */
-const MANA_REST_UNHELD_PART = 'this browser couldn’t keep the rest of the purchase to this tab; no MANA was spent for it.'
+export const MANA_REST_UNHELD_PART = 'this browser couldn’t keep the rest of the purchase to this tab; no MANA was spent for it.'
 /** A MANA sale's refusal (nothing of it went), as one transaction of a checkout: it spent no MANA. */
-const noManaSpent = (message: string): string => {
+export const noManaSpent = (message: string): string => {
   const said = message.trim()
   return /no mana was spent/i.test(said) ? said : `${said}${/[.!?]$/.test(said) ? '' : '.'} No MANA was spent for it.`
 }
@@ -120,7 +123,8 @@ export interface ManaFlow {
   showPending(op: Operation): void
   /** One look at an unsettled purchase paid in MANA: true once it settled. */
   checkMana(op: Operation & { buyer: string }, record: ManaAttemptRecord): Promise<boolean>
-  readManaInTime(buyer: string): Promise<bigint | null>
+  /** The buyer's MANA on `chainId` (by default the chain the page settles on), or null when it can't be read in time. */
+  readManaInTime(buyer: string, chainId?: number): Promise<bigint | null>
   quoteMana(
     cartLines: CartLine[],
     offers: Record<string, PurchaseOffer | null | undefined>,
@@ -131,6 +135,15 @@ export interface ManaFlow {
     manaBalance: bigint
   ): Promise<ManaQuoted | null>
   settleMana(op: Operation, req: ShopBuyRequest, quote: Quote): Promise<void>
+  /** One sale as the chain and the server read it now: the one the buyer was shown, or why it can't be bought. */
+  saleOf(sale: ManaQuotePart, quote: Quote): Promise<ManaSale | { why: string; retry: 'cancelled' | null }>
+  /**
+   * One sale of a checkout of several (`progress`), as `op`'s own, already reviewed (`sold`), under the shop-wide hold its
+   * caller keeps. `current` is read before every step that could spend.
+   */
+  runCartSale(op: Operation, quote: Quote, sale: ManaQuotePart, wallet: Eip1193Provider, current: () => boolean, progress: ShopPaymentProgress | undefined, sold: ManaSale): Promise<ManaRun>
+  /** Whether `op`'s sale is on chain as itself past its checkpoint, final or not. */
+  included(op: Operation): Promise<boolean>
 }
 
 /** quoteMana's answer: the lines priced in MANA, one sale per group in the order they run, and the buyer's MANA. */
@@ -152,7 +165,7 @@ export interface ManaQuoted {
 type ManaRun = { kind: 'went'; confirmed: boolean } | { kind: 'settled' } | { kind: 'cancelled' } | { kind: 'refused'; message: string; retry: 'cancelled' | 'failed' | null }
 
 /** One sale as the chain and the server read it now: its lines resolved, and its terms. */
-type ManaSale = { resolved: Resolved; terms: ManaSaleTerms }
+export type ManaSale = { resolved: Resolved; terms: ManaSaleTerms }
 
 export function createManaFlow(host: ManaFlowHost): ManaFlow {
   const { svc, ledger, slot, wallet: injected, signedIn, loginKey, show, hide, fail, close, move, publish, keep, settled, restart, reconcile, check, checkAgain, reviewPart, stillPending, create, presentCheckout, busy } = host
@@ -258,10 +271,13 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
     return false
   }
 
-  /** The buyer's MANA on the chain the page settles on, or null when it can't be read in time: then MANA isn't offered. */
-  const readManaInTime = (buyer: string): Promise<bigint | null> =>
+  /**
+   * The buyer's MANA on `chainId` (by default the chain the page settles on), or null when it can't be read in time:
+   * then MANA isn't offered, or the header shows none.
+   */
+  const readManaInTime = (buyer: string, chainId: number = settlementChainId()): Promise<bigint | null> =>
     deadline(
-      Promise.resolve().then(() => svc.manaBalance(buyer, settlementChainId())),
+      Promise.resolve().then(() => svc.manaBalance(buyer, chainId)),
       MANA_BALANCE_TIMEOUT_MS,
       'The MANA balance read'
     ).catch(() => null)
@@ -286,7 +302,13 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
     // Only through the relay (a sale that can be retried at its nonce): none with the relay off.
     if (!(svc.rail().gasless ?? gaslessEnabled())) return null
     const priced = cartLines.map((line) => ({ line: { ...line, method: 'mana' as const }, offer: offers[line.id]! }))
-    const partition = partitionCart(priced, session, { creditsBalance, manaBalance: manaBalance as ManaWei })
+    const ctx = { creditsBalance, manaBalance: manaBalance as ManaWei }
+    // A line only a web3 wallet pays in MANA (its MANA option asks for a wallet: one settling on Ethereum, a legacy order
+    // or a rental) is never paid here by an in-app account, as the web Shop refuses it too: none of the cart is. A Polygon
+    // resale or bundle an in-app account pays through the relay.
+    const walletOnly = priced.some(({ offer }) => offer && presentPayment(offer, session, ctx).options.some((o) => o.method === 'mana' && o.state.kind === 'walletRequired'))
+    if (walletOnly) return null
+    const partition = partitionCart(priced, session, ctx)
     if (partition.refused.length > 0 || partition.groups.length === 0) return null
     const groups: { group: CartGroup; price: bigint }[] = []
     for (const group of partition.groups) {
@@ -502,7 +524,7 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
     sale: ManaQuotePart,
     wallet: Eip1193Provider,
     current: () => boolean,
-    opts: { release: () => void; cart?: { progress: ShopPaymentProgress; sale: ManaSale } }
+    opts: { release: () => void; cart?: { progress?: ShopPaymentProgress; sale: ManaSale } }
   ): Promise<ManaRun> => {
     const { part } = sale
     const { group } = part
@@ -514,7 +536,7 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       publish(op)
       return { kind: 'refused', message, retry }
     }
-    const working: ShellPurchaseView = { step: 'processing', balance: null, count: quote.items.length, ...(cart ? { progress: cart.progress } : {}) }
+    const working: ShellPurchaseView = { step: 'processing', balance: null, count: quote.items.length, ...(cart?.progress ? { progress: cart.progress } : {}) }
     op.items = part.items
     op.displays = part.displays
     op.chainId = chainId
@@ -557,9 +579,12 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       handOff: (a) => attempt.handOff(a),
       mayApprove: () => attempt.approving()
     }
+    // What the buyer confirmed: the group's lines at the offers shown. Bound innermost, on the wallet itself: the prompt, the
+    // attempt and the guard all see what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: part.group.key, priced: part.priced }]))
     let provider: Eip1193Provider
     try {
-      provider = svc.manaGuard(attempt.observe(host.prompting(op, wallet, quote.kind)), intent)
+      provider = svc.manaGuard(attempt.observe(host.prompting(op, intentProvider(wallet, confirmed, () => current() && attempt.open()), quote.kind)), intent)
     } catch (e) {
       return refused(e instanceof WalletRefusal ? `${e.message} No MANA was spent.` : cannotPayMana(quote))
     }
@@ -584,7 +609,9 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       op.manaSending = true
       try {
         result = await svc.run(
-          { ctx, store, guard: createSpendGuard(), requestApproval: (request) => authorize(op, request, ctx, terms, attempt, working, cart?.progress) },
+          // The guard lets an approve go only from the buyer's AUTHORIZE (`mayApprove`): every wallet's approval takes that
+          // step, an in-app (managed) wallet's too, whose signer would otherwise sign it unasked.
+          { ctx, store, guard: createSpendGuard(), requestApproval: (request) => authorize(op, request, ctx, terms, attempt, working, cart?.progress), approvalStepAlways: true },
           group,
           resolved
         )
@@ -830,5 +857,8 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       draw()
     })
 
-  return { showPending, checkMana, readManaInTime, quoteMana, settleMana }
+  const runCartSale = (op: Operation, quote: Quote, sale: ManaQuotePart, wallet: Eip1193Provider, current: () => boolean, progress: ShopPaymentProgress | undefined, sold: ManaSale): Promise<ManaRun> =>
+    runMana(op, quote, sale, wallet, current, { release: () => {}, cart: { ...(progress ? { progress } : {}), sale: sold } })
+
+  return { showPending, checkMana, readManaInTime, quoteMana, settleMana, saleOf, runCartSale, included }
 }

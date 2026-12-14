@@ -1,4 +1,5 @@
 import path from 'path';
+import { app } from 'electron';
 import { Env } from '/shared/types/env';
 import log from 'electron-log';
 import { openDevToolsWindow } from './devtools';
@@ -30,6 +31,16 @@ function handleOpenDevtoolsWithPort(value: string): void {
   }
   log.info('[DevTools] Opening DevTools window for port:', port);
   openDevToolsWindow(port);
+}
+
+/**
+ * Restarts the app: quitting runs the before-quit cleanup, whose exit then starts it again with
+ * the same arguments, minus a cold-start deeplink, which was handled already.
+ */
+export function relaunch(): void {
+  log.info('[App] Relaunch requested');
+  app.relaunch({ args: process.argv.slice(1).filter(arg => !isDeeplink(arg)) });
+  app.quit();
 }
 
 const ARG_HANDLERS: Record<string, (value: string) => Env | null | void> = {

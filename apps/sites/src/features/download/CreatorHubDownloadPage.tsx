@@ -9,6 +9,7 @@ import { detectMacChip, isTouchMac, preferChip } from "@/data/lib/download/mac-c
 import { track } from "@/core/lib/telemetry/track";
 
 import { SubNav } from "../creators/components/SubNav";
+import { useHelpChat } from "../creators/hooks/useHelpChat";
 import { CREATOR_HUB_DOWNLOAD_STORY, useCreatorHubDownloadClick } from "./creator-hub-click";
 import CreatorHubDownload from "./CreatorHubDownload";
 import CreatorHubElsewhere from "./CreatorHubElsewhere";
@@ -47,6 +48,7 @@ export default function CreatorHubDownloadPage({
   const [offered, setOffered] = useState({ primary, others: secondary });
   const onDownload = useCreatorHubDownloadClick({ sid, userId }, "download-page");
   const viewed = useRef<string | null>(null);
+  useHelpChat();
 
   useEffect(() => {
     const next =

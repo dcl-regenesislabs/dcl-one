@@ -32,6 +32,8 @@ adding events created upstream later as `'upstream'` rows; the next
 
 Notes:
 
+- The recurrence worker sets `explore.event.recurrence_checked_at` locally. An imported event starts with a NULL check time.
+
 - `raw.total_attendees` is 0 and `raw.latest_attendees` is empty: the RSVPs
   become local rows, which the read path counts on top of the preview.
   Attendees of events missing upstream are skipped (the mirror sweep deletes

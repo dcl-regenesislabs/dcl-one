@@ -4,9 +4,9 @@
 //! snapshots and its realm owners' control positions. Session announcements and island
 //! assignments do not cross it: they are calls inside the process.
 //!
-//! Every consumer sees only "the callback fires or it does not". Connection state, reconnection
-//! and backoff live in `broker`. Social gates its initial socket admission on the existing
-//! subscription readiness fence; after that, live delivery remains transient. A publish reports
+//! Connection state, reconnection and backoff live in `broker`. Social gates initial
+//! socket admission on subscription readiness and listens for restoration after an outage.
+//! Live delivery remains transient. A publish reports
 //! its outcome as a value rather than an error, because "there was no connection to hand this to" is a routine state of a fire-and-forget feed, not a fault.
 //!
 //! Handlers are invoked from the subscription's own task: one that panics is contained so the
@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
+use tokio::sync::Notify;
 
 /// Invoked once per message with the concrete subject it arrived on and its payload. Must not
 /// panic; one that does is caught, but the message is lost.
@@ -105,6 +106,18 @@ pub trait NatsBus: Send + Sync {
         handler: NatsHandler,
     ) -> NatsSubscription;
 
+    /// Also signals when a previously ready subscription crosses the broker fence
+    /// after a transport interruption. Multiple restorations may coalesce.
+    fn subscribe_with_restore(
+        &self,
+        subject: &str,
+        queue: Option<&str>,
+        handler: NatsHandler,
+        _restored: Arc<Notify>,
+    ) -> NatsSubscription {
+        self.subscribe(subject, queue, handler)
+    }
+
     /// Waits for bounded local SDK submission, without a per-message broker round trip.
     /// Queue admission alone is insufficient for `Submitted`; consult the outcome for rejection
     /// or ambiguity. Periodic readiness fences do not acknowledge earlier publications.
@@ -179,6 +192,8 @@ struct InProcessSub {
     subject: String,
     queue: Option<String>,
     handler: NatsHandler,
+    restored: Option<Arc<Notify>>,
+    was_ready: bool,
 }
 
 struct InProcessShared {
@@ -246,7 +261,41 @@ impl InProcessBus {
     /// Simulates the link going away: publishes report [`PublishOutcome::NoConnection`] and
     /// nothing is delivered.
     pub fn set_connected(&self, up: bool) {
-        self.shared.connected.store(up, Ordering::Relaxed);
+        let mut subs = self.shared.subs.lock();
+        if !self.shared.connected.swap(up, Ordering::Relaxed) && up {
+            for sub in subs.values_mut() {
+                if sub.was_ready
+                    && let Some(restored) = &sub.restored
+                {
+                    restored.notify_one();
+                }
+                sub.was_ready = true;
+            }
+        }
+    }
+
+    fn register(
+        &self,
+        subject: &str,
+        queue: Option<&str>,
+        handler: NatsHandler,
+        restored: Option<Arc<Notify>>,
+    ) -> NatsSubscription {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        self.shared.subs.lock().insert(
+            id,
+            InProcessSub {
+                subject: subject.to_string(),
+                queue: queue.map(str::to_string),
+                handler,
+                restored,
+                was_ready: self.is_ready(),
+            },
+        );
+        NatsSubscription {
+            registry: Arc::downgrade(&self.shared) as Weak<dyn SubscriptionRegistry>,
+            id,
+        }
     }
 
     /// Simulates a write the broker refuses, which is a different outcome from having no link.
@@ -321,19 +370,17 @@ impl NatsBus for InProcessBus {
         queue: Option<&str>,
         handler: NatsHandler,
     ) -> NatsSubscription {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        self.shared.subs.lock().insert(
-            id,
-            InProcessSub {
-                subject: subject.to_string(),
-                queue: queue.map(str::to_string),
-                handler,
-            },
-        );
-        NatsSubscription {
-            registry: Arc::downgrade(&self.shared) as Weak<dyn SubscriptionRegistry>,
-            id,
-        }
+        self.register(subject, queue, handler, None)
+    }
+
+    fn subscribe_with_restore(
+        &self,
+        subject: &str,
+        queue: Option<&str>,
+        handler: NatsHandler,
+        restored: Arc<Notify>,
+    ) -> NatsSubscription {
+        self.register(subject, queue, handler, Some(restored))
     }
 
     async fn publish(&self, subject: &str, payload: Vec<u8>) -> PublishOutcome {

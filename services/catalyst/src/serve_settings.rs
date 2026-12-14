@@ -8,6 +8,7 @@ pub(super) fn imposters_bake_settings(config: &Config) -> explore::imposters::Ra
     let non_empty = Config::non_empty;
     explore::imposters::RawBakeSettings {
         enabled: config.imposters.bvimposters_bake_enabled,
+        confine: generator_confinement(config),
         wrapper: non_empty(&config.imposters.bvimposters_bake_wrapper),
         impost_bin: non_empty(&config.imposters.bvimposters_impost_bin),
         impost_server: non_empty(&config.imposters.bvimposters_impost_server),
@@ -57,6 +58,11 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         stripe_webhook_secret: non_empty(&config.shop.stripe_webhook_secret),
         stripe_api_base: config.shop.stripe_api_base.clone(),
         credits_currency: config.shop.credits_currency.clone(),
+        new_account_card_age_days: config.shop.new_account_card_age_days,
+        new_account_card_daily_limit_usd_cents: config.shop.new_account_card_daily_limit_usd_cents,
+        new_account_card_weekly_limit_usd_cents: config
+            .shop
+            .new_account_card_weekly_limit_usd_cents,
         marketplace_markup_bps: config.shop.marketplace_markup_bps,
         mana_price_max_staleness_secs: {
             if let Some(warning) = config.price_staleness_warning() {
@@ -67,11 +73,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         credits_usd_pegged_feed_max_age_secs: config.shop.credits_usd_pegged_feed_max_age_secs,
         daily_summary_hour_utc: config.shop.credits_daily_summary_hour_utc,
         checkout_fulfillment_mode: config.shop.checkout_fulfillment_mode.clone(),
-        require_purchase_intent: config.shop.credits_require_purchase_intent,
         checkout_worker_interval_secs: config.shop.checkout_worker_interval_secs,
-        checkout_max_attempts: config.shop.checkout_max_attempts,
-        escrow_lock_days: config.shop.escrow_lock_days,
-        mock_fulfillment: config.shop.credits_mock_fulfillment,
         mock_card: config.shop.credits_mock_card,
         credits_signer_key: non_empty(&config.shop.credits_signer_key),
         credits_manager_contract: non_empty(&config.shop.credits_manager_contract),
@@ -83,6 +85,8 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         public_url: config.node.public_url.clone(),
         daily_studio_deposit_limit_cents: config.shop.credits_daily_studio_deposit_limit_cents,
         studio_grant_max_cents: config.shop.credits_studio_grant_max_cents,
+        scene_rewards_enabled: config.shop.credits_scene_rewards_enabled,
+        scene_rewards_trusted_root: non_empty(&config.social.authoritative_server_address),
         usage_index_enabled: config.shop.credits_usage_index_enabled,
         usage_rpc_url: non_empty(&config.economy.rpc_endpoint_polygon),
         usage_chain_id: i64::try_from(config.economy.collections_chain_id)
@@ -98,6 +102,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         usage_replay_from_block: config.shop.credits_usage_replay_from_block,
         usage_stop_block: config.shop.credits_usage_stop_block,
         credit_ttl_seconds: config.shop.credits_ttl_seconds,
+        credit_publication_ttl_seconds: config.shop.credits_publication_ttl_seconds,
         credit_cap_headroom_pct: config.shop.credits_cap_headroom_pct,
         credit_buffer_bps: config.shop.credits_oracle_buffer_bps,
         credits_revoker_key: non_empty(&config.shop.credits_revoker_key),
@@ -142,6 +147,28 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
         realm_name: non_empty(&config.node.realm_name),
     })
     .context("LIVEKIT_* / COMMS_* configuration")?;
+    // A process that can hold the Comms cleanup leases without LiveKit would
+    // delete expired voice rows and skip their rooms, and hold the ban-removal
+    // lease while removing nobody.
+    let standby = if config.node.fleet_jobs_standby {
+        Some("FLEET_JOBS_STANDBY")
+    } else if config.node.comms_cleanup_standby {
+        Some("COMMS_CLEANUP_STANDBY")
+    } else {
+        None
+    };
+    if let Some(standby) = standby {
+        anyhow::ensure!(
+            config.node.job_leases_enabled,
+            "{standby} requires JOB_LEASES_ENABLED=true"
+        );
+        let api = reqwest::Url::parse(&settings.livekit.api_url);
+        anyhow::ensure!(
+            settings.livekit.configured
+                && api.is_ok_and(|url| url.has_host() && matches!(url.scheme(), "http" | "https")),
+            "{standby} requires configured LiveKit credentials and an HTTP(S) API host"
+        );
+    }
     settings.validate_webhook_startup(config.writes.social_writes_enabled)?;
     Ok(settings)
 }
@@ -151,16 +178,8 @@ pub(super) fn comms_settings(config: &Config) -> anyhow::Result<comms::gatekeepe
 pub(super) fn builder_settings(config: &Config) -> anyhow::Result<builder::Settings> {
     builder::Settings::parse(builder::RawSettings {
         eth_network: Some(config.node.eth_network.clone()),
-        matic_collections_subgraph_url: config
-            .market_upstreams
-            .matic_collections_subgraph_url
-            .clone(),
-        third_party_registry_subgraph_url: config
-            .validator
-            .third_party_registry_l2_subgraph_url
-            .clone(),
         writes_enabled: config.create.create_writes_enabled,
-        polygon_rpc_url: config.create.builder_polygon_rpc_url.clone(),
+        polygon_rpc_url: Config::non_empty(&config.economy.rpc_endpoint_polygon),
         admin_addresses: config.create.builder_admin_addresses.clone(),
         admin_token: config.create.catalyrst_builder_admin_token.clone(),
         newsletter_service_url: config.create.newsletter_service_url.clone(),
@@ -245,10 +264,297 @@ pub(super) fn referral_settings(config: &Config) -> communities::referral::Setti
     }
 }
 
+/// Storage roots a generator must never share its write filesystem with.
+pub(super) fn generator_confinement(config: &Config) -> Option<Vec<std::path::PathBuf>> {
+    if config.node.generator_confinement != "strict" {
+        return None;
+    }
+    let storage = &config.node.storage;
+    let mut paths = vec![
+        std::path::PathBuf::from(&storage.storage_root_folder),
+        std::path::PathBuf::from(&config.social.profile_images_cache_dir),
+    ];
+    // The local bundle and imposter stores exist only without their shared roots.
+    if config.explore.asset_bundles_dir.is_none() {
+        paths.push(std::path::PathBuf::from(&config.explore.ab_cdn_cache_dir));
+    }
+    // The JPEG cache can have its own mount, even with shared bundles.
+    let tiles = config
+        .ab_cdn
+        .satellite_maps_upstream_url
+        .trim()
+        .trim_end_matches('/');
+    if config.ab_cdn.ab_cdn_enabled && !tiles.is_empty() {
+        paths.push(
+            std::path::PathBuf::from(&config.explore.ab_cdn_cache_dir).join("satellite-maps"),
+        );
+    }
+    if config.imposters.imposters_dir.is_none() {
+        paths.push(std::path::PathBuf::from(
+            &config.imposters.bvimposters_store_root,
+        ));
+    }
+    paths.extend(
+        [
+            storage.storage_content_dir.clone(),
+            storage.storage_item_files_dir.clone(),
+            storage.storage_report_evidence_dir.clone(),
+            storage.storage_scratch_dir.clone(),
+            config.content.upload_spool_folder.clone(),
+            config
+                .social
+                .badges_assets_dir
+                .as_ref()
+                .map(std::path::PathBuf::from),
+            config.explore.asset_bundles_dir.clone(),
+            config.explore.satellite_maps_published_dir.clone(),
+            config.imposters.imposters_dir.clone(),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    Some(paths)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{builder_settings, comms_settings};
     use crate::config::Config;
+
+    #[test]
+    fn strict_generators_protect_independent_storage_bindings() {
+        let config = Config::parse_env_for_tests([
+            ("DATABASE_URL", "postgres:///catalyst"),
+            ("GENERATOR_CONFINEMENT", "strict"),
+            ("STORAGE_CONTENT_DIR", "/mnt/content"),
+            ("STORAGE_ITEM_FILES_DIR", "/mnt/items"),
+            ("STORAGE_REPORT_EVIDENCE_DIR", "/mnt/evidence"),
+            ("STORAGE_SCRATCH_DIR", "/mnt/uploads"),
+            ("UPLOAD_SPOOL_FOLDER", "/mnt/spool"),
+        ])
+        .unwrap();
+        let paths = super::generator_confinement(&config).unwrap();
+        for expected in [
+            "/mnt/content",
+            "/mnt/items",
+            "/mnt/evidence",
+            "/mnt/uploads",
+            "/mnt/spool",
+        ] {
+            assert!(
+                paths.iter().any(|p| p == std::path::Path::new(expected)),
+                "{expected}"
+            );
+        }
+        let mut off = config;
+        off.node.generator_confinement = "off".into();
+        assert!(super::generator_confinement(&off).is_none());
+    }
+
+    #[test]
+    fn strict_generators_skip_local_stores_the_shared_roots_replace() {
+        let base = [
+            ("DATABASE_URL", "postgres:///catalyst"),
+            ("GENERATOR_CONFINEMENT", "strict"),
+            ("AB_CDN_CACHE_DIR", "/local/ab-cdn"),
+            ("BVIMPOSTERS_STORE_ROOT", "/local/imposters"),
+        ];
+        let local = Config::parse_env_for_tests(base).unwrap();
+        let paths = super::generator_confinement(&local).unwrap();
+        for kept in ["/local/ab-cdn", "/local/imposters"] {
+            assert!(
+                paths.iter().any(|p| p == std::path::Path::new(kept)),
+                "{kept}"
+            );
+        }
+        let shared = Config::parse_env_for_tests(base.into_iter().chain([
+            ("ASSET_BUNDLES_DIR", "/shared/asset-bundles"),
+            ("IMPOSTERS_DIR", "/shared/imposters"),
+        ]))
+        .unwrap();
+        let paths = super::generator_confinement(&shared).unwrap();
+        for gone in ["/local/ab-cdn", "/local/imposters"] {
+            assert!(
+                !paths.iter().any(|p| p == std::path::Path::new(gone)),
+                "{gone}"
+            );
+        }
+        for kept in ["/shared/asset-bundles", "/shared/imposters"] {
+            assert!(
+                paths.iter().any(|p| p == std::path::Path::new(kept)),
+                "{kept}"
+            );
+        }
+    }
+
+    #[test]
+    fn strict_generators_protect_the_tile_cache_with_shared_bundles() {
+        let mut config = Config::parse_env_for_tests([
+            ("DATABASE_URL", "postgres:///catalyst"),
+            ("GENERATOR_CONFINEMENT", "strict"),
+            (
+                "SATELLITE_MAPS_UPSTREAM_URL",
+                "https://example.org/SatelliteMaps",
+            ),
+        ])
+        .unwrap();
+        let root = std::env::temp_dir();
+        config.explore.asset_bundles_dir = Some(root.join("published"));
+        let photos = root.join("bevy-photos");
+        config.explore.satellite_maps_published_dir = Some(photos.clone());
+        config.explore.ab_cdn_cache_dir = root.join("local").display().to_string();
+        let tiles = root.join("local/satellite-maps");
+        let protected = |config: &Config| {
+            super::generator_confinement(config)
+                .unwrap()
+                .contains(&tiles)
+        };
+        assert!(protected(&config));
+        config.ab_cdn.ab_cdn_enabled = false;
+        assert!(!protected(&config));
+        assert!(
+            super::generator_confinement(&config)
+                .unwrap()
+                .contains(&photos)
+        );
+        config.ab_cdn.ab_cdn_enabled = true;
+        config.ab_cdn.satellite_maps_upstream_url = "  ".into();
+        assert!(!protected(&config));
+    }
+
+    #[test]
+    fn fleet_jobs_standby_is_a_leased_replica_with_a_broker_and_livekit() {
+        let host = "http://localhost";
+        let broker = "nats://localhost";
+        let key = "standby-test-key";
+        for (primary, leases, api_key, host, broker, expected) in [
+            (
+                "true",
+                "true",
+                key,
+                host,
+                broker,
+                Some("FLEET_JOBS_ENABLED=false"),
+            ),
+            (
+                "false",
+                "false",
+                key,
+                host,
+                broker,
+                Some("JOB_LEASES_ENABLED"),
+            ),
+            ("false", "true", key, host, "  ", Some("NATS_URL")),
+            (
+                "false",
+                "true",
+                "",
+                host,
+                broker,
+                Some("FLEET_JOBS_STANDBY requires configured LiveKit"),
+            ),
+            (
+                "false",
+                "true",
+                key,
+                "",
+                broker,
+                Some("FLEET_JOBS_STANDBY requires configured LiveKit"),
+            ),
+            ("false", "true", key, host, broker, None),
+        ] {
+            let config = Config::parse_env_for_tests([
+                ("DATABASE_URL", "postgres:///catalyst"),
+                ("FLEET_JOBS_ENABLED", primary),
+                ("FLEET_JOBS_STANDBY", "true"),
+                ("JOB_LEASES_ENABLED", leases),
+                ("NATS_URL", broker),
+                ("LIVEKIT_ALLOW_DEV_CREDS", "true"),
+                ("LIVEKIT_API_KEY", api_key),
+                ("LIVEKIT_API_SECRET", "standby-test-secret"),
+                ("LIVEKIT_HOST", host),
+                ("LIVEKIT_LIVE_PARTICIPANTS_API_URL", host),
+            ])
+            .unwrap();
+            let settings = config
+                .validate_serve_messaging()
+                .and_then(|()| comms_settings(&config));
+            match (settings, expected) {
+                (Err(error), Some(key)) => assert!(format!("{error:#}").contains(key), "{error:#}"),
+                (Ok(_), None) => {}
+                (result, expected) => panic!("{:?}, expected {expected:?}", result.map(|_| ())),
+            }
+        }
+    }
+
+    #[test]
+    fn a_leased_connector_role_is_for_a_leased_primary_with_a_broker() {
+        for (primary, leases, broker, expected) in [
+            (
+                "false",
+                "true",
+                "nats://localhost",
+                Some("FLEET_JOBS_ENABLED"),
+            ),
+            (
+                "true",
+                "false",
+                "nats://localhost",
+                Some("JOB_LEASES_ENABLED"),
+            ),
+            ("true", "true", "  ", Some("NATS_URL")),
+            ("true", "true", "nats://localhost", None),
+        ] {
+            let config = Config::parse_env_for_tests([
+                ("DATABASE_URL", "postgres:///catalyst"),
+                ("FLEET_JOBS_ENABLED", primary),
+                ("CONNECTOR_ROLE_LEASED", "true"),
+                ("JOB_LEASES_ENABLED", leases),
+                ("NATS_URL", broker),
+            ])
+            .unwrap();
+            match (config.validate_serve_messaging(), expected) {
+                (Err(error), Some(key)) => assert!(format!("{error:#}").contains(key), "{error:#}"),
+                (Ok(()), None) => {}
+                (result, expected) => panic!("{result:?}, expected {expected:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn cleanup_standby_requires_leases_livekit_and_nats() {
+        let host = "http://localhost";
+        let broker = "nats://localhost";
+        let key = "standby-test-key";
+        for (leases, api_key, host, broker, expected) in [
+            ("false", key, host, broker, Some("JOB_LEASES_ENABLED")),
+            ("true", "", host, broker, Some("LiveKit")),
+            ("true", key, "", broker, Some("LiveKit")),
+            ("true", key, host, "   ", Some("NATS_URL")),
+            ("true", key, host, broker, None),
+        ] {
+            let config = Config::parse_env_for_tests([
+                ("DATABASE_URL", "postgres:///catalyst"),
+                ("FLEET_JOBS_ENABLED", "false"),
+                ("COMMS_CLEANUP_STANDBY", "true"),
+                ("NATS_URL", broker),
+                ("JOB_LEASES_ENABLED", leases),
+                ("LIVEKIT_ALLOW_DEV_CREDS", "true"),
+                ("LIVEKIT_API_KEY", api_key),
+                ("LIVEKIT_API_SECRET", "standby-test-secret"),
+                ("LIVEKIT_HOST", host),
+                ("LIVEKIT_LIVE_PARTICIPANTS_API_URL", host),
+            ])
+            .unwrap();
+            let settings = config
+                .validate_serve_messaging()
+                .and_then(|()| comms_settings(&config));
+            match expected {
+                Some(key) => assert!(format!("{:#}", settings.unwrap_err()).contains(key)),
+                None => assert!(settings.is_ok()),
+            }
+        }
+    }
 
     #[test]
     fn a_node_running_socials_slack_bot_starts_with_the_curation_notices_off_until_their_channel_is_set()
@@ -309,45 +615,6 @@ mod tests {
         );
         let err = format!("{:#}", settings(&[("ETH_NETWORK", "goerli")]).unwrap_err());
         assert!(err.contains("ETH_NETWORK=goerli"), "{err}");
-    }
-
-    #[test]
-    fn the_builder_reads_its_networks_subgraphs_unless_a_setting_names_one() {
-        let subgraphs = |extra: &[(&'static str, &'static str)]| {
-            let mut vars = vec![("DATABASE_URL", "postgres:///catalyst")];
-            vars.extend_from_slice(extra);
-            let settings = builder_settings(&Config::parse_env_for_tests(vars).unwrap()).unwrap();
-            (
-                settings.default_collections_subgraph,
-                settings.default_registry_subgraph,
-            )
-        };
-        let some = |url: &str| Some(url.to_string());
-        assert_eq!(
-            subgraphs(&[]),
-            (
-                some("https://subgraph.decentraland.org/collections-matic-mainnet"),
-                some("https://subgraph.decentraland.org/tpr-matic-mainnet")
-            )
-        );
-        assert_eq!(
-            subgraphs(&[("ETH_NETWORK", "sepolia")]),
-            (
-                some("https://subgraph.decentraland.org/collections-matic-amoy"),
-                some("https://subgraph.decentraland.org/tpr-matic-amoy")
-            )
-        );
-        for value in ["https://subgraph.example/set", ""] {
-            assert_eq!(
-                subgraphs(&[
-                    ("ETH_NETWORK", "sepolia"),
-                    ("MATIC_COLLECTIONS_SUBGRAPH_URL", value),
-                    ("THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL", value),
-                ]),
-                (None, None),
-                "{value:?} is set: the node's settings answer"
-            );
-        }
     }
 
     #[test]

@@ -11,7 +11,8 @@
 //! sample, which the old timer never fetched): the manifest first, then one
 //! conditional GET per listed region and variant. A region checked in this
 //! pass carries `checked_at >= started_at`, so a killed pass resumes where it
-//! stopped; a complete pass deletes the regions the manifest no longer lists
+//! stopped. A denied optional thumbnail keeps its last confirmed copy for four
+//! polling intervals. The denial does not renew its stamp. A complete pass deletes the regions the manifest no longer lists
 //! (refused when the manifest lists fewer than half of the held regions: a
 //! truncated manifest must not empty the map). Nothing is served from the
 //! upstream at request time. The upstream is `SATELLITE_MIRROR_UPSTREAM_URL`,
@@ -23,8 +24,16 @@
 //!
 //! The index is held in memory ([`SatelliteState`]) and reloaded after every
 //! pass; its generation (a signature over the region set and blob ids) and
-//! the grid's content tag key the output cache, so a new render or a new grid
-//! is never served from a stale tile. Decoded regions sit in a byte-budgeted
+//! the grid's land version key the output cache, so a new render or a land
+//! change is never served from a stale tile, and a grid update that changes
+//! only prices or listings keeps the stored tiles. A complete stored tile
+//! stays until the generation or the land version changes, the output cache
+//! drops it, or the process restarts, so a region blob that is removed or
+//! withheld after the tile was painted stays in that tile for that time. A
+//! tile painted without one of its regions (the blob is missing or
+//! unreadable), or whose PNG encode failed, is also keyed on the grid's
+//! content tag, so the next request after a grid update paints it again and
+//! reads that region again. Decoded regions sit in a byte-budgeted
 //! LRU (`SATELLITE_SOURCE_BUDGET_MB`), encoded tiles in an entry-bounded one
 //! (`SATELLITE_OUTPUT_ENTRIES`), and one decode per region runs at a time.
 //! At most `MAX_CONCURRENT_RENDERS` tiles render at once, one render per tile,
@@ -106,6 +115,8 @@ const WORLD_MAX: f64 = 256.0;
 const WORLD_PARCELS: f64 = WORLD_MAX - WORLD_MIN;
 
 const TILE_PX: u32 = 256;
+const TILE_DIM: usize = TILE_PX as usize;
+const ROW_BYTES: usize = TILE_DIM * 4;
 
 const REGION_PARCELS: f64 = 17.0;
 const REGION_HALF: i32 = 8;
@@ -281,14 +292,20 @@ struct TileKey {
 #[derive(Clone)]
 struct CachedTile {
     generation: u64,
-    /// The content tag of the grid the base layer was painted from (0: none).
-    base_tag: u64,
+    /// The land version tag of the grid the base layer was painted from (`None`: no grid).
+    base_tag: Option<u64>,
+    /// For a tile painted without one of its regions (the blob is missing or
+    /// unreadable), or whose PNG encode failed: the content tag of that grid
+    /// (0: no grid). Such a tile is served for that content only, as each
+    /// tile was when the content tag keyed the cache, so the next request
+    /// after a grid update paints it again. `None` for a complete tile.
+    partial: Option<u64>,
     bytes: Bytes,
 }
 
 pub struct SatelliteState {
     index: RwLock<Arc<Index>>,
-    reload: tokio::sync::Mutex<()>,
+    reload: tokio::sync::Mutex<Option<i64>>,
     sources: Mutex<Lru<String, Arc<Region>>>,
     decoding: crate::keyed_locks::KeyedLocks<String>,
     output: Mutex<Lru<TileKey, CachedTile>>,
@@ -299,6 +316,9 @@ pub struct SatelliteState {
     empty_png: Bytes,
     #[cfg(test)]
     overlap_scans: std::sync::atomic::AtomicUsize,
+    /// Set by a test: the PNG encode of the next tiles fails.
+    #[cfg(test)]
+    encode_fails: std::sync::atomic::AtomicBool,
 }
 
 impl SatelliteState {
@@ -307,7 +327,7 @@ impl SatelliteState {
             .and_then(|p| p.encode_png().ok())
             .unwrap_or_default();
         Self {
-            reload: tokio::sync::Mutex::new(()),
+            reload: tokio::sync::Mutex::new(None),
             index: RwLock::new(Arc::new(Index::default())),
             sources: Mutex::new(Lru::new(source_budget_bytes)),
             decoding: crate::keyed_locks::KeyedLocks::default(),
@@ -318,6 +338,8 @@ impl SatelliteState {
             empty_png: Bytes::from(empty),
             #[cfg(test)]
             overlap_scans: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            encode_fails: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -365,9 +387,17 @@ impl SatelliteState {
         }
     }
 
+    pub(super) async fn has_revision(&self, observed: i64) -> bool {
+        *self.reload.lock().await == Some(observed)
+    }
+
     /// The persisted index (at startup and after every pass).
     pub async fn load(&self, pool: &PgPool) -> anyhow::Result<()> {
-        let _reload = self.reload.lock().await;
+        let mut installed = self.reload.lock().await;
+        let revision = crate::shared::cache::projection_revision(pool, "satellite").await?;
+        if *installed == Some(revision) {
+            return Ok(());
+        }
         let rows: Vec<(i32, i32, String, String)> =
             sqlx::query_as("SELECT cx, cy, variant, blob_cid FROM explore.satellite_region")
                 .fetch_all(pool)
@@ -378,6 +408,7 @@ impl SatelliteState {
                 .filter_map(|(cx, cy, v, cid)| Variant::parse(&v).map(|v| (cx, cy, v, cid)))
                 .collect(),
         );
+        *installed = Some(revision);
         Ok(())
     }
 
@@ -401,13 +432,19 @@ impl SatelliteState {
             return Ok(None);
         }
         let key = TileKey { z, x, y };
-        let base_tag = base.as_ref().map_or(0, |g| g.content_tag);
+        // `paint_base` reads only parcel presence, tile type and estate edge
+        // joins, all of which are hashed into `land_version` / `land_tag`.
+        let base_tag = base.as_ref().map(|g| g.land_tag);
+        let content_tag = base.as_ref().map_or(0, |g| g.content_tag);
         let index = self.index.read().clone();
-        if let Some(hit) = self.output.lock().get(&key)
-            && hit.generation == index.generation
-            && hit.base_tag == base_tag
-        {
-            return Ok(Some(hit.bytes));
+        let stored = |hit: CachedTile| {
+            (hit.generation == index.generation
+                && hit.base_tag == base_tag
+                && hit.partial.is_none_or(|tag| tag == content_tag))
+            .then_some(hit.bytes)
+        };
+        if let Some(bytes) = self.output.lock().get(&key).and_then(stored) {
+            return Ok(Some(bytes));
         }
 
         let want_thumb = z <= THUMB_ZOOM_MAX;
@@ -436,8 +473,8 @@ impl SatelliteState {
             .collect();
         overlap.sort_by_key(|&(cx, cy, _)| (cx, cy));
 
-        let bytes = if overlap.is_empty() && base.is_none() {
-            self.empty_png.clone()
+        let (bytes, partial) = if overlap.is_empty() && base.is_none() {
+            (self.empty_png.clone(), None)
         } else {
             // One deadline for both waits: a miss behind another render of
             // its tile does not start a second wait when that one gives up.
@@ -447,11 +484,8 @@ impl SatelliteState {
                 return Err(RenderBusy.into());
             };
             // The render this one waited behind may have stored the tile.
-            if let Some(hit) = self.output.lock().get(&key)
-                && hit.generation == index.generation
-                && hit.base_tag == base_tag
-            {
-                return Ok(Some(hit.bytes));
+            if let Some(bytes) = self.output.lock().get(&key).and_then(stored) {
+                return Ok(Some(bytes));
             }
             let Ok(slot) = tokio::time::timeout_at(deadline, self.renders.acquire()).await else {
                 return Err(RenderBusy.into());
@@ -460,6 +494,7 @@ impl SatelliteState {
             let mut canvas: Option<Vec<u8>> = None;
             let mut regions = Vec::new();
             let mut held = 0usize;
+            let mut partial = false;
             for (cx, cy, cid) in overlap {
                 match self.region(storage, &cid).await {
                     Ok(Some(r)) => {
@@ -467,10 +502,12 @@ impl SatelliteState {
                         regions.push((cx, cy, r));
                     }
                     Ok(None) => {
-                        tracing::warn!(cx, cy, blob = %cid, "satellite region blob missing from the store; skipped")
+                        partial = true;
+                        tracing::warn!(cx, cy, blob = %cid, "satellite region blob missing from the store; skipped");
                     }
                     Err(e) => {
-                        tracing::warn!(cx, cy, blob = %cid, error = %format!("{e:#}"), "satellite region unreadable; skipped")
+                        partial = true;
+                        tracing::warn!(cx, cy, blob = %cid, error = %format!("{e:#}"), "satellite region unreadable; skipped");
                     }
                 }
                 if held >= self.render_batch_bytes {
@@ -489,19 +526,31 @@ impl SatelliteState {
                 }
             }
             let empty = self.empty_png.clone();
-            tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            let encode_fails = self.encode_fails.load(std::sync::atomic::Ordering::Relaxed);
+            let (bytes, encoded) = tokio::task::spawn_blocking(move || {
                 let mut out = canvas.unwrap_or_else(|| new_canvas(z, x, y, base.as_deref()));
                 paint_regions(&mut out, z, x, y, &regions);
-                encode_tile(out).map(Bytes::from).unwrap_or(empty)
+                // A canvas of another size does not encode.
+                #[cfg(test)]
+                if encode_fails {
+                    out.clear();
+                }
+                match encode_tile(out) {
+                    Some(png) => (Bytes::from(png), true),
+                    None => (empty, false),
+                }
             })
             .await
-            .context("satellite render task")?
+            .context("satellite render task")?;
+            (bytes, (partial || !encoded).then_some(content_tag))
         };
         self.output.lock().insert(
             key,
             CachedTile {
                 generation: index.generation,
                 base_tag,
+                partial,
                 bytes: bytes.clone(),
             },
             1,
@@ -679,48 +728,118 @@ fn paint_regions(out: &mut [u8], z: i32, x: i32, y: i32, regions: &[(i32, i32, A
     }
 }
 
-// Paint the parcel grid under a tile: one lookup per output pixel, colour by tile type,
-// transparent where the grid has no parcel (outside the city the page's own surface
-// shows). Parcels wider than GRID_MIN_PX get a darker top/left edge unless that edge
-// joins an estate neighbour.
-// The last parcel looked up while painting a row: coords, colour, `top`, `left`.
-type LastParcel = ((i32, i32), [u8; 4], bool, bool);
+#[derive(Clone, Copy)]
+struct XRun {
+    px: i32,
+    ox_start: usize,
+    ox_end: usize,
+    left_edge: bool,
+}
 
+#[inline]
+fn fill_rgba_run(row: &mut [u8], ox_start: usize, ox_end: usize, color: [u8; 4]) {
+    row[ox_start * 4..ox_end * 4]
+        .as_chunks_mut::<4>()
+        .0
+        .fill(color);
+}
+
+/// Paint the parcel grid into a zeroed 256x256 RGBA canvas: colour by tile
+/// type, transparent where the grid has no parcel. Parcels wider than
+/// `GRID_MIN_PX` get a darker top/left edge unless that edge joins an estate
+/// neighbour. Precomputes horizontal parcel runs and reuses identical scanlines
+/// across zooms and negative/positive coordinates without allocating.
+///
+/// `out` must be all zero. A pixel row that is equal to the row before it is
+/// copied whole, with its pixels that have no parcel, and those are zero only
+/// on such a canvas. `new_canvas`, the one caller, allocates it zeroed.
 fn paint_base(out: &mut [u8], base: &Grid, wx0: f64, wy1: f64, ppp_out: f64) {
     let px_per_parcel = 1.0 / ppp_out;
     let grid = px_per_parcel >= GRID_MIN_PX;
-    let mut last: Option<LastParcel> = None;
+
+    let mut runs = [XRun {
+        px: 0,
+        ox_start: 0,
+        ox_end: 0,
+        left_edge: false,
+    }; TILE_DIM];
+    let mut run_count = 0usize;
+    for ox in 0..TILE_PX {
+        let world_x = wx0 + (f64::from(ox) + 0.5) * ppp_out;
+        let px = casts::f64_i32(world_x.floor());
+        let left_edge = grid && (casts::f64_i32((wx0 + f64::from(ox) * ppp_out).floor()) != px);
+        let ox_idx = ox as usize;
+        if run_count > 0 && runs[run_count - 1].px == px && !left_edge {
+            runs[run_count - 1].ox_end = ox_idx + 1;
+        } else {
+            runs[run_count] = XRun {
+                px,
+                ox_start: ox_idx,
+                ox_end: ox_idx + 1,
+                left_edge,
+            };
+            run_count += 1;
+        }
+    }
+
+    let mut row_tiles: [Option<([u8; 4], bool, bool)>; TILE_DIM] = [None; TILE_DIM];
+    let mut last_py: Option<i32> = None;
+    let mut row_has_any = false;
+    let mut last_rendered: Option<(i32, bool)> = None;
+    let mut last_rendered_row = 0usize;
+
     for oy in 0..TILE_PX {
         let world_y = wy1 - (f64::from(oy) + 0.5) * ppp_out;
         let py = casts::f64_i32(world_y.floor());
         // Top edge of the parcel is its highest world row: the first pixel row that
         // maps into it.
         let top_edge = grid && (casts::f64_i32((wy1 - f64::from(oy) * ppp_out).floor()) != py);
-        for ox in 0..TILE_PX {
-            let world_x = wx0 + (f64::from(ox) + 0.5) * ppp_out;
-            let px = casts::f64_i32(world_x.floor());
-            let (color, top, left) = match last {
-                Some((coords, c, t, l)) if coords == (px, py) => (c, t, l),
-                _ => {
-                    let Some(tile) = base.tiles.get(&super::map::tiles::coords_to_id(px, py))
-                    else {
-                        last = None;
-                        continue;
-                    };
-                    let c = base_color(tile.tile_type);
-                    last = Some(((px, py), c, tile.top, tile.left));
-                    (c, tile.top, tile.left)
+
+        if last_py != Some(py) {
+            last_py = Some(py);
+            row_has_any = false;
+            for i in 0..run_count {
+                let px = runs[i].px;
+                row_tiles[i] = base
+                    .tiles
+                    .get_at(px, py)
+                    .map(|tile| (base_color(tile.tile_type), tile.top, tile.left));
+                if row_tiles[i].is_some() {
+                    row_has_any = true;
                 }
-            };
-            let left_edge = grid && (casts::f64_i32((wx0 + f64::from(ox) * ppp_out).floor()) != px);
-            let c = if (top_edge && !top) || (left_edge && !left) {
-                darken(color)
-            } else {
-                color
-            };
-            let o = ((oy * TILE_PX + ox) * 4) as usize;
-            out[o..o + 4].copy_from_slice(&c);
+            }
         }
+        if !row_has_any {
+            continue;
+        }
+
+        let row_start = (oy as usize) * ROW_BYTES;
+        if last_rendered == Some((py, top_edge)) {
+            out.copy_within(last_rendered_row..last_rendered_row + ROW_BYTES, row_start);
+            continue;
+        }
+
+        let row = &mut out[row_start..row_start + ROW_BYTES];
+        for i in 0..run_count {
+            let Some((color, top, left)) = row_tiles[i] else {
+                continue;
+            };
+            let run = runs[i];
+            if top_edge && !top {
+                fill_rgba_run(row, run.ox_start, run.ox_end, darken(color));
+            } else if run.left_edge && !left {
+                let dark = darken(color);
+                let first = run.ox_start * 4;
+                row[first..first + 4].copy_from_slice(&dark);
+                if run.ox_start + 1 < run.ox_end {
+                    fill_rgba_run(row, run.ox_start + 1, run.ox_end, color);
+                }
+            } else {
+                fill_rgba_run(row, run.ox_start, run.ox_end, color);
+            }
+        }
+        last_rendered = Some((py, top_edge));
+        last_rendered_row = row_start;
     }
 }
 
@@ -835,6 +954,10 @@ pub struct PassCounts {
     pub not_modified: usize,
     pub resumed_skips: usize,
     pub missing_thumbs: usize,
+    pub retained_thumbs: usize,
+    pub denied_absent: usize,
+    pub denied_expired: usize,
+    pub denied_missing_blob: usize,
     pub failed: usize,
     pub pruned: u64,
 }
@@ -928,20 +1051,24 @@ pub async fn run_pass(state: &Shared, ctx: &JobContext, now: NaiveDateTime) -> a
             Manifest::Regions(regions) => regions,
             Manifest::Missing(status) => anyhow::bail!("{} answered {status}; keeping the held regions", mirror::shown(&manifest_url)),
         };
-        let counts = pass_body(state, ctx, started_at, manifest).await?;
+        let counts = pass_body(state, ctx, started_at, now, manifest).await?;
         tracing::info!(
             listed = counts.listed,
             fetched = counts.fetched,
             not_modified = counts.not_modified,
             resumed_skips = counts.resumed_skips,
             thumbs_absent = counts.missing_thumbs,
+            thumbs_retained = counts.retained_thumbs,
+            denied_absent = counts.denied_absent,
+            denied_expired = counts.denied_expired,
+            denied_missing_blob = counts.denied_missing_blob,
             pruned = counts.pruned,
             %started_at,
             "satellite regions mirrored"
         );
         ctx.progress(format!(
-            "{MIRROR}: {} regions listed, {} fetched, {} unchanged, {} resumed, {} thumbs absent, {} pruned",
-            counts.listed, counts.fetched, counts.not_modified, counts.resumed_skips, counts.missing_thumbs, counts.pruned
+            "{MIRROR}: {} regions listed, {} fetched, {} unchanged, {} resumed, {} thumbs absent, {} denied thumbs retained, {} pruned",
+            counts.listed, counts.fetched, counts.not_modified, counts.resumed_skips, counts.missing_thumbs, counts.retained_thumbs, counts.pruned
         ));
         Ok(mirror::PassOutcome { items: casts::len_i64(counts.listed), cursor: None })
     })
@@ -954,6 +1081,7 @@ pub async fn pass_body(
     state: &Shared,
     ctx: &JobContext,
     started_at: NaiveDateTime,
+    now: NaiveDateTime,
     manifest: Vec<(i32, i32)>,
 ) -> anyhow::Result<PassCounts> {
     let base = upstream_base(state)?;
@@ -987,6 +1115,12 @@ pub async fn pass_body(
         listed: manifest.len(),
         ..Default::default()
     };
+    // Use this attempt's clock even when the pass resumes an older start.
+    let denial_grace = state
+        .settings
+        .satellite_interval
+        .max(Duration::from_secs(60))
+        .saturating_mul(4);
     let mut last_error: Option<String> = None;
     for &(cx, cy) in &manifest {
         for variant in Variant::ALL {
@@ -1000,10 +1134,25 @@ pub async fn pass_body(
                 counts.resumed_skips += 1;
                 continue;
             }
-            match mirror_region(state, &base, cx, cy, variant, current).await {
+            let within_grace = current
+                .is_some_and(|h| (now - h.checked_at).to_std().unwrap_or_default() < denial_grace);
+            match mirror_region(state, &base, cx, cy, variant, current, within_grace).await {
                 Ok(RegionOutcome::Fetched) => counts.fetched += 1,
                 Ok(RegionOutcome::NotModified) => counts.not_modified += 1,
+                Ok(RegionOutcome::ThumbRetained) => counts.retained_thumbs += 1,
                 Ok(RegionOutcome::ThumbAbsent) => counts.missing_thumbs += 1,
+                Ok(RegionOutcome::ThumbDeniedAbsent) => {
+                    counts.missing_thumbs += 1;
+                    counts.denied_absent += 1;
+                }
+                Ok(RegionOutcome::ThumbExpired) => {
+                    counts.missing_thumbs += 1;
+                    counts.denied_expired += 1;
+                }
+                Ok(RegionOutcome::ThumbBlobLost) => {
+                    counts.missing_thumbs += 1;
+                    counts.denied_missing_blob += 1;
+                }
                 Err(e) => {
                     counts.failed += 1;
                     let message = format!("{cx},{cy} {}: {e:#}", variant.as_str());
@@ -1016,6 +1165,20 @@ pub async fn pass_body(
             "{MIRROR}: at region {cx},{cy}; {} fetched, {} unchanged, {} failed",
             counts.fetched, counts.not_modified, counts.failed
         ));
+    }
+    if counts.retained_thumbs + counts.denied_expired + counts.denied_missing_blob > 0 {
+        tracing::warn!(
+            retained = counts.retained_thumbs,
+            absent = counts.denied_absent,
+            expired = counts.denied_expired,
+            missing_blob = counts.denied_missing_blob,
+            "upstream denied satellite thumbnails with HTTP 403"
+        );
+    } else if counts.denied_absent > 0 {
+        tracing::debug!(
+            absent = counts.denied_absent,
+            "upstream returned HTTP 403 for absent optional satellite thumbnails"
+        );
     }
     if counts.failed > 0 {
         tracing::warn!(
@@ -1068,6 +1231,10 @@ enum RegionOutcome {
     Fetched,
     NotModified,
     ThumbAbsent,
+    ThumbRetained,
+    ThumbDeniedAbsent,
+    ThumbExpired,
+    ThumbBlobLost,
 }
 
 async fn mirror_region(
@@ -1077,6 +1244,7 @@ async fn mirror_region(
     cy: i32,
     variant: Variant,
     current: Option<&HeldRegion>,
+    within_grace: bool,
 ) -> anyhow::Result<RegionOutcome> {
     let url = format!("{base}/{}", variant.upstream_path(cx, cy));
     // Validators only for a copy the store still holds: a blob lost from the
@@ -1116,12 +1284,44 @@ async fn mirror_region(
             Ok(RegionOutcome::NotModified)
         }
         Conditional::Missing(status) if variant == Variant::Thumb => {
-            sqlx::query("DELETE FROM explore.satellite_region WHERE cx = $1 AND cy = $2 AND variant = 'thumb'")
+            // Buckets may answer 403 for a missing key. Keep a recently
+            // confirmed thumbnail without making a denial a successful check.
+            if status == StatusCode::FORBIDDEN {
+                let Some(row) = current else {
+                    return Ok(RegionOutcome::ThumbDeniedAbsent);
+                };
+                if usable && within_grace {
+                    return Ok(RegionOutcome::ThumbRetained);
+                }
+                // A concurrent fetch may have refreshed or replaced this copy.
+                let dropped = sqlx::query(
+                    "DELETE FROM explore.satellite_region
+                      WHERE cx = $1 AND cy = $2 AND variant = 'thumb'
+                        AND blob_cid = $3 AND checked_at = $4",
+                )
                 .bind(cx)
                 .bind(cy)
+                .bind(&row.blob_cid)
+                .bind(row.checked_at)
                 .execute(&state.pool)
                 .await
-                .context("dropping an absent thumbnail")?;
+                .context("dropping a denied thumbnail")?;
+                return Ok(if dropped.rows_affected() == 0 {
+                    RegionOutcome::ThumbRetained
+                } else if usable {
+                    RegionOutcome::ThumbExpired
+                } else {
+                    RegionOutcome::ThumbBlobLost
+                });
+            }
+            sqlx::query(
+                "DELETE FROM explore.satellite_region WHERE cx = $1 AND cy = $2 AND variant = 'thumb'",
+            )
+            .bind(cx)
+            .bind(cy)
+            .execute(&state.pool)
+            .await
+            .context("dropping an absent thumbnail")?;
             tracing::debug!(cx, cy, %status, "no thumbnail upstream");
             Ok(RegionOutcome::ThumbAbsent)
         }
@@ -1206,6 +1406,37 @@ async fn touch_region(pool: &PgPool, cx: i32, cy: i32, variant: Variant) -> anyh
 mod tests {
     use super::*;
     use crate::api::map::tiles::Tile;
+
+    mod bench;
+
+    #[tokio::test]
+    async fn an_unchanged_satellite_revision_skips_the_region_scan() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let state = SatelliteState::new(1 << 20, 64);
+        state.load(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE explore.satellite_region IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), state.load(&pool))
+            .await
+            .expect("an unchanged revision reads no region rows")
+            .unwrap();
+        tx.rollback().await.unwrap();
+        sqlx::query("INSERT INTO explore.satellite_region(cx,cy,variant,blob_cid,byte_size,width,height,fetched_at,checked_at) VALUES(0,0,'full','changed',1,1,1,now(),now())")
+            .execute(&pool).await.unwrap();
+        state.load(&pool).await.unwrap();
+        assert_eq!(state.region_count(), 1);
+        sqlx::query("TRUNCATE explore.satellite_region")
+            .execute(&pool)
+            .await
+            .unwrap();
+        state.load(&pool).await.unwrap();
+        assert_eq!(state.region_count(), 0);
+    }
 
     fn grid(tiles: &[(i32, i32, &str)], stamp: i64) -> Arc<Grid> {
         let tiles = tiles
@@ -1620,5 +1851,286 @@ mod tests {
             (1, Some(4)),
             "an entry over budget still stays alone"
         );
+    }
+
+    /// Reference pixel-by-pixel base layer sampler used to verify exact RGBA
+    /// parity of the run-based, row-reusing implementation.
+    ///
+    /// The bounds of a tile are whole parcels at each zoom that draws the
+    /// parcel edges, so no pixel of a real tile is a left edge: the
+    /// left-edge branch of this sampler and of `paint_base` cannot be reached
+    /// by a real tile, and the test below, which paints real tiles on zeroed
+    /// canvases, does not cover it.
+    fn paint_base_reference(out: &mut [u8], base: &Grid, wx0: f64, wy1: f64, ppp_out: f64) {
+        let px_per_parcel = 1.0 / ppp_out;
+        let grid = px_per_parcel >= GRID_MIN_PX;
+        for oy in 0..TILE_PX {
+            let world_y = wy1 - (f64::from(oy) + 0.5) * ppp_out;
+            let py = casts::f64_i32(world_y.floor());
+            let top_edge = grid && (casts::f64_i32((wy1 - f64::from(oy) * ppp_out).floor()) != py);
+            for ox in 0..TILE_PX {
+                let world_x = wx0 + (f64::from(ox) + 0.5) * ppp_out;
+                let px = casts::f64_i32(world_x.floor());
+                let Some(tile) = base.tiles.get_at(px, py) else {
+                    continue;
+                };
+                let color = base_color(tile.tile_type);
+                let left_edge =
+                    grid && (casts::f64_i32((wx0 + f64::from(ox) * ppp_out).floor()) != px);
+                let c = if (top_edge && !tile.top) || (left_edge && !tile.left) {
+                    darken(color)
+                } else {
+                    color
+                };
+                let o = ((oy * TILE_PX + ox) * 4) as usize;
+                out[o..o + 4].copy_from_slice(&c);
+            }
+        }
+    }
+
+    #[test]
+    fn base_layer_sampling_matches_reference_across_all_zooms_and_signs() {
+        let mut tiles = HashMap::new();
+        // Populate negative corners, origin cluster, positive corners, and sparse pockets.
+        let regions: &[(std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>)] = &[
+            (-256..=-240, -256..=-240),
+            (-256..=-240, 240..=255),
+            (-18..=18, -18..=18),
+            (140..=155, -155..=-140),
+            (240..=255, 240..=255),
+        ];
+        for (xr, yr) in regions {
+            for x in xr.clone() {
+                for y in yr.clone() {
+                    // Leave gaps so both hits and misses occur within tiles.
+                    if (x * 7 + y * 13).rem_euclid(5) == 0 {
+                        continue;
+                    }
+                    let id = crate::api::map::tiles::coords_to_id(x, y);
+                    let kind = match (x.rem_euclid(5), y.rem_euclid(3)) {
+                        (0, _) => "road",
+                        (1, _) => "plaza",
+                        (2, _) => "district",
+                        (3, _) => "owned",
+                        _ => "unowned",
+                    };
+                    let tile: Tile = serde_json::from_value(serde_json::json!({
+                        "id": id,
+                        "x": x,
+                        "y": y,
+                        "type": kind,
+                        "top": x.rem_euclid(2) == 0,
+                        "left": y.rem_euclid(2) == 0,
+                        "topLeft": (x + y).rem_euclid(2) == 0,
+                        "updatedAt": 1,
+                    }))
+                    .unwrap();
+                    tiles.insert(id, tile);
+                }
+            }
+        }
+        let populated = Arc::new(Grid::from_tiles(tiles, 1, chrono::Utc::now().naive_utc()));
+        let empty = Arc::new(Grid::from_tiles(
+            HashMap::new(),
+            1,
+            chrono::Utc::now().naive_utc(),
+        ));
+
+        for z in 0..=MAX_ZOOM {
+            let n = 1i32 << z;
+            let ppp_out = parcels_per_tile(z) / f64::from(TILE_PX);
+            // Sample negative-world corner, origin neighbourhood, positive-world corner,
+            // and an empty ocean quadrant at every zoom level.
+            let coords = [
+                (0, 0),
+                (0, n - 1),
+                (n / 2, n / 2),
+                ((n / 2).saturating_sub(1), (n / 2).saturating_sub(1)),
+                (n - 1, 0),
+                (n - 1, n - 1),
+                (n / 4, n / 4),
+            ];
+            for &(tx, ty) in &coords {
+                if tx >= n || ty >= n {
+                    continue;
+                }
+                let (wx0, _wx1, _wy0, wy1) = tile_world_bounds(z, tx, ty);
+                for (label, g) in [("populated", &populated), ("empty", &empty)] {
+                    let mut actual = vec![0u8; (TILE_PX * TILE_PX * 4) as usize];
+                    let mut expected = vec![0u8; (TILE_PX * TILE_PX * 4) as usize];
+                    paint_base(&mut actual, g, wx0, wy1, ppp_out);
+                    paint_base_reference(&mut expected, g, wx0, wy1, ppp_out);
+                    assert_eq!(actual, expected, "{label} z={z} tile=({tx},{ty})");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn base_cache_survives_price_only_updates_and_invalidates_on_land_changes() {
+        let (store, _tmp) = storage().await;
+        let st = SatelliteState::new(1 << 20, 64);
+
+        let make_grid = |kind: &str, top: bool, price: Option<f64>, stamp: i64| {
+            let mut tiles = HashMap::new();
+            let tile: Tile = serde_json::from_value(serde_json::json!({
+                "id": "0,0",
+                "x": 0,
+                "y": 0,
+                "type": kind,
+                "top": top,
+                "left": false,
+                "topLeft": false,
+                "price": price,
+                "updatedAt": stamp,
+            }))
+            .unwrap();
+            tiles.insert("0,0".to_string(), tile);
+            Arc::new(Grid::from_tiles(
+                tiles,
+                stamp,
+                chrono::Utc::now().naive_utc(),
+            ))
+        };
+
+        let g1 = make_grid("owned", false, Some(1000.0), 1);
+        let t1 = st
+            .tile_png(&store, 9, 256, 255, Some(g1.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Price and timestamp change moves content_tag but keeps land_version/land_tag.
+        let g2 = make_grid("owned", false, Some(2500.0), 2);
+        assert_ne!(g1.content_tag, g2.content_tag);
+        assert_eq!(g1.land_tag, g2.land_tag);
+        let t2 = st
+            .tile_png(&store, 9, 256, 255, Some(g2))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            t1.as_ptr(),
+            t2.as_ptr(),
+            "price-only update must hit cached satellite tile"
+        );
+
+        // Changing an estate join flag changes land_tag and repaints the top edge.
+        let g3 = make_grid("owned", true, Some(2500.0), 3);
+        assert_ne!(g1.land_tag, g3.land_tag);
+        let t3 = st
+            .tile_png(&store, 9, 256, 255, Some(g3))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(t1.as_ptr(), t3.as_ptr());
+        assert_eq!(pixel(&t1, 128, 0), darken(base_color(TileType::Owned)));
+        assert_eq!(pixel(&t3, 128, 0), base_color(TileType::Owned));
+    }
+
+    /// A grid of one road parcel at 0,0 with `price`: the price moves the
+    /// grid's content, never its land.
+    fn road_grid(price: f64, stamp: i64) -> Grid {
+        let tile: Tile = serde_json::from_value(serde_json::json!({
+            "id": "0,0", "x": 0, "y": 0, "type": "road",
+            "top": false, "left": false, "topLeft": false,
+            "price": price, "updatedAt": stamp,
+        }))
+        .unwrap();
+        Grid::from_tiles(
+            HashMap::from([("0,0".to_string(), tile)]),
+            stamp,
+            chrono::Utc::now().naive_utc(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_tile_painted_without_a_region_is_painted_again_after_a_grid_update() {
+        let (store, _tmp) = storage().await;
+        let png = void_region_with_white_origin();
+        let cid = crate::auth::hash::hash_bytes_v1(&png);
+        let st = SatelliteState::new(1 << 20, 64);
+        st.install(vec![(0, 0, Variant::Full, cid.clone())]);
+
+        // The blob is not in the store: the tile is the parcel layer alone,
+        // and is kept for its grid as a complete tile is.
+        let first = Arc::new(road_grid(1000.0, 1));
+        let tile = || st.tile_png(&store, 9, 256, 255, Some(first.clone()));
+        let partial = tile().await.unwrap().unwrap();
+        assert_eq!(pixel(&partial, 128, 128), base_color(TileType::Road));
+        store.store(&cid, Bytes::from(png)).await.unwrap();
+        let kept = tile().await.unwrap().unwrap();
+        assert_eq!(kept.as_ptr(), partial.as_ptr());
+
+        // A grid update that changes a price only: the land version is the
+        // same, and the tile is still painted again, with the region.
+        let second = Arc::new(road_grid(2500.0, 2));
+        assert_eq!(first.land_tag, second.land_tag);
+        let whole = st.tile_png(&store, 9, 256, 255, Some(second));
+        let whole = whole.await.unwrap().unwrap();
+        assert_eq!(pixel(&whole, 128, 128), [255, 255, 255, 255]);
+        // The complete tile stays across the next price-only update.
+        let third = Arc::new(road_grid(3000.0, 3));
+        let warm = st.tile_png(&store, 9, 256, 255, Some(third));
+        assert_eq!(warm.await.unwrap().unwrap().as_ptr(), whole.as_ptr());
+    }
+
+    #[tokio::test]
+    async fn a_tile_painted_over_an_unreadable_region_is_painted_again_after_a_grid_update() {
+        let (store, _tmp) = storage().await;
+        let png = void_region_with_white_origin();
+        let cid = crate::auth::hash::hash_bytes_v1(&png);
+        let st = SatelliteState::new(1 << 20, 64);
+        st.install(vec![(0, 0, Variant::Full, cid.clone())]);
+
+        // The blob of the region does not decode: the tile is the parcel
+        // layer alone, and is kept for its grid as a complete tile is.
+        let unreadable = Bytes::from_static(b"not-a-png");
+        store.store(&cid, unreadable).await.unwrap();
+        let first = Arc::new(road_grid(1000.0, 1));
+        let tile = || st.tile_png(&store, 9, 256, 255, Some(first.clone()));
+        let partial = tile().await.unwrap().unwrap();
+        assert_eq!(pixel(&partial, 128, 128), base_color(TileType::Road));
+        store.delete(&cid).await.unwrap();
+        store.store(&cid, Bytes::from(png)).await.unwrap();
+        let kept = tile().await.unwrap().unwrap();
+        assert_eq!(kept.as_ptr(), partial.as_ptr());
+
+        // The next request after a price-only grid update paints the tile
+        // again, with the region.
+        let second = Arc::new(road_grid(2500.0, 2));
+        assert_eq!(first.land_tag, second.land_tag);
+        let whole = st.tile_png(&store, 9, 256, 255, Some(second));
+        let whole = whole.await.unwrap().unwrap();
+        assert_eq!(pixel(&whole, 128, 128), [255, 255, 255, 255]);
+    }
+
+    #[tokio::test]
+    async fn a_tile_whose_encode_failed_is_painted_again_after_a_grid_update() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (store, _tmp) = storage().await;
+        let st = SatelliteState::new(1 << 20, 64);
+
+        // The encode fails: the answer is the empty tile, kept for its grid
+        // as a complete tile is.
+        let first = Arc::new(road_grid(1000.0, 1));
+        let tile = || st.tile_png(&store, 9, 256, 255, Some(first.clone()));
+        st.encode_fails.store(true, Relaxed);
+        let failed = tile().await.unwrap().unwrap();
+        assert_eq!(failed, st.empty_png);
+        st.encode_fails.store(false, Relaxed);
+        let kept = tile().await.unwrap().unwrap();
+        assert_eq!(kept, st.empty_png);
+
+        // The next request after a price-only grid update paints the tile
+        // again, and that complete tile stays across the update after it.
+        let second = Arc::new(road_grid(2500.0, 2));
+        assert_eq!(first.land_tag, second.land_tag);
+        let whole = st.tile_png(&store, 9, 256, 255, Some(second));
+        let whole = whole.await.unwrap().unwrap();
+        assert_eq!(pixel(&whole, 128, 128), base_color(TileType::Road));
+        let third = Arc::new(road_grid(3000.0, 3));
+        let warm = st.tile_png(&store, 9, 256, 255, Some(third));
+        assert_eq!(warm.await.unwrap().unwrap().as_ptr(), whole.as_ptr());
     }
 }

@@ -56,21 +56,9 @@
   font-size: var(--type-12);
   font-weight: 700;
 }
-.tooltip {
-  border-radius: var(--r-sm);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  display: none;
-  padding: 6px 10px;
-  background: var(--black);
-  font-size: var(--type-14);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.live:hover .tooltip,
-.live:focus-visible .tooltip {
-  display: block;
+/* The detail opens in a popup (--z-popup); the live event's tip is drawn in a portal on <body>, so it is lifted above it. */
+.liveTip {
+  --z-overlay: calc(var(--z-popup) + 1);
 }
 .online {
   border-radius: var(--r-sm);
@@ -140,6 +128,7 @@
   position: absolute;
   top: 386px;
   left: 528px;
+  width: 430px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -175,8 +164,12 @@
   width: 78px;
   height: 46px;
 }
+.travel > * {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 0;
+}
 .wide {
-  width: 210px;
   height: 46px;
   gap: 8px;
   font-size: var(--type-15);
@@ -195,18 +188,18 @@
   display: flex;
   flex-direction: column;
   gap: 30px;
-  padding: 40px 40px 25px;
+  /* The last row ends above the bottom fade, not under it. */
+  --detail-fade: 60px;
+  padding: 40px 40px var(--detail-fade);
   overflow-y: auto;
-  -webkit-mask-image: linear-gradient(to bottom, var(--black) calc(100% - 60px), transparent 100%);
-  mask-image: linear-gradient(to bottom, var(--black) calc(100% - 60px), transparent 100%);
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, var(--black) calc(100% - var(--detail-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--black) calc(100% - var(--detail-fade)), transparent 100%);
 }
-.body::-webkit-scrollbar {
-  width: 14px;
-}
-.body::-webkit-scrollbar-thumb {
-  border: 1.5px solid var(--white);
-  border-radius: var(--r-pill);
-  background: var(--events-detail-handle);
+.detailThumb {
+  top: calc(386px + var(--dcl-space-4));
+  right: var(--dcl-space-4);
+  bottom: var(--dcl-space-4);
 }
 .section {
   display: flex;

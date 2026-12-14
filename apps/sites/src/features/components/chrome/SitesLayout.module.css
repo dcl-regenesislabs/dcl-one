@@ -3,7 +3,6 @@
   --site-nav-pad: 54px;
   --site-nav-bg: var(--dcl-bg-navbar);
   --site-nav-line: transparent;
-  background: var(--dcl-bg-page);
   color: var(--dcl-text-primary);
   font-family: Inter, Helvetica, Arial, sans-serif;
   font-size: var(--dcl-font-size-body-md);

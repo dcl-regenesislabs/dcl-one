@@ -200,6 +200,7 @@ describe('bestSellers', () => {
       soldOut: 0,
       sold: items.reduce((n, i) => n + i.sold, 0),
       earningsWei: 0n,
+      earningsUsd: null,
       createdAt: null,
       trend: [],
       claimed: 0,

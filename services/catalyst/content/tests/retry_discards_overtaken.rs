@@ -349,6 +349,33 @@ async fn a_failure_this_nodes_own_scene_overtook_is_kept_as_history() {
     assert_eq!(node.active_on("10,10").await, Some(local.1));
 }
 
+/// A wearable this node accepted has a provenance row too, but the prune keeps nothing it
+/// superseded, so an older peer copy on its pointer is discarded as any other.
+#[tokio::test]
+async fn a_failure_this_nodes_own_wearable_overtook_is_discarded() {
+    let Some(node) = Node::new().await else {
+        return;
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let pointer = "urn:decentraland:matic:collections-v2:0xabc:0";
+    let local = entity("wearable", &[pointer], now, 0);
+    node.deploy(&local).await;
+    sqlx::query("INSERT INTO content.local_entities (entity_id, signer) VALUES ($1, '0xabc')")
+        .bind(&local.1)
+        .execute(&node.pool)
+        .await
+        .unwrap();
+    let (older, older_id) = entity("wearable", &[pointer], now - 60_000, 0);
+
+    let stats = node
+        .retry(&[(older, older_id.clone(), "wearable")], true)
+        .await;
+    assert_eq!(counts(&stats), (1, 0, 0));
+    assert!(!node.deployed(&older_id).await);
+    assert!(!node.recorded(&older_id).await);
+    assert_eq!(node.active_on(pointer).await, Some(local.1));
+}
+
 #[tokio::test]
 async fn a_failed_discard_backs_off_like_a_failed_attempt() {
     let Some(node) = Node::new().await else {

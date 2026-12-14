@@ -19,3 +19,13 @@ export function getEnv(): Env {
 
   return import.meta.env.DEV ? Env.DEV : Env.PROD;
 }
+
+/** Whether an `--env` launch argument picked the environment, so the settings can't change it. */
+export function isEnvFromArgument(): boolean {
+  try {
+    return ipcRenderer.sendSync('electron.isEnvFromArgument') === true;
+  } catch (err) {
+    console.warn('[env] Failed to read the environment source from main process:', err);
+    return false;
+  }
+}

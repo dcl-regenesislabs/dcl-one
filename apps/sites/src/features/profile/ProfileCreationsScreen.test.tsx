@@ -159,6 +159,29 @@ describe("ProfileCreationsScreen", () => {
     });
   });
 
+  describe("when an item is off its primary sale and its resales are unknown", () => {
+    let hat: HTMLElement;
+
+    beforeEach(async () => {
+      net.fetchProfileCreations.mockResolvedValue(page([creation(0, { payment: { kind: "resalesUnknown" } })]));
+      show();
+      hat = await screen.findByRole("link", { name: "Hat 0" }).then(() => card("Hat 0"));
+    });
+
+    it("should make no claim about whether it is for sale", () => {
+      expect(within(hat).queryByText("Not for sale")).toBeNull();
+      expect(hat.textContent).not.toMatch(/Price:|MANA|credits/);
+    });
+
+    it("should not offer Buy", () => {
+      expect(within(hat).queryByRole("link", { name: "Buy Hat 0" })).toBeNull();
+    });
+
+    it("should offer the Shop page, where its resales are", () => {
+      expect(within(hat).getByRole("link", { name: "View in Shop: Hat 0" }).getAttribute("href")).toBe("/shop/item/0xabc/0");
+    });
+  });
+
   describe.each([
     ["signed out", false],
     ["signed in", true],

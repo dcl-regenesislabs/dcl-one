@@ -6,9 +6,20 @@
 declare var console: { warn(...data: unknown[]): void };
 declare var TextEncoder: { new (): { encode(input?: string): Uint8Array } };
 // WHATWG URL: the client serializes a query with URLSearchParams (its encoding is the wire format) and signs the path
-// URL parses; browse and search read, update and clear URL filters. Never fetch: the host's transport makes every
-// request.
-declare var URL: { new (url: string, base?: string): { readonly pathname: string } };
+// URL parses; browse and search read, update and clear URL filters; the card widget's page is checked for its scheme,
+// host and user info before it is framed. Never fetch: the host's transport makes every request.
+declare var URL: {
+  new (
+    url: string,
+    base?: string,
+  ): {
+    readonly pathname: string;
+    readonly protocol: string;
+    readonly hostname: string;
+    readonly username: string;
+    readonly password: string;
+  };
+};
 declare var URLSearchParams: {
   new (init?: string): {
     append(name: string, value: string): void;

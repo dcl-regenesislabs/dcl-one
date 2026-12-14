@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use tower::ServiceExt;
 
 use super::*;
@@ -115,9 +116,16 @@ fn only_a_community_scoped_path_names_a_written_community() {
 }
 
 #[derive(Default)]
+struct HeldListing {
+    captured: Notify,
+    release: Notify,
+}
+
+#[derive(Default)]
 struct Stub {
     rows: Vec<Value>,
     offsets: Vec<i64>,
+    hold: Option<(i64, Arc<HeldListing>)>,
     thumbs: HashSet<Uuid>,
     fail: bool,
 }
@@ -125,18 +133,32 @@ struct Stub {
 type Shared = Arc<Mutex<Stub>>;
 
 async fn list(AxState(s): AxState<Shared>, Query(q): Query<HashMap<String, i64>>) -> Response {
-    let mut s = s.lock().unwrap();
+    let offset = q.get("offset").copied().unwrap_or(0);
+    let (response, hold) = {
+        let mut s = s.lock().unwrap();
+        let hold = s.hold.take_if(|(at, _)| *at == offset);
+        (
+            listing(&mut s, offset, q.get("limit").copied().unwrap_or(PAGE)),
+            hold,
+        )
+    };
+    if let Some((_, listing)) = hold {
+        listing.captured.notify_one();
+        listing.release.notified().await;
+    }
+    response
+}
+
+fn listing(s: &mut Stub, offset: i64, limit: i64) -> Response {
     if s.fail {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    let offset = q.get("offset").copied().unwrap_or(0);
-    let limit = q.get("limit").copied().unwrap_or(100).min(PAGE);
     s.offsets.push(offset);
     let page: Vec<Value> = s
         .rows
         .iter()
         .skip(offset as usize)
-        .take(limit as usize)
+        .take(limit.min(PAGE) as usize)
         .cloned()
         .collect();
     axum::Json(json!({"data": {"results": page, "total": s.rows.len(), "limit": limit}}))
@@ -571,4 +593,259 @@ async fn a_pass_copies_the_listing_read_only_and_resumes_sweeps_and_fuses() {
     assert!(active(&pool, ids[100]).await);
 
     let _ = std::fs::remove_dir_all(&storage_dir);
+}
+
+#[tokio::test]
+async fn a_replaced_mirror_cannot_overwrite_the_successors_page_cursor_thumbnail_or_sweep() {
+    check_takeover(false).await;
+}
+
+#[tokio::test]
+async fn a_late_listing_failure_cannot_overwrite_the_successors_error_or_cursor() {
+    check_takeover(true).await;
+}
+
+async fn check_takeover(failed_listing: bool) {
+    use crate::db::scratch::{OwnedDatabase, Schema};
+    use crate::jobs::{Fence, FenceError, LeaseSettings, Leases};
+
+    let Some(db) = OwnedDatabase::new("community_mirror_takeover", Schema::Full, 5).await else {
+        return;
+    };
+    let pool = &db.pool;
+    let shared: Shared = Arc::default();
+    let cfg = stub(shared.clone()).await;
+    let source = cfg.source.base();
+    let settings = LeaseSettings::default();
+    let previous = Arc::new(Leases::new(pool.clone(), settings.clone()));
+    let replacement = Arc::new(Leases::new(pool.clone(), settings.clone()));
+    let held = previous
+        .try_acquire("communities-mirror")
+        .await
+        .unwrap()
+        .unwrap();
+    let expired = Uuid::from_u128(1);
+    let day_ago = Utc::now().naive_utc() - chrono::Duration::days(1);
+    upsert_page(
+        pool,
+        source,
+        &[extract(&upstream_row(expired, "expired", 0)).unwrap()],
+        day_ago,
+    )
+    .await
+    .unwrap();
+
+    let first = Uuid::new_v4();
+    let checkpoint = 2 * PAGE;
+    let listed = usize::try_from(checkpoint).unwrap() + 1;
+    let hold_at = |offset| {
+        let listing = Arc::new(HeldListing::default());
+        shared.lock().unwrap().hold = Some((offset, listing.clone()));
+        listing
+    };
+    let run = |fence: &Fence, cancel: CancellationToken| {
+        let (pool, cfg, fence) = (pool.clone(), cfg.clone(), fence.clone());
+        tokio::spawn(async move {
+            run_pass_fenced(
+                &Outbound::for_tests(),
+                &pool,
+                &cfg,
+                Duration::ZERO,
+                &cancel,
+                Some(&fence),
+            )
+            .await
+        })
+    };
+    let old_page = hold_at(0);
+    {
+        let mut s = shared.lock().unwrap();
+        s.rows.push(upstream_row(first, "old", 0));
+        s.fail = failed_listing;
+    }
+    let stale = run(held.fence(), CancellationToken::new());
+    tokio::time::timeout(Duration::from_secs(10), old_page.captured.notified())
+        .await
+        .unwrap();
+
+    // The old client still has its upstream reply in flight when its database session ends.
+    let ended: bool = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(backend_pid, 5000) FROM ops.job_lease_fence
+         WHERE namespace = $1 AND name = 'communities-mirror'",
+    )
+    .bind(&settings.namespace)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(ended);
+    let current = replacement
+        .try_acquire("communities-mirror")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.fence().generation(), held.fence().generation() + 1);
+
+    let new_page = hold_at(checkpoint);
+    {
+        let mut s = shared.lock().unwrap();
+        s.fail = false;
+        s.rows = (0..listed)
+            .map(|i| {
+                let id = if i == 0 { first } else { Uuid::new_v4() };
+                upstream_row(id, "current", i)
+            })
+            .collect();
+        s.thumbs.insert(expired);
+    }
+    let cancel = CancellationToken::new();
+    let successor = run(current.fence(), cancel.clone());
+    tokio::time::timeout(Duration::from_secs(10), new_page.captured.notified())
+        .await
+        .unwrap();
+    old_page.release.notify_one();
+    let assert_fenced = |e: anyhow::Error| {
+        assert!(
+            e.downcast_ref::<FenceError>()
+                .is_some_and(FenceError::is_fenced),
+            "{e:#}"
+        );
+    };
+    assert_fenced(stale.await.unwrap().unwrap_err());
+
+    // A late image response and a pass already at its final sweep both test their own writes.
+    assert_fenced(
+        probe_thumbnails(
+            &Outbound::for_tests(),
+            pool,
+            &cfg.thumbnail_base,
+            &CancellationToken::new(),
+            Some(held.fence()),
+        )
+        .await
+        .unwrap_err(),
+    );
+    let mut finished = PassOutcome {
+        complete: true,
+        ..Default::default()
+    };
+    let cutoff = day_ago + chrono::Duration::hours(1);
+    assert_fenced(
+        finish_pass(
+            pool,
+            source,
+            &mut finished,
+            Some(cutoff),
+            Some(held.fence()),
+        )
+        .await
+        .unwrap_err(),
+    );
+    let (active, thumbnail): (bool, Option<String>) = sqlx::query_as(
+        "SELECT c.active, m.thumbnail_url FROM social.communities c
+         JOIN social.community_mirror m ON m.community_id = c.id WHERE c.id = $1",
+    )
+    .bind(expired)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(active);
+    assert!(thumbnail.is_none());
+    let cursor: (Option<i64>, i64, Option<NaiveDateTime>, Option<String>) = sqlx::query_as(
+        "SELECT next_offset, pass_rows, last_pass_at, last_error
+         FROM social.community_mirror_state WHERE source_url = $1",
+    )
+    .bind(source)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(cursor, (Some(checkpoint), checkpoint, None, None));
+    let name: String = sqlx::query_scalar("SELECT name FROM social.communities WHERE id = $1")
+        .bind(first)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "current 000");
+
+    cancel.cancel();
+    assert!(successor.await.unwrap().unwrap().cancelled);
+    new_page.release.notify_one();
+    let out = run(current.fence(), CancellationToken::new())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(out.fetched_all && !pass_failed(&out), "{out:?}");
+    assert_eq!(out.resumed_from, Some(checkpoint));
+    assert_eq!(out.upserted, listed);
+    assert_eq!(out.thumbnails_found, 1);
+    current.release().await;
+    drop(held);
+    drop(previous);
+    drop(replacement);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_thumbnail_can_be_retried_after_its_fence_query_fails() {
+    use crate::db::scratch::{OwnedDatabase, Schema};
+    use crate::jobs::{LeaseSettings, Leases};
+
+    let Some(db) = OwnedDatabase::new("thumbnail_fence", Schema::Full, 4).await else {
+        return;
+    };
+    let pool = &db.pool;
+    let id = Uuid::new_v4();
+    let shared: Shared = Arc::default();
+    shared.lock().unwrap().thumbs.insert(id);
+    let cfg = stub(shared).await;
+    let leases = Arc::new(Leases::new(pool.clone(), LeaseSettings::default()));
+    let held = leases
+        .try_acquire("communities-mirror")
+        .await
+        .unwrap()
+        .unwrap();
+    upsert_page(
+        pool,
+        cfg.source.base(),
+        &[extract(&upstream_row(id, "image", 0)).unwrap()],
+        Utc::now().naive_utc(),
+    )
+    .await
+    .unwrap();
+    let client = Outbound::for_tests();
+    let cancel = CancellationToken::new();
+    let probe = || {
+        probe_thumbnails(
+            &client,
+            pool,
+            &cfg.thumbnail_base,
+            &cancel,
+            Some(held.fence()),
+        )
+    };
+
+    sqlx::query("ALTER TABLE ops.job_lease_fence RENAME TO unavailable_fence")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(probe().await.unwrap(), 0);
+    let thumbnail = || {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT thumbnail_url FROM social.community_mirror WHERE community_id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+    };
+    assert_eq!(thumbnail().await.unwrap(), None);
+    sqlx::query("ALTER TABLE ops.unavailable_fence RENAME TO job_lease_fence")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(probe().await.unwrap(), 1);
+    assert_eq!(
+        thumbnail().await.unwrap(),
+        Some(upstream_thumbnail(&cfg.thumbnail_base, id))
+    );
+    held.release().await;
+    drop(leases);
+    db.drop().await;
 }

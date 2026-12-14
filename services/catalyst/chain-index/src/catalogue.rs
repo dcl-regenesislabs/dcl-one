@@ -191,8 +191,8 @@ pub const STATE_COLUMNS: &str = "n.network, st_p.owned_at IS NOT NULL AS owned, 
      EXISTS (SELECT 1 FROM shop.collection_event e \
              WHERE e.network = n.network AND e.block_number > st_c.folded_block \
                AND e.block_number <= st_c.last_block) AS walked_past, \
-     (EXISTS (SELECT 1 FROM shop.collections r WHERE r.network = n.network) \
-      OR EXISTS (SELECT 1 FROM shop.items r WHERE r.network = n.network)) AS has_rows, \
+     ((SELECT 1 FROM shop.collections r WHERE r.network = n.network ORDER BY r.network, r.contract_address LIMIT 1) IS NOT NULL \
+      OR (SELECT 1 FROM shop.items r WHERE r.network = n.network ORDER BY r.network, r.contract_address, r.item_id LIMIT 1) IS NOT NULL) AS has_rows, \
      st_mc.last_complete_pass_at AS collections_pass, st_mc.chain_id AS collections_chain, \
      st_mi.last_complete_pass_at AS items_pass, st_mi.chain_id AS items_chain";
 

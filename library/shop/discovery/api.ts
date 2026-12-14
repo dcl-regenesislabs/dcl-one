@@ -9,7 +9,8 @@ import type { ShopCoupon } from "@catalyst-api/market/ShopCoupon";
 import type { SuggestionReason } from "@catalyst-api/market/SuggestionReason";
 import { type ShopClient } from "../api/shop";
 import { readFreshness, type IndexFreshness } from "./freshness";
-import { catalogRowsByIds } from "./lib/catalogRows";
+import { catalogRowsByIds, firstRowPerKey } from "./lib/catalogRows";
+import { itemIdFromUrn, itemUrn } from "../detail/lib/urn";
 import { catalogCategoryParams } from "./lib/categories";
 import { toCatalogItem, type CatalogItem, type CatalogNetwork, type ListingAcquisition, type ListingSource, type RawCollectionItem } from "./lib/catalogItem";
 import type { QueryParams } from "../api/client";
@@ -307,13 +308,48 @@ export async function fetchSuggestedItems(
   };
 }
 
+/**
+ * Every catalogue row for these `contract-itemId` ids. Ethereum and Polygon contracts can share an address, so one id can
+ * have a row on each network: a caller that has to tell them apart reads them all here.
+ */
+export async function fetchCatalogRowsByIds(ids: string[], opts: Opts): Promise<CatalogItem[]> {
+  return (await catalogRowsByIds<RawCollectionItem>(opts.client, ids, opts.signal)).map(toCatalogItem);
+}
+
+/** One item per ID, the first row the catalogue lists for it. A caller that tells the networks apart reads every row (above). */
 export async function fetchCatalogByIds(ids: string[], opts: Opts): Promise<CatalogItem[]> {
-  const rows = await catalogRowsByIds<RawCollectionItem>(opts.client, ids, opts.signal);
-  const byId = new Map(rows.map(row => {
-    const item = toCatalogItem(row);
-    return [item.id, item] as const;
-  }));
+  const byId = firstRowPerKey(await fetchCatalogRowsByIds(ids, opts), (item) => item.id);
   return ids.map((id) => byId.get(id)).filter((item): item is CatalogItem => !!item);
+}
+
+/**
+ * These items as the catalogue lists them, in this order, with the sale each one's creator is running on its listing
+ * (`withRunningSales`): the prices a grid of chosen items (the in-world Shop's favourites) shows, as its catalogue does.
+ */
+export async function fetchCatalogByIdsWithSales(ids: string[], opts: Opts): Promise<CatalogItem[]> {
+  return withRunningSales(await fetchCatalogByIds(ids, opts), {}, opts);
+}
+
+/**
+ * Every catalogue row for these ids, each network's own (`fetchCatalogRowsByIds`), with its creator's running sale: for
+ * a caller that has to keep an item on its network and then sells at the price it read, as the in-world Shop's search
+ * suggestions do. Strict: a sale that had to be read and couldn't be fails the read, rather than leave the list price.
+ */
+export async function fetchCatalogRowsByIdsWithSales(ids: string[], opts: Opts): Promise<CatalogItem[]> {
+  return withRunningSales(await fetchCatalogRowsByIds(ids, opts), {}, opts, true);
+}
+
+/**
+ * The item an item urn names, as the catalogue lists it, with the sale its creator runs on its listing: the row of that
+ * urn's own network, contract and item ID (a contract address can name another item on another network), or null when the
+ * catalogue lists none.
+ */
+export async function fetchCatalogItemByUrn(urn: string, opts: Opts): Promise<CatalogItem | null> {
+  const id = itemIdFromUrn(urn);
+  if (id == null) return null;
+  const wanted = urn.toLowerCase();
+  const row = (await fetchCatalogRowsByIds([id], opts)).find((item) => itemUrn(item)?.toLowerCase() === wanted) ?? null;
+  return row == null ? null : ((await withRunningSales([row], {}, opts))[0] ?? row);
 }
 
 export type CatalogItemsFilters = {
@@ -348,9 +384,10 @@ export type CatalogItemsFilters = {
  * sale. A row naming no trade (a classic MANA listing) carries no coupon here and keeps its price.
  *
  * Skipped with creator sales off, since the mapping strips every sale anyway, and asked again once the read is back, so
- * a switch turned off meanwhile still wins. Silent on failure: an overlay that cannot resolve leaves the page as it was.
+ * a switch turned off meanwhile still wins. Silent on failure: an overlay that cannot resolve leaves the page as it was,
+ * unless `strict`, where the failure is thrown (a caller that sells at the price it read).
  */
-async function withRunningSales(items: CatalogItem[], scope: { creator?: string; contractAddress?: string }, opts: Opts): Promise<CatalogItem[]> {
+async function withRunningSales(items: CatalogItem[], scope: { creator?: string; contractAddress?: string }, opts: Opts, strict = false): Promise<CatalogItem[]> {
   const keyed = items.filter((i) => i.itemId != null && i.tradeId != null);
   if (keyed.length === 0 || !opts.creatorSales()) return items;
   try {
@@ -375,7 +412,9 @@ async function withRunningSales(items: CatalogItem[], scope: { creator?: string;
         ...(sale.saleEndsAt != null ? { saleEndsAt: sale.saleEndsAt * 1000 } : {}),
       };
     });
-  } catch {
+  } catch (error) {
+    // `strict`: a caller about to sell at the price shown can't take the list price for a sale it couldn't read.
+    if (strict) throw error;
     return items;
   }
 }
@@ -503,16 +542,6 @@ export async function fetchCollection(contractAddress: string, opts: Opts): Prom
   return row && row.contractAddress ? toCollection(row) : null;
 }
 
-/** Collections whose name matches `search` (the newest first without one), for the browse page's collection filter. */
-export async function searchCollections(search: string, { onSale, first = 10 }: { onSale?: boolean; first?: number } = {}, opts: Opts): Promise<CollectionSummary[]> {
-  const term = search.trim();
-  const json = await opts.client.market.collections<DataTotal<RawCollection>>(
-    { ...(term ? { search: term } : { sortBy: "newest" }), first, ...(onSale ? { isOnSale: "true" } : {}) },
-    o(opts),
-  );
-  return (json.data ?? []).filter((row) => row.contractAddress).map(toCollection);
-}
-
 export type ShopCreatorRank = { id: string; volumeWei?: string; sales: number; totalSales?: number; collections?: number; items?: number; profile?: CreatorProfile };
 
 export async function fetchShopTopCreators(first: number, days: number, opts: Opts): Promise<ShopCreatorRank[]> {
@@ -555,17 +584,4 @@ export async function fetchSuggestions(search: string, { items = 5, collections 
       .filter((x) => x.address && x.name)
       .map((x) => ({ address: x.address!.toLowerCase(), name: x.name!, face: x.face ?? undefined })),
   };
-}
-
-export async function searchCreators(search: string, first = 10, opts: Opts): Promise<CreatorHit[]> {
-  const term = search.trim();
-  if (!term) return [];
-  const json = await opts.client.catalog.searchCreators<{ data?: { address?: string; name?: string; face?: string | null }[] } | Array<{ address?: string; name?: string }>>(
-    { search: term, first },
-    o(opts),
-  );
-  const rows = Array.isArray(json) ? json : (json.data ?? []);
-  return rows
-    .filter((x) => x.address && x.name)
-    .map((x) => ({ address: x.address!.toLowerCase(), name: x.name!, face: ("face" in x ? (x.face ?? undefined) : undefined) as string | undefined }));
 }

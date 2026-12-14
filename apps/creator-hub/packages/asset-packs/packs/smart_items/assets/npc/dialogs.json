@@ -1,0 +1,30 @@
+{
+  "start": {
+    "text": "Hi there! Welcome to my little corner of Decentraland.",
+    "animation": "wave",
+    "next": "menu"
+  },
+  "menu": {
+    "text": "What would you like to know?",
+    "options": [
+      { "label": "Who are you?", "goTo": "who" },
+      { "label": "What can I do here?", "goTo": "tips" },
+      { "label": "Nothing, bye!", "goTo": "bye" }
+    ]
+  },
+  "who": {
+    "text": "Just a friendly character. Whoever built this scene wrote everything I say in a file called dialogs.json.",
+    "animation": "shrug",
+    "next": "menu"
+  },
+  "tips": {
+    "text": "Look around, click things, and come back if you get lost. I'll be right here.",
+    "animation": "handsair",
+    "next": "menu"
+  },
+  "bye": {
+    "text": "See you around!",
+    "animation": "wave",
+    "end": true
+  }
+}

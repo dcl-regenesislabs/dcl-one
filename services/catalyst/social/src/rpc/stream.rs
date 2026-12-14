@@ -40,7 +40,7 @@ use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use dcl_metrics::ws::Socket;
-use futures::stream::{SplitSink, SplitStream};
+use futures::stream::SplitStream;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -50,6 +50,7 @@ use crate::Address;
 use crate::rpc::State;
 use crate::rpc::auth::SocketAuthError;
 use crate::rpc::context::Context;
+use crate::rpc::drpc::stream_protocol::DeliveryGuard;
 use crate::rpc::limits::Protocol;
 use crate::rpc::proto::v2::{
     CommunityVoiceChatStatus, ConnectivityStatus, PrivateVoiceChatStatus, friendship_update,
@@ -143,7 +144,9 @@ impl Stream {
         match self {
             Self::Friendships => matches!(event, E::Friendship(_)),
             Self::Blocks => matches!(event, E::Block(_)),
-            Self::PrivateVoiceChats => matches!(event, E::PrivateVoice(_)),
+            Self::PrivateVoiceChats => {
+                matches!(event, E::PrivateVoice(_) | E::PendingPrivateRing(..))
+            }
             Self::CommunityVoiceChats => matches!(event, E::CommunityVoice(_)),
             Self::FriendConnectivity => matches!(
                 event,
@@ -278,6 +281,11 @@ impl MessageBudget {
 
 /// What a subscription hands the socket loop.
 enum Outgoing {
+    PendingRing {
+        serial: u64,
+        data: Value,
+        guard: DeliveryGuard,
+    },
     Event {
         serial: u64,
         data: Value,
@@ -304,7 +312,7 @@ impl Drop for Subscription {
 /// The socket's write half, drained by its own task. `buffered` counts the
 /// bytes handed to the task and not yet written (uWS's buffered amount).
 struct Outbox {
-    tx: Option<mpsc::UnboundedSender<Message>>,
+    tx: Option<mpsc::UnboundedSender<(Message, Option<DeliveryGuard>)>>,
     buffered: Arc<watch::Sender<usize>>,
     max_backpressure: usize,
     writer: JoinHandle<()>,
@@ -318,17 +326,17 @@ impl Drop for Outbox {
 
 impl Outbox {
     fn spawn(
-        mut sink: SplitSink<Socket, Message>,
+        mut sink: impl futures::Sink<Message> + Unpin + Send + 'static,
         max_backpressure: usize,
         idle: IdleTimer,
         close: Arc<SocketClose>,
     ) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(Message, Option<DeliveryGuard>)>();
         let buffered = Arc::new(watch::Sender::new(0usize));
         let written = buffered.clone();
         let writer = crate::shared::task::spawn(async move {
             loop {
-                let message = tokio::select! {
+                let (message, guard) = tokio::select! {
                     action = idle.next() => match action {
                         IdleAction::Ping => {
                             if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
@@ -340,9 +348,35 @@ impl Outbox {
                 };
                 let len = message_len(&message);
                 let closing = matches!(message, Message::Close(_));
-                let sent = sink.send(message).await.is_ok();
+                let guarded = guard.is_some();
+                let sent = if let Some(guard) = guard {
+                    let check = async {
+                        futures::future::poll_fn(|cx| std::pin::Pin::new(&mut sink).poll_ready(cx))
+                            .await
+                            .ok()?;
+                        Some(allowed(guard).await)
+                    };
+                    let Some(eligible) = (tokio::select! {
+                        biased;
+                        _ = close.ended() => Some(false),
+                        result = check => result,
+                    }) else {
+                        break;
+                    };
+                    if !eligible || close.is_ended() {
+                        written.send_modify(|b| *b = b.saturating_sub(len));
+                        continue;
+                    }
+                    std::pin::Pin::new(&mut sink).start_send(message).is_ok()
+                        && sink.flush().await.is_ok()
+                } else {
+                    sink.send(message).await.is_ok()
+                };
                 written.send_modify(|b| *b = b.saturating_sub(len));
                 if sent {
+                    if guarded {
+                        dcl_metrics::counter!("stream_ws_updates_sent", "event" => "private_voice_chat_updates").increment(1);
+                    }
                     idle.activity();
                 }
                 if !sent || closing {
@@ -361,7 +395,7 @@ impl Outbox {
 
     /// Queues `text` unless more than the backpressure limit is waiting
     /// (upstream's `DROPPED`); false when it was not queued.
-    fn send(&self, text: String) -> Result<(), Dropped> {
+    fn send(&self, text: String, guard: Option<DeliveryGuard>) -> Result<(), Dropped> {
         let Some(tx) = &self.tx else {
             return Err(Dropped::Gone);
         };
@@ -369,7 +403,7 @@ impl Outbox {
             return Err(Dropped::Backpressure);
         }
         self.buffered.send_modify(|b| *b += text.len());
-        tx.send(Message::Text(text.into()))
+        tx.send((Message::Text(text.into()), guard))
             .map_err(|_| Dropped::Gone)
     }
 
@@ -382,7 +416,7 @@ impl Outbox {
         mut incoming: SplitStream<Socket>,
     ) {
         if let (Some(tx), Some(frame)) = (self.tx.take(), frame) {
-            let _ = tx.send(close_message(frame));
+            let _ = tx.send((close_message(frame), None));
         }
         self.tx = None;
         let _ = tokio::time::timeout(CLOSE_BUDGET, async {
@@ -478,7 +512,10 @@ impl Session {
     /// socket 1008 `Slow consumer` (upstream `safeSend`). False once the
     /// socket is ending.
     fn send(&self, message: Value) -> bool {
-        match self.outbox.send(message.to_string()) {
+        self.send_guarded(message, None)
+    }
+    fn send_guarded(&self, message: Value, guard: Option<DeliveryGuard>) -> bool {
+        match self.outbox.send(message.to_string(), guard) {
             Ok(()) => true,
             Err(Dropped::Backpressure) => {
                 self.policy_close("slow_consumer", SLOW_CONSUMER);
@@ -671,25 +708,28 @@ impl Session {
 
     /// An event or completion of a subscription still open; anything queued
     /// for one already ended is dropped, so nothing follows its `end`.
+    fn deliver_event(&self, serial: u64, data: Value, guard: Option<DeliveryGuard>) -> bool {
+        let Some(subscription) = self.subscriptions.get(&serial) else {
+            return true;
+        };
+        let stream = subscription.stream.name();
+        let event = json!({"type": "event", "id": subscription.id, "stream": stream, "data": data});
+        let guarded = guard.is_some();
+        let sent = self.send_guarded(event, guard);
+        if sent && !guarded {
+            dcl_metrics::counter!("stream_ws_updates_sent", "event" => stream).increment(1);
+        }
+        sent
+    }
+
     fn deliver(&mut self, outgoing: Outgoing) -> bool {
         match outgoing {
-            Outgoing::Event { serial, data } => {
-                let Some(subscription) = self.subscriptions.get(&serial) else {
-                    return true;
-                };
-                let stream = subscription.stream.name();
-                let event = json!({
-                    "type": "event",
-                    "id": subscription.id,
-                    "stream": stream,
-                    "data": data,
-                });
-                let sent = self.send(event);
-                if sent {
-                    dcl_metrics::counter!("stream_ws_updates_sent", "event" => stream).increment(1);
-                }
-                sent
-            }
+            Outgoing::Event { serial, data } => self.deliver_event(serial, data, None),
+            Outgoing::PendingRing {
+                serial,
+                data,
+                guard,
+            } => self.deliver_event(serial, data, Some(guard)),
             Outgoing::Completed { serial } => {
                 let Some(subscription) = self.subscriptions.remove(&serial) else {
                     return true;
@@ -927,6 +967,27 @@ fn spawn_stream(
             if matches!(&*event, SocialEvent::ConnectivityResync) {
                 break;
             }
+            if let SocialEvent::PendingPrivateRing(update, claim) = &*event {
+                if buffered.wait_for(|waiting| *waiting == 0).await.is_err() {
+                    return;
+                }
+                let guard = super::private_rings::delivery_guard(&ctx, &me, update, claim);
+                let Some(data) = event_data(&ctx, &me, stream, &event).await else {
+                    continue;
+                };
+                if tx
+                    .send(Outgoing::PendingRing {
+                        serial,
+                        data,
+                        guard,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                continue;
+            }
             if hand_off_live_event(&tx, &mut buffered, serial, || {
                 event_data(&ctx, &me, stream, &event)
             })
@@ -1042,7 +1103,10 @@ async fn event_data(ctx: &Context, me: &str, stream: Stream, event: &SocialEvent
         (Stream::Blocks, SocialEvent::Block(update)) => {
             Some(json!({ "address": update.address, "isBlocked": update.is_blocked }))
         }
-        (Stream::PrivateVoiceChats, SocialEvent::PrivateVoice(update)) => {
+        (
+            Stream::PrivateVoiceChats,
+            SocialEvent::PrivateVoice(update) | SocialEvent::PendingPrivateRing(update, _),
+        ) => {
             let status = match PrivateVoiceChatStatus::try_from(update.status).ok()? {
                 PrivateVoiceChatStatus::VoiceChatRequested => "requested",
                 PrivateVoiceChatStatus::VoiceChatAccepted => "accepted",
@@ -1159,6 +1223,31 @@ pub(crate) async fn captured_event_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn policy_close_interrupts_a_pending_ring_check_and_flushes_the_close_frame() {
+        let (sink, mut frames) = futures::channel::mpsc::unbounded();
+        let close = Arc::new(SocketClose::default());
+        let outbox = Outbox::spawn(sink, 1024, IdleTimer::new(0), close.clone());
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let guard_started = entered.clone();
+        let guard: DeliveryGuard = Arc::new(move || {
+            guard_started.notify_one();
+            Box::pin(std::future::pending())
+        });
+        assert!(outbox.send("ring".into(), Some(guard)).is_ok());
+        entered.notified().await;
+        close.end(SLOW_CONSUMER.0, SLOW_CONSUMER.1);
+        outbox
+            .tx
+            .as_ref()
+            .unwrap()
+            .send((close_message(SLOW_CONSUMER), None))
+            .unwrap();
+        let frame = tokio::time::timeout(CLOSE_HANDSHAKE_BUDGET, frames.next()).await;
+        assert!(matches!(frame, Ok(Some(Message::Close(Some(frame)))) if frame.code == 1008));
+        assert_eq!(*outbox.buffered.borrow(), 0);
+    }
 
     #[tokio::test]
     async fn live_event_is_revalidated_after_socket_drain() {

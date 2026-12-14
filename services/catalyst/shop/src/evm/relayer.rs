@@ -1,4 +1,4 @@
-//! The OpenZeppelin Defender relayer: submit, poll the status until a hash
+//! The OpenZeppelin Relayer API: submit, poll the status until a hash
 //! is broadcast, cancel on the status-check budget. Every call goes through
 //! the shared guarded client; the API key travels as a bearer and is never
 //! logged.
@@ -29,6 +29,11 @@ const ACCOUNTS_PAGE_SIZE: usize = 50;
 const ACCOUNTS_MAX_PAGES: usize = 40;
 /// How long a fetched list of the relayer accounts is reused before it is read again.
 const ACCOUNTS_REFRESH: Duration = Duration::from_secs(60 * 60);
+/// How long the configured relayer's broadcaster address is reused before it is read again.
+const BROADCASTER_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How long a failed read of the broadcaster address is not repeated; requests meanwhile use
+/// the last address read, or are refused when none was ever read.
+const BROADCASTER_RETRY: Duration = Duration::from_secs(5);
 /// How often the background pass ([`Relayer::refresh_accounts`]) runs; a failed read is tried
 /// again on the next pass.
 pub const ACCOUNTS_RETRY: Duration = Duration::from_secs(30);
@@ -148,6 +153,14 @@ struct StoredAccounts {
     accounts: Option<Arc<HashSet<Address>>>,
 }
 
+#[derive(Clone, Copy)]
+struct StoredBroadcaster {
+    /// The last address read; `None` while no read has succeeded.
+    address: Option<Address>,
+    /// When a request reads it again.
+    until: Instant,
+}
+
 pub struct Relayer {
     http: Outbound,
     base_url: String,
@@ -162,6 +175,10 @@ pub struct Relayer {
     accounts_read: tokio::sync::Mutex<()>,
     /// [`ACCOUNTS_FIRST_WAIT`] unless set with [`Relayer::with_first_wait`].
     first_wait: Duration,
+    /// The configured relayer's broadcaster ([`Relayer::broadcast_address`]).
+    broadcaster: parking_lot::Mutex<Option<StoredBroadcaster>>,
+    /// Held while the broadcaster is read, so concurrent requests wait for one read.
+    broadcaster_read: tokio::sync::Mutex<()>,
 }
 
 impl Relayer {
@@ -185,6 +202,8 @@ impl Relayer {
             accounts: parking_lot::Mutex::new(None),
             accounts_read: tokio::sync::Mutex::new(()),
             first_wait: ACCOUNTS_FIRST_WAIT,
+            broadcaster: parking_lot::Mutex::new(None),
+            broadcaster_read: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -235,7 +254,9 @@ impl Relayer {
         if !due(self.accounts.lock().as_ref()) {
             return Ok(());
         }
-        let error = match self.fetch_accounts().await {
+        let fetched = self.fetch_accounts().await;
+        super::metrics::refresh("relayer_accounts", fetched.is_ok());
+        let error = match fetched {
             Ok(accounts) => {
                 *self.accounts.lock() = Some(StoredAccounts {
                     until: Instant::now() + ACCOUNTS_REFRESH,
@@ -313,6 +334,47 @@ impl Relayer {
             }
         }
         Err(format!("more than {ACCOUNTS_MAX_PAGES} pages of relayers"))
+    }
+
+    /// The configured relayer's broadcaster, rather than an arbitrary account
+    /// in the API key's list. A read is reused for [`BROADCASTER_REFRESH`] and
+    /// concurrent callers share one read. A failed read answers the last
+    /// address and is not repeated for [`BROADCASTER_RETRY`]; with no address
+    /// ever read the request is refused, since it cannot safely be simulated.
+    pub(crate) async fn broadcast_address(&self) -> Result<Address, ApiError> {
+        if let Some(answer) = self.stored_broadcaster() {
+            return answer;
+        }
+        let _reading = self.broadcaster_read.lock().await;
+        if let Some(answer) = self.stored_broadcaster() {
+            return answer;
+        }
+        let result = self.fetch_own_account().await;
+        super::metrics::refresh("broadcast_address", matches!(result, Ok(Some(_))));
+        let mut stored = self.broadcaster.lock();
+        let last = stored.and_then(|stored| stored.address);
+        let (address, until) = match result {
+            Ok(Some(address)) => (Some(address), BROADCASTER_REFRESH),
+            Ok(None) => {
+                tracing::warn!("economy: the configured OZ relayer reports no EVM address");
+                (last, BROADCASTER_RETRY)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "economy: could not read the configured OZ relayer's address");
+                (last, BROADCASTER_RETRY)
+            }
+        };
+        *stored = Some(StoredBroadcaster {
+            address,
+            until: Instant::now() + until,
+        });
+        address.ok_or_else(broadcaster_unknown)
+    }
+
+    /// The stored broadcaster while it is current; `None` when it must be read.
+    fn stored_broadcaster(&self) -> Option<Result<Address, ApiError>> {
+        let stored = (*self.broadcaster.lock())?;
+        (Instant::now() < stored.until).then(|| stored.address.ok_or_else(broadcaster_unknown))
     }
 
     async fn fetch_own_account(&self) -> Result<Option<Address>, String> {
@@ -419,6 +481,7 @@ impl Relayer {
                 )));
             }
         };
+        super::metrics::provider_event("oz", &tx_data.status);
         if FAILED_STATUSES.contains(&tx_data.status.as_str())
             && let Some(err) = tx_data.broadcast_failure()
         {
@@ -490,6 +553,7 @@ impl Relayer {
                 continue;
             };
             if FAILED_STATUSES.contains(&data.status.as_str()) {
+                super::metrics::provider_event("oz", &data.status);
                 if let Some(err) = data.broadcast_failure() {
                     return Err(err);
                 }
@@ -553,13 +617,17 @@ impl Relayer {
     }
 }
 
+fn broadcaster_unknown() -> ApiError {
+    ApiError::RelayerUnavailable("Could not read the configured relayer's address.".into())
+}
+
+#[cfg(test)]
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
     reason = "test support"
 )]
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -682,6 +750,89 @@ mod tests {
         )
     }
 
+    fn expire_broadcaster(relayer: &Relayer) {
+        if let Some(stored) = relayer.broadcaster.lock().as_mut() {
+            stored.until = Instant::now();
+        }
+    }
+
+    /// The configured broadcaster: one shared read, reused until it expires; a
+    /// failed read later answers the last address, and with none ever read it
+    /// refuses without reading again inside the retry delay.
+    #[tokio::test]
+    async fn the_broadcaster_address_is_cached_shared_and_falls_back_to_the_last_read() {
+        use axum::response::IntoResponse;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        const BROADCASTER: &str = "0x00000000000000000000000000000000000a11ce";
+        let reads = Arc::new(AtomicUsize::new(0));
+        let failing = Arc::new(AtomicBool::new(true));
+        let (counted, fails) = (reads.clone(), failing.clone());
+        let app = axum::Router::new().route(
+            "/api/v1/relayers/rid",
+            axum::routing::get(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let fail = fails.load(Ordering::SeqCst);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    if fail {
+                        return axum::http::StatusCode::BAD_GATEWAY.into_response();
+                    }
+                    axum::Json(serde_json::json!({
+                        "data": { "address": BROADCASTER, "network_type": "evm" }
+                    }))
+                    .into_response()
+                }
+            }),
+        );
+        let (url, server) = serve(app).await;
+        let relayer = relayer(&url);
+
+        let cold = relayer.broadcast_address().await;
+        assert!(matches!(cold, Err(ApiError::RelayerUnavailable(_))));
+        assert!(matches!(
+            relayer.broadcast_address().await,
+            Err(ApiError::RelayerUnavailable(_))
+        ));
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a cold failure is not retried at once"
+        );
+
+        failing.store(false, Ordering::SeqCst);
+        expire_broadcaster(&relayer);
+        let expected: Address = BROADCASTER.parse().unwrap();
+        let concurrent =
+            futures::future::join_all((0..8).map(|_| relayer.broadcast_address())).await;
+        assert!(
+            concurrent
+                .iter()
+                .all(|a| matches!(a, Ok(a) if *a == expected))
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "concurrent callers share one read"
+        );
+        assert_eq!(relayer.broadcast_address().await.unwrap(), expected);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "a current address is reused"
+        );
+
+        failing.store(true, Ordering::SeqCst);
+        expire_broadcaster(&relayer);
+        assert_eq!(relayer.broadcast_address().await.unwrap(), expected);
+        assert_eq!(relayer.broadcast_address().await.unwrap(), expected);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            3,
+            "the last address covers the retry delay"
+        );
+        server.abort();
+    }
+
     /// While the accounts list cannot be read, concurrent and following callers share one read
     /// instead of each reading it again, and get nothing rather than an empty list while the
     /// configured relayer's own account cannot be read either; the background pass retries it.
@@ -785,8 +936,8 @@ mod tests {
     /// failed read, not a shorter list.
     #[tokio::test]
     async fn an_incomplete_relayer_list_is_a_failed_read() {
-        let full: Vec<_> = (0..ACCOUNTS_PAGE_SIZE as u8)
-            .map(|n| evm(account(n + 1)))
+        let full: Vec<_> = (1..=ACCOUNTS_PAGE_SIZE)
+            .map(|n| evm(account(u8::try_from(n).unwrap_or(u8::MAX))))
             .collect();
         for (pages, total) in [
             (vec![serde_json::json!([evm(account(1))])], Some(3)),

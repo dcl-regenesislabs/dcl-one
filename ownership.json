@@ -70,6 +70,8 @@
       ],
       "paths": [
         "/services/catalyst/social/",
+        "/.github/workflows/profile-images-benchmark.yml",
+        "/.github/workflows/profile-images-images.yml",
         "/tooling/social-*.cjs",
         "/tooling/social-captures.json",
         "/tooling/tests/social-*.test.cjs"
@@ -141,6 +143,17 @@
       ]
     },
     {
+      "id": "satellite-tiles",
+      "description": "Satellite map tile paths and their KTX2 to JPEG conversion, which the Explorer engine and the catalyst node share",
+      "owners": [
+        "@decentraland/client",
+        "@decentraland/apis"
+      ],
+      "paths": [
+        "/library/dcl-satellite-tiles/"
+      ]
+    },
+    {
       "id": "sdk",
       "description": "The creator SDK packages (@dcl/sdk, ecs, react-ecs, js-runtime, sdk-commands, playground-assets)",
       "owners": [],
@@ -162,7 +175,8 @@
         "/services/catalyst/db/",
         "/tooling/migration/",
         "/tooling/tests/migration_*.py",
-        "/tooling/tests/test_migration.py"
+        "/tooling/tests/test_migration.py",
+        "/tooling/tests/test_migration_content.py"
       ]
     },
     {
@@ -182,13 +196,18 @@
     },
     {
       "id": "comms",
-      "description": "Communication and multiplayer crate (layer 8): the archipelago connector, the gatekeeper (admission, moderation, voice, streaming, LiveKit webhook, room events), live presence and Pulse; and the community chat message router (its own process)",
+      "description": "Communication and multiplayer crate (layer 8): the archipelago connector, the gatekeeper (admission, moderation, voice, streaming, LiveKit webhook, room events), live presence and Pulse; the community chat message router, the multiplayer controller and the scene insights API (each its own process)",
       "owners": [
         "@decentraland/apis"
       ],
       "paths": [
         "/services/catalyst/comms/",
         "/services/catalyst/message-router/",
+        "/services/catalyst/multiplayer/",
+        "/services/catalyst/scene-supervisor/",
+        "/.github/workflows/scene-supervisor-images.yml",
+        "/services/catalyst/scene-insights/",
+        "/.github/workflows/scene-insights-images.yml",
         "/services/catalyst/cast-bot/",
         "/.github/workflows/cast-presenter.yml",
         "/library/vendor/rusty_enet/",
@@ -266,7 +285,9 @@
       "paths": [
         "/apps/creator-hub/",
         "/.github/workflows/creator-hub-*.yml",
-        "/.github/actions/creator-hub-*/"
+        "/.github/actions/creator-hub-*/",
+        "/tooling/creator-hub-ci.py",
+        "/tooling/tests/test_creator_hub_ci.py"
       ]
     },
     {
@@ -283,9 +304,11 @@
         "/.github/workflows/bevy-explorer-*.yml",
         "/.github/actions/bevy-explorer-*/",
         "/tooling/bevy-*.py",
+        "/tooling/benchmark-dispatch.py",
         "/tooling/patched-sources.py",
         "/tooling/vendor-provenance.py",
         "/tooling/tests/test_bevy_*.py",
+        "/tooling/tests/test_benchmark_dispatch.py",
         "/infra/dev/explorer-shell-hook.sh",
         "/infra/packages/bevy-explorer-native.nix",
         "/infra/packages/bevy-explorer.nix"
@@ -316,7 +339,7 @@
         "/rendering/bevy-explorer/source/.cargo/config.toml",
         "/rendering/bevy-explorer/source/local-harness/benchmark/",
         "/rendering/bevy-explorer/source/local-harness/presence/harness-util/",
-        "/rendering/bevy-explorer/source/vendor/",
+        "/library/vendor/basisu/",
         "/rendering/bevy-explorer/vendor/",
         "/rendering/bevy-explorer/patches/"
       ]

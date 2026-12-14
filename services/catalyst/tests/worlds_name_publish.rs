@@ -241,6 +241,7 @@ async fn a_name_holder_publishes_a_world_with_every_subgraph_url_unset() {
         .env("HTTP_SERVER_HOST", "127.0.0.1")
         .env("HTTP_SERVER_PORT", port.to_string())
         .env("SERVE_METRICS_BIND", "127.0.0.1:0")
+        .env("SERVE_STANDALONE", "true")
         .env("FLEET_JOBS_ENABLED", "false")
         .env("LIVEKIT_ALLOW_DEV_CREDS", "true")
         .env("ENCRYPTION_KEY", "07".repeat(32))

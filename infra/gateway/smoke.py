@@ -2,12 +2,14 @@
 """Test the built gateway on an isolated Docker network, without application data."""
 import argparse
 import base64
+import contextlib
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
 import os
 import re
+import select
 from pathlib import Path
 import socket
 import subprocess
@@ -27,6 +29,25 @@ class Upstream(BaseHTTPRequestHandler):
     def do_GET(self):
         # Model replica-local Engine.IO sessions across separate HTTP connections.
         target = urlsplit(self.path)
+        if target.path in ("/missing-document", "/v1/missing-document", "/content/missing-document",
+                           "/missing-resource", "/errors/404.html"):
+            product = self.server.product
+            status, mime, body = 404, "text/plain", b"Not found"
+            if product == "sites" and target.path == "/errors/404.html":
+                status, mime, body = 200, "text/html", b"<h1>Page not found</h1>"
+            elif product == "apis" and target.path == "/missing-resource":
+                mime, body = "application/json", b'{"error":"resource missing"}'
+            elif product == "apis" and self.headers.get("X-Dcl-Site-Error-Document") == "1":
+                mime, body = "text/html", b"<h1>Page not found</h1>"
+            self.send_response(status)
+            if product == "apis" and target.path != "/missing-resource":
+                self.send_header("Vary", "X-Dcl-Site-Error-Document, Sec-Fetch-Mode, Sec-Fetch-Dest")
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         if target.path == "/auth-api/socket.io/":
             query = parse_qs(target.query)
             sid = socket.gethostname()
@@ -43,6 +64,8 @@ class Upstream(BaseHTTPRequestHandler):
         if self.headers.get("Upgrade", "").lower() == "websocket":
             key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
             self.send_response(101)
+            # Which replica took the socket.
+            self.send_header("X-Fixture-Replica", socket.gethostname())
             self.send_header("Upgrade", "websocket")
             self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
@@ -80,7 +103,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_POST = do_PUT = do_GET
+    do_HEAD = do_POST = do_PUT = do_GET
 
 
 def serve():
@@ -92,10 +115,10 @@ def serve():
 
 
 def request(host, path, *, vhost="example.test", headers=None, method="GET", body=None,
-            include_headers=False):
+            include_headers=False, port=8080):
     # Stay below the real production rate budget, even when testing all aliases.
     time.sleep(0.04)
-    conn = http.client.HTTPConnection(host, 8080, timeout=10)
+    conn = http.client.HTTPConnection(host, port, timeout=10)
     conn.request(method, path, body=body, headers={"Host": vhost, **(headers or {})})
     response = conn.getresponse()
     result = response.status, response.read()
@@ -109,9 +132,10 @@ def request(host, path, *, vhost="example.test", headers=None, method="GET", bod
     return result
 
 
-def websocket(host, path):
+def websocket(host, path, vhost="example.test"):
+    """Opens a socket, checks its echo and answers the fixture replica that took it."""
     with socket.create_connection((host, 8080), timeout=10) as conn:
-        conn.sendall((f"GET {path} HTTP/1.1\r\nHost: example.test\r\nUpgrade: websocket\r\n"
+        conn.sendall((f"GET {path} HTTP/1.1\r\nHost: {vhost}\r\nUpgrade: websocket\r\n"
                       "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
                       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
         received = b""
@@ -124,6 +148,8 @@ def websocket(host, path):
         stream = conn.makefile("rb")
         assert stream.read(2) == bytes([0x81, len(message)])
         assert stream.read(len(message)) == message
+    replica = re.search(rb"(?im)^x-fixture-replica:\s*(\S+)", received)
+    return replica.group(1).decode() if replica else None
 
 
 def check_socket_affinity(host):
@@ -134,6 +160,27 @@ def check_socket_affinity(host):
     for _ in range(3):
         assert request(host, path + "polling" + session) == (200, b"6")
     websocket(host, path + "websocket" + session)
+    # The Social sockets of one client address reach one replica, on both hosts. Round
+    # robin over the two fixture replicas would alternate.
+    replicas = {websocket(host, path, vhost)
+                for path, vhost in [("/social-rpc", "example.test"),
+                                    ("/social-rpc/v1/stream", "example.test"),
+                                    ("/", "rpc-social-service-ea.example.test"),
+                                    ("/v1/stream", "rpc-social-service-ea.example.test")]
+                for _ in range(4)}
+    assert len(replicas) == 1 and None not in replicas, replicas
+    # The primary's routes reach the one process GATEWAY_PRIMARY_UPSTREAMS names, while
+    # another path's sockets alternate between the two replicas.
+    pinned = {websocket(host, path, vhost)
+              for path, vhost in [("/ws", "example.test"),
+                                  ("/archipelago-ea-ws-connector/ws", "example.test"),
+                                  ("/archipelago-ea-stats/ws", "example.test"),
+                                  ("/ws", "archipelago-ea-ws-connector.example.test"),
+                                  ("/cast-presenter-service/rooms", "example.test")]
+              for _ in range(4)}
+    assert len(pinned) == 1 and None not in pinned, pinned
+    spread = {websocket(host, "/comms-gatekeeper/ws") for _ in range(8)}
+    assert len(spread) == 2, spread
 
 
 def wait_ready(host, path="/_gateway/healthz"):
@@ -153,6 +200,92 @@ def wait_ready(host, path="/_gateway/healthz"):
     raise AssertionError(f"{host} did not become ready")
 
 
+def check_scene_storage(host):
+    """GATEWAY_MODE=scene-storage: the storage paths on 8081 as sent, the health check on 8080."""
+    import gateway
+    spoofed = {"X-Forwarded-For": "198.51.100.7", "X-Real-IP": "198.51.100.7", "True-Client-IP": "198.51.100.7",
+               "CF-Connecting-IP": "198.51.100.7", "Forwarded": "for=198.51.100.7",
+               "X-Forwarded-Host": "attacker.invalid", "X-Forwarded-Proto": "https"}
+    # An absolute-form target is routed on its path; `..%2f` and `%252e` are key text.
+    for target in ["/values/a%2Fb%3Fc?x=1", "/players/0xa/values/k", "/env/KEY", "/values", "/players", "/env",
+                   "/values?prefix=a&limit=100", "/values/..%2fenv", "/values/%252e%252e/k",
+                   "http://attacker.invalid/values/k?x=1"]:
+        path = re.sub(r"^http://[^/]+", "", target)
+        status, body = request(host, target, vhost="attacker.invalid", headers=spoofed, port=8081)
+        assert status == 200, ("scene storage", target, status, body)
+        data = json.loads(body)
+        assert (data["upstream"], data["path"]) == ("apis", "/world-storage" + path), (target, data)
+        sent = data["headers"]
+        assert sent["x-original-path"] == path, (target, sent)
+        assert sent["x-real-ip"] == sent["x-forwarded-for"] == sent["cf-connecting-ip"] != "198.51.100.7", sent
+        assert (sent["host"], sent["x-forwarded-proto"]) == ("apis", "http"), sent
+        for name in ("true-client-ip", "forwarded", "x-forwarded-host", "x-catalyst-admin-gate"):
+            assert name not in sent, (name, sent)
+    for path in ["/", "/about", "/_gateway/healthz", "/world-storage/values/k", "/usage/world",
+                 "/values/../env", "/values/%2e%2E/env", "//values", "/values//k", "/valuesx", "/Values/k",
+                 "/values%2fk", "/usage", "/exports/w", "/collaborator/w", "/values/.%2E/env", "/values/%2e./env",
+                 "/values/.%2e", "/values/k/%2E%2e?x=1", "http://attacker.invalid/usage/w",
+                 "http://attacker.invalid/values/.%2E/env", "http://attacker.invalid//values"]:
+        result = request(host, path, port=8081)
+        assert result[0] == 404, ("scene storage", path, result)
+    assert request(host, "/values/k")[0] == 404
+    too_large = gateway.STORAGE_BODY_CAP_BYTES + 1
+    for body in [b"x" * too_large, iter([b"x" * too_large])]:
+        status, answer = request(host, "/values/k", method="PUT", body=body, port=8081)
+        assert (status, json.loads(answer)) == (413, gateway.STORAGE_TOO_LARGE), (status, answer)
+    # Production limits: 4 writes in flight, then 16 requests in progress, per address.
+    with held(host, "PUT", gateway.SCENE_STORAGE_UPLOADS_PER_ADDRESS):
+        assert request(host, "/values/k", method="PUT", body=b"{}", port=8081)[0] == 429
+        assert request(host, "/values/k", port=8081)[0] == 200
+    admitted(host, "PUT")
+    with held(host, "GET", gateway.SCENE_STORAGE_CONNECTIONS_PER_ADDRESS):
+        assert request(host, "/values/k", port=8081)[0] == 429
+    admitted(host, "GET")
+    print("Scene storage mode forwards only the storage paths, as sent, with the peer as the client, "
+          "and caps writes in flight and requests in progress per address.", flush=True)
+
+
+@contextlib.contextmanager
+def held(host, method, count):
+    """Requests whose body never arrives: each keeps its connection slot until closed."""
+    connections = []
+    try:
+        for _ in range(count):
+            conn = socket.create_connection((host, 8081), timeout=10)
+            connections.append(conn)
+            conn.sendall(f"{method} /values/held HTTP/1.1\r\nHost: example.test\r\nContent-Length: 2\r\n\r\n".encode())
+        time.sleep(0.5)
+        assert not select.select(connections, [], [], 0)[0], ("held requests were answered", method, count)
+        yield
+    finally:
+        for conn in connections:
+            conn.close()
+
+
+def admitted(host, method):
+    # A closed held request frees its slot once nginx sees the close.
+    for _ in range(20):
+        status = request(host, "/values/k", method=method, body=b"{}" if method == "PUT" else None, port=8081)[0]
+        if status == 200:
+            return
+        time.sleep(0.1)
+    raise AssertionError(("slots not released", host, method, status))
+
+
+def check_scene_storage_limits(rate, total):
+    """Scene storage rates and the server-wide cap, on fixtures with shrunk budgets."""
+    # Writes: burst 1. They also spend the shared budget (burst 5); a refused write does not.
+    writes = [request(rate, "/values/k", method="PUT", body=b"{}", port=8081)[0] for _ in range(4)]
+    assert_budget(writes, 2)
+    statuses = [request(rate, "/values/k", port=8081)[0] for _ in range(8)]
+    assert_budget(statuses, 6 - writes.count(200))
+    # Two requests in progress on the server, from an address far below its own cap.
+    with held(total, "GET", 2):
+        assert request(total, "/values/k", port=8081)[0] == 429
+    admitted(total, "GET")
+    print("Scene storage request rate, write rate and server-wide cap passed.", flush=True)
+
+
 def assert_budget(statuses, capacity):
     # The exact last admitted slot can vary at a worker/timer boundary.
     # Still require a useful initial allowance, its ceiling, and sustained 429s.
@@ -164,21 +297,39 @@ def assert_budget(statuses, capacity):
 def client(args):
     table = json.loads(Path(args.table).read_text())
     (public, admitted, untrusted, trusted, accel, storage_trusted, late, rate_public, rate_trusted,
-     rate_untrusted, rate_admitted) = args.targets
+     rate_untrusted, rate_admitted, scene_storage, rate_scene_storage, rate_scene_storage_total,
+     accel_direct) = args.targets
     for host in args.targets:
         wait_ready(host)
 
-    # nginx's internal flag alone is insufficient after a host-alias rewrite.
-    forged_accel = {"X-Accel-Redirect": "/__protected_storage/0a/blob"}
-    for path in ["/peer/__protected_storage/0a/blob", "/worlds/__protected_storage/0a/blob",
-                 "/peer/%5f%5fprotected_storage/0a/blob", "/worlds/x/../__protected_storage/0a/blob",
-                 "//peer//__protected_storage/0a/blob"]:
-        result = request(accel, path, vhost="gateway.example.test", headers=forged_accel)
-        assert result[0] == 404, ("external storage alias", path, result)
-    for vhost in ["example.test", "peer.example.test", "worlds.example.test", "gateway.example.test",
-                  "worlds-content-server.example.test", "abcdn.example.test", "ipfs.example.test"]:
-        result = request(accel, "/__protected_storage/0a/blob", vhost=vhost, headers=forged_accel)
-        assert result[0] == 404, ("external storage path", vhost, result)
+    navigation = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+    status, body, headers = request(public, "/missing-document?from=sites", headers=navigation, include_headers=True)
+    assert (status, body) == (404, b"<h1>Page not found</h1>"), (status, body)
+    assert "Sec-Fetch-Dest" in headers["vary"][0], headers
+    assert request(public, "/missing-document", headers=navigation, method="HEAD") == (404, b"")
+    assert request(public, "/missing-resource", headers=navigation) == (404, b'{"error":"resource missing"}')
+    for path, host, method, headers in [
+        ("/missing-document", "example.test", "GET", {}),
+        ("/missing-document", "example.test", "GET", {"X-Dcl-Site-Error-Document": "1"}),
+        ("/missing-document", "example.test", "POST", navigation),
+        ("/v1/missing-document", "example.test", "GET", navigation),
+        ("/content/missing-document", "example.test", "GET", navigation),
+        ("/missing-document", "peer.example.test", "GET", navigation),
+    ]:
+        assert request(public, path, vhost=host, method=method, headers=headers) == (404, b"Not found"), path
+
+    for protected_gateway in (accel, accel_direct):
+        # nginx's internal flag alone is insufficient after a host-alias rewrite.
+        forged_accel = {"X-Accel-Redirect": "/__protected_storage/0a/blob"}
+        for path in ["/peer/__protected_storage/0a/blob", "/worlds/__protected_storage/0a/blob",
+                     "/peer/%5f%5fprotected_storage/0a/blob", "/worlds/x/../__protected_storage/0a/blob",
+                     "//peer//__protected_storage/0a/blob"]:
+            result = request(protected_gateway, path, vhost="gateway.example.test", headers=forged_accel)
+            assert result[0] == 404, ("external storage alias", path, result)
+        for vhost in ["example.test", "peer.example.test", "worlds.example.test", "gateway.example.test",
+                      "worlds-content-server.example.test", "abcdn.example.test", "ipfs.example.test"]:
+            result = request(protected_gateway, "/__protected_storage/0a/blob", vhost=vhost, headers=forged_accel)
+            assert result[0] == 404, ("external storage path", vhost, result)
     print("Protected storage rejects direct and rewritten external requests, including forged X-Accel headers.", flush=True)
 
     def hit(path, product, *, host=public, vhost="example.test", target=None, headers=None, method="GET"):
@@ -302,6 +453,8 @@ def client(args):
     ]:
         status, answer = request(public, path, vhost=vhost, method="PUT", body=body)
         assert (status, json.loads(answer)) == (413, gateway.STORAGE_TOO_LARGE), (path, vhost, status, answer)
+    check_scene_storage(scene_storage)
+    check_scene_storage_limits(rate_scene_storage, rate_scene_storage_total)
     for path, host in [("/", "admin.example.test"), ("/admin/api/jobs", "gateway.example.test")]:
         assert request(public, path, vhost=host, headers=forged)[0] == 403
     for path, host in [("/pulse/x.data", "internal.example.test"),
@@ -313,36 +466,37 @@ def client(args):
     check_socket_affinity(public)
     for path in ["/ws", "/social-rpc", "/rpc/mainnet"]:
         websocket(public, path)
-    for path, vhost in [
-        ("/content/contents/test", "example.test"),
-        ("/content/contents/test", "peer.example.test"),
-        ("/content/contents/test", "worlds.example.test"),
-        ("/peer/content/contents/test", "gateway.example.test"),
-        ("/worlds/content/contents/test", "gateway.example.test"),
-        ("/contents/test", "worlds-content-server.example.test"),
-        ("/test", "ipfs.example.test"),
-        ("/content/contents/test", "abcdn.example.test"),
-        ("/abcdn/content/contents/test", "gateway.example.test"),
-    ]:
-        status, body, headers = request(accel, path, vhost=vhost, include_headers=True)
-        assert (status, body) == (200, b"authorized-blob"), (vhost, path, status, body)
-        # One value each: the app's Cache-Control, Content-Type and expose list reach
-        # the client as upstream sends them, and nginx adds no second copy.
-        for key, value in {"x-content-type-options": "nosniff",
-                           "referrer-policy": "strict-origin-when-cross-origin",
-                           "cross-origin-opener-policy": "same-origin",
-                           "access-control-allow-origin": "*", "etag": '"gateway-fixture"',
-                           "content-security-policy": "sandbox",
-                           "content-type": "image/png", "accept-ranges": "bytes",
-                           "cache-control": "public,max-age=31536000,s-maxage=31536000,immutable",
-                           "access-control-expose-headers":
-                               "ETag, Content-Range, Accept-Ranges, Content-Length"}.items():
-            assert headers.get(key) == [value], (vhost, path, key, headers)
-        # A Range the app does not support reaches nginx as a whole-file GET; upstream
-        # answers it with the whole file, not nginx's multipart 206 or HTML 416.
-        for byte_range in ["bytes=0-1,3-4", "bytes=-"]:
-            ranged = request(accel, path, vhost=vhost, headers={"Range": byte_range})
-            assert ranged == (200, b"authorized-blob"), (vhost, path, byte_range, ranged)
+    for protected_gateway in (accel, accel_direct):
+        for path, vhost in [
+            ("/content/contents/test", "example.test"),
+            ("/content/contents/test", "peer.example.test"),
+            ("/content/contents/test", "worlds.example.test"),
+            ("/peer/content/contents/test", "gateway.example.test"),
+            ("/worlds/content/contents/test", "gateway.example.test"),
+            ("/contents/test", "worlds-content-server.example.test"),
+            ("/test", "ipfs.example.test"),
+            ("/content/contents/test", "abcdn.example.test"),
+            ("/abcdn/content/contents/test", "gateway.example.test"),
+        ]:
+            status, body, headers = request(protected_gateway, path, vhost=vhost, include_headers=True)
+            assert (status, body) == (200, b"authorized-blob"), (vhost, path, status, body)
+            # One value each: the app's Cache-Control, Content-Type and expose list reach
+            # the client as upstream sends them, and nginx adds no second copy.
+            for key, value in {"x-content-type-options": "nosniff",
+                               "referrer-policy": "strict-origin-when-cross-origin",
+                               "cross-origin-opener-policy": "same-origin",
+                               "access-control-allow-origin": "*", "etag": '"gateway-fixture"',
+                               "content-security-policy": "sandbox",
+                               "content-type": "image/png", "accept-ranges": "bytes",
+                               "cache-control": "public,max-age=31536000,s-maxage=31536000,immutable",
+                               "access-control-expose-headers":
+                                   "ETag, Content-Range, Accept-Ranges, Content-Length"}.items():
+                assert headers.get(key) == [value], (vhost, path, key, headers)
+            # A Range the app does not support reaches nginx as a whole-file GET; upstream
+            # answers it with the whole file, not nginx's multipart 206 or HTML 416.
+            for byte_range in ["bytes=0-1,3-4", "bytes=-"]:
+                ranged = request(protected_gateway, path, vhost=vhost, headers={"Range": byte_range})
+                assert ranged == (200, b"authorized-blob"), (vhost, path, byte_range, ranged)
     assert request(public, "/about", method="POST", body=b"x" * (1024 * 1024 + 1))[0] == 413
     deployed = request(public, "/entities", vhost="worlds-content-server.example.test", method="POST",
                        body=b"x" * (1024 * 1024 + 1))
@@ -404,11 +558,21 @@ def rate_fixture(args):
     wrapper = Path(args.rate_fixture).read_text()
     nginx = re.search(r"--nginx ([^ \"']+)", wrapper)[1]
     mime = re.search(r"--mime ([^ \"']+)", wrapper)[1]
-    text = gateway.render(json.loads(Path(args.table).read_text()), gateway.settings(os.environ), mime)
-    for zone, burst in [("storage", 2), ("storage_write", 1), ("storage_trusted", 5), ("read", 2), ("worlds", 2)]:
+    cfg = gateway.settings(os.environ)
+    text = gateway.render(json.loads(Path(args.table).read_text()), cfg, mime)
+    if cfg["mode"] == gateway.SCENE_STORAGE_MODE and args.shrink == "total":
+        zones = []
+        text, n = re.subn(r"limit_conn scene_storage_total [0-9]+;", "limit_conn scene_storage_total 2;", text)
+        assert n == 1, n
+    elif cfg["mode"] == gateway.SCENE_STORAGE_MODE:
+        zones = [("scene_storage", 5), ("scene_storage_write", 1)]
+    else:
+        zones = [("storage", 2), ("storage_write", 1), ("storage_trusted", 5), ("read", 2), ("worlds", 2)]
+    for zone, burst in zones:
         text, n = re.subn(rf"(zone={zone}:10m rate=)[0-9]+r/s", r"\g<1>1r/m", text)
         assert n == 1, (zone, n)
-        text = re.sub(rf"(limit_req zone={zone} burst=)[0-9]+", rf"\g<1>{burst}", text)
+        text, n = re.subn(rf"(limit_req zone={zone} burst=)[0-9]+", rf"\g<1>{burst}", text)
+        assert n, zone
     folder = Path("/tmp/gateway")
     folder.mkdir(mode=0o700, exist_ok=True)
     conf = folder / "nginx.conf"
@@ -450,7 +614,8 @@ def smoke(args):
                        "-v", f"{source}:/test:ro", "--entrypoint", "python3", image, "/test/smoke.py", "--serve")
             fixture_ip = json.loads(docker("inspect", fixture).stdout)[0]["NetworkSettings"]["Networks"][network]["IPAddress"]
             cases = [
-                ("public", {"GATEWAY_APIS_UPSTREAMS": replica_dns + ":8081"}),
+                ("public", {"GATEWAY_APIS_UPSTREAMS": replica_dns + ":8081",
+                            "GATEWAY_PRIMARY_UPSTREAMS": token + "-second-api:8081"}),
                 ("admitted", {"GATEWAY_ADMIN_CIDRS": fixture_ip + "/32"}),
                 ("untrusted", {"GATEWAY_ADMIN_CIDRS": "198.51.100.7/32"}),
                 ("trusted", {"GATEWAY_ADMIN_CIDRS": "198.51.100.7/32",
@@ -464,6 +629,11 @@ def smoke(args):
                 ("rate-untrusted", {"GATEWAY_STORAGE_TRUSTED_CIDRS": "198.51.100.0/24"}),
                 ("rate-admitted", {"GATEWAY_TRUSTED_PROXY_CIDRS": fixture_ip + "/32",
                                    "GATEWAY_ADMIN_CIDRS": "198.51.100.0/24"}),
+                ("scene-storage", {"GATEWAY_MODE": "scene-storage",
+                                   "GATEWAY_TRUSTED_PROXY_CIDRS": fixture_ip + "/32"}),
+                ("rate-scene-storage", {"GATEWAY_MODE": "scene-storage"}),
+                ("rate-scene-storage-total", {"GATEWAY_MODE": "scene-storage"}),
+                ("accel-direct", {"GATEWAY_CONTENT_DIR": "/shared/content"}),
             ]
             targets = []
             for name, extra in cases:
@@ -476,9 +646,11 @@ def smoke(args):
                 if name.startswith("rate-"):
                     docker("run", "-d", "--name", container, *common, *env_args,
                            "-v", f"{source}:/test:ro", "--entrypoint", "python3", image,
-                           "/test/smoke.py", "--rate-fixture", info["Config"]["Entrypoint"][0], "--table", table)
+                           "/test/smoke.py", "--rate-fixture", info["Config"]["Entrypoint"][0], "--table", table,
+                           "--shrink", "total" if name.endswith("-total") else "rates")
                 else:
-                    docker("run", "-d", "--name", container, *common, *env_args, "-v", f"{storage}:/content:ro", image)
+                    docker("run", "-d", "--name", container, *common, *env_args, "-v", f"{storage}:/content:ro",
+                           "-v", f"{storage / 'contents'}:/shared/content:ro", image)
             docker("exec", fixture, "python3", "/test/smoke.py", "--unresolved", targets[6])
             late_fixture = token + "-late-upstreams"
             containers.append(late_fixture)
@@ -505,8 +677,9 @@ if __name__ == "__main__":
     parser.add_argument("--client", action="store_true")
     parser.add_argument("--unresolved")
     parser.add_argument("--table")
-    parser.add_argument("--targets", nargs=11)
+    parser.add_argument("--targets", nargs=15)
     parser.add_argument("--rate-fixture")
+    parser.add_argument("--shrink", choices=("rates", "total"), default="rates")
     parser.add_argument("--image", default="foundation-gateway:nix")
     parser.add_argument("--revision")
     parser.add_argument("--arch", choices=("amd64", "arm64"))

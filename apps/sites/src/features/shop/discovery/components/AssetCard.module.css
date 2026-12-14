@@ -66,11 +66,14 @@
   /* ItemCard paints this chip in the full rarity colour; AssetCard sets its own label colour inline. */
   color: #fff;
 }
+/* The design system's category chip beside the rarity tag: 26px square at radius/xs on White/10. */
 .chip[data-variant="icon"] {
-  width: 20px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.1);
+  border-radius: var(--dcl-radius-xs);
+  background: var(--dcl-transparencies-white-10);
   color: #fcfcfc;
 }
 .chip[data-variant="icon"] :global(.shop-ico) {
@@ -96,36 +99,41 @@
   color: #fcfcfc;
   white-space: nowrap;
 }
+/* The sale price and the price it was stay on one line; when the pair does not fit beside the tags, the meta row
+   wraps it whole under them. */
 .price[data-variant="sale"] {
-  white-space: normal;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 58%;
-  gap: 6px 10px;
+  flex-wrap: nowrap;
+  gap: var(--dcl-space-4);
 }
+/* The design's shop/credits-coin, 16px. */
 .coin {
   display: block;
   flex: none;
-  width: 14.3px;
-  height: 15.1px;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }
+/* The design system's price (size=md, show-original): the coin, the price in body/md-strong and the price it was
+   in 12px regular, text/secondary, struck through, 4px apart. */
 .pricenow {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dcl-space-4);
   color: #fcfcfc;
-  font-weight: 700;
+  font-weight: 600;
 }
 .pricewas {
   display: inline-flex;
   align-items: center;
-  color: #a09ba8;
+  color: var(--dcl-text-secondary);
   text-decoration: line-through;
-  font-weight: 600;
+  font-weight: 400;
   font-size: 12px;
 }
-[data-rarity] :global(.shop-price)[data-kind="sold-out"],
-[data-rarity] :global(.shop-price)[data-kind="not-for-sale"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }
+[data-rarity] :global(.shop-price)[data-kind="sold-out"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }
+/* ADD TO CART and VIEW: the design system's button, variant=secondary-light size=md (shop-card's hover
+   actions), with the shop/cart and shop/view icons: 40px high at radius/md, White/10 turning White/20 on hover,
+   button/md caps, a 20px icon 8px from the label, and 40% opacity while it cannot act. */
 .cart {
   position: relative;
   z-index: 4;
@@ -135,27 +143,30 @@
   gap: 8px;
   width: 100%;
   height: 40px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.2);
-  color: #fcfcfc;
-  font-family: inherit;
-  font-weight: 600;
-  font-size: 13px;
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-transparencies-white-10);
+  color: var(--dcl-text-primary);
+  font-family: 'Inter', sans-serif;
+  font-weight: 700;
+  font-size: var(--dcl-font-size-button-md);
+  line-height: 1.25;
   text-transform: uppercase;
-  letter-spacing: 0.46px;
+  letter-spacing: 0.5px;
   cursor: pointer;
   transition: background 0.15s ease;
 }
-.cart:hover:not(:disabled),
+.cart:hover:not(:disabled) {
+  background: var(--dcl-transparencies-white-20);
+}
 .cart:active:not(:disabled) {
-  background: #fcfcfc;
-  color: #242129;
+  background: color-mix(in srgb, var(--dcl-neutrals-white) 5%, transparent);
 }
 .cart[data-in],
 .cart:disabled {
-  background: rgba(255, 255, 255, 0.2);
-  opacity: 0.5;
+  background: var(--dcl-transparencies-white-10);
+  opacity: 0.4;
   cursor: default;
 }
 .addround { display: none; }
@@ -164,20 +175,19 @@
 .cart[data-variant="view"],
 .addround[data-variant="view"] { text-decoration: none; }
 .addround[data-variant="view"] { background: #242129; }
-.units {
-  margin: 0;
-  font-size: 12px;
-  color: #ffbc5b;
-}
 @media (max-width: 720px) {
-  .price,
-  .price[data-variant="sale"] {
+  .price {
     max-width: 100%;
-    flex-wrap: wrap;
     justify-content: flex-start;
-    white-space: normal;
   }
-  .price :global(.shop-price__or) { overflow-wrap: anywhere; }
+  /* Only when the pair is wider than the whole row does the price it was go under the price, rather than past the
+     card's edge. */
+  .price[data-variant="sale"] {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    row-gap: 0;
+    min-width: 0;
+  }
   .addround {
     position: relative;
     z-index: 4;
@@ -197,4 +207,10 @@
     cursor: pointer;
   }
   .addround:disabled { opacity: 0.5; cursor: default; }
+}
+/* Below 360px a compact card's row is about 114px, a hair narrower than a five-digit pair at its usual spacing:
+   the pair closes up instead of breaking. */
+@media (max-width: 359px) {
+  .price[data-variant="sale"] { gap: 4px; }
+  .pricenow { gap: 2px; }
 }

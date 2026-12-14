@@ -2,96 +2,15 @@
 
 use bevy::{
     asset::RenderAssetTransferPriority,
-    diagnostic::FrameCount,
-    math::Vec3A,
-    pbr::{ExtendedMaterial, MaterialExtension, NotShadowCaster},
-    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
         camera::{CameraProjection, RenderTarget, RenderTargetInfo},
-        primitives::Aabb,
         render_asset::RenderAssetUsages,
-        render_resource::{
-            AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat, TextureUsages,
-        },
+        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
         renderer::RenderCapabilities,
         view::RenderLayers,
     },
-    transform::TransformSystem,
-    ui::UiSystem,
 };
-use boimp::bake::{ImposterBakeMaterialExtension, STANDARD_BAKE_HANDLE};
-use common::{sets::SceneSets, structs::AppConfig, util::TryPushChildrenEx};
-use scene_material::{MaterialExtPlugin, SceneBound, SceneBounds, SceneMaterial};
-
-pub struct WorldUiPlugin;
-
-impl Plugin for WorldUiPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialExtPlugin::<TextShapeMaterial>::default());
-
-        app.init_resource::<WorldUiQuadMesh>();
-        app.add_systems(Update, add_worldui_materials.in_set(SceneSets::PostLoop));
-        app.add_systems(
-            PostUpdate,
-            update_worldui_materials
-                .after(UiSystem::Layout)
-                .after(TransformSystem::TransformPropagate),
-        );
-    }
-}
-
-#[derive(Component)]
-pub struct WorldUiRenderTarget(Handle<Image>);
-
-/// shared unit-quad mesh: the shader positions/scales it, so one asset serves every text shape
-#[derive(Resource)]
-pub struct WorldUiQuadMesh(pub Handle<Mesh>);
-
-impl FromWorld for WorldUiQuadMesh {
-    fn from_world(world: &mut World) -> Self {
-        let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        Self(meshes.add(bevy::math::primitives::Rectangle::default().mesh()))
-    }
-}
-
-/// conservative culling bounds from the same TextQuadData the vertex shader uses:
-/// |x| <= (0.5+|halign|)*region_w/ppm, |y| <= ((0.5+|valign|)*region_h+|add_y_pix|)/ppm.
-/// billboarded quads rotate freely around the origin, so use a half-diagonal cube;
-/// the shader applies the entity's x/y scale, so culling (which transforms this aabb
-/// by the full model) agrees and no extra padding is needed.
-fn world_ui_quad_aabb(data: &TextQuadData) -> Aabb {
-    let region = (data.uvs.zw() - data.uvs.xy()).abs();
-    let pix_per_m = data.pix_per_m.abs().max(1e-3);
-    let half_x = (0.5 + data.halign.abs()) * region.x / pix_per_m;
-    let half_y = ((0.5 + data.valign.abs()) * region.y + data.add_y_pix.abs()) / pix_per_m;
-    if data.vertex_billboard != 0 {
-        let radius = (half_x * half_x + half_y * half_y).sqrt();
-        Aabb {
-            center: Vec3A::ZERO,
-            half_extents: Vec3A::splat(radius.max(0.01)),
-        }
-    } else {
-        Aabb {
-            center: Vec3A::ZERO,
-            half_extents: Vec3A::new(half_x.max(0.01), half_y.max(0.01), 0.01),
-        }
-    }
-}
-
-#[derive(Component)]
-pub struct WorldUi {
-    pub dbg: String,
-    pub pix_per_m: f32,
-    pub valign: f32,
-    pub halign: f32,
-    pub add_y_pix: f32,
-    pub bounds: SceneBounds,
-    pub view: Entity,
-    pub ui_node: Entity,
-    pub vertex_billboard: bool,
-    pub blend_mode: AlphaMode,
-}
 
 pub fn spawn_world_ui_view(
     commands: &mut Commands,
@@ -118,7 +37,6 @@ pub fn spawn_world_ui_view(
 
     let camera = commands
         .spawn((
-            WorldUiRenderTarget(image.clone()),
             Camera2d,
             // this camera only renders ui; keep world entities out of its visibility pass
             RenderLayers::none(),
@@ -136,11 +54,50 @@ pub fn spawn_world_ui_view(
     (camera, image)
 }
 
+/// Grow a view's `image` to fit `req_size`, at most the device's texture limit on each axis,
+/// and point its `camera` at the new size this frame. A view never shrinks. Returns the
+/// image's size afterwards, smaller than `req_size` when the limit truncated it, or `None`
+/// when the image is not loaded. Without a `render_device` (headless tests) nothing limits it.
+/// `images` is written, and so marked changed, only on a grow.
+pub fn grow_world_ui_view(
+    mut images: Mut<Assets<Image>>,
+    image: AssetId<Image>,
+    camera: Option<(Mut<Camera>, Mut<Projection>)>,
+    req_size: UVec2,
+    render_device: Option<&RenderCapabilities>,
+) -> Option<UVec2> {
+    let max_size = UVec2::splat(
+        render_device
+            .map(|d| d.limits().max_texture_dimension_2d)
+            .unwrap_or(u32::MAX),
+    );
+    let current = images.get(image)?.size();
+    let Some(new_size) = plan_resize(current, req_size, max_size) else {
+        return Some(current);
+    };
+    images.get_mut(image)?.texture_descriptor.size = Extent3d {
+        width: new_size.x,
+        height: new_size.y,
+        depth_or_array_layers: 1,
+    };
+    if let Some((mut camera, mut projection)) = camera {
+        set_camera_target_size(&mut camera, &mut projection, new_size);
+    }
+    Some(new_size)
+}
+
+/// The size an image of `old_size` grows to for `req_size`, at most `max_size` on each axis, or
+/// `None` when it keeps its size. An image never shrinks.
+fn plan_resize(old_size: UVec2, req_size: UVec2, max_size: UVec2) -> Option<UVec2> {
+    let new_size = req_size.min(max_size).max(old_size);
+    (new_size != old_size).then_some(new_size)
+}
+
 /// Point a camera's computed target at `size` now, as bevy's `camera_system` would next frame.
 /// Render targets grow after ui layout, and `camera_system` runs before it, so without this
 /// the frame that first renders into the grown image has its main texture, ui projection and
 /// final blit sized to the old image, and everything sampling the image sees a stretched frame.
-pub fn set_camera_target_size(camera: &mut Camera, projection: &mut Projection, size: UVec2) {
+fn set_camera_target_size(camera: &mut Camera, projection: &mut Projection, size: UVec2) {
     let scale_factor = match &camera.target {
         RenderTarget::Image(target) => target.scale_factor.0,
         _ => 1.0,
@@ -157,232 +114,31 @@ pub fn set_camera_target_size(camera: &mut Camera, projection: &mut Projection, 
     }
 }
 
-#[derive(Component)]
-pub struct WorldUiMaterialRef(AssetId<TextShapeMaterial>, AssetId<Image>);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub fn add_worldui_materials(
-    mut commands: Commands,
-    q: Query<(Entity, &WorldUi, Option<&Children>), Changed<WorldUi>>,
-    quad_mesh: Res<WorldUiQuadMesh>,
-    mut materials: ResMut<Assets<TextShapeMaterial>>,
-    config: Res<AppConfig>,
-    targets: Query<&WorldUiRenderTarget>,
-    mats: Query<&MeshMaterial3d<TextShapeMaterial>>,
-    frame: Res<FrameCount>,
-) {
-    for (ent, wui, maybe_children) in q.iter() {
-        let Ok(target) = targets.get(wui.view) else {
-            warn!("world ui view not found");
-            continue;
-        };
-
-        let material_data = TextQuadData {
-            uvs: Vec4::ZERO,
-            valign: wui.valign,
-            halign: wui.halign,
-            pix_per_m: wui.pix_per_m,
-            add_y_pix: wui.add_y_pix,
-            vertex_billboard: if wui.vertex_billboard { 1 } else { 0 },
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
-
-        let quad_aabb = world_ui_quad_aabb(&material_data);
-
-        let material = materials.add(TextShapeMaterial {
-            base: SceneMaterial {
-                base: StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: Some(target.0.clone()),
-                    unlit: true,
-                    alpha_mode: wui.blend_mode,
-                    ..Default::default()
-                },
-                extension: SceneBound::new(&wui.bounds, config.graphics.oob),
-            },
-            extension: TextQuad {
-                data: material_data,
-            },
-        });
-
-        commands
-            .entity(wui.ui_node)
-            .try_insert(WorldUiMaterialRef(material.id(), target.0.id()));
-
-        let quad = commands
-            .spawn((
-                Mesh3d(quad_mesh.0.clone()),
-                MeshMaterial3d(material),
-                NotShadowCaster,
-                quad_aabb,
-            ))
-            .id();
-
-        // remove previous quads
-        if let Some(children) = maybe_children {
-            for &child in children {
-                if mats.get(child).is_ok() {
-                    commands.entity(child).despawn();
-                }
-            }
-        }
-
-        debug!("[{}] wui {} -> {:?}", frame.0, wui.dbg, wui.ui_node);
-
-        commands.entity(ent).try_push_children(&[quad]);
-    }
-}
-
-pub fn update_worldui_materials(
-    changed: Query<
-        &WorldUiMaterialRef,
-        Or<(
-            Changed<WorldUiMaterialRef>,
-            Changed<ComputedNode>,
-            Changed<GlobalTransform>,
-        )>,
-    >,
-    all: Query<(Entity, &WorldUiMaterialRef, &ComputedNode, &GlobalTransform)>,
-    mut quads: Query<(&MeshMaterial3d<TextShapeMaterial>, &mut Aabb)>,
-    mut mats: ResMut<Assets<TextShapeMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut cameras: Query<(&mut Camera, &mut Projection, &WorldUiRenderTarget)>,
-    frame: Res<FrameCount>,
-    render_device: Res<RenderCapabilities>,
-    mut prev_changed_targets: Local<HashSet<AssetId<Image>>>,
-) {
-    let mut changed_targets = std::mem::take(&mut *prev_changed_targets);
-    changed_targets.extend(changed.iter().map(|mat| mat.1));
-
-    if changed_targets.is_empty() {
-        return;
-    }
-
-    let mut target_sizes: HashMap<AssetId<Image>, UVec2> = HashMap::new();
-    let mut updated_aabbs: HashMap<AssetId<TextShapeMaterial>, Aabb> = HashMap::new();
-
-    for (ent, ref_mat, node, gt) in all.iter() {
-        if !changed_targets.contains(&ref_mat.1) {
-            continue;
-        }
-
-        let Some(mat) = mats.get(ref_mat.0) else {
-            warn!("failed to update mat");
-            continue;
-        };
-
-        let translation = gt.translation();
-
-        let topleft = translation.xy() - node.size() / 2.0;
-        let bottomright = translation.xy() + node.size() / 2.0;
-        let required_uvs = Vec4::new(topleft.x, topleft.y, bottomright.x, bottomright.y);
-        if mat.extension.data.uvs != required_uvs {
-            let mat = mats.get_mut(ref_mat.0).unwrap();
-            mat.extension.data.uvs = required_uvs;
-            updated_aabbs.insert(ref_mat.0, world_ui_quad_aabb(&mat.extension.data));
-        }
-        debug!(
-            "[{}] img {:?}, {ent:?} uvs set to {} (size: {}, translation: {})",
-            frame.0,
-            ref_mat.1,
-            required_uvs,
-            node.size(),
-            translation.xy()
+    #[test]
+    fn plan_resize_covers_cap_boundaries() {
+        // A request of exactly the cap grows to it.
+        assert_eq!(
+            plan_resize(UVec2::new(16, 16), UVec2::new(256, 64), UVec2::splat(256)),
+            Some(UVec2::new(256, 64))
         );
-
-        let max_extent = target_sizes.entry(ref_mat.1).or_default();
-        *max_extent = max_extent.max(bottomright.ceil().as_uvec2());
-    }
-
-    if !updated_aabbs.is_empty() {
-        for (mat, mut aabb) in quads.iter_mut() {
-            if let Some(new_aabb) = updated_aabbs.get(&mat.id()) {
-                *aabb = *new_aabb;
-            }
-        }
-    }
-
-    *prev_changed_targets = target_sizes
-        .into_iter()
-        .filter_map(|(id, req_size)| {
-            let Some(image) = images.get(id) else {
-                warn!("no image");
-                return None;
-            };
-
-            if image.size().cmplt(req_size).any() {
-                let max_size = UVec2::splat(render_device.limits().max_texture_dimension_2d);
-                if req_size.cmpge(max_size).any() {
-                    warn!(
-                        "too many textshapes, truncating image {} to {}",
-                        req_size, max_size
-                    );
-                    // TODO: split out to separate textures
-                }
-                let req_size = req_size.min(max_size).max(image.size());
-                debug!("resized to {}", req_size);
-                images.get_mut(id).unwrap().texture_descriptor.size = Extent3d {
-                    width: req_size.x,
-                    height: req_size.y,
-                    depth_or_array_layers: 1,
-                };
-                for (mut camera, mut projection, target) in cameras.iter_mut() {
-                    if target.0.id() == id {
-                        set_camera_target_size(&mut camera, &mut projection, req_size);
-                    }
-                }
-            }
-
-            Some(id)
-        })
-        .collect();
-}
-
-pub type TextShapeMaterial = ExtendedMaterial<TextQuad>;
-
-#[derive(Asset, TypePath, Clone, AsBindGroup)]
-pub struct TextQuad {
-    #[uniform(200)]
-    pub data: TextQuadData,
-}
-
-mod decl {
-    #![expect(
-        dead_code,
-        reason = "the ShaderType derive emits a never-called check fn per field"
-    )]
-
-    use bevy::{math::Vec4, render::render_resource::ShaderType};
-    #[derive(Clone, ShaderType)]
-    pub struct TextQuadData {
-        pub uvs: Vec4,
-        pub valign: f32,
-        pub halign: f32,
-        pub pix_per_m: f32,
-        pub add_y_pix: f32,
-        pub vertex_billboard: u32,
-        pub(super) _pad0: u32,
-        pub(super) _pad1: u32,
-        pub(super) _pad2: u32,
-    }
-}
-pub use decl::*;
-
-impl MaterialExtension for TextQuad {
-    type Base = SceneMaterial;
-
-    fn vertex_shader() -> bevy::render::render_resource::ShaderRef {
-        ShaderRef::Path("embedded://shaders/text_quad_vertex.wgsl".into())
-    }
-
-    fn prepass_vertex_shader() -> ShaderRef {
-        ShaderRef::Path("embedded://shaders/text_quad_vertex.wgsl".into())
-    }
-}
-
-impl ImposterBakeMaterialExtension for TextQuad {
-    fn imposter_fragment_shader() -> bevy::render::render_resource::ShaderRef {
-        STANDARD_BAKE_HANDLE.into()
+        // Capped X with steady Y produces no resize.
+        assert_eq!(
+            plan_resize(UVec2::new(256, 64), UVec2::new(512, 64), UVec2::splat(256)),
+            None
+        );
+        // Capped X with growing Y resizes Y.
+        assert_eq!(
+            plan_resize(UVec2::new(256, 64), UVec2::new(512, 128), UVec2::splat(256)),
+            Some(UVec2::new(256, 128))
+        );
+        // Existing size already larger than max_size never shrinks.
+        assert_eq!(
+            plan_resize(UVec2::new(16, 16), UVec2::new(32, 32), UVec2::splat(8)),
+            None
+        );
     }
 }

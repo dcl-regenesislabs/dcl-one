@@ -79,37 +79,12 @@
 
 /* The members list scrolls inside 350px, as source; its next page loads at the end of it. */
 .membersScroller {
+  composes: nativeWeb from '../../../components/ScrollThumb/ScrollThumb.module.css';
   overflow-x: hidden;
   overflow-y: auto;
   max-height: 350px;
   padding-right: var(--dcl-space-8);
   scroll-behavior: smooth;
-  /* Undo the site's global scrollbar colour, which would make Chrome ignore the pseudo-elements. */
-  scrollbar-color: auto;
-  scrollbar-width: auto;
-}
-
-/* The source's always-visible 8px scrollbar; the standard properties where the pseudo-elements are
- * unsupported. */
-.membersScroller::-webkit-scrollbar {
-  width: var(--dcl-space-8);
-}
-
-.membersScroller::-webkit-scrollbar-track {
-  border-radius: var(--dcl-radius-xs);
-  background: var(--dcl-transparencies-white-10);
-}
-
-.membersScroller::-webkit-scrollbar-thumb {
-  border-radius: var(--dcl-radius-xs);
-  background: var(--dcl-transparencies-white-20);
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .membersScroller {
-    scrollbar-color: var(--dcl-transparencies-white-20) var(--dcl-transparencies-white-10);
-    scrollbar-width: thin;
-  }
 }
 
 .membersScroller:focus-visible {

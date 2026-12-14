@@ -324,7 +324,7 @@ These are constraints from the destination's [ownership guide](comms-crate.md) a
 
 Preserve these accepted behavior constraints during structural work:
 
-- keep the destination's 60-second signed-timestamp window and durable consumed-handshake journal. Source replay protection is an in-memory TTL cache. Do not remove the journal under a blanket claim that Pulse has no persistence; it is distinct from avatar/room state.
+- keep the destination's 60-second signed-timestamp window and durable consumed-handshake journal. Source replay protection is an in-memory TTL cache. Do not remove the journal under a blanket claim that Pulse has no persistence; it is distinct from avatar/room state. Its placement, continuity checks and recovery are in [Pulse replay state](pulse-replay-state.md).
 - keep the internal loopback Prometheus exporter, `pulse_*` names and the absence of the upstream public health/about/bearer surface. The configuration contract defines the full IP limiter and bounded remote flags within that operational choice.
 - retained destination wire extensions require explicit capability negotiation and schema-number checks. The authentication capabilities deferred capabilities require an activation verdict and reviewed field allocations.
 

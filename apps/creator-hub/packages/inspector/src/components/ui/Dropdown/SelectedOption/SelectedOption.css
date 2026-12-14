@@ -7,6 +7,12 @@
   width: calc(100% - 20px);
 }
 
+/* The container already leaves room for the drop icon; the option inside it fills the rest. */
+.SelectedOptionContainer > .OptionContainer.SelectedOption {
+  width: 100%;
+  min-width: 0;
+}
+
 .Dropdown.Field .DropdownContainer:has(.SelectedOptionContainer > .MultipleOptionContainer) {
   height: 100%;
 }

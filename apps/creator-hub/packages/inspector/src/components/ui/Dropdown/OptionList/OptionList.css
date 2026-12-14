@@ -9,6 +9,8 @@
   z-index: 1000;
   user-select: none;
   max-height: 132px;
+  /* Grows past its field to show the options in full, never past the window. */
+  max-width: min(360px, calc(100vw - 16px));
   overflow-y: auto;
   overflow-x: hidden;
   cursor: initial;

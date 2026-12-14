@@ -42,7 +42,8 @@
 //! is ready (503 envelope naming this source otherwise), and the expiry
 //! sweep never expires a pledge whose `expires_at` is past the index's
 //! `folded_block_time` (the reservation holds until the chain has been read
-//! past the credit's expiry).
+//! past the credit's expiry; a node without the index reads nothing, so it
+//! expires no pledge).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -950,10 +951,16 @@ impl UsageIndex {
     }
 }
 
-/// The expiry bound of `credits.authorizations`: `$now`, or with the index
-/// configured the chain time it has folded through (never a pledge whose
-/// expiry the chain has not been read past; `-infinity` before a first
-/// fold). Spliced into the sweep statements with the chain as `$chain`.
+/// The expiry bound of `credits.authorizations`: the chain time the
+/// CreditUsed index of `$chain` has folded through, never past `$now`.
+/// Spliced into the sweep statements.
+///
+/// A signed credit can be used on chain until its expiry whatever this
+/// database says, so a pledge stays held until the index has read past that
+/// expiry. Nothing else stands in for that reading: the bound is `-infinity`
+/// before a first fold, while a replay rebuilds the fold, and on a node with
+/// no index configured (`$chain` NULL), so no pledge is ever released by the
+/// clock alone. It is released once an index folds past it.
 ///
 /// The fold only speaks for its own manager's log. A credit signed for
 /// another manager (`credits.authorizations.contract`, kept from before a
@@ -962,10 +969,10 @@ impl UsageIndex {
 /// it is settled against that manager's log or released by hand.
 pub(crate) fn expiry_bound_sql(now_param: &str, chain_param: &str) -> String {
     format!(
-        "LEAST({now_param}, CASE WHEN {chain_param}::bigint IS NULL THEN {now_param} ELSE \
+        "LEAST({now_param}, \
          COALESCE((SELECT c.folded_block_time FROM credits.usage_index_cursor c WHERE c.chain_id = {chain_param}::bigint \
                    AND (credits.authorizations.contract IS NULL OR c.contract = credits.authorizations.contract)), \
-                  '-infinity'::timestamp) END)"
+                  '-infinity'::timestamp))"
     )
 }
 

@@ -151,6 +151,12 @@ pub(crate) const FEED_INVALID_SUBJECT: CounterFamily<0> = CounterFamily::new(
     Some(Unit::Count),
     &[],
 );
+pub(crate) const STATISTICS_MEMBER_RECORDS_DROPPED: CounterFamily<0> = CounterFamily::new(
+    "comms_statistics_member_records_dropped_total",
+    "Member records and removals dropped from statistics updates as malformed, repeated or overridden. Counted when an update is accepted, including changes the reader later ignores behind a revision gap.",
+    Some(Unit::Count),
+    &[],
+);
 pub(crate) const WS_PENDING_EVICTED: CounterFamily<0> = CounterFamily::new(
     "comms_ws_pending_evictions_total",
     "Pending connector handshakes evicted to admit newer sockets.",
@@ -241,6 +247,12 @@ pub(crate) const PRESENCE_RECOVERY_PASSES: CounterFamily<1> = CounterFamily::new
     Some(Unit::Count),
     &["result"],
 );
+pub(crate) const PRESENCE_REHOMED_ROOMS: CounterFamily<1> = CounterFamily::new(
+    "comms_presence_rehomed_rooms_total",
+    "Listed LiveKit rooms no node answered for that the gatekeeper asked LiveKit to re-home, by result.",
+    Some(Unit::Count),
+    &["result"],
+);
 pub(crate) const WORLD_PRESENCE_DROPPED: CounterFamily<1> = CounterFamily::new(
     "comms_world_presence_dropped_total",
     "World presence updates discarded at a capacity limit.",
@@ -262,6 +274,25 @@ pub(crate) const WORLD_PRESENCE_WALLETS: GaugeFamily<0> = GaugeFamily::new(
 pub(crate) const ISLAND_CLEANUP_UNCERTAIN: CounterFamily<0> = CounterFamily::new(
     "comms_island_cleanup_uncertain_total",
     "Island cleanup failures with an uncertain dispatch outcome.",
+    Some(Unit::Count),
+    &[],
+);
+
+pub(crate) const LOGIN_CREDITS_DROPPED: CounterFamily<1> = CounterFamily::new(
+    "comms_login_credits_dropped_total",
+    "Referral login credits dropped before an attempt, by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+pub(crate) const LOGIN_CREDITS_REFUSED: CounterFamily<0> = CounterFamily::new(
+    "comms_login_credits_refused_total",
+    "Referral login credits the referral state refused.",
+    Some(Unit::Count),
+    &[],
+);
+pub(crate) const LOGIN_CREDITS_FAILED: CounterFamily<0> = CounterFamily::new(
+    "comms_login_credits_failed_total",
+    "Referral login credits that failed after every attempt.",
     Some(Unit::Count),
     &[],
 );
@@ -298,6 +329,9 @@ pub(crate) const WEBHOOK_COMPACTED_BYTES: CounterFamily<0> = CounterFamily::new(
 );
 
 pub const FAMILIES: &[Descriptor] = &[
+    LOGIN_CREDITS_DROPPED.descriptor,
+    LOGIN_CREDITS_REFUSED.descriptor,
+    LOGIN_CREDITS_FAILED.descriptor,
     WEBHOOK_RESERVED_BYTES.descriptor,
     WEBHOOK_RECEIPTS.descriptor,
     WEBHOOK_BUDGET_SAMPLE_OK.descriptor,
@@ -328,6 +362,7 @@ pub const FAMILIES: &[Descriptor] = &[
     WORK_QUEUED.descriptor,
     FEED_OVERSIZED.descriptor,
     FEED_INVALID_SUBJECT.descriptor,
+    STATISTICS_MEMBER_RECORDS_DROPPED.descriptor,
     WS_PENDING_EVICTED.descriptor,
     WS_PENDING_HELD.descriptor,
     WS_UNATTRIBUTED.descriptor,
@@ -343,6 +378,7 @@ pub const FAMILIES: &[Descriptor] = &[
     ROOM_EVENT_PUBLISH_FAILED.descriptor,
     PRESENCE_REFUSED_ROOMS.descriptor,
     PRESENCE_RECOVERY_PASSES.descriptor,
+    PRESENCE_REHOMED_ROOMS.descriptor,
     WORLD_PRESENCE_DROPPED.descriptor,
     WORLD_PRESENCE_SESSIONS.descriptor,
     WORLD_PRESENCE_WALLETS.descriptor,

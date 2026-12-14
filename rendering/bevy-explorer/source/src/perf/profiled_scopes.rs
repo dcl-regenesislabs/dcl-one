@@ -106,12 +106,8 @@ struct ProfiledScopesShared {
     enabled: AtomicBool,
     /// Moves on every enable; a scope entered under an older one is not recorded.
     recording_epoch: AtomicU64,
-    /// Every recording thread's accumulation of the frame under way, each under its own lock;
-    /// a thread adds its own on its first recorded exit and removes it when it ends.
-    thread_frames: Mutex<Vec<Arc<Mutex<FrameAccumulations>>>>,
-    /// What ended threads recorded since the last fold. Locked after `thread_frames`, before a
-    /// thread's own.
-    orphaned_frame: Mutex<FrameAccumulations>,
+    /// Every recording thread's slot; a thread adds its own on its first recorded exit.
+    thread_frames: Mutex<Vec<Arc<ThreadFrameSlot>>>,
 }
 
 static PROFILED_SCOPES_SHARED: LazyLock<ProfiledScopesShared> =
@@ -119,35 +115,33 @@ static PROFILED_SCOPES_SHARED: LazyLock<ProfiledScopesShared> =
         enabled: AtomicBool::new(false),
         recording_epoch: AtomicU64::new(0),
         thread_frames: Mutex::new(Vec::new()),
-        orphaned_frame: Mutex::new(HashMap::new()),
     });
 
-fn lock_orphaned_frame() -> MutexGuard<'static, FrameAccumulations> {
-    PROFILED_SCOPES_SHARED.orphaned_frame.lock_ignore_poison()
+/// One recording thread's accumulation of the frame under way.
+struct ThreadFrameSlot {
+    frame: Mutex<FrameAccumulations>,
+    /// Set as the thread ends. The next fold takes, or the next clear discards, what is left, and
+    /// drops the slot.
+    ended: AtomicBool,
 }
 
-/// This thread's accumulation, registered with the shared list while the thread lives.
-struct ThreadFrame(Arc<Mutex<FrameAccumulations>>);
+/// This thread's slot, registered with the shared list.
+struct ThreadFrame(Arc<ThreadFrameSlot>);
 
 impl ThreadFrame {
     fn register() -> Self {
-        let frame = Arc::new(Mutex::new(HashMap::new()));
-        lock_thread_frames().push(Arc::clone(&frame));
-        Self(frame)
+        let slot = Arc::new(ThreadFrameSlot {
+            frame: Mutex::new(HashMap::new()),
+            ended: AtomicBool::new(false),
+        });
+        lock_thread_frames().push(Arc::clone(&slot));
+        Self(slot)
     }
 }
 
 impl Drop for ThreadFrame {
-    /// Moves what the thread recorded since the last fold to the orphaned accumulation.
     fn drop(&mut self) {
-        let mut thread_frames = lock_thread_frames();
-        let mut orphaned = lock_orphaned_frame();
-        let mut own = self.0.lock_ignore_poison();
-        for (key, accum) in own.drain() {
-            orphaned.entry(key).or_default().add(&accum);
-        }
-        drop(own);
-        thread_frames.retain(|frame| !Arc::ptr_eq(frame, &self.0));
+        self.0.ended.store(true, Ordering::Release);
     }
 }
 
@@ -155,7 +149,7 @@ thread_local! {
     static THREAD_FRAME: ThreadFrame = ThreadFrame::register();
 }
 
-fn lock_thread_frames() -> MutexGuard<'static, Vec<Arc<Mutex<FrameAccumulations>>>> {
+fn lock_thread_frames() -> MutexGuard<'static, Vec<Arc<ThreadFrameSlot>>> {
     PROFILED_SCOPES_SHARED.thread_frames.lock_ignore_poison()
 }
 
@@ -170,40 +164,38 @@ fn profiler_recording_enabled() -> bool {
 /// Runs `record` on this thread's accumulation; nothing once the thread's locals are destroyed.
 fn with_this_threads_frame(record: impl FnOnce(&mut FrameAccumulations)) {
     THREAD_FRAME
-        .try_with(|frame| record(&mut frame.0.lock_ignore_poison()))
+        .try_with(|frame| record(&mut frame.0.frame.lock_ignore_poison()))
         .ok();
 }
 
-/// Every thread's accumulation and the orphaned one, merged and emptied.
+/// Every thread's accumulation, merged and emptied. An ended thread's slot goes with its last
+/// samples.
 fn take_current_frame_accumulations() -> FrameAccumulations {
-    let thread_frames = lock_thread_frames();
-    let mut merged = std::mem::take(&mut *lock_orphaned_frame());
-    for thread_frame in thread_frames.iter() {
-        let mut frame = thread_frame.lock_ignore_poison();
-        for (key, accum) in frame.drain() {
+    let mut merged = FrameAccumulations::new();
+    lock_thread_frames().retain(|slot| {
+        // read before draining: a thread that has ended records nothing more
+        let ended = slot.ended.load(Ordering::Acquire);
+        for (key, accum) in slot.frame.lock_ignore_poison().drain() {
             merged.entry(key).or_default().add(&accum);
         }
-    }
+        !ended
+    });
     merged
 }
 
 fn clear_current_frame_accumulations() {
-    let thread_frames = lock_thread_frames();
-    lock_orphaned_frame().clear();
-    for thread_frame in thread_frames.iter() {
-        thread_frame.lock_ignore_poison().clear();
-    }
+    lock_thread_frames().retain(|slot| {
+        let ended = slot.ended.load(Ordering::Acquire);
+        slot.frame.lock_ignore_poison().clear();
+        !ended
+    });
 }
 
 #[cfg(test)]
 fn current_frame_accumulations_are_empty() -> bool {
-    let thread_frames = lock_thread_frames();
-    if !lock_orphaned_frame().is_empty() {
-        return false;
-    }
-    thread_frames
+    lock_thread_frames()
         .iter()
-        .all(|thread_frame| thread_frame.lock_ignore_poison().is_empty())
+        .all(|slot| slot.frame.lock_ignore_poison().is_empty())
 }
 
 /// An entered scope on this thread.
@@ -649,5 +641,52 @@ mod tests {
             keys,
             [("generate_tangents", 2), ("main_pass", 1), ("ui_pass", 1)]
         );
+    }
+
+    /// A thread that ends between folds is folded once and its slot goes with its samples; one
+    /// that ends before a reset leaves nothing behind.
+    #[test]
+    fn an_ended_threads_samples_are_folded_once_and_its_slot_dropped() {
+        use bevy::log::tracing::{info_span, subscriber::with_default};
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, registry};
+
+        let _shared = SHARED_PROFILER_TEST_LOCK.lock_ignore_poison();
+        // Other tests' threads end at their own pace, so this follows its own thread's slot.
+        let record_on_a_thread = || {
+            std::thread::spawn(|| {
+                with_default(registry().with(profiled_scopes_layer()), || {
+                    let _span = info_span!("on_an_ended_thread").entered();
+                });
+                THREAD_FRAME.with(|frame| Arc::clone(&frame.0))
+            })
+            .join()
+            .unwrap()
+        };
+        let listed = |slot: &Arc<ThreadFrameSlot>| {
+            lock_thread_frames()
+                .iter()
+                .any(|listed| Arc::ptr_eq(listed, slot))
+        };
+        let mut table = ProfiledScopesTable::new();
+        table.set_recording_enabled(true);
+
+        let slot = record_on_a_thread();
+        assert!(slot.ended.load(Ordering::Acquire));
+        assert!(listed(&slot));
+        table.fold_frame_accumulations(take_current_frame_accumulations());
+        assert!(!listed(&slot));
+        let rows = table.top_scope_summaries(10, ProfiledScopeSortMetric::CallCount);
+        let calls: Vec<(&str, u32)> = rows
+            .iter()
+            .map(|row| (row.scope_name.as_str(), row.call_count))
+            .collect();
+        assert_eq!(calls, [("on_an_ended_thread", 1)]);
+        assert!(current_frame_accumulations_are_empty());
+
+        let slot = record_on_a_thread();
+        table.reset();
+        assert!(!listed(&slot));
+        assert!(current_frame_accumulations_are_empty());
+        table.set_recording_enabled(false);
     }
 }

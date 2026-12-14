@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react'
+import { sectionField } from '@dcl/one-ui'
 import SitesLayout from '../components/chrome/SitesLayout'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { MaintenancePage } from './components/MaintenancePage'
 import { SubNav } from './components/SubNav'
 import { Toasts } from './components/Toasts'
 import { useFailureReports } from './hooks/useFailureReports'
+import { useHelpChat } from './hooks/useHelpChat'
 import { useFeatureFlag } from './hooks/useFeatureFlag'
 import { useWallet } from './store/wallet'
 import { setTrackContext } from '@/data/lib/creators/analytics'
@@ -65,6 +67,7 @@ export default function CreatorsShell({ page, sid }: { page: CreatorsPage; sid: 
   const closed = maintenance.enabled || nodeEnvUnknown
   const gated = page === 'livePreview' && !livePreview.enabled
   const fullscreen = FULLSCREEN.includes(page) && !closed && !gated
+  useHelpChat(fullscreen)
   const Page = PAGES[page]
 
   let content: ReactNode
@@ -74,7 +77,7 @@ export default function CreatorsShell({ page, sid }: { page: CreatorsPage; sid: 
   else content = <Page />
 
   const body = (
-    <div className={styles.root} data-creators data-fullscreen={fullscreen || undefined}>
+    <div className={`${styles.root} ${sectionField}`} data-creators data-fullscreen={fullscreen || undefined}>
       {!fullscreen && <SubNav />}
       <main className={styles.page}>
         <ErrorBoundary>

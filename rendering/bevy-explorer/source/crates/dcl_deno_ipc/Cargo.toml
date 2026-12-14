@@ -8,17 +8,25 @@ workspace = true
 
 [lib]
 
+[features]
+# V8 beside the wasm container, for debugging a scene's javascript: a sidecar started with
+# `--v8` runs every scene in it, where a debugger can attach
+v8 = ["dep:dcl_deno", "dcl_deno/inspect"]
+# the scene runtime carried in this executable, as a packaged client has it
+embed-scene-runtime = ["dcl_wasmtime/embed-scene-runtime"]
+
 [dependencies]
 common = { workspace = true }
 dcl_js = { workspace = true }
 dcl_types = { workspace = true }
 dcl_component = { workspace = true }
-dcl_deno = { workspace = true }
+dcl_wasmtime = { workspace = true }
+dcl_deno = { workspace = true, optional = true }
 system_bridge = { workspace = true }
 platform = { workspace = true }
 
 bevy = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["process", "time"] }
 futures-util = { workspace = true }
 once_cell = { workspace = true }
 reqwest = { workspace = true }
@@ -31,6 +39,13 @@ alloy-core = { workspace = true }
 anyhow = { workspace = true }
 fastrand = { workspace = true }
 mimalloc = { workspace = true }
+scene_host_sandbox = { workspace = true }
 
 interprocess = { version = "2.0", features = ["tokio"] }
 rmp-serde = "1.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+tungstenite = { workspace = true }

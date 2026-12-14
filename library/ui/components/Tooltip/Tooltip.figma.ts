@@ -14,9 +14,8 @@ const side = instance.getEnum('Property 1', {
 })
 
 export default {
-  // The text and the anchor are the caller's. The design's surface (Shadow fill, 12px radius, 16 by 20px padding,
-  // 14px strong text) is not the component default: the host sets it through the --tooltip-* properties.
-  example: figma.tsx`<Tooltip label={label} side="${side}" arrow>{children}</Tooltip>`,
+  // The text and anchor come from the caller.
+  example: figma.tsx`<Tooltip label={label} side="${side}" surface="dark-bold">{children}</Tooltip>`,
   imports: ["import { Tooltip } from '@dcl/one-ui'"],
   id: 'tooltip'
 }

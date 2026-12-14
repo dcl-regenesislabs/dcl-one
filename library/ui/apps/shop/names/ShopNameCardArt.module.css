@@ -1,0 +1,146 @@
+/* The NAMEs thumbnail of the web shop-card: #604cb0 under two radial glows (#bc93ff from the top left, #f4b57b from
+   the bottom right, eased to transparent), the NAMEs mark, the NAME (heading/2) and DCL.ETH (body/md) space/4 apart in
+   the middle, the size=large category flap in the corner, and the frame's 2.5px metallic shine in #d3d3d3 (the
+   in-world NAME card's, ShopNameCard.module.css) over all of it. None of these colours has a token. */
+@layer dcl.components {
+  .art {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-lg);
+    background:
+      radial-gradient(
+        130.12% 130.77% at 27.09% 27.18%,
+        rgba(188, 147, 255, 0.938) 0%,
+        rgba(188, 147, 255, 0.89) 15%,
+        rgba(188, 147, 255, 0.733) 30%,
+        rgba(188, 147, 255, 0.478) 45%,
+        rgba(188, 147, 255, 0.227) 60%,
+        rgba(188, 147, 255, 0.073) 75%,
+        rgba(188, 147, 255, 0.015) 90%,
+        rgba(188, 147, 255, 0) 100%
+      ),
+      radial-gradient(
+        137.01% 116.25% at 85.17% 117.32%,
+        rgba(244, 181, 123, 0.914) 0%,
+        rgba(244, 181, 123, 0.861) 15%,
+        rgba(244, 181, 123, 0.693) 30%,
+        rgba(244, 181, 123, 0.443) 45%,
+        rgba(244, 181, 123, 0.207) 60%,
+        rgba(244, 181, 123, 0.067) 75%,
+        rgba(244, 181, 123, 0.014) 90%,
+        rgba(244, 181, 123, 0) 100%
+      ),
+      #604cb0;
+  }
+
+  .art > img {
+    position: absolute;
+    max-width: none;
+    pointer-events: none;
+  }
+
+  .content {
+    position: absolute;
+    top: 50%;
+    left: calc(50% + 0.5px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dcl-space-4);
+    max-width: calc(100% - 24px);
+    transform: translate(-50%, -50%);
+    color: var(--dcl-text-primary);
+    font-family: 'Inter', sans-serif;
+    white-space: nowrap;
+  }
+
+  .name {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--dcl-font-size-heading-2);
+    font-weight: 600;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+  }
+
+  .domain {
+    font-size: var(--dcl-font-size-body-md);
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  .flapSolid {
+    top: -0.25px;
+    left: -0.17px;
+    width: 74.465px;
+    height: 74.199px;
+  }
+
+  .badge {
+    top: 6.74px;
+    left: 6.69px;
+    width: 26.311px;
+    height: 26.311px;
+  }
+
+  .flapShadow {
+    top: 16.85px;
+    left: -0.17px;
+    width: 49.172px;
+    height: 56.437px;
+  }
+
+  /* size=regular (item-card regular, 4678:85460, as the cart-item and the purchase draw it at 137 and 150px): the NAME
+     in body/md-strong and DCL.ETH in body/xs, and the regular flap with its verified badge, 37.74% of the card's
+     width and 37.6% of its height in its corner (51.7 by 52.3px at 137 by 139). */
+  .art[data-size='regular'] .name {
+    font-size: var(--dcl-font-size-body-md-strong);
+    line-height: 1.5;
+  }
+
+  .art[data-size='regular'] .domain {
+    font-size: var(--dcl-font-size-body-xs);
+  }
+
+  .flapRegular {
+    top: 0;
+    left: 0;
+    width: 37.74%;
+    height: 37.6%;
+  }
+
+  .shine {
+    position: absolute;
+    /* Drawn at twice its size and scaled by half: Chrome snaps a box's edges to whole CSS pixels, so a 2.5px
+       ring at a fractional width came out 3px on the top and left and 2px on the right and bottom. At 5px every
+       edge is whole, and the scale gives the design's even 2.5px. */
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: 200%;
+    height: 200%;
+    border: 5px solid transparent;
+    border-radius: calc(var(--dcl-radius-lg) * 2);
+    transform: scale(0.5);
+    transform-origin: 0 0;
+    background: conic-gradient(
+      from 220.7deg at 52.74% 52.49%,
+      #d3d3d3 0deg,
+      transparent 131.44deg,
+      transparent 154.86deg,
+      #d3d3d3 180deg,
+      transparent 218.62deg,
+      color-mix(in srgb, #d3d3d3 85.88%, transparent) 308.73deg,
+      #d3d3d3 360deg
+    )
+      border-box;
+    mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) padding-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+}

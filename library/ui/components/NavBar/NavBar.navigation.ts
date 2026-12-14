@@ -50,7 +50,8 @@ const publicNavigation: readonly (Omit<DecentralandNavigationEntry, 'items'> & {
     items: [
       { label: 'Create in Decentraland', href: '/create' },
       { label: 'Publish Wearables & Emotes', href: '/create/collections' },
-      { label: 'Publish LAND', href: '/download/creator-hub' }
+      { label: 'Publish LAND', href: '/download/creator-hub' },
+      { label: 'Creator documentation', href: '/docs/creator/' }
     ]
   },
   {

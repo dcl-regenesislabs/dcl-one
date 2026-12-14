@@ -15,6 +15,5 @@ pub mod csv;
 pub mod format;
 pub mod gpu;
 pub mod layer;
-pub mod scrub;
 pub mod sink;
 pub mod stream;

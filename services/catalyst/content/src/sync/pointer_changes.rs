@@ -992,7 +992,6 @@ mod tests {
         should_stop: impl Fn() -> bool,
     ) -> (Timestamp, std::sync::Arc<DeploymentReport>) {
         use crate::batch_deployer::BatchDeployerConfig;
-        use crate::bloom_filter::BloomFilter;
         use crate::failed_deployments_store::LiveFailedDeploymentsStore;
         use crate::sync_deployer::LiveSyncDeployer;
         use std::sync::Arc;
@@ -1010,7 +1009,6 @@ mod tests {
                 crate::sync_deployer::SyncValidation::AuthChainOnly,
             )),
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-            BloomFilter::with_capacity(100),
         );
         batch.set_peers(vec![base.to_owned()]).await;
         let report = Arc::new(DeploymentReport::default());
@@ -1184,7 +1182,6 @@ mod tests {
     #[tokio::test]
     async fn the_page_cap_confirms_progress_then_continues_inside_a_shared_timestamp() {
         use crate::batch_deployer::BatchDeployerConfig;
-        use crate::bloom_filter::BloomFilter;
         use crate::failed_deployments_store::LiveFailedDeploymentsStore;
         use crate::sync_deployer::LiveSyncDeployer;
         use axum::extract::Query;
@@ -1246,7 +1243,6 @@ mod tests {
                 crate::sync_deployer::SyncValidation::AuthChainOnly,
             )),
             Arc::new(LiveFailedDeploymentsStore::new(pool)),
-            BloomFilter::with_capacity(10),
         );
         let settled_polls = AtomicU64::new(0);
         let result = deploy_pointer_pages::<_, 2>(
@@ -1284,7 +1280,6 @@ mod tests {
     #[tokio::test]
     async fn durable_pause_guards_initial_continuation_and_next_poll_fetches() {
         use crate::batch_deployer::BatchDeployerConfig;
-        use crate::bloom_filter::BloomFilter;
         use crate::failed_deployments_store::LiveFailedDeploymentsStore;
         use crate::operator_control::{SyncAction, edit_sync};
         use crate::sync_deployer::LiveSyncDeployer;
@@ -1339,7 +1334,6 @@ mod tests {
                 crate::sync_deployer::SyncValidation::AuthChainOnly,
             )),
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-            BloomFilter::with_capacity(10),
         );
         let filter = HashSet::new();
         let options = PointerChangesOptions {

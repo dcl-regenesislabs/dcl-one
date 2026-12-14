@@ -68,6 +68,7 @@ async fn whitelist_never_bypasses_listener_authentication() {
             auth_chain: b"invalid auth".to_vec(),
             aoi: vec![aoi("realm", vec![rect(0, 0, 10, 10)])],
             protocol_features: 0,
+            grant: None,
         },
     ));
     let action = srv.dispatch(1, channel::RELIABLE, &bytes, 0, 0);
@@ -271,6 +272,7 @@ fn scene_listener_msg(base: &[u8], aoi: Vec<SceneListenerAoi>, features: u32) ->
             auth_chain,
             aoi,
             protocol_features: features,
+            grant: None,
         },
     ))
 }
@@ -558,8 +560,10 @@ async fn scene_listener_handshake_accepts_and_is_never_a_subject() {
             session,
             duplicate_of,
             listener,
+            scope,
             features,
         } => {
+            assert_eq!(scope, None, "an ungranted listener has no pinned scope");
             assert_ne!(
                 session, w,
                 "a delegated chain names its ephemeral as the session"
@@ -818,7 +822,7 @@ async fn authoritative_listener_takeover_waives_the_per_realm_charge() {
         aoi("realm-b", vec![rect(1, 1, 1, 1)]),
     ];
     assert!(srv.build_listener(&realms, true).is_none());
-    assert!(!srv.enforces_listener_budget(1, Some(&checksummed), &realms));
+    assert!(!srv.enforces_listener_budget(1, Some(&checksummed), false, &realms));
     authed(&mut srv, 3, &wallet);
     srv.peers
         .insert(1, PeerState::new(PeerConnectionState::PendingAuth, 0));

@@ -6,12 +6,13 @@ import type { Notification } from '/@/modules/store/snackbar/types';
 import { Snackbar } from '.';
 
 const dismissed = vi.fn();
+const closed = vi.fn();
 const notifications: Notification[] = [];
 
 vi.mock('/@/hooks/useSnackbar', () => ({
   useSnackbar: () => ({
     notifications,
-    close: () => vi.fn(),
+    close: (id: string) => () => closed(id),
     dismiss: (id: string) => (reason: string) => dismissed(id, reason),
   }),
 }));
@@ -102,5 +103,25 @@ describe('Snackbar', () => {
       expect(dismissed).toHaveBeenCalledTimes(1);
       expect(dismissed).toHaveBeenCalledWith('saved', 'timeout');
     });
+  });
+});
+
+describe('Snackbar notice that stays until closed', () => {
+  beforeEach(() => {
+    closed.mockClear();
+    notifications.length = 0;
+    notifications.push({
+      id: 'bevy-unsupported-sdk:/scene',
+      type: 'generic',
+      severity: 'info',
+      message: 'Opens with Babylon',
+      duration: 0,
+    });
+    render(<Snackbar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  });
+
+  it('should close when its close button is clicked', () => {
+    expect(closed).toHaveBeenCalledWith('bevy-unsupported-sdk:/scene');
   });
 });

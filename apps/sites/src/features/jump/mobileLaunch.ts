@@ -1,3 +1,4 @@
+import { parseReferrer, withReferrer } from "@/core/lib/referrer";
 import { STORES } from "../download/actions";
 import type { DetectedPlatform } from "../download/options";
 import { parsePosition } from "@/data/lib/catalyst/jump/jump";
@@ -17,11 +18,13 @@ export type MobileLaunch = { href: string; storeUrl: string; android: boolean };
  * The app's `decentraland://open` route teleports with the position and realm it carries; a bare
  * `decentraland://` has no route. Both values are re-validated because they come from the page URL.
  */
-export function mobileDeepLink(target: { coordinates: [number, number]; realm?: string }): string {
+export function mobileDeepLink(target: { coordinates: [number, number]; realm?: string; referrer?: string | null }): string {
   const params = new URLSearchParams();
   const position = parsePosition(target.coordinates.join(","));
   if (position.isValid && position.coordinates.some((n) => n !== 0)) params.set("position", position.coordinates.join(","));
   if (target.realm && target.realm !== "main" && REALM.test(target.realm)) params.set("realm", target.realm);
+  const referrer = parseReferrer(target.referrer);
+  if (referrer) params.set("referrer", referrer);
   const query = params.toString();
   return query ? `decentraland://open?${query}` : "decentraland://open";
 }
@@ -33,7 +36,10 @@ export function androidIntentUrl(deepLink: string, storeUrl: string): string {
 }
 
 /** On a phone Jump In opens the installed app; null on desktop, where it opens the web explorer. */
-export function mobileLaunch(platform: DetectedPlatform, target: { coordinates: [number, number]; realm?: string }): MobileLaunch | null {
+export function mobileLaunch(
+  platform: DetectedPlatform,
+  target: { coordinates: [number, number]; realm?: string; referrer?: string | null },
+): MobileLaunch | null {
   if (platform.kind !== "mobile") return null;
   const deepLink = mobileDeepLink(target);
   if (platform.os === "android") {
@@ -83,9 +89,10 @@ export function openOnIos(launch: MobileLaunch, timeoutMs = LAUNCH_TIMEOUT_MS): 
 export function jumpInFor(
   playHref: string | undefined,
   launch: MobileLaunch | null,
+  referrer: string | null = null,
 ): { jumpInHref?: string; onJumpIn?: (event: { preventDefault(): void }) => void } {
   if (!playHref) return {};
-  if (!launch) return { jumpInHref: playHref };
+  if (!launch) return { jumpInHref: withReferrer(playHref, referrer) };
   if (launch.android) return { jumpInHref: launch.href };
   return {
     jumpInHref: launch.href,

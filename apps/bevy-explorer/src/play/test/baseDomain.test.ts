@@ -53,6 +53,8 @@ describe('engineServiceOptions', () => {
     expect(options.baseDomain).toBeUndefined()
     for (const s of SERVICES) expect(options[s.name], s.name).toBe(m.serviceUrl(s.name))
     expect(options.realmProvider).toBe(`${window.location.origin}/realm-provider-ea`)
+    expect(m.classicSatelliteMap).toBe(false)
+    expect(options.satelliteMaps).toBe(`${window.location.origin}/satellite-maps`)
     expect(options.reels).toBe(`${window.location.origin}/reels`)
     // not through the gateway yet (#631): Decentraland's public host, never one built from the
     // page's own host and port
@@ -76,6 +78,31 @@ describe('engineServiceOptions', () => {
   it('upstream: only the base domain, which the engine composes every service from', async () => {
     const m = await load(false)
     expect(m.engineServiceOptions()).toEqual({ baseDomain: 'decentraland.org' })
+  })
+
+  it('behind the gateway: every option the host passes on its own is a host default, which the url sync leaves out', async () => {
+    const m = await load(true)
+    const options = m.engineServiceOptions()
+    expect(Object.keys(options).length).toBeGreaterThan(10)
+    for (const [name, value] of Object.entries(options)) expect(m.hostDefaultOption(name), name).toBe(value)
+    expect(window.__hostDefaultOption).toBe(m.hostDefaultOption)
+  })
+
+  it('an entry override is not a host default, so the url sync keeps it', async () => {
+    window.history.replaceState(null, '', '/?places=https://places.example.test')
+    try {
+      const m = await load(true)
+      expect(m.engineServiceOptions().places).toBe('https://places.example.test')
+      expect(m.hostDefaultOption('places')).toBe(`${window.location.origin}/places`)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('an option that is not a service has no host default', async () => {
+    const m = await load(true)
+    for (const name of ['realm', 'position', 'baseDomain', 'systemScene', 'gateway', 'unknown']) expect(m.hostDefaultOption(name), name).toBeNull()
+    expect((await load(false)).hostDefaultOption('imposterSource')).toBeNull()
   })
 })
 

@@ -142,6 +142,24 @@ fn positive_limit(name: &str, value: u64) -> anyhow::Result<u64> {
 }
 
 impl UploadLimits {
+    /// The limits one of `processes` API processes applies. The per-source
+    /// limits bound one client address across the node, so each process takes
+    /// its share, rounded up; the byte share still fits one maximum-size
+    /// upload, so the default byte budget (one such upload) is whole in every
+    /// process. The node-wide totals bound this process's memory and spool
+    /// and are not divided.
+    pub fn for_one_of(mut self, processes: u32, max_upload_size_bytes: u64) -> Self {
+        use crate::shared::fleet_share::{share_among, share_among_at_least};
+        self.max_concurrent_uploads_per_source =
+            share_among(self.max_concurrent_uploads_per_source, processes);
+        self.max_in_flight_upload_bytes_per_source = share_among_at_least(
+            self.max_in_flight_upload_bytes_per_source,
+            processes,
+            max_upload_size_bytes,
+        );
+        self
+    }
+
     pub fn validate(self, max_upload_size_bytes: u64) -> anyhow::Result<Self> {
         positive_limit(
             "MAX_IN_FLIGHT_UPLOAD_BYTES",
@@ -749,6 +767,47 @@ mod tests {
         };
         assert!(limits.validate(max_upload).is_ok());
         assert!(DEFAULT_MAX_IN_FLIGHT_UPLOAD_BYTES_PER_SOURCE >= max_upload);
+    }
+
+    /// One process's share of the per-source limits: the node's totals and
+    /// the timeouts are not divided, a share is never zero, and the byte
+    /// share still fits one maximum-size upload.
+    #[test]
+    fn the_per_source_limits_are_shared_among_the_api_processes() {
+        let max_upload = super::super::deploy::MAX_UPLOAD_SIZE_BYTES as u64;
+        let configured = UploadLimits {
+            max_concurrent_uploads_per_source: 4,
+            max_in_flight_upload_bytes_per_source: 4 * max_upload,
+            ..UploadLimits::default()
+        };
+        assert_eq!(configured.clone().for_one_of(1, max_upload), configured);
+
+        let of_two = configured.clone().for_one_of(2, max_upload);
+        assert_eq!(of_two.max_concurrent_uploads_per_source, 2);
+        assert_eq!(of_two.max_in_flight_upload_bytes_per_source, 2 * max_upload);
+        let of_three = configured.clone().for_one_of(3, max_upload);
+        assert_eq!(of_three.max_concurrent_uploads_per_source, 2, "rounded up");
+        let of_many = configured.clone().for_one_of(16, max_upload);
+        assert_eq!(of_many.max_concurrent_uploads_per_source, 1);
+        assert_eq!(of_many.max_in_flight_upload_bytes_per_source, max_upload);
+        assert!(of_many.clone().validate(max_upload).is_ok());
+        assert_eq!(
+            UploadLimits::default()
+                .for_one_of(4, max_upload)
+                .max_in_flight_upload_bytes_per_source,
+            DEFAULT_MAX_IN_FLIGHT_UPLOAD_BYTES_PER_SOURCE,
+            "the default byte budget is one upload and is not divided"
+        );
+        assert_eq!(
+            UploadLimits {
+                max_concurrent_uploads_per_source: configured.max_concurrent_uploads_per_source,
+                max_in_flight_upload_bytes_per_source: configured
+                    .max_in_flight_upload_bytes_per_source,
+                ..of_many
+            },
+            configured,
+            "nothing else is divided"
+        );
     }
 
     #[test]

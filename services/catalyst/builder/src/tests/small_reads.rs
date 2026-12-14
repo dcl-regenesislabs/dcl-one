@@ -19,7 +19,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::support::{FakeCommittee, FakeOracle, committee_index, temp_storage};
+use super::support::{FakeOracle, index_without_subgraphs, temp_storage};
 use crate::storage::Storage;
 
 const MOUNTS: [&str; 2] = ["", "/builder-api"];
@@ -50,15 +50,11 @@ fn app_over(state: crate::SharedState) -> Router {
     super::support::mounted(&state)
 }
 
-async fn rarities_app(subgraph: &FakeCommittee, oracle: Option<&FakeOracle>) -> Router {
-    rarities_app_on(subgraph, oracle, crate::network::POLYGON).await
+async fn rarities_app(oracle: Option<&FakeOracle>) -> Router {
+    rarities_app_on(oracle, crate::network::POLYGON).await
 }
 
-async fn rarities_app_on(
-    subgraph: &FakeCommittee,
-    oracle: Option<&FakeOracle>,
-    network: crate::network::Network,
-) -> Router {
+async fn rarities_app_on(oracle: Option<&FakeOracle>, network: crate::network::Network) -> Router {
     let rpc = match oracle {
         Some(oracle) => Some(oracle.url().await),
         None => None,
@@ -72,7 +68,7 @@ async fn rarities_app_on(
             Arc::default(),
             dcl_http::Outbound::for_tests(),
             dcl_http::Outbound::for_tests(),
-            Some(committee_index(subgraph).await),
+            Some(index_without_subgraphs().await),
             None,
             std::sync::Arc::default(),
             crate::Settings {
@@ -83,6 +79,13 @@ async fn rarities_app_on(
         )
         .unwrap(),
     ))
+}
+
+/// An oracle whose contract lists `listed` and whose rates price them.
+fn oracle_of(listed: &[(&str, &str, &str)], mana: &[(&str, &str)]) -> FakeOracle {
+    let oracle = FakeOracle::with(mana);
+    oracle.list(Some(listed));
+    oracle
 }
 
 fn rarity(name: &str, max_supply: &str, mana: &str) -> Value {
@@ -106,12 +109,13 @@ async fn info_answers_upstreams_body_to_anyone() {
 }
 
 #[tokio::test]
-async fn rarities_merge_the_subgraph_with_the_oracle_and_are_kept() {
-    let subgraph = FakeCommittee::with(&[]);
-    subgraph.set_rarities(Some(&[("common", USD, "100000"), ("epic", USD, "1000")]));
-    let oracle = FakeOracle::with(&[("common", "4000000000000000000"), ("epic", "5")]);
+async fn rarities_come_from_the_contract_with_its_oracle_prices_and_are_kept() {
+    let oracle = oracle_of(
+        &[("common", USD, "100000"), ("epic", USD, "1000")],
+        &[("common", "4000000000000000000"), ("epic", "5")],
+    );
     oracle.hold_rarities_until(2);
-    let app = rarities_app(&subgraph, Some(&oracle)).await;
+    let app = rarities_app(Some(&oracle)).await;
     let all = json!({
         "ok": true,
         "data": [rarity("common", "100000", "4000000000000000000"), rarity("epic", "1000", "5")],
@@ -136,7 +140,7 @@ async fn rarities_merge_the_subgraph_with_the_oracle_and_are_kept() {
             )
         );
     }
-    assert_eq!(subgraph.rarity_hits(), 1, "one read answers the minute");
+    assert_eq!(oracle.list_reads(), 1, "one read answers the minute");
     let mut asked = oracle.asked();
     asked.sort();
     assert_eq!(
@@ -151,18 +155,45 @@ async fn rarities_merge_the_subgraph_with_the_oracle_and_are_kept() {
     );
 }
 
+/// The contract lists its rarities in insertion order; the route answers
+/// them by name, the order the collections subgraph listed them in.
+#[tokio::test]
+async fn the_rarities_answer_in_name_order_whatever_order_the_contract_lists() {
+    let oracle = oracle_of(
+        &[
+            ("uncommon", USD, "10000"),
+            ("epic", USD, "1000"),
+            ("common", USD, "100000"),
+        ],
+        &[("uncommon", "30"), ("epic", "20"), ("common", "10")],
+    );
+    let app = rarities_app(Some(&oracle)).await;
+    let (status, _, body) = get(&app, "/v1/rarities").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["data"],
+        json!([
+            rarity("common", "100000", "10"),
+            rarity("epic", "1000", "20"),
+            rarity("uncommon", "10000", "30"),
+        ]),
+        "{body}"
+    );
+}
+
 /// The `/create` app checks the quoted fee against its own chain's oracle:
 /// an Amoy node quotes Amoy's, and only over an RPC that answers Amoy.
 #[tokio::test]
 async fn an_amoy_node_quotes_amoys_oracle_and_no_other_chains() {
     use crate::network::{AMOY, POLYGON};
-    let listed = || {
-        let subgraph = FakeCommittee::with(&[]);
-        subgraph.set_rarities(Some(&[("common", USD, "100000")]));
-        subgraph
+    let listed = [("common", USD, "100000")];
+    let on = |network| {
+        let oracle = FakeOracle::with(&[("common", "7")]).on(network);
+        oracle.list(Some(&listed));
+        oracle
     };
-    let amoy = FakeOracle::with(&[("common", "7")]).on(AMOY);
-    let app = rarities_app_on(&listed(), Some(&amoy), AMOY).await;
+    let amoy = on(AMOY);
+    let app = rarities_app_on(Some(&amoy), AMOY).await;
     let (status, _, body) = get(&app, "/v1/rarities/common").await;
     assert_eq!(
         (status, body),
@@ -171,21 +202,21 @@ async fn an_amoy_node_quotes_amoys_oracle_and_no_other_chains() {
             json!({ "ok": true, "data": rarity("common", "100000", "7") })
         )
     );
-    let mainnet = FakeOracle::with(&[("common", "7")]);
-    let other_chain = FakeOracle::with(&[("common", "7")]).on(AMOY);
+    let mainnet = on(POLYGON);
+    let other_chain = on(AMOY);
     other_chain.set_other_chain(true);
     for (case, app) in [
         (
             "a Polygon mainnet RPC on an Amoy node",
-            rarities_app_on(&listed(), Some(&mainnet), AMOY).await,
+            rarities_app_on(Some(&mainnet), AMOY).await,
         ),
         (
             "an Amoy RPC on a mainnet node",
-            rarities_app_on(&listed(), Some(&amoy), POLYGON).await,
+            rarities_app_on(Some(&amoy), POLYGON).await,
         ),
         (
             "an RPC holding Amoy's oracle that answers another chain",
-            rarities_app_on(&listed(), Some(&other_chain), AMOY).await,
+            rarities_app_on(Some(&other_chain), AMOY).await,
         ),
     ] {
         let (status, _, _) = get(&app, "/v1/rarities/common").await;
@@ -200,40 +231,45 @@ async fn rarities_that_cannot_be_read_answer_503_never_an_empty_list() {
         "data": {},
         "error": "The rarities are not available. Try again later.",
     });
-    let subgraph_down = FakeCommittee::with(&[]);
-    let oracle = FakeOracle::with(&[("common", "4")]);
-    let listed = FakeCommittee::with(&[]);
-    listed.set_rarities(Some(&[("common", USD, "100000")]));
-    let empty = FakeCommittee::with(&[]);
-    empty.set_rarities(Some(&[]));
-    let malformed = FakeCommittee::with(&[]);
-    malformed.set_rarities(Some(&[("common", "ten", "100000")]));
-    let oracle_down = FakeOracle::default();
-    let oracle_without_common = FakeOracle::with(&[("epic", "4")]);
+    let one = [("common", USD, "100000")];
+    let unlisted = FakeOracle::with(&[("common", "4")]);
+    let empty = oracle_of(&[], &[("common", "4")]);
+    let nameless = oracle_of(&[("", USD, "100000")], &[("", "4")]);
+    let many: Vec<(String, String, String)> = (0..=crate::rarities::MAX_RARITIES)
+        .map(|i| (format!("r{i}"), USD.to_string(), "1".to_string()))
+        .collect();
+    let over = oracle_of(
+        &many
+            .iter()
+            .map(|(n, p, s)| (n.as_str(), p.as_str(), s.as_str()))
+            .collect::<Vec<_>>(),
+        &[("common", "4")],
+    );
+    let rpc_down = oracle_of(&one, &[("common", "4")]);
+    rpc_down.set_down(true);
+    let oracle_without_common = oracle_of(&one, &[("epic", "4")]);
     let cases = [
         (
-            "subgraph down",
-            rarities_app(&subgraph_down, Some(&oracle)).await,
+            "the contract lists nothing",
+            rarities_app(Some(&unlisted)).await,
         ),
-        ("no oracle configured", rarities_app(&listed, None).await),
+        ("no RPC configured", rarities_app(None).await),
+        ("the RPC is down", rarities_app(Some(&rpc_down)).await),
         (
-            "oracle down",
-            rarities_app(&listed, Some(&oracle_down)).await,
+            "the oracle reverts for a listed rarity",
+            rarities_app(Some(&oracle_without_common)).await,
         ),
+        ("no rarity listed", rarities_app(Some(&empty)).await),
         (
-            "oracle reverts",
-            rarities_app(&listed, Some(&oracle_without_common)).await,
-        ),
-        (
-            "no rarity listed",
-            rarities_app(&empty, Some(&oracle)).await,
+            "a rarity without a name",
+            rarities_app(Some(&nameless)).await,
         ),
         (
-            "malformed price",
-            rarities_app(&malformed, Some(&oracle)).await,
+            "more rarities than the bound",
+            rarities_app(Some(&over)).await,
         ),
         (
-            "no subgraph",
+            "no RPC at all",
             app_over(super::support::state_without_db(None).await),
         ),
     ];
@@ -247,7 +283,11 @@ async fn rarities_that_cannot_be_read_answer_503_never_an_empty_list() {
             );
         }
     }
-    assert_eq!(subgraph_down.rarity_hits(), 1, "a failure is kept too");
+    assert_eq!(unlisted.list_reads(), 1, "a failure is kept too");
+    assert!(
+        over.asked().is_empty(),
+        "a list over the bound is never walked"
+    );
 }
 
 struct Db {

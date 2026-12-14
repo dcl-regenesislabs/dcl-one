@@ -1,0 +1,249 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    --radio-target: 32px;
+    --radio-ring: 20px;
+    --radio-dot: 10px;
+    --radio-border: var(--dcl-transparencies-white-40);
+    --radio-fill: transparent;
+    --radio-color: var(--dcl-action-primary);
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--radio-target);
+    height: var(--radio-target);
+    vertical-align: middle;
+  }
+
+  .root[data-size='sm'] {
+    --radio-target: 28px;
+    --radio-ring: 16px;
+    --radio-dot: 8px;
+  }
+
+  .root[data-size='lg'] {
+    --radio-target: 36px;
+    --radio-ring: 24px;
+    --radio-dot: 12px;
+  }
+
+  .root[data-variant='filled'] {
+    --radio-border: var(--dcl-neutrals-gray);
+    --radio-fill: var(--dcl-neutrals-snow);
+    --radio-color: var(--dcl-action-secondary);
+  }
+
+  @media (pointer: coarse) {
+    .root {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+
+  .input {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .input:disabled {
+    cursor: not-allowed;
+  }
+
+  .halo,
+  .ring {
+    grid-area: 1 / 1;
+    border-radius: var(--dcl-radius-full);
+    pointer-events: none;
+  }
+
+  .halo {
+    width: var(--radio-target);
+    height: var(--radio-target);
+  }
+
+  .ring {
+    display: grid;
+    place-items: center;
+    width: var(--radio-ring);
+    height: var(--radio-ring);
+    background: var(--radio-fill);
+    /* An inset shadow keeps the design's 1.5px stroke on low-density displays. */
+    box-shadow: inset 0 0 0 1.5px var(--radio-border);
+  }
+
+  .input:checked ~ .ring::after {
+    content: '';
+    width: var(--radio-dot);
+    height: var(--radio-dot);
+    border-radius: var(--dcl-radius-full);
+    background: var(--radio-color);
+  }
+
+  @media (hover: hover) {
+    .root:hover .input:not(:disabled) ~ .halo {
+      background: var(--dcl-transparencies-white-10);
+    }
+
+    .root:not([data-variant='filled']):hover .input:not(:checked, :disabled) ~ .ring {
+      --radio-border: var(--dcl-transparencies-white-60);
+    }
+
+    .root:hover .input:checked:not(:disabled) ~ .halo {
+      background: var(--dcl-action-primary-subtle);
+    }
+  }
+
+  .input:active:not(:disabled) ~ .halo {
+    background: var(--dcl-transparencies-white-10);
+  }
+
+  .root:not([data-variant='filled']) .input:active:not(:checked, :disabled) ~ .ring {
+    --radio-border: var(--dcl-neutrals-snow);
+  }
+
+  .input:checked:active:not(:disabled) ~ .halo {
+    background: var(--dcl-action-primary-subtle);
+  }
+
+  .input:disabled ~ .ring {
+    --radio-border: var(--dcl-action-disabled);
+    --radio-color: var(--dcl-action-disabled);
+  }
+
+  .root[data-variant='filled'] .input:disabled ~ .ring {
+    --radio-border: var(--dcl-neutrals-gray);
+    --radio-fill: var(--dcl-action-disabled);
+    --radio-color: var(--dcl-neutrals-gray);
+  }
+
+  .input:focus-visible ~ .halo {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  /* look=check: Checkbox's box and check, bound to the same tokens as Checkbox.module.css (its style=outline and
+     style=filled boxes, each size and state), worn by the radio. The halo and the focus ring stay the radio's.
+     PaymentOption.module.css sets --radio-target, --radio-box, --radio-glyph and --radio-radius on its control below
+     600px, for the design's mobile checkbox, and resets the control's coarse-pointer min-width and min-height: a
+     rename of any of these changes that row's checkbox. */
+  .root[data-look='check'] {
+    --radio-box: 20px;
+    --radio-glyph: 16px;
+    --radio-radius: var(--dcl-radius-xs);
+    --radio-box-fill: transparent;
+    --radio-box-border: var(--dcl-transparencies-white-40);
+    --radio-mark: var(--dcl-icon-default);
+  }
+
+  .root[data-look='check'][data-size='sm'] {
+    --radio-box: 16px;
+    --radio-glyph: 12px;
+    --radio-radius: 4px;
+  }
+
+  .root[data-look='check'][data-size='lg'] {
+    --radio-box: 24px;
+    --radio-glyph: 20px;
+  }
+
+  .box {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--radio-box);
+    height: var(--radio-box);
+    border-radius: var(--radio-radius);
+    box-shadow: inset 0 0 0 1.5px var(--radio-box-border);
+    background: var(--radio-box-fill);
+    color: var(--radio-mark);
+    pointer-events: none;
+  }
+
+  .check {
+    display: none;
+    flex: none;
+    width: var(--radio-glyph);
+    height: var(--radio-glyph);
+  }
+
+  .input:checked ~ .box .check {
+    display: block;
+  }
+
+  .input:checked ~ .box {
+    --radio-box-fill: var(--dcl-action-primary);
+    --radio-box-border: var(--dcl-action-primary);
+  }
+
+  .root[data-look='check'][data-variant='filled'] {
+    --radio-box-fill: var(--dcl-neutrals-snow);
+    --radio-box-border: var(--dcl-neutrals-gray);
+    --radio-mark: var(--dcl-action-primary);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:checked ~ .box {
+    --radio-box-fill: var(--dcl-neutrals-snow);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
+  @media (hover: hover) {
+    .root[data-look='check']:not([data-variant='filled']):hover .input:not(:disabled, :checked) ~ .box {
+      --radio-box-border: var(--dcl-transparencies-white-60);
+    }
+
+    .root[data-look='check']:not([data-variant='filled']):hover .input:checked:not(:disabled) ~ .box {
+      --radio-box-fill: var(--dcl-action-primary-hover);
+      --radio-box-border: var(--dcl-action-primary-hover);
+    }
+  }
+
+  .root[data-look='check']:not([data-variant='filled']) .input:active:checked:not(:disabled) ~ .box {
+    --radio-box-fill: var(--dcl-action-primary-pressed);
+    --radio-box-border: var(--dcl-action-primary-pressed);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:active:not(:disabled) ~ .box {
+    --radio-box-fill: var(--dcl-neutrals-gray);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
+  .root[data-look='check'] .input:disabled ~ .box {
+    --radio-box-border: var(--dcl-action-disabled);
+    --radio-mark: var(--dcl-text-disabled);
+  }
+
+  .root[data-look='check'] .input:disabled:checked ~ .box {
+    --radio-box-fill: var(--dcl-action-disabled);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:disabled ~ .box {
+    --radio-box-fill: var(--dcl-action-disabled);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
+  @media (forced-colors: active) {
+    .ring,
+    .box,
+    .halo {
+      display: none;
+    }
+
+    .input {
+      appearance: auto;
+      position: static;
+      width: var(--radio-ring);
+      height: var(--radio-ring);
+      opacity: 1;
+    }
+  }
+}

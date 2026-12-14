@@ -97,7 +97,7 @@ In `nix develop .#explorer` on x86_64 Linux, skip `just setup-cef` and the expor
 just native-release --realm https://realm-provider-ea.decentraland.org/main --position 52,-52
 ```
 
-`--base-domain` retargets the backend hosts (auth, comms, places, worlds, social, ...) at another deployment's domain. `renderer-artifacts` (sdk6 adaption layer) and `builder-items` (inspector asset catalog) stay on decentraland.org — they have no other deployment:
+`--base-domain` retargets the backend hosts (auth, comms, places, worlds, social, ...) at another deployment's domain. `builder-items` (inspector asset catalog) stays on decentraland.org — it has no other deployment:
 
 ```bash
 just native-release --base-domain interconnected.online --position 0,0
@@ -152,7 +152,7 @@ cargo build --release --bin headless --no-default-features --features headless,l
 
 `cargo run --release --bin decentra-bevy -- --help` lists every flag with its description.
 
-The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
+The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`), less the exact values the player told the gate to always allow (`library/explorer-core/lib/launchAllowed.ts`). The realm is one of them: a realm that is not Decentraland's or the deployment's own stops on the launch gate, on web before the engine loads and natively with the world held on the home realm (`crates/common/src/trusted_realm.rs`, `library/explorer-core/lib/trustedRealm.ts`; [Running](../docs/guidelines/running.md#native)). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
 
 ### Bevy variants (prototype)
 
@@ -309,7 +309,7 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   `/home_state` (the signed-in account's home and the home that applies at startup;
   `/home_clear` takes that account's home back), `/entity_screen_position <entity>
   [--bounds]` (pixels, `normalized` and `screen`), `/photo_mode [on|off]` (the camera reel's in-world camera: its state, or open or
-  close it) and `/take_photo` (a photo, captured and uploaded; the reply is the state, a refusal
+  close it; `--position`, `--look-at` and `--fov` place it, replying once it is there) and `/take_photo` (a photo, captured and uploaded; the reply is the state, a refusal
   names why), plus the older `/player_position`, `/get_user_data`, `/connected_players`, `/time`
   and the scene commands.
 - Frames: `/screenshot` alone replies the frame as raw base64 PNG at full size; with
@@ -385,6 +385,11 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   short by `--timeout-frames`. `/debug_pointer [true|false]` (preview only) shows or hides the
   pointer target in the debug overlay and replies JSON with what the pointer targets now: its
   `kind`, `container`, `inPlayerScene`, distances, entries and the `ray`.
+- Scene logs: `/scene_logs [count] [--since seq] [--severity level] [--client] [--all-scenes]`
+  reads the scene's (or every loaded scene's with `--all-scenes`) log lines after a header
+  `latestSeq=N dropped=N source=scene`: pass the last `latestSeq` as `--since` to get only newer
+  lines, `--client` adds the engine's warnings and errors (plus info with `--all-scenes`) as
+  `[client:<target>]` (`docs/guidelines/running.md`).
 - Scenes: `/teleport x y [realm] --wait [--timeout-seconds S]` and `/reload --current --wait`
   answer once the parcel's scene runs, shows its content (past tick 5, nothing blocking it) and a
   frame with it was presented (`settled`, `sceneState`, `ticksWaited`, `renderedFrames`,
@@ -406,8 +411,15 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   the finished clips reported to scenes; and up to 32 `clips`, each with its `scene` (the base
   parcel), `entity`, `clip`, `state`, `weight`, `speed`, `seekSeconds`, `durationSeconds` and
   `looping`).
-- Movement: `/movement_state` reads the locomotion settings, the last movement step and the
-  height over the ground.
+- Movement: `/movement_state` reads the locomotion settings, the last movement step, the
+  height over the ground and whether walking is toggled on.
+  `/move_player_to <x> <y> <z> [duration] [--camera-target x y z]
+  [--avatar-target x y z] [--wait [--timeout-seconds S]]` moves the player as a scene's
+  `movePlayerTo` does, aiming the camera and turning the avatar the same way; with `--wait` it
+  replies JSON (`position`, `parcel`, `settled`, `settleMs`, `warning`) once the player has landed and is still,
+  which does not mean the scene there is ready (`/teleport --wait` waits for that).
+  `/camera_mode first_person|third_person|drone` sets the zoom level, refused while photo mode or
+  a scene holds the camera.
 - The preview-only commands (`/jump`, `/speed`, `/move_player_to`, the debug dumps) stay preview-only.
 
 **The loopback console.** Every native build, the headless client mode included, carries a JSON-RPC

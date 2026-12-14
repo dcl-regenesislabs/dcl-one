@@ -360,6 +360,13 @@ pub fn validate_request(req: &OutfitRequest) -> Result<(), String> {
                 item.item_id
             ));
         }
+        if let Some(network) = &item.network
+            && !matches!(network.as_str(), "ETHEREUM" | "MATIC")
+        {
+            return Err(format!(
+                "items[].network {network:?} must be ETHEREUM or MATIC"
+            ));
+        }
     }
     if !matches!(req.body_shape.as_str(), "male" | "female" | "unisex") {
         return Err("bodyShape must be male, female or unisex".into());
@@ -375,16 +382,37 @@ pub fn validate_request(req: &OutfitRequest) -> Result<(), String> {
     Ok(())
 }
 
+/// An item ID without leading zeros (`"07"` is item 7), as the catalogue
+/// writes it; `"0"` stays.
+fn canonical_item_id(item_id: &str) -> &str {
+    let trimmed = item_id.trim_start_matches('0');
+    if trimmed.is_empty() && !item_id.is_empty() {
+        "0"
+    } else {
+        trimmed
+    }
+}
+
 /// Duplicate pairs make an outfit lie about its size; ajv could not express this check.
+/// Ethereum and Polygon contracts can share an address, so the two networks'
+/// items at one contract and item ID are two items when both are named. A
+/// reference without a network names whichever of them exists, so it
+/// duplicates any other reference to that contract and item ID.
 pub fn has_unique_items(items: &[OutfitItemRef]) -> bool {
-    let mut keys: Vec<String> = items
-        .iter()
-        .map(|i| format!("{}-{}", i.contract_address.to_ascii_lowercase(), i.item_id))
-        .collect();
-    let n = keys.len();
-    keys.sort();
-    keys.dedup();
-    keys.len() == n
+    let mut seen: Vec<(String, &str, Option<&str>)> = Vec::with_capacity(items.len());
+    for item in items {
+        let address = item.contract_address.to_ascii_lowercase();
+        let id = canonical_item_id(&item.item_id);
+        let network = item.network.as_deref();
+        let clash = seen.iter().any(|(a, i, n)| {
+            *a == address && *i == id && (n.is_none() || network.is_none() || *n == network)
+        });
+        if clash {
+            return false;
+        }
+        seen.push((address, id, network));
+    }
+    true
 }
 
 /// The publish bar: a thumbnail, both backdrop stops (a published thumbnail
@@ -407,6 +435,8 @@ pub fn is_publishable(
 pub fn normalize(mut req: OutfitRequest) -> OutfitRequest {
     for item in &mut req.items {
         item.contract_address = item.contract_address.to_ascii_lowercase();
+        // The catalogue's ID for the item: a padded one ("07") reads back as its row ("7").
+        item.item_id = canonical_item_id(&item.item_id).to_string();
     }
     req.gradient_from = req.gradient_from.to_ascii_lowercase();
     req.gradient_to = req.gradient_to.to_ascii_lowercase();

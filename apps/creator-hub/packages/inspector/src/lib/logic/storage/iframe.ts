@@ -4,6 +4,7 @@ import type { Storage } from './types';
 
 export enum Method {
   READ_FILE = 'read_file',
+  READ_FILE_RANGE = 'read_file_range',
   WRITE_FILE = 'write_file',
   EXISTS = 'exists',
   DELETE = 'delete',
@@ -14,6 +15,7 @@ export enum Method {
 
 export type Params = {
   [Method.READ_FILE]: { path: string };
+  [Method.READ_FILE_RANGE]: { path: string; offset: number; length: number };
   [Method.WRITE_FILE]: { path: string; content: Buffer };
   [Method.DELETE]: { path: string };
   [Method.RMDIR]: { path: string };
@@ -24,6 +26,7 @@ export type Params = {
 
 export type Result = {
   [Method.READ_FILE]: Buffer;
+  [Method.READ_FILE_RANGE]: Buffer;
   [Method.WRITE_FILE]: void;
   [Method.DELETE]: void;
   [Method.RMDIR]: void;
@@ -41,6 +44,10 @@ export class Client extends RPC<Method, Params, Result> {
 
   readFile(path: string): Promise<Buffer> {
     return this.request('read_file', { path });
+  }
+
+  readFileRange(path: string, offset: number, length: number): Promise<Buffer> {
+    return this.request('read_file_range', { path, offset, length });
   }
 
   writeFile(path: string, content: Buffer) {

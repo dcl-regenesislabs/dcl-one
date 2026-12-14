@@ -27,6 +27,7 @@
   "optionalDependencies": {
     "@dcl-regenesislabs/bevy-headless-server-darwin-arm64": "0.1.0",
     "@dcl-regenesislabs/bevy-headless-server-darwin-x64": "0.1.0",
+    "@dcl-regenesislabs/bevy-headless-server-linux-arm64": "0.1.0",
     "@dcl-regenesislabs/bevy-headless-server-linux-x64": "0.1.0",
     "@dcl-regenesislabs/bevy-headless-server-win32-x64": "0.1.0"
   },

@@ -258,12 +258,17 @@ impl RetryFailedDeployments {
 
         let now_ms = chrono::Utc::now().timestamp_millis();
         let evicted = self.evict_exhausted(now_ms).await;
-        match self.failed_store.count_undecided().await {
-            Ok(undecided) => dcl_metrics::gauge!(UNDECIDED_RECORDS).set(undecided.approx_f64()),
-            Err(e) => warn!(error = %e, "Failed to count undecided failed deployments"),
-        }
-        self.count_failed_deployments().await;
-        let waiting = self.failed_store.count_waiting(now_ms).await?;
+        let waiting = match self.failed_store.cycle_counts(now_ms).await {
+            Ok(counts) => {
+                dcl_metrics::gauge!(UNDECIDED_RECORDS).set(counts.undecided.approx_f64());
+                crate::sync::metrics::failed_deployments(counts.total);
+                Some(counts.waiting)
+            }
+            Err(e) => {
+                warn!(error = %e, "Failed to sample deployment retry counts");
+                None
+            }
+        };
 
         let retry_concurrency = self.config.retry_concurrency.max(1);
         let batch_size = self.config.retry_batch_size.max(1);
@@ -482,7 +487,7 @@ pub struct RetryStats {
     /// ([`RetryFailedConfig::discard_overtaken`]).
     pub discarded: u64,
     /// Records whose deadline was still ahead when the cycle started.
-    pub waiting: u64,
+    pub waiting: Option<u64>,
     pub evicted: u64,
     /// Due records skipped for missing auth chains or unavailable peers.
     pub skipped: u64,

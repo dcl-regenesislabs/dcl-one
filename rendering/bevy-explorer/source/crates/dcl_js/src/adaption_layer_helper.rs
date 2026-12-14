@@ -10,8 +10,8 @@ use super::State;
 
 #[derive(Serialize)]
 pub struct TextureSize {
-    width: f32,
-    height: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 pub async fn op_get_texture_size(

@@ -37,7 +37,7 @@ class DevCiTest(unittest.TestCase):
                         ['services/catalyst/db/src/lib.rs'], ['library/protocol/proto/a.proto'],
                         ['schemas/50_create.sql'], ['apps/creator-hub/packages/zip-extract/index.js'],
                         ['.github/workflows/closed-pr-cache.yml'], ['.github/workflows/creator-hub-ci.yml'],
-                        ['.github/workflows/bevy-explorer-benchmark.yml']):
+                        ['.github/workflows/bevy-explorer-benchmark-dispatch.yml']):
             with self.subTest(changed=changed):
                 self.assertFalse(self.macos(*changed))
 
@@ -133,7 +133,7 @@ class DevCiTest(unittest.TestCase):
         self.assertEqual(dev.watched_changes(['docs/development.md', 'README.md'], self.dev), [])
         self.assertEqual(dev.watched_changes(['docs/a.md', 'apps/sites/src/a.ts'], self.dev), ['apps/sites/src/a.ts'])
         self.assertTrue(dev.watched_changes(['services/catalyst/db/src/lib.rs'], self.dev))
-        for path in ('.github/workflows/bevy-explorer-benchmark.yml', 'infra/gateway/smoke.py', '.github/workflows/closed-pr-cache.yml'):
+        for path in ('.github/workflows/bevy-explorer-benchmark-dispatch.yml', 'infra/gateway/smoke.py', '.github/workflows/closed-pr-cache.yml'):
             with self.subTest(path=path):
                 self.assertEqual(dev.watched_changes([path], self.dev), [path])
         # No change and an unfiltered workflow: nothing to skip on, so everything runs.

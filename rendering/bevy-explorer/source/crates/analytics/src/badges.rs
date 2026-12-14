@@ -360,7 +360,7 @@ mod tests {
             wallet::local_guest::sign_identity(&root, chrono::Utc::now().timestamp_millis())
                 .unwrap();
         let mut config = SegmentConfig::new("user".into(), "s".into(), "1.0".into(), None, false);
-        config.update_identity(format!("{:#x}", root.address()), false);
+        config.update_identity(format!("{:#x}", root.address()), false, &Default::default());
         let (sender, mut receiver) = common::rpc::RpcStreamSender::channel();
         let mut metrics = SegmentMetricsEvents::default();
         metrics.add_listener(sender);

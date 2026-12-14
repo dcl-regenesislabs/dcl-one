@@ -43,7 +43,6 @@ describe("DownloadPage", () => {
     };
     mobileStore = {
       badge: "google_play",
-      label: "Get it on Google Play",
       href: "https://play.google.com/store/apps/details?id=org.decentraland.godotexplorer",
     };
   });
@@ -92,7 +91,7 @@ describe("DownloadPage", () => {
 
       expect(
         screen
-          .getByRole("link", { name: "Get it on Google Play" })
+          .getByRole("link", { name: "Download on Google Play" })
           .getAttribute("href"),
       ).toContain("play.google.com/store/apps/details");
     });

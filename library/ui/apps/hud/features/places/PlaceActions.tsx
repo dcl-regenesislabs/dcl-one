@@ -6,9 +6,9 @@
 // What the service confirms for a place reaches every open view of it (a card and the Place Detail
 // it opened), so neither shows, nor sends again, a vote the other already changed.
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { DEFAULT_REALM } from '@hud-host'
-import { ContextMenu, openPopup, showToast } from '../../design'
+import { ContextMenu, openPopup, showToast, type ContextMenuItem } from '../../design'
 import linkIcon from '../../assets/events/link-icn.png'
 import xIcon from '../../assets/events/x-icn.png'
 import dislikeOutline from '../../assets/map/panel/dislike-outline.png'
@@ -24,13 +24,16 @@ import dislikeSolid from '../../assets/places/dislike-solid.png'
 import type { SignedPlace } from '@explorer-core/engine/protocol'
 import type { WorldAccessVerdict as WorldAccess } from '@explorer-core/engine/generated'
 import { homeOf, isPlacePanelHome, placeHomeTarget } from '@explorer-core/features/map/home'
-import { likeRateOf, setPlaceFavorite, setPlaceLike } from '@explorer-core/features/map/mapApi'
+import { likeRate, setPlaceFavorite, setPlaceLike } from '@explorer-core/features/map/mapApi'
 import { placeTeleport, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { placeAnalytics } from '@explorer-core/features/places/placesAnalytics'
+import { track } from '@explorer-core/lib/analytics'
+import { getHudScale } from '@explorer-core/lib/hudScale'
 import { useSession } from '../session/SessionContext'
 import type { TravelOutcome } from '../session/useEngineSession'
 import { isWorldPlace, placeJumpLink, placeShareUrl } from './placeDetailFormat'
 import styles from './PlaceDetail.module.css'
-import { Button, MaskIcon } from '@dcl/one-ui'
+import { Button, CardActionButton, MaskIcon } from '@dcl/one-ui'
 
 export type DetailPlace = DiscoverPlace & { connected_addresses?: string[] | null }
 
@@ -46,12 +49,15 @@ interface Votes {
 
 type Field = 'vote' | 'favorite'
 
-/** What the service confirmed for a place, told to the other views of it. */
-type Confirmed = { from: object; id: string } & ({ field: 'vote'; like: boolean; dislike: boolean; likeRate: number | null } | { field: 'favorite'; favorite: boolean; favorites: number })
+/** What the service confirmed for a place, told to the other views of it. `rate`: the catalogue's share after a vote. */
+type Confirmed = { from: object; id: string } & ({ field: 'vote'; like: boolean; dislike: boolean } | { field: 'rate'; likeRate: number | null } | { field: 'favorite'; favorite: boolean; favorites: number })
 const listeners = new Set<(news: Confirmed) => void>()
 const tell = (news: Confirmed): void => {
   for (const hear of listeners) hear(news)
 }
+// The last vote sent for a place from any of its views: only that vote's read of the share is shown.
+const lastVote = new Map<string, number>()
+let voteSeq = 0
 const votesOf = (p: Partial<SignedPlace>): Votes => ({ like: p.user_like === true, dislike: p.user_dislike === true, favorite: p.user_favorite === true })
 
 export interface PlaceActions {
@@ -99,7 +105,7 @@ function sharedAccess(read: AccessReader, world: string, wallet: string | null):
 /** `readSigned`: add the player's own votes with a signed read. `sharedAccess`: a World's access
  *  answered for another card of it a moment ago serves this one (a list of cards); Place Detail
  *  asks afresh. */
-export function usePlaceActions(place: DetailPlace, { readSigned: read = true, sharedAccess: share = false }: { readSigned?: boolean; sharedAccess?: boolean } = {}): PlaceActions {
+export function usePlaceActions(place: DetailPlace, { readSigned: read = true, sharedAccess: share = false, readAccess = true }: { readSigned?: boolean; sharedAccess?: boolean; readAccess?: boolean } = {}): PlaceActions {
   const session = useSession()
   const { readSigned, worldAccess } = session.places
   const wallet = session.profile.data?.address ?? null
@@ -115,7 +121,6 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
   const answered = useRef<Record<Field, boolean>>({ vote: false, favorite: false })
   const [counts, setCounts] = useState<{ likeRate?: number | null; favorites?: number }>({})
   const [busy, setBusy] = useState<{ vote: boolean; favorite: boolean }>({ vote: false, favorite: false })
-  const [access, setAccess] = useState<WorldAccess | 'checking'>(world ? 'checking' : 'allowed')
   const self = useRef({}).current
 
   useEffect(() => {
@@ -142,12 +147,17 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
   // another view's confirmed change wins over the signed read; one of this view in flight answers itself
   useEffect(() => {
     const hear = (news: Confirmed): void => {
-      if (news.from === self || news.id !== place.id || writes.current[news.field] === 'sent') return
+      if (news.from === self || news.id !== place.id) return
+      if (news.field === 'rate') {
+        // a vote of this view in flight reads the share again once it answers
+        if (writes.current.vote !== 'sent') setCounts((c) => ({ ...c, likeRate: news.likeRate }))
+        return
+      }
+      if (writes.current[news.field] === 'sent') return
       answered.current[news.field] = true
       if (news.field === 'vote') {
         confirmed.current = { ...confirmed.current, like: news.like, dislike: news.dislike }
         setVotes((v) => ({ ...v, like: news.like, dislike: news.dislike }))
-        setCounts((c) => ({ ...c, likeRate: news.likeRate }))
       } else {
         confirmed.current = { ...confirmed.current, favorite: news.favorite }
         setVotes((v) => ({ ...v, favorite: news.favorite }))
@@ -161,33 +171,51 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
   }, [self, place.id])
 
   const worldName = place.world_name ?? ''
-  // the engine checks for the signed-in wallet, so a change of wallet asks again
+  // Access belongs to the World, wallet and session reader. An earlier verdict must never
+  // expose travel while a new identity is waiting for its check.
+  const accessRequest = useMemo(
+    () => world && readAccess ? { worldName, wallet, worldAccess } : null,
+    [world, readAccess, worldName, wallet, worldAccess]
+  )
+  const [answer, setAnswer] = useState<{ request: NonNullable<typeof accessRequest>; verdict: WorldAccess } | null>(null)
   useEffect(() => {
-    if (!world) return
+    if (!accessRequest) return
     let live = true
-    setAccess('checking')
-    void (share ? sharedAccess(worldAccess, worldName, wallet) : worldAccess(worldName)).then((a) => {
-      if (live) setAccess(a)
+    const { worldName, wallet, worldAccess } = accessRequest
+    void (share ? sharedAccess(worldAccess, worldName, wallet) : worldAccess(worldName)).then((verdict) => {
+      if (live) setAnswer({ request: accessRequest, verdict })
     })
     return () => {
       live = false
     }
-  }, [world, worldName, wallet, worldAccess, share])
+  }, [accessRequest, share])
+  const access = !world ? 'allowed' : answer && answer.request === accessRequest ? answer.verdict : 'checking'
 
+  // The vote's answer carries raw counts; only the catalogue's share weighs the qualifying votes, so the rating is
+  // read again after each vote. A later vote on the place, from any view, supersedes the read, and a failed read keeps
+  // the last known rating.
   const vote = (next: boolean | null, error: string): void => {
+    const run = ++voteSeq
+    lastVote.set(place.id, run)
     writes.current.vote = 'sent'
     setVotes((v) => ({ ...v, like: next === true, dislike: next === false }))
     setBusy((b) => ({ ...b, vote: true }))
     setPlaceLike(place.id, next).then(
       (result) => {
         writes.current.vote = 'none'
+        if (next === true && result.user_like) track('place_set_as_liked', placeAnalytics(place))
+        if (next === false && result.user_dislike) track('place_set_as_disliked', placeAnalytics(place))
         answered.current.vote = true
         confirmed.current = { ...confirmed.current, like: result.user_like, dislike: result.user_dislike }
-        const likeRate = likeRateOf(result.likes, result.dislikes)
-        setCounts((c) => ({ ...c, likeRate }))
-        tell({ from: self, id: place.id, field: 'vote', like: result.user_like, dislike: result.user_dislike, likeRate })
+        tell({ from: self, id: place.id, field: 'vote', like: result.user_like, dislike: result.user_dislike })
         setVotes((v) => ({ ...v, like: result.user_like, dislike: result.user_dislike }))
         setBusy((b) => ({ ...b, vote: false }))
+        void readSigned(place.id).then((fresh) => {
+          if (fresh == null || lastVote.get(place.id) !== run) return
+          const rate = likeRate(fresh)
+          setCounts((c) => ({ ...c, likeRate: rate }))
+          tell({ from: self, id: place.id, field: 'rate', likeRate: rate })
+        })
       },
       () => {
         writes.current.vote = 'none'
@@ -205,6 +233,7 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
     setPlaceFavorite(place.id, next).then(
       (result) => {
         writes.current.favorite = 'none'
+        if (next && result.user_favorite) track('place_set_as_favorite', placeAnalytics(place))
         answered.current.favorite = true
         confirmed.current = { ...confirmed.current, favorite: result.user_favorite }
         setCounts((c) => ({ ...c, favorites: result.favorites }))
@@ -229,6 +258,7 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
     // `placeHomeTarget` reads a World with no name as a Genesis City parcel
     if (target == null || (world && target.realm == null)) return
     session.map.setHome(target.realm ?? DEFAULT_REALM, target.parcel)
+    track('place_set_as_home', placeAnalytics(place))
   }
 
   return {
@@ -258,67 +288,97 @@ export function travelToPlace(place: DiscoverPlace, map: { teleportToPlace: (x: 
 
 function Toggle({ label, on, iconOn, iconOff, size, className, disabled, onClick }: { label: string; on: boolean; iconOn: string; iconOff: string; size: number; className: string; disabled?: boolean; onClick?: () => void }): React.JSX.Element {
   return (
-    <Button appearance="hud" size="bare" radius="md" variant="faint" className={className} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick}>
-      <MaskIcon src={on ? iconOn : iconOff} size={size} />
-    </Button>
+    <CardActionButton appearance="toggle" pressedHover className={className} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick} icon={<MaskIcon src={iconOff} size={size} />} pressedIcon={<MaskIcon src={iconOn} size={size} />} />
   )
 }
 
-function openShareMenu(anchor: HTMLElement, place: DetailPlace, referrer: string | null): void {
-  const rect = anchor.getBoundingClientRect()
-  openPopup(
-    (dismiss) => (
-      <div className={styles.shareMenu} style={{ '--menu-left': `${rect.left}px`, '--menu-top': `${rect.bottom}px` } as CSSProperties} onClick={(e) => e.stopPropagation()}>
-        <ContextMenu
-          items={[
-            {
-              label: 'Share on X',
-              icon: <MaskIcon src={xIcon} size={18} />,
-              onClick: () => {
-                dismiss()
-                window.open(placeShareUrl(place, referrer), '_blank', 'noopener')
-              }
-            },
-            {
-              label: 'Copy link',
-              icon: <MaskIcon src={linkIcon} size={18} />,
-              onClick: () => {
-                dismiss()
-                navigator.clipboard?.writeText(placeJumpLink(place, referrer)).then(
-                  () => showToast('Link copied!'),
-                  () => undefined
-                )
-              }
-            }
-          ]}
-        />
-      </div>
-    ),
-    { dim: false }
+const MENU_MARGIN = 8
+
+/** The Share menu under its button, moved left or above it where it would leave the window. */
+function ShareMenu({ anchor, place, referrer, dismiss }: { anchor: DOMRect; place: DetailPlace; referrer: string | null; dismiss: () => void }): React.JSX.Element {
+  const menu = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState({ left: anchor.left, top: anchor.bottom })
+  useLayoutEffect(() => {
+    const node = menu.current
+    if (node == null) return
+    // the menu is drawn at the HUD's scale (--ui-scale)
+    const scale = getHudScale() || 1
+    const width = node.offsetWidth * scale
+    const height = node.offsetHeight * scale
+    setAt({
+      left: Math.max(MENU_MARGIN, Math.min(anchor.left, window.innerWidth - width - MENU_MARGIN)),
+      top: anchor.bottom + height > window.innerHeight - MENU_MARGIN ? Math.max(MENU_MARGIN, anchor.top - height) : anchor.bottom
+    })
+  }, [anchor])
+  const items: ContextMenuItem[] = [
+    {
+      label: 'Share on X',
+      icon: <MaskIcon src={xIcon} size={18} />,
+      onClick: () => {
+        dismiss()
+        window.open(placeShareUrl(place, referrer), '_blank', 'noopener')
+        track('place_shared', placeAnalytics(place))
+      }
+    },
+    {
+      label: 'Copy link',
+      icon: <MaskIcon src={linkIcon} size={18} />,
+      onClick: () => {
+        dismiss()
+        navigator.clipboard?.writeText(placeJumpLink(place, referrer)).then(
+          () => {
+            showToast('Link copied!')
+            track('place_link_copied', placeAnalytics(place))
+          },
+          () => undefined
+        )
+      }
+    }
+  ]
+  return (
+    <div ref={menu} className={styles.shareMenu} style={{ '--menu-left': `${at.left}px`, '--menu-top': `${at.top}px` } as CSSProperties} onClick={(e) => e.stopPropagation()}>
+      <ContextMenu items={items} />
+    </div>
   )
 }
 
 /** Like, Dislike, Favorite, Set as Home and Share. `toggle` and `share` size the buttons. */
 export function PlaceActionButtons({ actions, iconSize = 24, toggle, share }: { actions: PlaceActions; iconSize?: number; toggle: string; share: string }): React.JSX.Element {
   const { votes, busy, isHome, place, referrer } = actions
+  // `aria-expanded` also keeps a card's actions shown while the menu's layer takes the pointer (PlaceCard's reveal)
+  const [sharing, setSharing] = useState(false)
   return (
     <>
       <Toggle label="Like" on={votes.like} iconOn={likeSolid} iconOff={likeOutline} size={iconSize} className={toggle} disabled={busy.vote} onClick={actions.like} />
       <Toggle label="Dislike" on={votes.dislike} iconOn={dislikeSolid} iconOff={dislikeOutline} size={iconSize} className={toggle} disabled={busy.vote} onClick={actions.dislike} />
       <Toggle label="Favorite" on={votes.favorite} iconOn={favouriteSolid} iconOff={favouriteOutline} size={iconSize} className={toggle} disabled={busy.favorite} onClick={actions.favorite} />
       {actions.canPinHome && <Toggle label="Set as Home" on={isHome} iconOn={homeSolid} iconOff={homeOutline} size={iconSize} className={toggle} onClick={actions.toggleHome} />}
-      <Button appearance="hud" size="bare" radius="md" variant="faint" className={share} aria-label="Share" aria-haspopup="menu" onClick={(e) => openShareMenu(e.currentTarget, place, referrer)}>
-        <MaskIcon src={shareIcon} size={iconSize} />
-      </Button>
+      <CardActionButton
+        appearance="toggle"
+        className={share}
+        aria-label="Share"
+        aria-haspopup="menu"
+        aria-expanded={sharing}
+        onClick={(e) => {
+          const anchor = e.currentTarget.getBoundingClientRect()
+          setSharing(true)
+          openPopup((dismiss) => <ShareMenu anchor={anchor} place={place} referrer={referrer} dismiss={dismiss} />, { dim: false, onClose: () => setSharing(false) })
+        }}
+        icon={<MaskIcon src={shareIcon} size={iconSize} />}
+      />
     </>
   )
+}
+
+export function canJumpToPlace(access: PlaceActions['access']): boolean {
+  return access === 'allowed' || access === 'invited' || access === 'failed'
 }
 
 /** JUMP IN where the place lets the player in (or the check failed), ENTER PASSWORD for a World
  *  that asks one, nothing while a World's access is checked or when it is invite-only. */
 export function PlaceJumpIn({ actions, className, iconSize = 24, onJumpIn }: { actions: PlaceActions; className: string; iconSize?: number; onJumpIn: () => void }): React.JSX.Element | null {
   const { access, place, signingIn } = actions
-  if (access === 'allowed' || access === 'invited' || access === 'failed') {
+  if (canJumpToPlace(access)) {
     return (
       <Button appearance="hud" size="bare" radius="md" variant="primary" className={className} aria-label={`Jump in to ${place.title}`} disabled={signingIn} onClick={onJumpIn}>
         JUMP IN

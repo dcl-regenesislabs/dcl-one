@@ -3,6 +3,7 @@ use dcl_metrics::{Descriptor, Unit};
 
 pub const FAMILIES: &[Descriptor] = &[
     super::ALLOWANCE_READ_FAILURES.descriptor,
+    super::ACCESS_LOG_ROWS_DROPPED.descriptor,
     Descriptor::counter(
         super::MULTIPART_UPLOAD_REJECTIONS,
         "Multipart uploads rejected by route and reason.",

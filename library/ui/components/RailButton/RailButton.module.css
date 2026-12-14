@@ -1,8 +1,9 @@
-/* Not in Figma: the Explorer HUD's navigation rail button, a 42px circle of 70 % black with a soft shadow.
-   Hovering it shows its tip only; the selected one draws a 2px white ring outside the circle, 46px across,
-   and the ring casts the shadow. These rules sit outside the cascade layer: the button is a native control a
-   host's reset would restyle, and callers size and place it by class. The circle's black, the shadows, the
-   inner ring's 70 % white and the dot's green have no token. */
+/* Not in Figma: the Explorer HUD's navigation rail button, a 42px black circle with no shadow, as
+   unity-explorer's sidebar draws it: its 80 % black, blended in linear space, looks like 70 % in sRGB.
+   Hovering it shows its tip only; the selected one draws a 2px white ring on the circle's own edge. These
+   rules sit outside the cascade layer: the button is a native control a host's reset would restyle, and
+   callers size and place it by class. The circle's black, the inner ring's 70 % white and the dot's green
+   have no token. */
 .root {
   position: relative;
   display: flex;
@@ -14,7 +15,6 @@
   border: none;
   border-radius: var(--dcl-radius-full);
   background: rgba(0, 0, 0, 0.7); /* = HUD --rail-bg */
-  box-shadow: 2px 2px 2.5px rgba(0, 0, 0, 0.25); /* = HUD --shadow-rail-button */
   color: var(--dcl-neutrals-snow);
   cursor: pointer;
 }
@@ -22,16 +22,25 @@
   position: relative;
   z-index: 1;
 }
-.active {
-  box-shadow: none;
-}
 .active::after {
   content: '';
   position: absolute;
-  inset: -2px;
+  inset: 0;
+  z-index: 2;
   border: 2px solid var(--dcl-neutrals-white);
   border-radius: var(--dcl-radius-full);
-  box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.25); /* = HUD --shadow-rail-button-selected */
+  pointer-events: none;
+}
+
+/* `ring="voice"`: a 3px grey ring inside the circle while a voice button is on, open or not. The grey has no
+   token. */
+.voice::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 3px solid #6b6779;
+  border-radius: var(--dcl-radius-full);
   pointer-events: none;
 }
 
@@ -44,6 +53,15 @@
   --avatar-ring: rgba(255, 255, 255, 0.7); /* = HUD --rail-me-ring */
 }
 
+/* The count, the dot and the corner picture sit over the rings above, which are generated last and would
+   otherwise cover what reaches the circle's edge. This rule stays after `.root > *`: the two have the same
+   specificity, so the later one sets the layer. */
+.badge,
+.indicator,
+.cornerArt {
+  z-index: 3;
+}
+
 /* The count: 16px with its 2px shadow ring, 5px in from the circle's top and right. A caller's container may
    set --rail-badge-top and --rail-badge-right for a button drawn otherwise.
    a11y exception countbadge-contrast (docs/ui-standards.md): snow on ruby is 3.6:1. */
@@ -51,7 +69,6 @@
   position: absolute;
   top: var(--rail-badge-top, 5px);
   right: var(--rail-badge-right, 5px);
-  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -78,7 +95,6 @@
   position: absolute;
   top: 3px;
   right: 0;
-  z-index: 2;
   width: 7.3px;
   height: 7.3px;
   border-radius: var(--dcl-radius-full);
@@ -90,7 +106,6 @@
   position: absolute;
   top: -3px;
   right: -3px;
-  z-index: 2;
   width: 14px;
   height: 14px;
   pointer-events: none;

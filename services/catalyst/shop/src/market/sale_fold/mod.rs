@@ -1,11 +1,13 @@
 //! The common sales prefix. Check each walk's history identity before
 //! publishing. A normal advance preserves its identity and covered prefix.
+#[cfg(test)]
+mod admission_tests;
 mod creators;
 mod last_sale;
 mod settlements;
 mod trade_prices;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, ensure};
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -15,10 +17,92 @@ use uuid::Uuid;
 use super::casts;
 use super::chain_walk::{self, ChainNet};
 use super::{ethereum_sales, listings, nft_index, sale_history, sales_index, trade_events};
-use crate::chain_index::rpc::Rpc;
+use crate::chain_index::rpc::{BlockHeader, Rpc};
 
 // The input decoder version is independent of how public sales are derived.
 pub(super) const PUBLICATION_VERSION: i32 = 5;
+
+/// The receipt reads, and apart from them the creator reads, the fold keeps
+/// in flight at once inside its transaction. Their answers are applied to the
+/// transaction one at a time, in the order of their batches, so at most this
+/// many response bodies are held: the one being applied and the reads still
+/// in flight behind it.
+pub(super) const RPC_READS_IN_FLIGHT: usize = 2;
+
+/// The fold transaction's own idle-in-transaction bound, set with `SET LOCAL`
+/// so it ends with the transaction (the pool's is 30 s, and its acquire hook
+/// resets only the statement bound and `application_name`).
+///
+/// Between SQL statements the server sees the transaction as idle while
+/// the fold waits for RPC. A receipt batch followed by its headers normally
+/// takes two requests. After updating creator_attempted_at, the fold also
+/// reads headers and the first creator batch before its next statement.
+/// With two reads in flight, each next result adds at most its own requests
+/// to the wait. The five-minute budget covers five 60 s requests, allowing
+/// three individual reads of omitted headers after a two-request gap.
+///
+/// A read without a write extends the same idle gap. This includes failed
+/// receipts and creator groups without usable answers. All receipt batches
+/// precede their single-call retries. If the provider refuses every batch,
+/// one gap can span all batches and all retries started before the retry
+/// deadline. Mandatory reads and in-flight work can still cross the idle
+/// bound. The session then ends and a later pass retries the fold.
+///
+/// The bound applies to each gap, not to the transaction: a fold whose gaps
+/// each stay under it keeps its transaction id until it commits, however
+/// many gaps it has. Meanwhile the Account listings settle (600 s deadline)
+/// waits and the vacuum horizon stays behind it.
+const FOLD_IDLE_TIMEOUT: &str = "SET LOCAL idle_in_transaction_session_timeout = '5min'";
+
+/// Track cancellations and errors as well as successful folds. A dropped
+/// transaction can still have server-side rollback work outstanding.
+struct FoldTimer {
+    started: std::time::Instant,
+    network: &'static str,
+    committed: bool,
+}
+
+impl Drop for FoldTimer {
+    fn drop(&mut self) {
+        let outcome = if self.committed {
+            "committed"
+        } else {
+            "abandoned"
+        };
+        sale_history::FOLD_TRANSACTION_SECONDS
+            .handle([self.network, outcome])
+            .record(self.started.elapsed().as_secs_f64());
+    }
+}
+
+/// Headers read for this pass. The window end is checked again against
+/// the provider before publication, even when every receipt uses that block.
+struct FoldReads<'a> {
+    rpc: &'a Rpc<'a>,
+    headers: HashMap<u64, BlockHeader>,
+    retry_until: std::time::Instant,
+}
+
+impl FoldReads<'_> {
+    /// Allow two full request timeouts for work before deferring expensive
+    /// single-call fallback. Already started reads finish and the next fold
+    /// can retry unresolved receipts. Mandatory proofs have no such shortcut.
+    const RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
+    async fn missing_headers(
+        &self,
+        heights: BTreeSet<u64>,
+    ) -> anyhow::Result<HashMap<u64, BlockHeader>> {
+        let missing: Vec<_> = heights
+            .into_iter()
+            .filter(|h| !self.headers.contains_key(h))
+            .collect();
+        let (mut found, _) = self.rpc.block_headers(&missing).await?;
+        // An unexpected result in a batch must never replace a cached header.
+        found.retain(|h, _| missing.binary_search(h).is_ok());
+        Ok(found)
+    }
+}
 
 fn venue_query(
     net: ChainNet,
@@ -226,11 +310,63 @@ async fn marker(c: &mut PgConnection, net: ChainNet) -> Result<Option<Marker>, s
         .await
 }
 
+/// Who reads the inputs: a read's admission, which withholds on any change to
+/// a late collection's backfill, or the pass, which needs the changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    Admission,
+    Pass,
+}
+
+/// A late collection (a watch with a `backfill_from_block`) still owed a
+/// backfill or a refold, as `nft_contract_backfill_owed_idx`'s predicate.
+fn backfill_owed_sql() -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM shop.nft_contract WHERE network = $1 AND backfill_from_block IS NOT NULL \
+         AND (refold_owed OR ({})))",
+        super::nft_index::BACKFILL_PENDING_SQL
+    )
+}
+
+/// The admission's backfill check: the late collections' count, whether any
+/// key's current backfill differs from the covered one, and whether one is
+/// owed. Three one-row probes of state the triggers keep exact
+/// (`shop.sale_backfill_state`, `shop.sale_backfill_change`); the count is
+/// NULL when the network has no state row.
+fn admission_backfill_sql() -> String {
+    format!(
+        "SELECT (SELECT late_collections FROM shop.sale_backfill_state WHERE network = $1), \
+             EXISTS (SELECT 1 FROM shop.sale_backfill_change WHERE network = $1), {}",
+        backfill_owed_sql()
+    )
+}
+
+/// The pass's backfill tuple in one statement, so a bare pooled connection
+/// reads it in one snapshot: the count, whether one is owed, the earliest
+/// changed block, and each changed key as `address/current/covered`, in
+/// address order. The changed keys drive the joins.
+fn pass_backfill_sql() -> String {
+    format!(
+        "SELECT (SELECT late_collections FROM shop.sale_backfill_state WHERE network = $1), {}, d.first, d.changes \
+         FROM (SELECT min(least(k.backfill_from_block, s.backfill_from_block)) AS first, \
+                      coalesce(array_agg(c.contract_address || '/' || coalesce(k.backfill_from_block::text, '-') || '/' \
+                                         || coalesce(s.backfill_from_block::text, '-') ORDER BY c.contract_address), \
+                               '{{}}'::text[]) AS changes \
+               FROM shop.sale_backfill_change c \
+               LEFT JOIN shop.nft_contract k ON k.network = c.network AND k.contract_address = c.contract_address \
+                    AND k.backfill_from_block IS NOT NULL \
+               LEFT JOIN shop.sale_covered_collection s ON s.network = c.network AND s.contract_address = c.contract_address \
+               WHERE c.network = $1) d",
+        backfill_owed_sql()
+    )
+}
+
 async fn inputs(
     c: &mut PgConnection,
     net: ChainNet,
     now: DateTime<Utc>,
     through: Option<i64>,
+    reader: Reader,
 ) -> anyhow::Result<Option<Inputs>> {
     let rows: Vec<Input> = sqlx::query_as(include_str!("inputs.sql"))
         .bind(net.db_name())
@@ -260,24 +396,43 @@ async fn inputs(
     let Some(common) = rows.iter().map(|r| r.folded_block).min() else {
         return Ok(None);
     };
-    let (late_collections, first_backfill, collection_changes, owed): (i64, Option<i64>, Vec<String>, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH current AS (SELECT contract_address,backfill_from_block,refold_owed OR ({backfill_pending}) AS owed
-             FROM shop.nft_contract WHERE network=$1 AND backfill_from_block IS NOT NULL),
-         saved AS (SELECT contract_address,backfill_from_block FROM shop.sale_covered_collection WHERE network=$1),
-         compared AS (SELECT contract_address,c.backfill_from_block AS new,s.backfill_from_block AS old,c.owed
-             FROM current c FULL JOIN saved s USING(contract_address))
-         SELECT count(new),min(least(new,old)) FILTER (WHERE new IS DISTINCT FROM old),
-             coalesce(array_agg(contract_address||'/'||coalesce(new::text,'-')||'/'||coalesce(old::text,'-') ORDER BY contract_address)
-                      FILTER (WHERE new IS DISTINCT FROM old),'{{}}'::text[]),coalesce(bool_or(owed),false)
-         FROM compared",
-        backfill_pending = super::nft_index::BACKFILL_PENDING_SQL,
-    )))
-        .bind(net.db_name()).fetch_one(&mut *c).await?;
-    let undiscovered:bool=sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM shop.collections c JOIN shop.chain_cursor n ON n.network=c.network AND n.indexer='nft'
-         WHERE c.network=$1 AND c.created_at<=n.last_block_time AND NOT EXISTS
-           (SELECT FROM shop.nft_contract k WHERE k.network=c.network AND k.contract_address=c.contract_address))")
-        .bind(net.db_name()).fetch_one(&mut *c).await?;
+    // The late collections and the covered ones, kept by the triggers of
+    // `shop.nft_contract` and `shop.sale_covered_collection`. A network
+    // without its state row withholds.
+    let (late_collections, first_backfill, collection_changes, owed) = match reader {
+        Reader::Admission => {
+            let (late, changed, owed): (Option<i64>, bool, bool) =
+                sqlx::query_as(sqlx::AssertSqlSafe(admission_backfill_sql()))
+                    .bind(net.db_name())
+                    .fetch_one(&mut *c)
+                    .await?;
+            // A changed backfill fails `covers`: only the pass reads which.
+            if changed {
+                return Ok(None);
+            }
+            (late, None, Vec::new(), owed)
+        }
+        Reader::Pass => {
+            let (late, owed, first, changes): (Option<i64>, bool, Option<i64>, Vec<String>) =
+                sqlx::query_as(sqlx::AssertSqlSafe(pass_backfill_sql()))
+                    .bind(net.db_name())
+                    .fetch_one(&mut *c)
+                    .await?;
+            (late, first, changes, owed)
+        }
+    };
+    let Some(late_collections) = late_collections else {
+        return Ok(None);
+    };
+    // A collection created by the nft walk's last block time that the walk
+    // has no watch for: the set triggers keep exact at every commit
+    // (`shop.nft_watch_missing`). Its earliest creation time is the first
+    // entry of its (network, created_at) index, so the read is one probe
+    // whatever the set holds, not a probe of every collection for its watch.
+    let undiscovered: bool = sqlx::query_scalar(UNDISCOVERED_SQL)
+        .bind(net.db_name())
+        .fetch_one(&mut *c)
+        .await?;
     // A Bought line outside the current catalogue may name a late genuine
     // collection. Only a complete factory walk through that purchase can
     // distinguish it from an unrelated address.
@@ -344,8 +499,37 @@ pub async fn snapshot(
     nets: &[ChainNet],
     now: DateTime<Utc>,
 ) -> anyhow::Result<Option<SalesSnapshot>> {
+    page_snapshot(pool, nets, now, false).await
+}
+
+pub(super) async fn page_snapshot(
+    pool: &PgPool,
+    nets: &[ChainNet],
+    now: DateTime<Utc>,
+    category: bool,
+) -> anyhow::Result<Option<SalesSnapshot>> {
     ensure!(!nets.is_empty(), "a sales snapshot needs a network");
     let mut tx = pool.begin().await?;
+    if category {
+        // TRUNCATE bypasses MVCC. Before the first snapshot, allow a short
+        // autovacuum truncation to finish. Bound waiting on exclusive DDL.
+        sqlx::query("SET LOCAL lock_timeout='250ms'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "LOCK TABLE shop.sale_asset, shop.sale_execution, shop.sale_payment,
+            shop.items, shop.nft_event, shop.v1_royalty_collection, shop.v1_royalty_item,
+            shop.sale_category, shop.sale_category_dirty, shop.sale_category_scan, shop.sale_category_item_epoch,
+            shop.collections, shop.collection_seed, shop.collection_event,
+            shop.mirror_state, shop.collection_projection, shop.sale_publication
+            IN ACCESS SHARE MODE",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("SET LOCAL lock_timeout TO DEFAULT")
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
@@ -385,7 +569,8 @@ async fn valid(
     let Some(marker) = marker(c, net).await? else {
         return Ok(None);
     };
-    let Some(inputs) = inputs(c, net, now, Some(marker.block_number)).await? else {
+    let Some(inputs) = inputs(c, net, now, Some(marker.block_number), Reader::Admission).await?
+    else {
         return Ok(None);
     };
     let Some(at) = marker.published_at else {
@@ -605,8 +790,26 @@ pub(super) async fn rollups(
 }
 
 pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow::Result<()> {
+    run_pass(pool, rpc, net, FoldReads::RETRY_BUDGET).await
+}
+
+#[cfg(test)]
+pub(super) async fn pass_without_retry_budget(
+    pool: &PgPool,
+    rpc: &Rpc<'_>,
+    net: ChainNet,
+) -> anyhow::Result<()> {
+    run_pass(pool, rpc, net, std::time::Duration::ZERO).await
+}
+
+async fn run_pass(
+    pool: &PgPool,
+    rpc: &Rpc<'_>,
+    net: ChainNet,
+    retry_budget: std::time::Duration,
+) -> anyhow::Result<()> {
     let mut c = pool.acquire().await?;
-    let Some(start) = inputs(&mut c, net, Utc::now(), None).await? else {
+    let Some(start) = inputs(&mut c, net, Utc::now(), None, Reader::Pass).await? else {
         return Ok(());
     };
     let previous = marker(&mut c, net).await?;
@@ -689,9 +892,11 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         .chain(preserved_marker.iter().map(|m| m.block_number))
         .map(casts::to_u64)
         .collect::<Result<_, _>>()?;
-    let (blocks, _) = rpc
-        .block_headers(&headers.into_iter().collect::<Vec<_>>())
+    let (mut blocks, _) = rpc
+        .block_headers(&headers.iter().copied().collect::<Vec<_>>())
         .await?;
+    // Never let a spurious batch result stand in for a later header read.
+    blocks.retain(|height, _| headers.contains(height));
     for (height, expected) in start.cursor_headers() {
         ensure!(
             blocks[&casts::to_u64(height)?].hash == expected,
@@ -713,9 +918,20 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
             "sales prefix changed branch"
         );
     }
-    let hash = &blocks[&to_block].hash;
+    let hash = blocks[&to_block].hash.clone();
     let mana = listings::mana_token(net.chain_id()).context("missing MANA deployment")?;
     let mut tx = pool.begin().await?;
+    let mut timer = FoldTimer {
+        started: std::time::Instant::now(),
+        network: net.db_name(),
+        committed: false,
+    };
+    let mut reads = FoldReads {
+        rpc,
+        headers: blocks,
+        retry_until: timer.started + retry_budget,
+    };
+    sqlx::query(FOLD_IDLE_TIMEOUT).execute(&mut *tx).await?;
     let mut days: Vec<i64> = Vec::new();
     // The block through which `shop.nft_last_sale` holds the ledger. A table
     // without a publication kept for its generation (none yet, its coverage
@@ -746,9 +962,10 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         repair_ids(&mut tx, net, from).await?;
     }
     write_rows(&mut tx, net, from, to).await?;
-    let (creator_days, corrected_creators) = creators::write(&mut tx, rpc, net, from, to).await?;
+    let (creator_days, corrected_creators) =
+        creators::write(&mut tx, &mut reads, net, from, to).await?;
     let (payment_days, corrected_payments, mut receipt_asset_changes) =
-        settlements::write(&mut tx, rpc, net, from, to, mana).await?;
+        settlements::write(&mut tx, &reads, net, from, to, mana).await?;
     days.extend(creator_days);
     days.extend(payment_days);
     let upgrading_rollups = previous
@@ -855,8 +1072,11 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         mana,
     )
     .await?;
+    // The end witness follows every receipt, header and creator read above.
+    // Sample the head only after verifying the witness. While the witness
+    // is in flight this prefix may leave the publishable range.
     let point = rpc.block_header(to_block).await?;
-    ensure!(point.hash == *hash, "sales prefix changed during fold");
+    ensure!(point.hash == hash, "sales prefix changed during fold");
     let head = rpc.head_block().await?;
     let previously_published = previous
         .as_ref()
@@ -882,7 +1102,7 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         changes(&mut tx, net).await? == pending,
         "sales input change proof moved during fold"
     );
-    let end = inputs(&mut tx, net, Utc::now(), Some(start.common))
+    let end = inputs(&mut tx, net, Utc::now(), Some(start.common), Reader::Pass)
         .await?
         .context("sales inputs withdrawn during fold")?;
     ensure!(
@@ -986,7 +1206,10 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
             );
         }
     }
+    super::creator_rail::publish(&mut tx, net, super::creator_rail::Writer::Sales).await?;
     tx.commit().await?;
+    timer.committed = true;
+    drop(timer);
     let reason = prefix.err().or_else(|| {
         (from == initial && previous.as_ref().is_some_and(|m| m.block_number > initial))
             .then_some("no_surviving_prefix")
@@ -997,6 +1220,183 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
             .increment(1);
     }
     Ok(())
+}
+
+/// Whether `$1` has a collection created by its nft walk's last block time
+/// that the walk has no watch for (`sale_fold::inputs`).
+const UNDISCOVERED_SQL: &str = "SELECT coalesce((SELECT min(m.created_at) FROM shop.nft_watch_missing m WHERE m.network = $1) \
+     <= (SELECT n.last_block_time FROM shop.chain_cursor n WHERE n.indexer = 'nft' AND n.network = $1), false)";
+
+#[cfg(test)]
+mod undiscovered_tests {
+    use sqlx::PgPool;
+
+    /// The anti-join the coverage check read before the set.
+    const ANTI_JOIN: &str = "SELECT EXISTS(SELECT FROM shop.collections c JOIN shop.chain_cursor n \
+             ON n.network = c.network AND n.indexer = 'nft' \
+         WHERE c.network = $1 AND c.created_at <= n.last_block_time AND NOT EXISTS \
+             (SELECT FROM shop.nft_contract k WHERE k.network = c.network AND k.contract_address = c.contract_address))";
+
+    async fn both(pool: &PgPool, step: &str) -> [bool; 2] {
+        let mut answers = [false; 2];
+        for (i, network) in ["matic", "ethereum"].into_iter().enumerate() {
+            let check: bool = sqlx::query_scalar(super::UNDISCOVERED_SQL)
+                .bind(network)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            let old: bool = sqlx::query_scalar(ANTI_JOIN)
+                .bind(network)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            assert_eq!(check, old, "{step}: {network}");
+            answers[i] = check;
+        }
+        answers
+    }
+
+    async fn run(pool: &PgPool, sql: &str) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn cursor(pool: &PgPool, network: &str, time: Option<i64>) {
+        sqlx::query(
+            "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, full_history, last_block_time) \
+             VALUES ('nft', $1, 1, 1, true, $2) \
+             ON CONFLICT (indexer, network) DO UPDATE SET last_block_time = EXCLUDED.last_block_time",
+        )
+        .bind(network)
+        .bind(time)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn collection(network: &str, address: &str, created_at: i64) -> String {
+        format!(
+            "INSERT INTO shop.collections (network, contract_address, chain_id, name, creator, owner, urn, is_completed, \
+                 is_approved, is_editable, created_at, updated_at, reviewed_at, mirrored_at) \
+             VALUES ('{network}', '{address}', 1, 'c', '{address}', '{address}', 'urn:{address}', true, true, false, \
+                 {created_at}, 0, 0, timezone('UTC', now()))"
+        )
+    }
+
+    #[tokio::test]
+    async fn an_open_account_reader_keeps_the_missing_watch_across_a_reseed() {
+        use crate::market::account_listing::{Mode, mode};
+        use crate::market::tests::support::OwnDb;
+
+        let Some(db) = OwnDb::create("account_watch_reset").await else {
+            return;
+        };
+        // The index job installs the TRUNCATE guards before any build.
+        crate::market::account_listing::install(&db.pool)
+            .await
+            .unwrap();
+        cursor(&db.pool, "matic", Some(100)).await;
+        run(
+            &db.pool,
+            &collection("matic", "0x00000000000000000000000000000000000000a1", 100),
+        )
+        .await;
+        let mut reader = db.pool.begin().await.unwrap();
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *reader)
+            .await
+            .unwrap();
+        assert!(matches!(
+            mode(&mut reader, chrono::Utc::now()).await.unwrap(),
+            Mode::Exact("pre_cutover")
+        ));
+
+        // The reader has its snapshot and has yet to open the missing-watch table.
+        let error = sqlx::query("TRUNCATE shop.nft_watch_missing")
+            .execute(&db.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some("55000")
+        );
+
+        let mut writer = db.pool.begin().await.unwrap();
+        sqlx::raw_sql(
+            "DELETE FROM shop.nft_watch_missing;
+            INSERT INTO shop.nft_watch_missing(network,contract_address,created_at)
+            SELECT c.network,c.contract_address,c.created_at FROM shop.collections c
+            WHERE NOT EXISTS (SELECT FROM shop.nft_contract w
+                WHERE (w.network,w.contract_address)=(c.network,c.contract_address))",
+        )
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        writer.commit().await.unwrap();
+        for query in [super::UNDISCOVERED_SQL, ANTI_JOIN] {
+            assert!(
+                sqlx::query_scalar::<_, bool>(query)
+                    .bind("matic")
+                    .fetch_one(&mut *reader)
+                    .await
+                    .unwrap()
+            );
+        }
+        reader.commit().await.unwrap();
+        assert_eq!(both(&db.pool, "after reseed").await, [true, false]);
+        db.drop().await;
+    }
+
+    /// The check reads what the anti-join read, on both networks, around the
+    /// nft walk's time: an unwatched collection created at that time counts,
+    /// one created after it does not, a watched one never does, and neither
+    /// does any collection of a network whose walk has no time.
+    #[tokio::test]
+    async fn the_check_answers_as_the_anti_join() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let (a, b, e) = (
+            "0x00000000000000000000000000000000000000a1",
+            "0x00000000000000000000000000000000000000b1",
+            "0x00000000000000000000000000000000000000e1",
+        );
+        assert_eq!(both(&pool, "empty").await, [false, false]);
+        run(&pool, &collection("matic", a, 100)).await;
+        run(&pool, &collection("ethereum", e, 50)).await;
+        assert_eq!(both(&pool, "no walk").await, [false, false]);
+        cursor(&pool, "matic", None).await;
+        cursor(&pool, "ethereum", None).await;
+        assert_eq!(both(&pool, "a walk with no time").await, [false, false]);
+        cursor(&pool, "matic", Some(99)).await;
+        cursor(&pool, "ethereum", Some(49)).await;
+        assert_eq!(both(&pool, "created after the walk").await, [false, false]);
+        cursor(&pool, "matic", Some(100)).await;
+        assert_eq!(
+            both(&pool, "created at the walk's time").await,
+            [true, false]
+        );
+        cursor(&pool, "ethereum", Some(1_000)).await;
+        assert_eq!(both(&pool, "both networks").await, [true, true]);
+        run(
+            &pool,
+            &format!("INSERT INTO shop.nft_contract (network, contract_address, walked_from_block) VALUES ('matic', '{a}', 1)"),
+        )
+        .await;
+        assert_eq!(both(&pool, "watched").await, [false, true]);
+        run(&pool, &collection("matic", b, 101)).await;
+        assert_eq!(both(&pool, "a later one").await, [false, true]);
+        cursor(&pool, "matic", Some(101)).await;
+        assert_eq!(both(&pool, "the walk reaches it").await, [true, true]);
+        run(
+            &pool,
+            &format!("DELETE FROM shop.collections WHERE contract_address IN ('{b}', '{e}')"),
+        )
+        .await;
+        assert_eq!(both(&pool, "deleted").await, [false, false]);
+    }
 }
 
 /// A published sales history written directly, for a test of what a reader

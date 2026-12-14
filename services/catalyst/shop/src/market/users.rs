@@ -2,26 +2,21 @@
 //! `urn-token` and `names-only` forms over the `nft` index
 //! (`owned_items::owned_copies`, the unavailable envelope until it is
 //! published and recent) and the names subgraph reader
-//! (`graph::owned_names`; 30 s each) with the economy
-//! usage-grant overlay: an active grant whose `unlock_at` lies ahead is one
-//! more element, `status: "leased"` with its `unlockAt`, never mistaken for
-//! an owned copy of the same URN. Pages are 1-based as the old
+//! (`graph::owned_names`; 30 s each). Pages are 1-based as the old
 //! `PaginatedResponse::new_1based` made them; `totalItems` counts distinct
 //! URNs on the flat wearable and emote lists.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
 use serde::Serialize;
-use sqlx::Row;
 
 use super::graph;
 use super::owned_items::{self, OwnedCopy};
 use super::readers;
-use super::wire::{Params, fix_urn};
+use super::wire::Params;
 use super::{MarketplaceState, SharedState};
 
 pub const FIRST_DEFAULT: i64 = 100;
@@ -136,12 +131,6 @@ pub struct ProfileWearable {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub price: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub status: Option<String>,
-    #[serde(rename = "unlockAt", skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
-    pub unlock_at: Option<i64>,
 }
 
 pub type ProfileEmote = ProfileWearable;
@@ -217,93 +206,9 @@ pub struct GroupedWearable {
     #[serde(rename = "itemType", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub item_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub status: Option<String>,
-    #[serde(rename = "unlockAt", skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
-    pub unlock_at: Option<i64>,
 }
 
-#[derive(Debug, Clone)]
-pub struct UsageGrant {
-    pub urn: String,
-    pub token_id: Option<String>,
-    pub category: String,
-    pub unlock_at: i64,
-}
-
-/// The owner's active, still-locked grants, newest first.
-pub async fn active_grants(state: &MarketplaceState, owner: &str) -> Vec<UsageGrant> {
-    let rows = sqlx::query("SELECT urn, token_id, category, unlock_at FROM shop.usage_grants WHERE grantee_address = $1 AND status = 'active' AND unlock_at > $2 ORDER BY granted_at DESC LIMIT 1000")
-        .bind(owner.to_lowercase())
-        .bind(Utc::now().naive_utc())
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
-    rows.iter()
-        .map(|r| UsageGrant {
-            urn: fix_urn(&r.get::<String, _>("urn")),
-            token_id: r.get("token_id"),
-            category: r.get("category"),
-            unlock_at: r
-                .get::<chrono::NaiveDateTime, _>("unlock_at")
-                .and_utc()
-                .timestamp_millis(),
-        })
-        .collect()
-}
-
-/// A grant as an owned-copy row: name and rarity from the items mirror when
-/// it has the URN.
-async fn grants_as_copies(
-    state: &MarketplaceState,
-    grants: &[UsageGrant],
-    category: &str,
-) -> Vec<(OwnedCopy, i64)> {
-    let wanted: Vec<&UsageGrant> = grants.iter().filter(|g| g.category == category).collect();
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    let urns: Vec<String> = wanted.iter().map(|g| g.urn.clone()).collect();
-    let rows = sqlx::query("SELECT urn, name, rarity, category, price::text AS price FROM shop.items WHERE urn = ANY($1)").bind(&urns).fetch_all(&state.pool).await.unwrap_or_default();
-    let meta: HashMap<String, (String, String, String, String)> = rows
-        .iter()
-        .map(|r| {
-            (
-                r.get("urn"),
-                (
-                    r.get("name"),
-                    r.get("rarity"),
-                    r.get("category"),
-                    r.get("price"),
-                ),
-            )
-        })
-        .collect();
-    wanted
-        .into_iter()
-        .map(|g| {
-            let (name, rarity, item_category, price) =
-                meta.get(&g.urn).cloned().unwrap_or_default();
-            (
-                OwnedCopy {
-                    urn: g.urn.clone(),
-                    token_id: g.token_id.clone().unwrap_or_else(|| "0".to_string()),
-                    transferred_at: 0,
-                    price,
-                    rarity,
-                    name,
-                    category: item_category,
-                    item_type: String::new(),
-                },
-                g.unlock_at,
-            )
-        })
-        .collect()
-}
-
-fn profile_row(c: &OwnedCopy, leased: Option<i64>) -> ProfileWearable {
+fn profile_row(c: &OwnedCopy) -> ProfileWearable {
     ProfileWearable {
         urn: c.urn.clone(),
         id: format!("{}:{}", c.urn, c.token_id),
@@ -313,8 +218,6 @@ fn profile_row(c: &OwnedCopy, leased: Option<i64>) -> ProfileWearable {
         name: c.name.clone(),
         rarity: c.rarity.clone(),
         price: Some(c.price.clone()),
-        status: leased.map(|_| "leased".to_string()),
-        unlock_at: leased,
     }
 }
 
@@ -322,16 +225,15 @@ async fn owned_or_unavailable(
     state: &MarketplaceState,
     owner: &str,
     category: &str,
-) -> Result<Vec<OwnedCopy>, Response> {
+) -> Result<std::sync::Arc<Vec<OwnedCopy>>, Response> {
     let gate =
         owned_items::require_inventory(state, category, super::internal_server_error).await?;
     owned_items::owned_copies(state, gate, owner, category)
         .await
-        .map(|c| (*c).clone())
         .map_err(|e| e.into_response(|m| readers::upstream_failed("/v1/users", m)))
 }
 
-/// The flat list: owned copies newest first, then the leased grants.
+/// The flat list: owned copies newest first.
 pub async fn profile_assets(
     state: &MarketplaceState,
     owner: &str,
@@ -340,44 +242,24 @@ pub async fn profile_assets(
     skip: i64,
 ) -> Result<(Vec<ProfileWearable>, i64, i64), Response> {
     let owned = owned_or_unavailable(state, owner, category).await?;
-    let grants = active_grants(state, owner).await;
-    let leased = grants_as_copies(state, &grants, category).await;
-    let mut rows: Vec<ProfileWearable> = owned.iter().map(|c| profile_row(c, None)).collect();
-    rows.extend(
-        leased
-            .iter()
-            .map(|(c, unlock)| profile_row(c, Some(*unlock))),
-    );
-    let total = crate::market::casts::len_i64(rows.len());
-    let total_items = rows
+    let page: Vec<_> = owned
         .iter()
-        .map(|r| r.urn.as_str())
-        .collect::<std::collections::HashSet<_>>()
-        .len();
-    let total_items = crate::market::casts::len_i64(total_items);
-    Ok((
-        rows.into_iter()
-            .skip(crate::market::casts::page(skip))
-            .take(crate::market::casts::page(first))
-            .collect(),
-        total,
-        total_items,
-    ))
+        .skip(crate::market::casts::page(skip))
+        .take(crate::market::casts::page(first))
+        .map(profile_row)
+        .collect();
+    let total = crate::market::casts::len_i64(owned.len());
+    let total_items = crate::market::casts::len_i64(
+        owned
+            .iter()
+            .map(|c| c.urn.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+    );
+    Ok((page, total, total_items))
 }
 
-fn item_type_of(category: &str, urn: &str, is_smart: bool) -> &'static str {
-    if category == "emote" {
-        "emote_v1"
-    } else if is_smart {
-        "smart_wearable_v1"
-    } else if urn.contains(":collections-v1:") || urn.contains(":off-chain:base-avatars:") {
-        "wearable_v1"
-    } else {
-        "wearable_v2"
-    }
-}
-
-/// One row per URN over owned copies and grants, with the old filters
+/// One row per URN over owned copies, with the old filters
 /// (`category`, `rarity`, `name`, `itemType`) and sorts.
 pub async fn grouped_assets(
     state: &MarketplaceState,
@@ -386,28 +268,8 @@ pub async fn grouped_assets(
     f: &UserAssetsFilters,
 ) -> Result<(Vec<GroupedWearable>, i64), Response> {
     let owned = owned_or_unavailable(state, owner, category).await?;
-    let grants = active_grants(state, owner).await;
-    let leased = grants_as_copies(state, &grants, category).await;
     let mut groups: BTreeMap<String, GroupedWearable> = BTreeMap::new();
-    let smart: HashMap<String, bool> = if category == "wearable" && !owned.is_empty() {
-        let urns: Vec<String> = owned.iter().map(|c| c.urn.clone()).collect();
-        sqlx::query("SELECT urn, is_smart FROM shop.items WHERE urn = ANY($1)")
-            .bind(&urns)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(|r| (r.get("urn"), r.get("is_smart")))
-            .collect()
-    } else {
-        HashMap::new()
-    };
-    let all: Vec<(&OwnedCopy, Option<i64>)> = owned
-        .iter()
-        .map(|c| (c, None))
-        .chain(leased.iter().map(|(c, u)| (c, Some(*u))))
-        .collect();
-    for (c, lease) in all {
+    for c in owned.iter() {
         let g = groups
             .entry(c.urn.clone())
             .or_insert_with(|| GroupedWearable {
@@ -419,16 +281,7 @@ pub async fn grouped_assets(
                 min_transferred_at: c.transferred_at.to_string(),
                 max_transferred_at: c.transferred_at.to_string(),
                 category: c.category.clone(),
-                item_type: (category == "wearable").then(|| {
-                    item_type_of(
-                        category,
-                        &c.urn,
-                        smart.get(&c.urn).copied().unwrap_or(false),
-                    )
-                    .to_string()
-                }),
-                status: None,
-                unlock_at: None,
+                item_type: (category == "wearable").then(|| c.item_type.clone()),
             });
         g.individual_data.push(IndividualData {
             id: format!("{}:{}", c.urn, c.token_id),
@@ -449,12 +302,6 @@ pub async fn grouped_assets(
             .max(c.transferred_at);
         g.min_transferred_at = min.to_string();
         g.max_transferred_at = max.to_string();
-        if let Some(unlock) = lease
-            && g.status.is_none()
-        {
-            g.status = Some("leased".to_string());
-            g.unlock_at = Some(unlock);
-        }
     }
     let mut rows: Vec<GroupedWearable> = groups.into_values().collect();
     if let Some(cat) = &f.category {
@@ -516,12 +363,12 @@ pub async fn urn_tokens(
     let total = crate::market::casts::len_i64(owned.len());
     Ok((
         owned
-            .into_iter()
+            .iter()
             .skip(crate::market::casts::page(skip))
             .take(crate::market::casts::page(first))
             .map(|c| UrnToken {
-                urn: c.urn,
-                token_id: c.token_id,
+                urn: c.urn.clone(),
+                token_id: c.token_id.clone(),
             })
             .collect(),
         total,
@@ -722,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn a_leased_row_carries_its_status_and_an_owned_one_does_not() {
+    fn an_owned_row_keeps_its_wire_shape_and_the_params_clamp() {
         let copy = OwnedCopy {
             urn: "urn:decentraland:ethereum:collections-v2:0xabc:0".into(),
             token_id: "3".into(),
@@ -733,29 +580,11 @@ mod tests {
             category: "eyewear".into(),
             item_type: "wearable_v2".into(),
         };
-        let owned = serde_json::to_value(profile_row(&copy, None)).unwrap();
+        let owned = serde_json::to_value(profile_row(&copy)).unwrap();
         assert_eq!(
             owned,
             json!({ "urn": copy.urn, "id": format!("{}:3", copy.urn), "tokenId": "3", "category": "eyewear", "transferredAt": "300", "name": "Item", "rarity": "common", "price": "10" })
         );
-        let leased = serde_json::to_value(profile_row(&copy, Some(1_700_000_000_000))).unwrap();
-        assert_eq!(
-            (leased["status"].as_str(), leased["unlockAt"].as_i64()),
-            (Some("leased"), Some(1_700_000_000_000))
-        );
-        assert_eq!(
-            item_type_of(
-                "wearable",
-                "urn:decentraland:off-chain:base-avatars:hat",
-                false
-            ),
-            "wearable_v1"
-        );
-        assert_eq!(
-            item_type_of("wearable", &copy.urn, true),
-            "smart_wearable_v1"
-        );
-        assert_eq!(item_type_of("emote", &copy.urn, false), "emote_v1");
         let f = parse_user_assets_params(&[
             ("limit".to_string(), "5000".to_string()),
             ("offset".to_string(), "-2".to_string()),

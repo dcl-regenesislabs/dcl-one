@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use bevy::{
     diagnostic::FrameCount,
-    math::DVec3,
+    math::{DVec2, DVec3},
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -13,7 +13,7 @@ use common::{
     structs::{
         avatar_tilt_quat, AppConfig, AvatarDynamicState, EngineMovementControl, LocomotionSpeeds,
         PlayerModifiers, PrimaryPlayerRes, PrimaryUser, SceneDrivenAnim,
-        SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest,
+        SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest, EMOTE_TRANSITION_SECONDS,
     },
 };
 use dcl_component::{
@@ -74,6 +74,7 @@ impl Plugin for AvatarMovementPlugin {
         app.register_required_components::<RendererSceneContext, MovementPeriod>();
         app.init_resource::<CollisionPush>();
         app.init_resource::<CentralCollisions>();
+        app.init_resource::<PenetrationBounds>();
         app.init_resource::<SceneDrivenAnimationFeedback>();
 
         app.add_systems(Update, broadcast_movement_info.in_set(SceneSets::Init));
@@ -89,9 +90,12 @@ impl Plugin for AvatarMovementPlugin {
                 update_priority_scene.after(
                     ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
                 ),
-                update_scene_driven_animation.after(
-                    ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
-                ),
+                update_scene_driven_animation
+                    .after(
+                        ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
+                    )
+                    .before(avatar::animate::animate)
+                    .before(avatar::animate::play_scene_driven_sounds),
                 start_movement_periods,
             )
                 .in_set(SceneSets::PostLoop),
@@ -168,6 +172,9 @@ fn update_priority_scene(
 // Resolves the active scene's `MovementAnimation.src` against the scene content map
 // (path -> content hash) and writes a ready-to-play request onto the primary player's
 // `SceneDrivenAnim` component for the avatar animation system to consume.
+//
+// A held physics suppression does not stop it: the engine moves the avatar itself then and reports
+// that velocity (`AvatarMovementInfo::actual_velocity`), and the scene still animates the avatar.
 fn update_scene_driven_animation(
     mut commands: Commands,
     player: Query<(Entity, &ActivePlayerComponent<AvatarMovement>), With<PrimaryUser>>,
@@ -239,7 +246,7 @@ fn update_scene_driven_animation(
             r#loop: anim.r#loop,
             speed: anim.speed,
             idle: anim.idle,
-            transition_seconds: anim.transition_seconds.unwrap_or(0.2),
+            transition_seconds: anim.transition_seconds.unwrap_or(EMOTE_TRANSITION_SECONDS),
             seek: anim.playback_time,
             sounds,
             movement_scene: is_startup_portable(ctx, &portables),
@@ -266,12 +273,25 @@ pub struct AvatarMovement {
     pub tilt_roll: f32,
 }
 
+/// m/s, the fastest a scene's velocity moves the player horizontally, and separately vertically.
+/// The movement scene caps the velocity it sends at the same 50 m/s (`MAX_SPEED` in
+/// `movement-scene/src/constants.ts`). A timed `movePlayerTo` reports at most this speed too.
+pub const MAX_SCENE_SPEED: f32 = 50.0;
+
 impl AvatarMovement {
-    /// The velocity a movement step applies: the scene's, or zero when it is not finite.
+    /// The velocity a movement step applies: the scene's, with its horizontal part at most
+    /// `MAX_SCENE_SPEED` in the same direction and its vertical part at most `MAX_SCENE_SPEED`, or
+    /// zero when it is not finite.
     fn requested_velocity(&self) -> Vec3 {
-        Some(self.velocity)
-            .filter(|velocity| velocity.is_finite())
-            .unwrap_or(Vec3::ZERO)
+        let Some(velocity) = Some(self.velocity).filter(|velocity| velocity.is_finite()) else {
+            return Vec3::ZERO;
+        };
+        // in f64: an f32 length overflows above about 1.8e19 m/s, and the clamp then gives zero
+        let horizontal = DVec2::new(velocity.x.into(), velocity.z.into())
+            .clamp_length_max(MAX_SCENE_SPEED.into())
+            .as_vec2();
+        let vertical = velocity.y.clamp(-MAX_SCENE_SPEED, MAX_SCENE_SPEED);
+        Vec3::new(horizontal.x, vertical, horizontal.y)
     }
 }
 
@@ -424,6 +444,12 @@ pub(crate) struct MovementPeriod {
     requested_velocity: Option<Vector3>,
     actual_velocity: Option<Vector3>,
     external_velocity: Option<Vector3>,
+    // the pushes of external_velocity apart: impulses summed, forces as force * time, divided by
+    // the period's time when they are sent
+    legacy_impulse: Option<Vector3>,
+    physics_impulse: Option<Vector3>,
+    legacy_force_time: Option<Vector3>,
+    physics_force_time: Option<Vector3>,
     // how far collision resolution pushed the player, and over how much time. Reported as the
     // mean push velocity, not a total: the engine holds a scene's velocity over the frames the
     // scene misses, so a collider pushing at a steady speed pushes again each frame and a total
@@ -577,39 +603,77 @@ pub fn apply_impulses(
 ) {
     let containing_scenes = containing_scenes.get(player.0);
 
+    let add = |sum: &mut Option<Vector3>, push: Vector3| {
+        *sum = Some(sum.unwrap_or_default() + push);
+    };
+    // a split push is reported only when a scene sent it, so a scene can tell none from zero
+    let add_sent = |sum: &mut Option<Vector3>, sent: Option<Vector3>| {
+        if sent.is_some() {
+            add(sum, finite_push(sent));
+        }
+    };
+
     for (impulse, entity) in impulses {
         if !containing_scenes.contains(&entity.root) {
             continue;
         }
 
-        info.0.external_velocity = Some(
-            info.0.external_velocity.unwrap_or_default() + impulse.0.vector.unwrap_or_default(),
+        add_sent(&mut info.0.legacy_impulse, impulse.0.vector);
+        add_sent(&mut info.0.physics_impulse, impulse.0.physics_vector);
+        add(
+            &mut info.0.external_velocity,
+            finite_push(impulse.0.vector) + finite_push(impulse.0.physics_vector),
         );
     }
 
+    // forces are reported per frame as forces here, and as their mean over a scene's period by
+    // `accumulate_movement_periods`
     for (force, entity) in forces {
         if !containing_scenes.contains(&entity.root) {
             continue;
         }
 
-        info.0.external_velocity = Some(
-            info.0.external_velocity.unwrap_or_default()
-                + force.0.vector.unwrap_or_default() * time.delta_secs(),
+        add_sent(&mut info.0.legacy_force, force.0.vector);
+        add_sent(&mut info.0.physics_force, force.0.physics_vector);
+        add(
+            &mut info.0.external_velocity,
+            (finite_push(force.0.vector) + finite_push(force.0.physics_vector)) * time.delta_secs(),
         );
     }
 }
 
+/// The most one component of a scene's impulse (m/s) or force (m/s²) adds, far past any real push:
+/// summed over a scene's entities and the frames between its updates, bounded pushes can't
+/// overflow to infinity.
+const MAX_PUSH_COMPONENT: f32 = 1e6;
+
+/// A scene's impulse or force, bounded by `MAX_PUSH_COMPONENT`, or none when it is not finite:
+/// summed into `external_velocity`, an infinity or NaN would reach every scene's movement info and
+/// stay in a movement scene's push speed.
+fn finite_push(vector: Option<Vector3>) -> Vector3 {
+    let bound = |v: f32| v.clamp(-MAX_PUSH_COMPONENT, MAX_PUSH_COMPONENT);
+    vector
+        .filter(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite())
+        .map(|v| Vector3 {
+            x: bound(v.x),
+            y: bound(v.y),
+            z: bound(v.z),
+        })
+        .unwrap_or_default()
+}
+
 // Whether scene-driven movement should be suppressed this frame: either an explicit
 // suppression is held (e.g. movePlayerTo interpolation), OR the active AvatarMovement
-// was initiated before the most recent movePlayerTo-imposed facing — such a tick read a
-// pre-teleport transform, so applying its orientation would clobber the imposed facing.
+// was initiated before the most recent movePlayerTo placement — such a tick read a
+// pre-teleport transform: its velocity was for where the player was, and applying its
+// orientation would clobber an imposed facing.
 // Strict `>` (here as `<=` to suppress) treats a same-frame dispatch as stale, since
 // `last_sent` is captured before the restricted-action runs and shares the frame's timestamp.
 fn movement_suppressed(
     movement_control: &EngineMovementControl,
     movement: &ActivePlayerComponent<AvatarMovement>,
 ) -> bool {
-    !movement_control.suppress_avatar_physics.is_empty()
+    movement_control.avatar_physics_suppressed()
         || movement.initiated_at <= movement_control.accept_movement_after
 }
 
@@ -652,6 +716,7 @@ pub(crate) fn apply_movement(
     mut last_step: ResMut<LastMovementStep>,
     movement_control: Res<EngineMovementControl>,
     central: Res<CentralCollisions>,
+    penetration_bounds: Res<PenetrationBounds>,
 ) {
     let Ok((player, mut transform, mut dynamic_state, movement, mut ground)) = player.single_mut()
     else {
@@ -670,14 +735,21 @@ pub(crate) fn apply_movement(
     let suppress = movement_suppressed(&movement_control, movement);
 
     if suppress || requested == Vec3::ZERO {
-        dynamic_state.velocity = Vec3::ZERO;
+        // Whoever holds the physics suppression moves the avatar and reports its velocity.
+        if !movement_control.avatar_physics_suppressed() {
+            dynamic_state.velocity = Vec3::ZERO;
+        }
         (dynamic_state.ground_height, *ground) =
             find_ground(&mut scenes, transform.translation, moves_with_ground);
         start_jump_on_take_off(&mut dynamic_state, rose, time_res.elapsed_secs_f64());
         end_jump_on_landing(&mut dynamic_state);
         *last_step = LastMovementStep {
             requested_velocity: Some(Vector3::world_vec_from_vec3(&requested)),
-            actual_velocity: Some(Vector3::world_vec_from_vec3(&Vec3::ZERO)),
+            // the velocity the suppression's holder applied this frame, when it reported one
+            actual_velocity: info
+                .0
+                .actual_velocity
+                .or(Some(Vector3::world_vec_from_vec3(&Vec3::ZERO))),
             external_velocity: info.0.external_velocity,
         };
         return;
@@ -694,15 +766,20 @@ pub(crate) fn apply_movement(
     let mut velocity = requested.as_dvec3();
     let mut steps = 0;
 
-    // deliberately penetrating (placed here by movePlayerTo): don't move deeper into
-    // whatever we're inside, but otherwise let the scene walk us out
-    if movement_control.deliberate_penetration {
-        let (eject_min, eject_max) = movement_control.penetration_bounds;
-        let floor = eject_min.cmpgt(DVec3::ZERO);
-        let cap = eject_max.cmplt(DVec3::ZERO);
-        velocity = DVec3::select(floor, velocity.max(DVec3::ZERO), velocity);
-        velocity = DVec3::select(cap, velocity.min(DVec3::ZERO), velocity);
-    }
+    // deliberately penetrating (placed here by movePlayerTo, or a collider appeared around
+    // us): don't move deeper into whatever we're inside, but otherwise let the scene walk us out
+    let PenetrationBounds(eject_min, eject_max) = *penetration_bounds;
+    let floor = eject_min.cmpgt(DVec3::ZERO);
+    let cap = eject_max.cmplt(DVec3::ZERO);
+    velocity = DVec3::select(floor, velocity.max(DVec3::ZERO), velocity);
+    velocity = DVec3::select(cap, velocity.min(DVec3::ZERO), velocity);
+
+    // the sweep leaves out what the player is deliberately inside
+    let inside: HashMap<Entity, HashSet<ColliderId>> = scenes
+        .iter()
+        .filter(|(_, collider_data)| !collider_data.avatar_inside().is_empty())
+        .map(|(e, collider_data)| (e, collider_data.avatar_inside().clone()))
+        .collect();
 
     while steps < 60 && time > 1e-10 {
         steps += 1;
@@ -715,12 +792,14 @@ pub(crate) fn apply_movement(
                     velocity,
                     step_time,
                     ColliderLayer::ClPhysics as u32 | GROUND_COLLISION_MASK,
-                    movement_control.deliberate_penetration,
+                    false,
                     false,
                     disabled
                         .get(&e)
-                        .map(|d| d.iter().collect())
-                        .unwrap_or_default(),
+                        .into_iter()
+                        .chain(inside.get(&e))
+                        .flatten()
+                        .collect(),
                     -PLAYER_COLLIDER_OVERLAP,
                 ) {
                     step_time = hit.toi as f64;
@@ -896,7 +975,7 @@ fn apply_ground_collider_movement(
     // time: Res<Time>,
     movement_control: Res<EngineMovementControl>,
 ) {
-    if !movement_control.suppress_avatar_physics.is_empty() {
+    if movement_control.avatar_physics_suppressed() {
         return;
     }
 
@@ -945,37 +1024,102 @@ fn apply_ground_collider_movement(
     }
 }
 
-// below this required correction a deliberate penetration is considered resolved
-const DELIBERATE_PENETRATION_CLEAR: f64 = 1e-3;
-// consecutive resolved frames before the flag clears: a gltf reload (e.g. a scene
-// changing a chair's collision mask when the player sits) drops its colliders for a
-// frame before the replacements are registered
-const DELIBERATE_PENETRATION_CLEAR_FRAMES: u32 = 2;
+/// The per-axis push-out bounds (min, max) that the colliders the player is deliberately inside
+/// ([`SceneColliderData::avatar_inside`]: the ones `movePlayerTo` placed it in and the ones that
+/// appeared around it) would give at the player's position, refreshed each frame by
+/// `resolve_collisions`. `min.axis > 0` means the way out is +axis; `apply_movement` stops the
+/// velocity that would take the player further in. A collider across the capsule's centre line
+/// gives none.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct PenetrationBounds(DVec3, DVec3);
+
+impl Default for PenetrationBounds {
+    fn default() -> Self {
+        Self(DVec3::NEG_INFINITY, DVec3::INFINITY)
+    }
+}
+
+/// On the player: a scene put it where it stands (`movePlayerTo`), or a scene's move of it was
+/// cut short. It is deliberately inside every collider it overlaps enough to need correcting;
+/// `resolve_collisions` takes them in, once the colliders the scene moved in the same tick are
+/// where their entities are, and removes this.
+#[derive(Component)]
+pub struct PlacedByScene;
 
 // (scene entity -> collider ids) intersecting the avatar's central segment, at the
-// post-depenetration position. Computed once in `resolve_collisions`; `apply_movement`
-// excludes them from the sweep since they can't be resolved by pushing out.
+// post-depenetration position, that the player is not deliberately inside
+// (`SceneColliderData::avatar_inside`): a collider that came to be there some other way, such as
+// one that moved onto the player. Computed once in `resolve_collisions`; `apply_movement`
+// excludes them from the sweep since they can't be resolved by pushing out. Unlike the ones the
+// player is deliberately inside, they push again as soon as they no longer cross the centre
+// line, and that push is reported.
 #[derive(Resource, Default)]
 pub struct CentralCollisions(HashMap<Entity, HashSet<ColliderId>>);
 
 fn resolve_collisions(
-    mut player: Query<(&mut Transform, &ActivePlayerComponent<AvatarMovement>), With<PrimaryUser>>,
+    mut commands: Commands,
+    mut player: Query<
+        (
+            Entity,
+            &mut Transform,
+            &ActivePlayerComponent<AvatarMovement>,
+            Has<PlacedByScene>,
+        ),
+        With<PrimaryUser>,
+    >,
     mut scenes: Query<(Entity, &mut SceneColliderData)>,
     mut push: ResMut<CollisionPush>,
     time: Res<Time>,
-    mut movement_control: ResMut<EngineMovementControl>,
+    movement_control: Res<EngineMovementControl>,
     mut central: ResMut<CentralCollisions>,
-    mut resolved_frames: Local<u32>,
+    mut penetration_bounds: ResMut<PenetrationBounds>,
 ) {
     if !movement_control.suppress_clipping.is_empty()
-        || !movement_control.suppress_avatar_physics.is_empty()
+        || movement_control.avatar_physics_suppressed()
     {
+        // `movePlayerTo` marks the player as placed when an interpolated move ends or is
+        // cancelled, and the mark waits for the next frame that is not suppressed
+        for (_, mut collider_data) in scenes.iter_mut() {
+            collider_data.forget_appeared();
+        }
+        *penetration_bounds = default();
         return;
     }
 
-    let Ok((mut transform, movement)) = player.single_mut() else {
+    let Ok((player, mut transform, movement, placed)) = player.single_mut() else {
         return;
     };
+    if placed {
+        commands.entity(player).remove::<PlacedByScene>();
+    }
+
+    // What the player is deliberately inside: a collider leaves once the player no longer
+    // overlaps it enough to need correcting, and one that appeared around the player, or any
+    // when a scene has just placed the player, joins. One
+    // that goes for a frame (a gltf reload drops its colliders before it registers the
+    // replacements under the same ids) leaves and comes back as one that appeared.
+    let mut translation = transform.translation.as_dvec3();
+    let mut bounds = PenetrationBounds::default();
+    for (_, mut collider_data) in scenes.iter_mut() {
+        if !collider_data.reaches_avatar(translation) {
+            collider_data.clear_avatar_inside();
+            continue;
+        }
+        let (scene_min, scene_max) = collider_data.update_avatar_inside(translation, placed);
+        bounds = PenetrationBounds(bounds.0.max(scene_min), bounds.1.min(scene_max));
+    }
+    *penetration_bounds = bounds;
+
+    // Of the way out of those colliders, only the way up is taken, and only once the scene
+    // starts moving us: a floor sink self-heals on the first step, a shallow seat pops us up when
+    // we stand. It is the player's own movement, not a collider's push, so it is not reported.
+    let v = movement.component.velocity;
+    let moving = v.x != 0.0 || v.z != 0.0 || v.y > 0.0;
+    if moving && bounds.0.y > 0.0 {
+        debug!("deliberate penetration: lifted {:.4}", bounds.0.y);
+        transform.translation.y += bounds.0.y as f32;
+        translation = transform.translation.as_dvec3();
+    }
 
     let mut constraint_min = DVec3::NEG_INFINITY;
     let mut constraint_max = DVec3::INFINITY;
@@ -987,7 +1131,7 @@ fn resolve_collisions(
     {
         prev = current_offset;
 
-        let position = transform.translation.as_dvec3() + current_offset;
+        let position = translation + current_offset;
         for (_, mut collider_data) in scenes.iter_mut() {
             if !collider_data.reaches_avatar(position) {
                 continue;
@@ -1028,39 +1172,26 @@ fn resolve_collisions(
         );
     }
 
-    let resolved = current_offset.length() < DELIBERATE_PENETRATION_CLEAR;
+    let current_offset = current_offset.as_vec3();
 
-    if movement_control.deliberate_penetration {
-        movement_control.penetration_bounds = (constraint_min, constraint_max);
-        // vertical only, and only once the scene starts moving us: a floor sink
-        // self-heals on the first step, a chair seat pops us up when we stand
-        let v = movement.component.velocity;
-        let moving = v.x != 0.0 || v.z != 0.0 || v.y > 0.0;
-        if moving {
-            transform.translation.y += current_offset.y as f32;
-        }
+    if current_offset != Vec3::ZERO {
+        push.0 = current_offset;
         debug!(
-            "deliberate penetration: offset {current_offset:.4} moving {moving} bounds ({constraint_min:.4}, {constraint_max:.4})"
+            "depenetration external velocity {:.4}",
+            current_offset / time.delta_secs()
         );
-    } else {
-        let current_offset = current_offset.as_vec3();
 
-        if current_offset != Vec3::ZERO {
-            push.0 = current_offset;
-            debug!(
-                "depenetration external velocity {:.4}",
-                current_offset / time.delta_secs()
-            );
-
-            transform.translation += current_offset;
-        }
+        transform.translation += current_offset;
     }
 
     central.0 = scenes
         .iter_mut()
         .filter(|(_, collider_data)| collider_data.reaches_avatar(transform.translation.as_dvec3()))
         .flat_map(|(scene, mut collider_data)| {
-            let results = collider_data.avatar_central_collisions(transform.translation.as_dvec3());
+            let mut results =
+                collider_data.avatar_central_collisions(transform.translation.as_dvec3());
+            let inside = collider_data.avatar_inside();
+            results.retain(|id| !inside.contains(id));
             if results.is_empty() {
                 None
             } else {
@@ -1068,18 +1199,6 @@ fn resolve_collisions(
             }
         })
         .collect();
-
-    // the solve ignores colliders that intersect the central segment, so a deeply
-    // embedded collider looks resolved until we start walking out of it
-    if movement_control.deliberate_penetration && resolved && central.0.is_empty() {
-        *resolved_frames += 1;
-        if *resolved_frames >= DELIBERATE_PENETRATION_CLEAR_FRAMES {
-            debug!("deliberate penetration cleared");
-            movement_control.deliberate_penetration = false;
-        }
-    } else {
-        *resolved_frames = 0;
-    }
 }
 
 fn broadcast_movement_info(
@@ -1092,7 +1211,8 @@ fn broadcast_movement_info(
         With<PrimaryUser>,
     >,
     feedback: Res<SceneDrivenAnimationFeedback>,
-    mut scenes: Query<(&mut RendererSceneContext, &MovementPeriod)>,
+    movement: Query<&ActivePlayerComponent<AvatarMovement>, With<PrimaryUser>>,
+    mut scenes: Query<(Entity, &mut RendererSceneContext, &MovementPeriod)>,
     time: Res<Time>,
     mut buf: Local<Vec<u8>>,
 ) {
@@ -1115,17 +1235,33 @@ fn broadcast_movement_info(
 
     debug!("broadcast {:?}", info.0);
 
-    for (mut context, period) in scenes.iter_mut() {
+    let controller = movement.single().ok().map(|movement| movement.scene());
+
+    for (scene, mut context, period) in scenes.iter_mut() {
         let mut scene_info = info.0.clone();
         scene_info.previous_step_time = period.time as f32;
         scene_info.requested_velocity = period.requested_velocity;
         scene_info.actual_velocity = period.actual_velocity;
-        scene_info.external_velocity = if period.collision_push_time > 0.0 {
-            let push = period.collision_push / period.collision_push_time as f32;
-            Some(period.external_velocity.unwrap_or_default() + Vector3::world_vec_from_vec3(&push))
-        } else {
-            period.external_velocity
+        let collider_velocity = (period.collision_push_time > 0.0).then(|| {
+            Vector3::world_vec_from_vec3(
+                &(period.collision_push / period.collision_push_time as f32),
+            )
+        });
+        scene_info.external_velocity = match collider_velocity {
+            Some(push) => Some(period.external_velocity.unwrap_or_default() + push),
+            None => period.external_velocity,
         };
+        scene_info.collider_velocity = collider_velocity;
+        scene_info.legacy_impulse = period.legacy_impulse;
+        scene_info.physics_impulse = period.physics_impulse;
+        let mean = |force_time: Option<Vector3>| {
+            force_time
+                .filter(|_| period.time > 0.0)
+                .map(|f| f * (1.0 / period.time as f32))
+        };
+        scene_info.legacy_force = mean(period.legacy_force_time);
+        scene_info.physics_force = mean(period.physics_force_time);
+        scene_info.controlled = controller == Some(scene);
         // walk_target is a world-space position, scenes read it relative to their origin
         if let Some(target) = scene_info.walk_target.as_mut() {
             target.x -= context.base.x as f32 * PARCEL_SIZE;
@@ -1153,6 +1289,12 @@ fn broadcast_movement_info(
         walk_target: None,
         walk_threshold: None,
         active_animation_state: None,
+        legacy_impulse: None,
+        legacy_force: None,
+        physics_impulse: None,
+        physics_force: None,
+        collider_velocity: None,
+        controlled: false,
     }
 }
 
@@ -1182,10 +1324,24 @@ fn accumulate_movement_periods(
         period.time += dt;
         period.requested_velocity = info.0.requested_velocity;
         period.actual_velocity = info.0.actual_velocity;
-        if let Some(external) = info.0.external_velocity.as_ref() {
-            period.external_velocity =
-                Some(period.external_velocity.unwrap_or_default() + *external);
-        }
+        let add = |sum: &mut Option<Vector3>, push: Option<Vector3>, scale: f32| {
+            if let Some(push) = push {
+                *sum = Some(sum.unwrap_or_default() + push * scale);
+            }
+        };
+        add(&mut period.external_velocity, info.0.external_velocity, 1.0);
+        add(&mut period.legacy_impulse, info.0.legacy_impulse, 1.0);
+        add(&mut period.physics_impulse, info.0.physics_impulse, 1.0);
+        add(
+            &mut period.legacy_force_time,
+            info.0.legacy_force,
+            dt as f32,
+        );
+        add(
+            &mut period.physics_force_time,
+            info.0.physics_force,
+            dt as f32,
+        );
         if push != Vec3::ZERO {
             period.collision_push += push;
             period.collision_push_time += dt;
@@ -1219,6 +1375,7 @@ mod tests {
             .init_resource::<AvatarMovementInfo>()
             .init_resource::<LastMovementStep>()
             .init_resource::<CentralCollisions>()
+            .init_resource::<PenetrationBounds>()
             .insert_resource(EngineMovementControl {
                 accept_movement_after: -1.0,
                 ..default()
@@ -1286,6 +1443,95 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_velocity_over_the_cap_moves_the_player_at_the_cap() {
+        let requested = |velocity: Vec3| {
+            AvatarMovement {
+                velocity,
+                ..default()
+            }
+            .requested_velocity()
+        };
+        let fast = Vec3::new(300.0, 0.0, 400.0);
+        let capped = requested(fast);
+        assert!((capped.length() - MAX_SCENE_SPEED).abs() < 1e-4, "{capped}");
+        assert!(
+            capped.normalize().abs_diff_eq(fast.normalize(), 1e-6),
+            "{capped}"
+        );
+        // horizontal and vertical are capped apart: a vertical cap leaves the horizontal part alone
+        let falling = requested(Vec3::new(30.0, -500.0, 40.0));
+        assert_eq!(falling, Vec3::new(30.0, -MAX_SCENE_SPEED, 40.0));
+        assert_eq!(
+            requested(Vec3::new(0.0, 500.0, 0.0)),
+            Vec3::Y * MAX_SCENE_SPEED
+        );
+        let both = requested(Vec3::new(300.0, -500.0, 400.0));
+        assert!(
+            both.abs_diff_eq(capped.with_y(-MAX_SCENE_SPEED), 1e-4),
+            "{both}"
+        );
+        // a length that overflows f32 still keeps the horizontal direction
+        let huge = requested(Vec3::new(3e30, 1e30, 4e30));
+        assert!(
+            huge.abs_diff_eq(capped.with_y(MAX_SCENE_SPEED), 1e-4),
+            "{huge}"
+        );
+        let slow = Vec3::new(3.0, 1.0, -4.0);
+        assert_eq!(requested(slow), slow);
+
+        let start = Vec3::new(8.0, 0.0, -8.0);
+        let moved = |velocity: Vec3| {
+            let (mut app, player) = movement_app(start);
+            app.update();
+            run_for(&mut app, player, velocity, 3) - start
+        };
+        let at_cap = moved(fast.normalize() * MAX_SCENE_SPEED);
+        assert!(at_cap.length() > 0.0);
+        assert!(moved(fast).abs_diff_eq(at_cap, 1e-4), "{at_cap}");
+    }
+
+    #[test]
+    fn a_scene_push_that_is_not_finite_adds_nothing() {
+        let finite = Vector3 {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+        };
+        assert_eq!(finite_push(Some(finite)), finite);
+        assert_eq!(finite_push(None), Vector3::default());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for push in [
+                Vector3 { x: bad, ..finite },
+                Vector3 { y: bad, ..finite },
+                Vector3 { z: bad, ..finite },
+            ] {
+                assert_eq!(finite_push(Some(push)), Vector3::default(), "{push:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn huge_scene_pushes_add_up_to_a_finite_velocity() {
+        let huge = Vector3 {
+            x: 3e38,
+            y: -3e38,
+            z: 1.0,
+        };
+        let bounded = finite_push(Some(huge));
+        assert_eq!(
+            bounded,
+            Vector3 {
+                x: MAX_PUSH_COMPONENT,
+                y: -MAX_PUSH_COMPONENT,
+                z: 1.0,
+            }
+        );
+        // two such impulses in one frame, as `apply_impulses` sums them, stay finite
+        let sum = bounded + finite_push(Some(huge));
+        assert!(sum.x.is_finite() && sum.y.is_finite(), "{sum:?}");
+    }
+
+    #[test]
     fn without_a_scene_setting_the_hard_landing_cooldown_reaches_scenes_unset() {
         let settings = AvatarLocomotionSettings::from_config(&default()).0;
         assert_eq!(settings.hard_landing_cooldown, None);
@@ -1320,6 +1566,184 @@ mod tests {
                 jog: 7.0,
                 run: 20.0
             }
+        );
+    }
+
+    fn velocity_of(app: &App, player: Entity) -> Vec3 {
+        app.world()
+            .get::<AvatarDynamicState>(player)
+            .unwrap()
+            .velocity
+    }
+
+    fn hold_physics(app: &mut App, held: bool) {
+        let mut control = app.world_mut().resource_mut::<EngineMovementControl>();
+        if held {
+            control.suppress_avatar_physics.insert("test");
+        } else {
+            control.suppress_avatar_physics.remove("test");
+        }
+    }
+
+    #[test]
+    fn a_held_physics_suppression_leaves_the_velocity_to_its_holder() {
+        let start = Vec3::new(8.0, 0.0, -8.0);
+        let moved_at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut app, player) = movement_app(start);
+        app.update();
+        hold_physics(&mut app, true);
+        app.world_mut()
+            .get_mut::<AvatarDynamicState>(player)
+            .unwrap()
+            .velocity = moved_at;
+
+        // the holder also reports the velocity it applied, as a timed `movePlayerTo` does
+        let reported = Some(Vector3::world_vec_from_vec3(&moved_at));
+        app.world_mut()
+            .resource_mut::<AvatarMovementInfo>()
+            .0
+            .actual_velocity = reported;
+
+        // the scene's own velocity is applied to neither the position nor the reported velocity
+        let end = run_for(&mut app, player, Vec3::new(0.0, 0.0, 5.0), 3);
+        assert_eq!(end, start);
+        assert_eq!(velocity_of(&app, player), moved_at);
+        // and the step leaves the holder's report as it is, with no requested velocity beside
+        // it; the debug panel's last step shows the same applied velocity
+        let info = &app.world().resource::<AvatarMovementInfo>().0;
+        assert_eq!(info.actual_velocity, reported);
+        assert_eq!(info.requested_velocity, None);
+        assert_eq!(
+            app.world().resource::<LastMovementStep>().actual_velocity,
+            reported
+        );
+
+        // nor does a scene that asks for no movement clear it
+        run_for(&mut app, player, Vec3::ZERO, 1);
+        assert_eq!(velocity_of(&app, player), moved_at);
+
+        // once released, the step reports its own again
+        hold_physics(&mut app, false);
+        run_for(&mut app, player, Vec3::ZERO, 1);
+        assert_eq!(velocity_of(&app, player), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_tick_from_before_an_imposed_facing_stops_the_avatar() {
+        let start = Vec3::new(8.0, 0.0, -8.0);
+        let (mut app, player) = movement_app(start);
+        app.update();
+        run_for(&mut app, player, Vec3::new(2.0, 0.0, 0.0), 2);
+        assert_ne!(velocity_of(&app, player), Vec3::ZERO);
+
+        // the scene's tick was sent at 0: one sent no later than this is stale
+        app.world_mut()
+            .resource_mut::<EngineMovementControl>()
+            .accept_movement_after = 0.0;
+        let held = app.world().get::<Transform>(player).unwrap().translation;
+        let end = run_for(&mut app, player, Vec3::new(2.0, 0.0, 0.0), 1);
+        assert_eq!(end, held);
+        assert_eq!(velocity_of(&app, player), Vec3::ZERO);
+    }
+
+    /// `update_scene_driven_animation` for a player whose controller scene asks for `Walk.glb`,
+    /// which the scene's content holds.
+    fn scene_animation_app() -> (App, Entity) {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use ipfs::{ContentMap, IpfsIo, IpfsResource};
+
+        let mut app = App::new();
+        let ipfs = IpfsIo::new(
+            false,
+            Box::new(MemoryAssetReader {
+                root: Dir::default(),
+            }),
+            None,
+            Default::default(),
+            1,
+            tokio::sync::mpsc::unbounded_channel().0,
+        );
+        ipfs.add_collection(
+            "scene".to_owned(),
+            ContentMap::from_content([("Walk.glb".to_owned(), "bafywalk".to_owned())]),
+            None,
+            None,
+        );
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(IpfsResource {
+                inner: std::sync::Arc::new(ipfs),
+            })
+            .init_resource::<PortableScenes>()
+            .init_resource::<EngineMovementControl>()
+            .add_systems(Update, update_scene_driven_animation);
+
+        let scene = app.world_mut().spawn_empty().id();
+        let context = RendererSceneContext::new(
+            dcl_types::SceneId(scene),
+            "scene".to_owned(),
+            String::new(),
+            true,
+            0,
+            String::new(),
+            IVec2::ZERO,
+            default(),
+            Vec::new(),
+            default(),
+            Vec::new(),
+            scene,
+            0.0,
+            false,
+            "",
+            false,
+            false,
+        );
+        app.world_mut().entity_mut(scene).insert(context);
+
+        let mut movement = ActivePlayerComponent::<AvatarMovement>::from_config(&default());
+        movement.scene = scene;
+        movement.component.animation = Some(MovementAnimation {
+            src: "Walk.glb".to_owned(),
+            r#loop: true,
+            speed: 1.0,
+            ..default()
+        });
+        let player = app
+            .world_mut()
+            .spawn((PrimaryUser::default(), movement))
+            .id();
+        (app, player)
+    }
+
+    fn requested_animation(app: &App, player: Entity) -> Option<String> {
+        app.world()
+            .get::<SceneDrivenAnim>(player)
+            .unwrap()
+            .active
+            .as_ref()
+            .map(|request| request.src.clone())
+    }
+
+    #[test]
+    fn a_held_physics_suppression_still_requests_the_scene_animation() {
+        let (mut app, player) = scene_animation_app();
+        app.update();
+        assert_eq!(
+            requested_animation(&app, player).as_deref(),
+            Some("Walk.glb")
+        );
+
+        hold_physics(&mut app, true);
+        app.update();
+        assert_eq!(
+            requested_animation(&app, player).as_deref(),
+            Some("Walk.glb")
+        );
+
+        hold_physics(&mut app, false);
+        app.update();
+        assert_eq!(
+            requested_animation(&app, player).as_deref(),
+            Some("Walk.glb")
         );
     }
 }

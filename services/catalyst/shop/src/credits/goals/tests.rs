@@ -88,6 +88,27 @@ use crate::test_db::OwnDatabase;
 const OWNER: &str = "0x00000000000000000000000000000000000000a1";
 const OTHER: &str = "0x00000000000000000000000000000000000000a2";
 const MANAGER: &str = "0x00000000000000000000000000000000000000b1";
+#[tokio::test]
+async fn goal_flags_worker_requires_a_configured_url() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://localhost/credits_flags_test")
+        .unwrap();
+    let mut state = fixture_state(pool, false);
+    let jobs = Jobs::new();
+    flags::spawn(&state, &jobs);
+    assert!(jobs.report().is_empty());
+    Arc::get_mut(&mut state).unwrap().goal_flags = flags::Flags::new(
+        flags::Source {
+            url: "http://localhost".into(),
+            ..Default::default()
+        },
+        crate::http::Outbound::for_tests(),
+    );
+    flags::spawn(&state, &jobs);
+    assert_eq!(jobs.report()[0].name, "credits-goal-flags");
+    jobs.shutdown(std::time::Duration::from_secs(2)).await;
+}
+
 fn fixture_state(pool: sqlx::PgPool, signing: bool) -> SharedState {
     let settings = Settings::parse(RawSettings {
         writes_enabled: true,
@@ -101,7 +122,7 @@ fn fixture_state(pool: sqlx::PgPool, signing: bool) -> SharedState {
         crate::http::Outbound::for_tests(),
         settings,
         Arc::new(crate::credits::tests::FakeMarket::default()),
-        Arc::new(crate::credits::tests::MockBroker::configured()),
+        Arc::new(crate::credits::tests::MockPayments::default()),
         None,
     ));
     state.goal_flags.set_documents(
@@ -432,7 +453,7 @@ fn trial_state(pool: sqlx::PgPool) -> SharedState {
         crate::http::Outbound::for_tests(),
         settings,
         Arc::new(crate::credits::tests::FakeMarket::default()),
-        Arc::new(crate::credits::tests::MockBroker::configured()),
+        Arc::new(crate::credits::tests::MockPayments::default()),
         None,
     ));
     state.goal_flags.set_documents(
@@ -1066,6 +1087,7 @@ async fn signed_http_progress_claim_credits_and_native_aliases_keep_source_units
     let storage_root =
         std::env::temp_dir().join(format!("shop-goals-http-{}", uuid::Uuid::new_v4()));
     let app = crate::paths::tests::mounted_with_credits(&storage_root, state.clone()).await;
+    let before = super::super::store::now();
     let (status, body) = call(
         &app,
         &wallet,
@@ -1075,9 +1097,26 @@ async fn signed_http_progress_claim_credits_and_native_aliases_keep_source_units
         None,
     )
     .await;
+    let after = super::super::store::now();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["season"]["seasonState"], "RUNNING");
-    assert!(body["currentWeek"]["timeLeft"].as_i64().unwrap() > 0);
+    // The week's whole seconds left at the route's own clock, which it reads
+    // between `before` and `after`: 0 in the week's last second.
+    let season = current(&mut db.pool.acquire().await.unwrap(), before)
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, _, end) = season.week(before);
+    let left = body["currentWeek"]["timeLeft"].as_i64().unwrap();
+    if season.week(after).2 == end {
+        assert!(
+            ((end - after).num_seconds()..=(end - before).num_seconds()).contains(&left),
+            "{left} s left of the week ending {end}"
+        );
+    } else {
+        // The request crossed into the next week: either week's count.
+        assert!((0..=7 * 86_400).contains(&left), "{left} s left");
+    }
     assert_eq!(body["credits"]["available"], 0);
     assert_eq!(body["goals"][0]["id"], "take-photo");
     assert_eq!(body["goals"][0]["reward"], 100);

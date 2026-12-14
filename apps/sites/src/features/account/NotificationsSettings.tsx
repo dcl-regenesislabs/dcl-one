@@ -26,7 +26,8 @@ type EmailCardProps = {
   details: SubscriptionDetails | undefined;
   loading: boolean;
   setEmail: ReturnType<typeof useSetEmail>;
-  savedBeforeReadError: boolean;
+  /** What the save did, when it was accepted but the read after it failed. */
+  savedBeforeReadError: "saved" | "confirmationSent" | null;
   onToggleAll: (enabled: boolean) => void;
 };
 
@@ -49,14 +50,18 @@ function EmailCard({ identity, email, unconfirmedEmail, details, loading, setEma
   const requestedAddress = setEmail.variables?.identity.signer === identity.signer ? setEmail.variables.email : undefined;
   const savedAddress = setEmail.isSuccess ? requestedAddress : undefined;
   if (savedBeforeReadError) {
-    return <p className={styles.cardDescription} role="status">{COPY.email.saved}</p>;
+    return (
+      <p className={styles.cardDescription} role="status">
+        {savedBeforeReadError === "confirmationSent" ? COPY.email.confirmationSent : COPY.email.saved}
+      </p>
+    );
   }
   const value = draft ?? upstream;
   const trimmed = value.trim();
 
   const confirmed = !!email && !unconfirmedEmail;
   const confirmationSent = savedAddress === unconfirmedEmail && trimmed === unconfirmedEmail;
-  const description = setEmail.isPending && requestedAddress === unconfirmedEmail
+  const description = setEmail.isPending && requestedAddress !== undefined && requestedAddress !== email
     ? COPY.email.resending
     : emailDescription(email, unconfirmedEmail, confirmationSent);
   const label = !upstream
@@ -133,8 +138,13 @@ export function NotificationsSettings({ identity }: { identity: AuthIdentity }) 
   const subscription = useSubscription(identity);
   const update = useUpdateSubscription();
   const setEmail = useSetEmail();
+  // Saving any address but the confirmed one sends a confirmation email, so the accepted save says so.
   const savedBeforeReadError =
-    subscription.isRefetchError && setEmail.awaitingRead && setEmail.variables?.identity.signer === identity.signer;
+    subscription.isRefetchError && setEmail.awaitingRead && setEmail.variables?.identity.signer === identity.signer
+      ? setEmail.variables.email === subscription.data?.email
+        ? "saved"
+        : "confirmationSent"
+      : null;
   const data = savedBeforeReadError ? undefined : subscription.data;
   const details = data?.details;
   const email = data?.email || "";

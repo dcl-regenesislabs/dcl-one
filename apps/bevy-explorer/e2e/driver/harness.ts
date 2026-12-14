@@ -73,7 +73,7 @@ export async function failureEvidence(console_: Console, timeoutMs = EVIDENCE_TI
  *  nothing over the world: a page hides the rail, a popup such as the passport covers it.) The
  *  rail's Map button is not one: it reads pressed for as long as the minimap shows, which is a
  *  HUD at rest. */
-export const RAIL_PANELS = ['Notifications', 'Skybox', 'Emotes', 'Friends'] as const
+export const RAIL_PANELS = ['Notifications', 'Emotes', 'Friends'] as const
 /** The rail buttons whose panel is a list of rows beside the rail, one open at a time: each panel
  *  is a `dialog` named as its button, and Escape closes it. */
 export const RAIL_MENUS = ['Me', 'Discover', 'Shop', 'System', 'Volume', 'Camera'] as const

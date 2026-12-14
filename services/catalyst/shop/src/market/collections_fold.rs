@@ -910,7 +910,12 @@ mod tests {
             .iter()
             .filter_map(|l| {
                 let block = super::super::chain_walk::log_position(l).0;
-                super::super::collections_index::decode_log(l, 1_600_000_000 + block).unwrap()
+                super::super::collections_index::decode_log(
+                    super::super::collections_index::POLYGON,
+                    l,
+                    1_600_000_000 + block,
+                )
+                .unwrap()
             })
             .filter(|e| e.contract_address == contract)
             .collect();

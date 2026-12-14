@@ -4,6 +4,7 @@
 mod auth;
 use crate::db;
 use crate::gate;
+use crate::lost_commit;
 use catalyst::comms::interfaces::PulseGeneration;
 
 #[cfg(unix)]
@@ -203,7 +204,10 @@ async fn generation_is_exclusive_monotonic_and_does_not_persist_assignments() {
     let stored: (i64, String) = sqlx::query_as("SELECT epoch,source_incarnation::text FROM social.pulse_authority_generation WHERE deployment_audience='generation-test'").fetch_one(&db.pool).await.unwrap();
     assert_eq!(
         stored,
-        (binding.epoch as i64, binding.source_incarnation.clone())
+        (
+            i64::try_from(binding.epoch).unwrap(),
+            binding.source_incarnation.clone()
+        )
     );
     let assignments: i64 =
         sqlx::query_scalar("SELECT count(*) FROM social.archipelago_v4_assignments")
@@ -262,9 +266,6 @@ async fn held_generation_connection_loss_revokes_local_capability_before_reuse()
     db.teardown().await;
 }
 
-#[path = "support/lost_commit.rs"]
-mod lost_commit;
-
 #[tokio::test]
 async fn lost_generation_commit_ack_never_publishes_a_capability_and_fresh_acquisition_rotates() {
     gate::required_database_in_ci();
@@ -293,7 +294,7 @@ async fn lost_generation_commit_ack_never_publishes_a_capability_and_fresh_acqui
     )
     .await
     .unwrap();
-    assert!(successor.binding().epoch > stored.0 as u64);
+    assert!(successor.binding().epoch > u64::try_from(stored.0).unwrap());
     assert_ne!(successor.binding().source_incarnation, stored.1);
     successor.close().await;
     drop(successor);
@@ -461,7 +462,7 @@ mod room_authority {
         }
     }
     fn request(source: &str) -> Request<Body> {
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap();
         let claims = serde_json::json!({"iss":"key", "sub":format!("0x{}", "11".repeat(20)), "exp":now+60, "video":{"room":"scene-room","roomJoin":true,"canPublishData":true}});
         let hp = format!(
             "{}.{}",
@@ -907,7 +908,10 @@ async fn current_view_retains_exact_predecessor_until_reseed_and_reclaims_absent
     let absent_row: (String, i64) = sqlx::query_as("SELECT owner_session,owner_epoch FROM social.archipelago_v4_assignments WHERE deployment_audience=$1 AND owner_address=$2 AND lane_key='realm'").bind(audience).bind(&absent.wallet).fetch_one(&db.pool).await.unwrap();
     assert_eq!(
         absent_row,
-        (absent.session, absent_fence.owner_epoch as i64),
+        (
+            absent.session,
+            i64::try_from(absent_fence.owner_epoch).unwrap()
+        ),
         "retiring its slot does not mutate the existing SQL row"
     );
     current.close().await;

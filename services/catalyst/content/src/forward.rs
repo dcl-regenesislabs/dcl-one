@@ -770,7 +770,7 @@ impl Forwarder {
     ) -> sqlx::Result<u64> {
         let sql = format!(
             "DELETE FROM {t} WHERE id IN (SELECT id FROM {t} \
-             WHERE status NOT IN ('queued', 'sending') AND updated_at < $1 LIMIT $2)",
+             WHERE status NOT IN ('queued', 'sending') AND updated_at < $1 ORDER BY updated_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)",
             t = self.lane.table
         );
         let (sql, pool) = (sql.as_str(), &self.pool);

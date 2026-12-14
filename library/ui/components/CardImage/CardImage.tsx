@@ -10,6 +10,8 @@ export type CardImageProps = {
   alt: string
   priority?: boolean
   fallback?: ReactNode
+  /** How the image fills the box: `cover` (default) crops it, `contain` shows all of it. */
+  fit?: 'cover' | 'contain'
   className?: string
 }
 
@@ -19,6 +21,7 @@ function ImageAttempt({
   alt,
   priority = false,
   fallback,
+  fit,
   className
 }: CardImageProps) {
   const image = useRef<HTMLImageElement>(null)
@@ -52,6 +55,7 @@ function ImageAttempt({
     <span
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-state={state}
+      data-fit={fit === 'contain' ? fit : undefined}
       role={!actual && alt ? 'img' : undefined}
       aria-label={!actual && alt ? alt : undefined}
       aria-hidden={!actual && !alt && callerFallback === undefined ? true : undefined}

@@ -56,6 +56,7 @@
       }
     },
     "realm_server_restarting": "多人服务器意外停止。正在重新启动，编辑器将重新加载。",
+    "bevy_unsupported_sdk": "此场景的 SDK 早于 7.24，因此使用 Babylon 渲染器打开。更新其依赖项即可使用 Bevy 编辑。",
     "realm_server_unavailable": "多人服务器无法在此电脑上运行，场景将在没有它的情况下运行。",
     "realm_restarted": "场景意外停止，已重新加载。最近几秒的更改可能未保存。",
     "realm_restart_failed": "重新启动场景失败。正在重试。",
@@ -288,7 +289,7 @@
     },
     "results": "{count}结果",
     "parcel_count": "{parcels} 个{parcels, plural, one {地块} other {地块}}",
-    "saving": "保存...",
+    "loading": "加载中...",
     "badges": {
       "published": "已发布"
     }
@@ -721,12 +722,18 @@
         },
         "renderer": {
           "label": "场景渲染器",
-          "babylon": "Babylon（默认）",
-          "bevy": "Bevy（实验性）",
-          "toggle": "启用 Bevy 场景渲染器"
+          "toggle": "使用 Bevy 渲染器",
+          "help": "Bevy 是 Decentraland Explorer 使用的渲染器，因此编辑器显示的场景与玩家看到的一致。关闭后改用 Babylon 渲染器。更改后，已打开的场景会重新加载。"
         },
         "experimental": {
           "label": "实验性功能"
+        },
+        "dcl_one_env": {
+          "toggle": "使用 dcl.dev",
+          "help": "让 Creator Hub 连接 dcl.dev 而不是正式环境：登录、你的 NAME、发布到 LAND 和 Worlds 以及 Jump in 都使用 dcl.dev。重启后生效。启动时的 --env 选项优先。",
+          "restart_pending": "重启 Creator Hub 以应用此更改。",
+          "restart": "立即重启",
+          "argument_in_use": "本次会话的环境由启动时的 --env 选项决定，因此此开关会在 Creator Hub 不带该选项启动后生效。"
         },
         "dev_asset_catalog": {
           "toggle": "使用开发环境资源 CDN",

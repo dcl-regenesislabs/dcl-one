@@ -1,9 +1,13 @@
 //! Required checks govern traffic to this replica. Diagnostics report shared
-//! dependency state without withdrawing every replica from service.
+//! dependency state without withdrawing every replica from service: the
+//! database, the blob store's volume and the NATS link are shared by the
+//! node's processes, so losing one would fail every replica at once.
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::{Future, ready};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
@@ -32,9 +36,14 @@ struct CheckResult {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Report {
     status: Status,
     details: BTreeMap<&'static str, CheckResult>,
+    /// The API process count this process divides its in-memory limits by
+    /// (`FLEET_API_PROCESSES`). It differs from the processes that run when
+    /// the setting was not changed with the replica count.
+    api_processes: u32,
 }
 
 type Check = Box<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
@@ -88,7 +97,11 @@ impl Checks {
         } else {
             Status::Fail
         };
-        Report { status, details }
+        Report {
+            status,
+            details,
+            api_processes: crate::shared::fleet_share::api_processes(),
+        }
     }
 
     fn router(self) -> Router {
@@ -115,6 +128,33 @@ impl Checks {
     }
 }
 
+/// Whether every tree of the blob store is a directory this process can list now. A volume
+/// that is no longer mounted leaves no such directory, and one that stopped answering never
+/// returns: the check's deadline then fails it, and no further probe starts while that one
+/// still holds its thread.
+async fn store_ready(trees: Arc<[PathBuf]>, probing: Arc<AtomicBool>) -> bool {
+    if probing.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    tokio::task::spawn_blocking(move || {
+        let listed = trees.iter().all(|tree| std::fs::read_dir(tree).is_ok());
+        probing.store(false, Ordering::Release);
+        listed
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// The trees the storage check lists: the content tree, and the item-files and report-evidence
+/// trees when this process binds them.
+fn store_trees(storage: &crate::storage::Storage) -> Arc<[PathBuf]> {
+    std::iter::once(storage.root())
+        .chain(storage.item_files().map(|items| items.root()))
+        .chain(storage.report_evidence().map(|evidence| evidence.root()))
+        .map(PathBuf::from)
+        .collect()
+}
+
 fn map_is_configured(land: &land_authz::Settings, market: &shop::market::Settings) -> bool {
     land.network == land_authz::NETWORK_MAINNET
         && land.is_configured()
@@ -129,6 +169,16 @@ pub(super) fn router(config: &Config, routes: &Routes<'_>) -> Router {
         let pool = pool.clone();
         async move { database_ready(&pool).await }
     });
+    let trees = store_trees(&routes.content.storage);
+    let probing = Arc::new(AtomicBool::new(false));
+    checks.register("storage", Diagnostic, move || {
+        store_ready(trees.clone(), probing.clone())
+    });
+    // Without a broker (`SERVE_STANDALONE`) there is no link to report.
+    let bus = routes.gatekeeper.bus.clone();
+    if bus.is_enabled() {
+        checks.register("nats", Diagnostic, move || ready(bus.is_connected()));
+    }
     let listener = routes.archipelago_state.clone();
     checks.register("server", Required, move || ready(listener.listener_ready()));
     let rpc = routes.social.rpc.clone();
@@ -160,7 +210,7 @@ mod tests {
         http::Request,
     };
     use serde_json::{Value, json};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     use tower::ServiceExt;
 
     #[test]
@@ -223,6 +273,7 @@ mod tests {
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({
                     "status": "fail",
+                    "apiProcesses": 1,
                     "details": {
                         "reader": {"required": true, "status": "fail"},
                         "server": {"required": true, "status": "pass"}
@@ -238,6 +289,7 @@ mod tests {
                 StatusCode::OK,
                 json!({
                     "status": "pass",
+                    "apiProcesses": 1,
                     "details": {
                         "reader": {"required": true, "status": "pass"},
                         "server": {"required": true, "status": "pass"}
@@ -245,6 +297,57 @@ mod tests {
                 })
             )
         );
+    }
+
+    /// A bound report-evidence tree is listed with the others, and its loss fails the check.
+    #[tokio::test]
+    async fn the_store_check_lists_the_report_evidence_tree_when_bound() {
+        let root = std::env::temp_dir().join(format!("catalyst-health-{}", uuid::Uuid::new_v4()));
+        let evidence = root.join("evidence");
+        let layout = crate::storage::StorageLayout::legacy(&root.join("node"))
+            .with_report_evidence(Some(crate::storage::TreeBinding::any(evidence.clone())));
+        let storage = crate::storage::Storage::from_layout(layout).await.unwrap();
+        let trees = store_trees(&storage);
+        assert!(
+            trees.iter().any(|tree| tree.starts_with(&evidence)),
+            "{trees:?}"
+        );
+        let probing = Arc::new(AtomicBool::new(false));
+        assert!(store_ready(trees.clone(), probing.clone()).await);
+        std::fs::remove_dir_all(&evidence).unwrap();
+        assert!(!store_ready(trees, probing).await);
+
+        let unbound = crate::storage::Storage::from_layout(crate::storage::StorageLayout::legacy(
+            &root.join("other"),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(store_trees(&unbound).len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_store_check_fails_when_a_tree_is_gone_or_a_probe_is_still_out() {
+        let root = std::env::temp_dir().join(format!("catalyst-health-{}", uuid::Uuid::new_v4()));
+        let trees: Arc<[PathBuf]> = [root.join("contents"), root.join("item-files")].into();
+        for tree in trees.iter() {
+            std::fs::create_dir_all(tree).unwrap();
+        }
+        let probing = Arc::new(AtomicBool::new(false));
+        assert!(store_ready(trees.clone(), probing.clone()).await);
+        assert!(
+            !probing.load(Ordering::Acquire),
+            "a finished probe frees its slot"
+        );
+
+        // A probe that has not returned (a volume that stopped answering) holds the slot.
+        probing.store(true, Ordering::Release);
+        assert!(!store_ready(trees.clone(), probing.clone()).await);
+        probing.store(false, Ordering::Release);
+
+        std::fs::remove_dir_all(root.join("item-files")).unwrap();
+        assert!(!store_ready(trees.clone(), probing.clone()).await);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test(start_paused = true)]

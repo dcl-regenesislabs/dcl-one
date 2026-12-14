@@ -318,7 +318,11 @@ fn participant_metadata_changed(
     mut participants: Query<&mut PrivateChatPrivacy>,
     mut presence: EventWriter<PrivateChatPresenceChanged>,
 ) {
-    let ParticipantMetadataChanged { participant, room } = trigger.event();
+    let ParticipantMetadataChanged {
+        participant,
+        room,
+        metadata,
+    } = trigger.event();
     let Ok(index) = rooms.get(*room) else {
         return;
     };
@@ -331,7 +335,7 @@ fn participant_metadata_changed(
     let Ok(mut privacy) = participants.get_mut(entity) else {
         return;
     };
-    privacy.0 = privacy_from_metadata(&participant.metadata());
+    privacy.0 = privacy_from_metadata(metadata);
     debug!(target: "comms::private_chat", "{} privacy {:?}", participant.identity(), privacy.0);
     if let Some(address) = participant.identity().as_str().as_h160() {
         presence.write(PrivateChatPresenceChanged { address });
@@ -459,6 +463,7 @@ fn participant_payload(
                 ) {
                     stats.reactions_received += 1;
                     reactions.write(ChatReactionEvent {
+                        origin: crate::chat_reaction::ReactionOrigin::Received,
                         channel: channel_for(&id),
                         message_id,
                         emoji,
@@ -497,6 +502,7 @@ fn participant_payload(
                 received_emoji(&reaction.emoji, reaction.emoji_index, reaction.remove),
             ) {
                 reactions.write(ChatReactionEvent {
+                    origin: crate::chat_reaction::ReactionOrigin::Received,
                     channel: format!("{from:#x}"),
                     message_id,
                     emoji,
@@ -1023,6 +1029,7 @@ mod tests {
             .insert(RoomSender { sender, control });
         for channel in [BOB.to_owned(), channel_for(COMMUNITY)] {
             world.send_event(ChatReactionEvent {
+                origin: crate::chat_reaction::ReactionOrigin::Local { participated: None },
                 channel,
                 message_id: format!("{ALICE}:42"),
                 emoji: "\u{1f44d}".to_owned(),

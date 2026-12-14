@@ -7,7 +7,7 @@
 
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { type ShopClient } from "../../api/shop";
-import { catalogRowsByIds } from "../../discovery/lib/catalogRows";
+import { catalogRowsByIds, firstRowPerKey } from "../../discovery/lib/catalogRows";
 
 export type FavoriteItem = {
   id: string;
@@ -48,6 +48,7 @@ export function toFavoriteItem(row: Row): FavoriteItem {
 
 export async function fetchCatalogByIds(ids: string[], client: ShopClient): Promise<FavoriteItem[]> {
   const rows = await catalogRowsByIds<Row>(client, ids);
-  const byKey = new Map(rows.map((row) => [`${row.contractAddress.toLowerCase()}-${row.itemId}`, toFavoriteItem(row)]));
-  return ids.map((id) => byKey.get(id.toLowerCase())).filter((item): item is FavoriteItem => !!item);
+  // One item per ID: the first row the catalogue lists, as when the read took one row per ID.
+  const byKey = firstRowPerKey(rows, (row) => `${row.contractAddress.toLowerCase()}-${row.itemId}`);
+  return ids.map((id) => byKey.get(id.toLowerCase())).filter((row): row is Row => !!row).map(toFavoriteItem);
 }

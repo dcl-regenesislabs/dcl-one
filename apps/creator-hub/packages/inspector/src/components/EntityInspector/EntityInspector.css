@@ -1,4 +1,5 @@
 .EntityInspector {
+  container: entity-inspector / inline-size;
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -12,4 +13,13 @@
 
 .EntityInspector > .with-context-menu:empty {
   display: none;
+}
+
+/* In a narrow panel, nested sections (a material's emissive texture sits three deep) give back
+   half of their side padding, so their fields keep room for their values. */
+@container entity-inspector (width < 300px) {
+  .Container .Container > .content {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
 }

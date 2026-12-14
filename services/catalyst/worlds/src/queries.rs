@@ -42,6 +42,7 @@ impl WorldScene {
 pub struct WorldAbout {
     pub world: Option<WorldRecord>,
     pub scenes: Vec<WorldScene>,
+    pub has_local_scene: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -73,30 +74,40 @@ fn world_scene_from_row(r: &PgRow) -> WorldScene {
     }
 }
 
-/// The world row (if any) and its scenes newest-first in one statement (a
-/// tie goes to the greater entity id, the last row `/scenes` pages);
-/// either side may be absent independently.
+/// The world row (if any), its newest scene (a tie goes to the greater
+/// entity id, the last row `/scenes` pages), and whether the world has any
+/// locally published scene, in one statement; either side may be absent
+/// independently.
 pub async fn world_about(pool: &PgPool, world_name: &str) -> AppResult<WorldAbout> {
-    let rows = sqlx::query(concat!(
+    let row = sqlx::query(concat!(
         r#"SELECT w.name, w.blocked_since, q.created_at AS quota_blocked_since,
                   w.spawn_coordinates, w.skybox_time,
                   w.single_player, w.realm_name_override,
-                  s.entity_id, s.entity, s.parcels, s.deployer, s.mirror_source
+                  s.entity_id, s.entity, s.parcels, s.deployer, s.mirror_source,
+                  CASE
+                    WHEN s.entity_id IS NULL THEN false
+                    WHEN s.mirror_source IS NULL THEN true
+                    ELSE EXISTS (
+                      SELECT 1 FROM worlds.world_scenes
+                      WHERE world_name = lower($1) AND mirror_source IS NULL
+                    )
+                  END AS has_local_scene
            FROM (SELECT * FROM worlds.worlds WHERE name = lower($1)) w
            LEFT JOIN worlds.quota_blocks q ON q.wallet = w.owner AND "#,
         crate::core::quota::quota_blockable_world!(),
         r#"
            FULL OUTER JOIN (
-             SELECT entity_id, entity, parcels, deployer, mirror_source, created_at
+             SELECT entity_id, entity, parcels, deployer, mirror_source
              FROM worlds.world_scenes WHERE world_name = lower($1)
-           ) s ON true
-           ORDER BY s.created_at DESC NULLS LAST, s.entity_id DESC"#,
+             ORDER BY created_at DESC, entity_id DESC
+             LIMIT 1
+           ) s ON true"#,
     ))
     .bind(world_name)
-    .fetch_all(pool)
+    .fetch_optional(pool)
     .await?;
 
-    let world = rows.first().and_then(|r| {
+    let world = row.as_ref().and_then(|r| {
         r.get::<Option<String>, _>("name").map(|name| WorldRecord {
             name,
             blocked_since: r.get("blocked_since"),
@@ -107,12 +118,20 @@ pub async fn world_about(pool: &PgPool, world_name: &str) -> AppResult<WorldAbou
             realm_name_override: r.get("realm_name_override"),
         })
     });
-    let scenes = rows
-        .iter()
+    let scenes = row
+        .as_ref()
         .filter(|r| r.get::<Option<String>, _>("entity_id").is_some())
         .map(world_scene_from_row)
+        .into_iter()
         .collect();
-    Ok(WorldAbout { world, scenes })
+    let has_local_scene = row
+        .as_ref()
+        .is_some_and(|r| r.get::<bool, _>("has_local_scene"));
+    Ok(WorldAbout {
+        world,
+        scenes,
+        has_local_scene,
+    })
 }
 
 /// The world a realm name override stands for when a client signs it: a
@@ -129,6 +148,38 @@ pub fn override_world(
         true => WorldName::parse(name).ok(),
         false => bare_world(name, node_realm),
     }
+}
+
+pub(crate) fn realm_label_key(label: &str) -> String {
+    label.trim_matches(' ').to_ascii_lowercase()
+}
+
+/// The deployed World entitled to advertise a label. A deployed canonical
+/// name wins. Among stored overrides, the oldest World row wins, with the
+/// World key breaking ties. The Pulse snapshot uses the same ordering.
+pub(crate) async fn realm_label_conflicts(
+    pool: &PgPool,
+    world: &str,
+    label: &str,
+    node_realm: &str,
+) -> AppResult<bool> {
+    let canonical = override_world(label, node_realm);
+    if canonical.as_ref().is_some_and(|name| name.key() == world) {
+        return Ok(false);
+    }
+    let owner: Option<String> = sqlx::query_scalar(
+        r#"SELECT w.name FROM worlds.worlds w
+           WHERE (w.name = $2 OR (w.realm_name_override IS NOT NULL
+                    AND lower(btrim(w.realm_name_override) COLLATE "C") = $1))
+             AND EXISTS (SELECT 1 FROM worlds.world_scenes s WHERE s.world_name = w.name)
+           ORDER BY (w.name IS DISTINCT FROM $2), w.created_at, w.name COLLATE "C"
+           LIMIT 1"#,
+    )
+    .bind(realm_label_key(label))
+    .bind(canonical.as_ref().map(|world| world.key()))
+    .fetch_optional(pool)
+    .await?;
+    Ok(owner.is_some_and(|owner| owner != world))
 }
 
 /// Whether `name`, as the realm name override of `world`, would send that
@@ -260,6 +311,35 @@ pub async fn list_scenes_full(
     Ok((scenes, total))
 }
 
+pub(crate) const INDEX_SCENES_SQL: &str = r#"WITH paged_worlds AS (
+             SELECT DISTINCT ws.world_name
+             FROM worlds.world_scenes ws
+             JOIN worlds.worlds w ON lower(w.name) = lower(ws.world_name)
+             WHERE w.blocked_since IS NULL AND w.name <> ALL($3::text[])
+             ORDER BY ws.world_name
+             LIMIT $1 OFFSET $2
+           )
+           SELECT ws.world_name, ws.entity_id, ws.parcels, ws.deployer, ws.mirror_source,
+                  jsonb_build_object(
+                    'timestamp', e.ts,
+                    'metadata', jsonb_build_object('display', e.md->'display')
+                      || CASE WHEN jsonb_typeof(e.md) = 'object' AND e.md ? 'runtimeVersion'
+                              THEN jsonb_build_object('runtimeVersion', e.md->'runtimeVersion')
+                              ELSE '{}'::jsonb END,
+                    'content', (SELECT jsonb_agg(c) FROM jsonb_array_elements(
+                                  CASE WHEN jsonb_typeof(e.content) = 'array'
+                                       THEN e.content ELSE '[]'::jsonb END) c
+                                WHERE c->>'file' = e.md->'display'->>'navmapThumbnail')
+                  ) AS entity
+           FROM worlds.world_scenes ws
+           JOIN paged_worlds pw ON pw.world_name = ws.world_name
+           -- Detoast the entity once per row (ARRAY[] forces it; OFFSET 0 stops inlining).
+           CROSS JOIN LATERAL (
+             SELECT d.v->'timestamp' AS ts, d.v->'metadata' AS md, d.v->'content' AS content
+             FROM (SELECT (ARRAY[ws.entity])[1] AS v OFFSET 0) d OFFSET 0
+           ) e
+           ORDER BY ws.world_name, ws.created_at DESC"#;
+
 /// The scenes of one page of unblocked worlds (name order), projected to
 /// what the index summary reads: timestamp, display, runtimeVersion (only
 /// when the metadata has the key) and the one content entry the thumbnail
@@ -278,37 +358,12 @@ pub async fn list_index_scenes(
         ELSE LEAST(EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000, 2500)::bigint::text || 'ms'
         END, true)")
         .execute(&mut *tx).await?;
-    let rows = sqlx::query(
-        r#"WITH paged_worlds AS (
-             SELECT DISTINCT ws.world_name
-             FROM worlds.world_scenes ws
-             JOIN worlds.worlds w ON lower(w.name) = lower(ws.world_name)
-             WHERE w.blocked_since IS NULL AND w.name <> ALL($3::text[])
-             ORDER BY ws.world_name
-             LIMIT $1 OFFSET $2
-           )
-           SELECT ws.world_name, ws.entity_id, ws.parcels, ws.deployer, ws.mirror_source,
-                  jsonb_build_object(
-                    'timestamp', ws.entity->'timestamp',
-                    'metadata', jsonb_build_object('display', ws.entity->'metadata'->'display')
-                      || CASE WHEN jsonb_typeof(ws.entity->'metadata') = 'object'
-                                   AND ws.entity->'metadata' ? 'runtimeVersion'
-                              THEN jsonb_build_object('runtimeVersion', ws.entity->'metadata'->'runtimeVersion')
-                              ELSE '{}'::jsonb END,
-                    'content', (SELECT jsonb_agg(c) FROM jsonb_array_elements(
-                                  CASE WHEN jsonb_typeof(ws.entity->'content') = 'array'
-                                       THEN ws.entity->'content' ELSE '[]'::jsonb END) c
-                                WHERE c->>'file' = ws.entity->'metadata'->'display'->>'navmapThumbnail')
-                  ) AS entity
-           FROM worlds.world_scenes ws
-           JOIN paged_worlds pw ON pw.world_name = ws.world_name
-           ORDER BY ws.world_name, ws.created_at DESC"#,
-    )
-    .bind(limit)
-    .bind(offset)
-    .bind(banned)
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = sqlx::query(INDEX_SCENES_SQL)
+        .bind(limit)
+        .bind(offset)
+        .bind(banned)
+        .fetch_all(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(rows
         .iter()

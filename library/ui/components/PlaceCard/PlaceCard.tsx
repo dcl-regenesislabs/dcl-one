@@ -1,5 +1,8 @@
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from 'react'
 import { preload } from 'react-dom'
+import { GeneralLike, GeneralLock } from '../../foundations/icons/general'
+import { JumpInCTA } from '../JumpInCTA/JumpInCTA'
+import { ProfilePic } from '../ProfilePic/ProfilePic'
 import { Skeleton } from '../Skeleton/Skeleton'
 import styles from './PlaceCard.module.css'
 
@@ -18,6 +21,7 @@ export type PlaceCardCreator = {
   avatar?: string
   /** The avatar's background colour, behind a transparent face. */
   avatarBackground?: string
+  fallbackInitial?: boolean
   profileHref?: string
 }
 
@@ -27,16 +31,33 @@ export type PlaceCardProps = {
    * LiveEventCard): a taller cover, the creator without coordinates, and on a phone JUMP IN under it.
    */
   variant?: 'grid' | 'live'
-  /** Figma "loading": a skeleton in place of the card, marked busy. */
-  loading?: boolean
+  /** The grid card's Web or Explorer proportions. */
+  product?: 'web' | 'explorer'
+  /** The host’s travel permission. The grid also reflects it in the title and access controls. */
+  access?: 'public' | 'private' | 'no-access' | 'password'
+  /** Grid only. Localized restriction text, shown in place of travel for invite-only cards. */
+  accessLabel?: string
+  /** Grid only. The action that starts the host's password flow. */
+  accessAction?: ReactNode
+  /** A busy skeleton. Grid feeds with action and travel rows can reserve their full footprint. */
+  loading?: boolean | 'with-actions'
   /** The name assistive technology reads for the loading card. */
   loadingLabel?: string
   title?: string
+  titleHeading?: 'h2' | 'h3' | 'h4'
   /** The place page the title opens. The whole card is the title link's target. Without it the title is text. */
   href?: string
-  /** Where JUMP IN goes. Without it the card has no JUMP IN and keeps its details on hover. */
+  /** Destination for the Jump In link. A host can supply jumpAction to travel without a link. */
   jumpHref?: string
+  /** A host action when the card has no navigation link. */
+  openAction?: () => void
+  /** A host travel action when JUMP IN has no link. */
+  jumpAction?: () => void
+  jumpDisabled?: boolean
+  jumpAccessibleLabel?: string
   image?: string
+  /** Load an offscreen grid cover only when it nears the viewport. */
+  lazyCover?: boolean
   /** Fetches the cover early and at high priority, for the card that is the page's largest paint. */
   priority?: boolean
   players?: number
@@ -53,6 +74,12 @@ export type PlaceCardProps = {
   featuredLabel?: string
   /** The parcel coordinates, as `x,y`. */
   coords?: string
+  /** The place's endorsement percentage, when known. */
+  rating?: number
+  /** Grid only. Connected friends supplied by the host. */
+  friends?: ReactNode
+  /** Grid only. Secondary actions supplied by the host. */
+  actions?: ReactNode
   creator?: PlaceCardCreator
   /** The word before the creator's name. */
   byLabel?: string
@@ -88,12 +115,22 @@ function coverStyle(image: string): CSSProperties {
  */
 export function PlaceCard({
   variant = 'grid',
+  product = 'web',
+  access = 'public',
+  accessLabel,
+  accessAction,
   loading = false,
   loadingLabel = 'Loading',
   title = '',
+  titleHeading,
   href,
   jumpHref,
+  openAction,
+  jumpAction,
+  jumpDisabled,
+  jumpAccessibleLabel,
   image,
+  lazyCover = false,
   priority = false,
   players = 0,
   showPlayers = players > 0,
@@ -104,6 +141,9 @@ export function PlaceCard({
   featured = false,
   featuredLabel = 'Featured',
   coords,
+  rating,
+  friends,
+  actions,
   creator,
   byLabel = 'By',
   jumpLabel = 'Jump in',
@@ -113,18 +153,60 @@ export function PlaceCard({
 }: PlaceCardProps) {
   // The cover is a CSS background, so it has no <img> to mark eager; a high-priority preload stands in.
   if (priority && image && !loading) preload(image, { as: 'image', fetchPriority: 'high' })
+  const gridClass = product === 'explorer' ? `${styles.card} ${styles.explorer}` : styles.card
   if (loading) {
     return (
       <div className={styles.container} role="progressbar" aria-label={loadingLabel} aria-busy="true">
-        <div className={styles.card}>
-          <Skeleton className={styles.skeleton} />
+        <div className={variant === 'live' ? styles.card : gridClass}>
+          {variant === 'live' ? (
+            <Skeleton className={styles.liveSkeleton} />
+          ) : loading === 'with-actions' ? (
+            <>
+              <Skeleton className={styles.media} />
+              <div className={styles.body} aria-hidden="true">
+                <div className={`${styles.title} ${styles.loadingHeading}`}>
+                  <Skeleton className={styles.skeletonTitle} />
+                </div>
+                <div className={styles.swap}>
+                  <div className={styles.meta}>
+                    <Skeleton className={styles.skeletonMeta} />
+                  </div>
+                  <div className={styles.reveal}>
+                    <div className={styles.actions}>
+                      <Skeleton className={styles.loadingActions} />
+                    </div>
+                    <Skeleton className={styles.jump} />
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <Skeleton className={styles.skeleton} />
+              <div className={styles.skeletonBody} aria-hidden="true">
+                <Skeleton className={styles.skeletonTitle} />
+                <Skeleton className={styles.skeletonMeta} />
+              </div>
+            </>
+          )}
         </div>
       </div>
     )
   }
   const badges = { players, showPlayers, playersLabel, live, liveLabel, liveEventName, featured, featuredLabel }
   const cover = image ? coverStyle(image) : undefined
-  const heading = { title, href, Link, onOpen }
+  const heading = { title, href, Link, onOpen, openAction, heading: titleHeading }
+  const travel = (access === 'public' || access === 'private') && (jumpHref || jumpAction)
+  const unlock = access === 'password' ? accessAction : undefined
+  const inviteOnly = access === 'no-access' ? accessLabel?.trim() || 'Invited only' : undefined
+  const jump = {
+    href: jumpHref,
+    action: jumpAction,
+    disabled: jumpDisabled,
+    accessibleLabel: jumpAccessibleLabel,
+    label: jumpLabel,
+    onClick: onJumpIn
+  }
   if (variant === 'live') {
     return (
       <div className={styles.container}>
@@ -138,20 +220,12 @@ export function PlaceCard({
               <div className={styles.liveBy}>
                 {creator?.name && (
                   <>
-                    {creator.avatar && <Avatar creator={creator} className={styles.liveAvatar} />}
+                    {(creator.avatar || creator.fallbackInitial) && <Avatar creator={creator} className={styles.liveAvatar} />}
                     <By creator={creator} label={byLabel} className={styles.liveByText} />
                   </>
                 )}
               </div>
-              {jumpHref && (
-                <Jump
-                  href={jumpHref}
-                  label={jumpLabel}
-                  onClick={onJumpIn}
-                  className={styles.liveJump}
-                  glyphClassName={styles.liveJumpGlyph}
-                />
-              )}
+              {travel && <Jump {...jump} className={styles.liveJump} glyphClassName={styles.liveJumpGlyph} />}
             </div>
           </div>
         </div>
@@ -160,34 +234,57 @@ export function PlaceCard({
   }
   return (
     <div className={styles.container}>
-      <div className={styles.card}>
+      <div className={gridClass} data-access={access}>
         <div className={styles.media}>
-          <div className={styles.cover} style={cover} />
-          <Badges {...badges} medalClassName={styles.medal} />
+          {image && lazyCover && !priority ? (
+            <img className={styles.cover} src={image} alt="" loading="lazy" draggable={false} />
+          ) : (
+            <div className={styles.cover} style={cover} />
+          )}
+          <Badges {...badges} friends={friends} medalClassName={styles.medal} />
+          {accessLabel && !inviteOnly && (
+            <span className={styles.accessBadge}>
+              <GeneralLock size={14} aria-hidden="true" />
+              {accessLabel}
+            </span>
+          )}
         </div>
         <div className={styles.body}>
-          <Title {...heading} className={styles.title} />
+          <Title {...heading} locked={access !== 'public'} className={styles.title} />
           <div className={styles.swap}>
             <div className={styles.meta}>
               <div className={styles.creator}>
-                {creator?.avatar && <Avatar creator={creator} className={styles.avatar} />}
-                {creator?.name && <By creator={creator} label={byLabel} className={styles.by} />}
+                {product === 'web' && creator && (creator.avatar || creator.fallbackInitial) && <Avatar creator={creator} className={styles.avatar} />}
+                {creator?.name && <By creator={creator} label={product === 'web' ? byLabel : ''} className={styles.by} />}
               </div>
-              {coords && (
-                <div className={styles.location}>
-                  <PinGlyph />
-                  {coords}
-                </div>
-              )}
+              <div className={styles.stats}>
+                {rating !== undefined && Number.isFinite(rating) && (
+                  <span className={styles.rating}>
+                    <GeneralLike size={14} aria-hidden="true" />
+                    {rating}%
+                  </span>
+                )}
+                {coords && (
+                  <span className={styles.location}>
+                    <PinGlyph />
+                    {coords}
+                  </span>
+                )}
+              </div>
             </div>
-            {jumpHref && (
-              <Jump
-                href={jumpHref}
-                label={jumpLabel}
-                onClick={onJumpIn}
-                className={styles.jump}
-                glyphClassName={styles.jumpGlyph}
-              />
+            {(actions || travel || unlock || inviteOnly) && (
+              <div className={styles.reveal}>
+                {actions && <div className={styles.actions}>{actions}</div>}
+                {travel && (
+                  jumpHref && !jumpDisabled ? (
+                    <JumpInCTA className={styles.jump} size="lg" label={jumpLabel} aria-label={jumpAccessibleLabel} href={jumpHref} onClick={onJumpIn} />
+                  ) : (
+                    <JumpInCTA className={styles.jump} size="lg" label={jumpLabel} aria-label={jumpAccessibleLabel} disabled={jumpDisabled} onClick={jumpAction} />
+                  )
+                )}
+                {unlock && <div className={styles.unlock}>{unlock}</div>}
+                {inviteOnly && <span className={styles.inviteOnly}>{inviteOnly}</span>}
+              </div>
             )}
           </div>
         </div>
@@ -202,50 +299,67 @@ function Title({
   href,
   Link,
   onOpen,
+  openAction,
+  heading,
+  locked,
   className
 }: {
   title: string
   href: string | undefined
   Link: PlaceCardLink
   onOpen: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined
+  openAction: (() => void) | undefined
+  heading?: PlaceCardProps['titleHeading']
+  locked?: boolean
   className: string | undefined
 }) {
+  const Heading = heading ?? 'p'
   return (
-    <p className={className}>
+    <Heading className={className}>
+      {locked && (
+        <svg className={styles.titleLock} width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path className={styles.lockFilled} fillRule="evenodd" d="M13.9101 1C15.5335 1.00005 16.869 2.14833 17.0298 3.62063L17.0459 3.92013V8.33278H17.4425C19.4071 8.33301 20.9998 9.81609 21 11.6456V19.6855C21 21.5152 19.4072 22.9998 17.4425 23H6.55747C4.59271 22.9998 3 21.5152 3 19.6855L3 11.6456C3.00017 9.81604 4.59281 8.33293 6.55747 8.33278H7.081V3.92013C7.081 2.30758 8.48524 1.0004 10.2168 1L13.9101 1ZM14.7963 3.92013L14.7784 3.75374C14.696 3.37763 14.3383 3.09489 13.9101 3.09484H10.2168C9.72788 3.09524 9.33234 3.46474 9.33234 3.92013V8.33278H14.7963V3.92013Z" />
+          <path className={styles.lockOutline} d="M17.8333 8.66667H16.881V6.7619C16.881 4.13333 14.7476 2 12.119 2C9.49048 2 7.35714 4.13333 7.35714 6.7619V8.66667H6.40476C5.35714 8.66667 4.5 9.52381 4.5 10.5714V20.0952C4.5 21.1429 5.35714 22 6.40476 22H17.8333C18.881 22 19.7381 21.1429 19.7381 20.0952V10.5714C19.7381 9.52381 18.881 8.66667 17.8333 8.66667ZM9.2619 6.7619C9.2619 5.18095 10.5381 3.90476 12.119 3.90476C13.7 3.90476 14.9762 5.18095 14.9762 6.7619V8.66667H9.2619V6.7619ZM16.881 20.0952H7.35714C6.83333 20.0952 6.40476 19.6667 6.40476 19.1429V11.5238C6.40476 11 6.83333 10.5714 7.35714 10.5714H16.881C17.4048 10.5714 17.8333 11 17.8333 11.5238V19.1429C17.8333 19.6667 17.4048 20.0952 16.881 20.0952Z M13.6667 15.3333C13.6667 16.2538 12.9205 17 12 17C11.0795 17 10.3333 16.2538 10.3333 15.3333C10.3333 14.4129 11.0795 13.6667 12 13.6667C12.9205 13.6667 13.6667 14.4129 13.6667 15.3333Z" />
+        </svg>
+      )}
       {href ? (
         <Link className={styles.link} to={href} onClick={onOpen}>
           {title}
         </Link>
+      ) : openAction ? (
+        <button type="button" className={styles.link} onClick={openAction}>{title}</button>
       ) : (
         title
       )}
-    </p>
+    </Heading>
   )
 }
 
-/**
- * JUMP IN of both variants. It is the card's own link and not JumpInCTA: the reference sets it in
- * Arial, scales it with the card (cqw) and swaps it in over the details on hover.
- */
+/** The live rail's travel control scales with the cover and replaces the creator row on desktop. */
 function Jump({
   href,
+  action,
+  disabled,
+  accessibleLabel,
   label,
   onClick,
   className,
   glyphClassName
 }: {
-  href: string
+  href?: string
+  action?: () => void
+  disabled?: boolean
+  accessibleLabel?: string
   label: string
-  onClick: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
   className: string | undefined
   glyphClassName: string | undefined
 }) {
-  return (
-    <a className={className} href={href} onClick={onClick}>
-      {label}
-      <JumpInGlyph className={glyphClassName} />
-    </a>
-  )
+  const content = <>{label}<JumpInGlyph className={glyphClassName} /></>
+  if (href && !disabled) {
+    return <a className={className} href={href} aria-label={accessibleLabel} onClick={onClick}>{content}</a>
+  }
+  return <button type="button" className={className} aria-label={accessibleLabel} onClick={action} disabled={disabled}>{content}</button>
 }
 
 function Badges({
@@ -257,6 +371,7 @@ function Badges({
   liveEventName,
   featured,
   featuredLabel,
+  friends,
   medalClassName
 }: Pick<
   Required<PlaceCardProps>,
@@ -264,6 +379,7 @@ function Badges({
 > & {
   playersLabel?: string
   liveEventName?: string
+  friends?: ReactNode
   medalClassName: string | undefined
 }) {
   return (
@@ -276,7 +392,7 @@ function Badges({
           </div>
         )}
         {showPlayers && (
-          <div className={styles.count}>
+          <div className={styles.count} role={playersLabel ? 'img' : undefined} aria-label={playersLabel}>
             <div className={styles.dot} />
             <Icon d={PERSON} name="PermIdentityRoundedIcon" />
             {playersLabel ? (
@@ -289,6 +405,7 @@ function Badges({
             )}
           </div>
         )}
+        {friends && <div className={styles.friends}>{friends}</div>}
       </div>
       {featured && (
         <div className={styles.featured}>
@@ -303,6 +420,19 @@ function Badges({
 type CreatorProps = { creator: PlaceCardCreator; className: string | undefined }
 
 function Avatar({ creator, className }: CreatorProps) {
+  if (creator.fallbackInitial && creator.name) {
+    return (
+      <ProfilePic
+        className={className}
+        name={creator.name}
+        src={creator.avatar}
+        nameColor={creator.avatarBackground}
+        size={24}
+        alt=""
+        loading="lazy"
+      />
+    )
+  }
   return (
     <img
       className={className}

@@ -19,6 +19,18 @@ vi.mock("@/data/lib/account/wallet", async (original) => ({
   ownWalletOf: api.ownWalletOf,
 }));
 
+// Whether the node sells MANA by card: off unless a test says so.
+const byCard = vi.hoisted(() => ({ value: "off" as "pending" | "on" | "off" }));
+vi.mock("../shop/mana/useBuyManaByCard", () => ({ useBuyManaByCard: () => byCard.value }));
+// The card dialog itself is tested in its own file; here only what each card opens it with matters.
+vi.mock("../shop/mana/BuyManaModal", () => ({
+  default: ({ network, onViewBalance }: { network?: string; onViewBalance?: () => void }) => (
+    <div role="dialog" aria-label="Buy MANA" data-network={network}>
+      {onViewBalance ? <button onClick={onViewBalance}>View balance</button> : null}
+    </div>
+  ),
+}));
+
 import { accountKeys } from "@/data/lib/account/queries";
 import { CatalystError } from "@/data/lib/catalyst/client";
 import type { AuthIdentity } from "@/data/lib/auth/types";
@@ -323,5 +335,44 @@ describe("WalletsSettings", () => {
 
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("list", { name: "Transactions, Ethereum MANA" })).toBeNull();
+  });
+
+  describe("when the node sells MANA by card", () => {
+    beforeEach(() => {
+      balances({ ethereum: "1000000000000000000", polygon: "2000000000000000000" });
+      byCard.value = "on";
+    });
+    afterEach(() => {
+      byCard.value = "off";
+    });
+
+    it("should let each card buy its own network's MANA", async () => {
+      const user = userEvent.setup();
+      show();
+      await user.click(await screen.findByRole("button", { name: "Buy Polygon MANA" }));
+      expect((await screen.findByRole("dialog", { name: "Buy MANA" })).getAttribute("data-network")).toBe("polygon");
+      const ethereum = screen.getByRole("button", { name: "Buy Ethereum MANA" });
+      expect(ethereum.textContent).toBe("Buy Ethereum MANA");
+      expect(ethereum.getAttribute("aria-label")).toBeNull();
+    });
+
+    it("should close the dialog on View balance, leaving the wallets on screen", async () => {
+      const user = userEvent.setup();
+      show();
+      await user.click(await screen.findByRole("button", { name: "Buy Polygon MANA" }));
+      await screen.findByRole("dialog", { name: "Buy MANA" });
+      await user.click(screen.getByRole("button", { name: "View balance" }));
+      expect(screen.queryByRole("dialog", { name: "Buy MANA" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Buy Polygon MANA" })).toBeTruthy();
+    });
+  });
+
+  describe("when the node does not sell MANA by card", () => {
+    it("should show no Buy MANA button", async () => {
+      balances({ ethereum: "1000000000000000000", polygon: "2000000000000000000" });
+      show();
+      await waitFor(() => expect(api.fetchManaBalance).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: /^Buy .* MANA$/ })).toBeNull();
+    });
   });
 });

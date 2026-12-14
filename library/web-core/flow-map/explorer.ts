@@ -62,7 +62,7 @@ export const MACHINE_PATHS: Record<string, string> = {
   PhotoModeOverlay:
     "library/ui/apps/hud/features/photoMode/PhotoModeOverlay.tsx",
   SettingsPanel: "library/ui/apps/hud/features/settings/SettingsPanel.tsx",
-  SkyboxMenu: "library/ui/apps/hud/features/skybox/SkyboxMenu.tsx",
+  SkyboxTime: "library/ui/apps/hud/features/minimap/SkyboxTime.tsx",
   PermissionDialog:
     "library/ui/apps/hud/features/permissions/PermissionDialog.tsx",
   DebugPanel: "library/ui/apps/hud/features/debug/DebugPanel.tsx",
@@ -1380,7 +1380,7 @@ export const SECTIONS: FlowSection[] = [
     machines: [
       "PhotoModeOverlay",
       "SettingsPanel",
-      "SkyboxMenu",
+      "SkyboxTime",
       "PermissionDialog",
       "DebugPanel",
     ],
@@ -1425,10 +1425,10 @@ export const SECTIONS: FlowSection[] = [
       {
         chain: "skybox",
         items: [
-          state("SKYBOX", {
-            sub: "NIGHT/DAY \u{B7} Auto \u{B7} Custom 0\u{2013}24 h",
+          state("MINIMAP NIGHT/DAY", {
+            sub: "time \u{B7} Auto \u{B7} slider 0\u{2013}24 h",
           }),
-          click("Custom time"),
+          click("slider"),
           outcome("/time command \u{2192} engine"),
         ],
         branches: [
@@ -1436,7 +1436,7 @@ export const SECTIONS: FlowSection[] = [
             chain: "skybox-scene",
             items: [
               auto("the scene sets the time"),
-              outcome("note", { sub: "overriding it is a setting" }),
+              outcome("controls off", { sub: "overriding it is a setting" }),
             ],
           },
         ],

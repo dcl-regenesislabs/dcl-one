@@ -5,6 +5,7 @@ import type { PBPointerEventsResult } from '../components/generated/pb/decentral
 import type { Entity } from './entity'
 import type { DeepReadonly, DeepReadonlyObject } from './readonly'
 import type { IEngine } from './types'
+import type { NativeInput } from '../systems/crdt/types'
 
 const InputCommands: InputAction[] = [
   InputAction.IA_POINTER,
@@ -83,6 +84,23 @@ export type IInputSystem = {
     pointerEventType: PointerEventType,
     entity?: Entity
   ) => PBPointerEventsResult | null
+
+  /**
+   * @public
+   * Every input command of the last tick-update: those of one entity together, the oldest of
+   * them first.
+   * @returns an iterator over the commands of the last tick-update
+   */
+  getInputCommands: () => Generator<PBPointerEventsResult>
+
+  /**
+   * @internal
+   * With a host's native core: whether an entity can have a result in this system's frame, or
+   * with no entity whether any entity can. It is what the SDK's pointer events go by to leave
+   * registrations unlooked at. Without a core it is always true; an input system that is not
+   * the SDK's has no such function.
+   */
+  __canHave?: (entity?: Entity) => boolean
 }
 
 const InputStateUpdateSystemPriority = 1 << 20
@@ -98,6 +116,27 @@ export function createInputSystem(engine: IEngine): IInputSystem {
     currentFrameMaxTimestamp: 0,
     buttonState: new Map<InputAction, PBPointerEventsResult>(),
     thisFrameCommands: [] as DeepReadonlyObject<PBPointerEventsResult>[]
+  }
+
+  // A host's native core counts the results as they arrive (`NativeInput`). With one, a question
+  // about an entity is put to it first, and the code below runs only if the entity has a result
+  // in the frame that could be the answer: nearly always it has none.
+  let native: NativeInput | undefined
+  // this input system's number with the core, and what the core last answered it (`frame`)
+  let asker = 0
+  let arrived: number | undefined
+  function nativeInput() {
+    if (!native && (native = PointerEventsResult.__nativeCore?.()?.input)) asker = native.asks(0)
+    return native
+  }
+  // Whether the entity can have a result of that kind in the frame; of any kind, with none
+  // given; and with no entity, whether any entity can. Always, without a core.
+  function canHave(entity?: Entity, pointerEventType?: PointerEventType, inputAction?: InputAction) {
+    const input = native ?? nativeInput()
+    if (!input) return true
+    // a frame that ends where it began has nothing in it, which is every frame nothing arrived for
+    if (globalState.previousFrameMaxTimestamp === globalState.currentFrameMaxTimestamp) return false
+    return input.has(asker, entity, pointerEventType, inputAction)
   }
 
   function findLastAction(
@@ -131,6 +170,13 @@ export function createInputSystem(engine: IEngine): IInputSystem {
     globalState.previousFrameMaxTimestamp = maxTimestamp
     if (globalState.thisFrameCommands.length) {
       globalState.thisFrameCommands = []
+    }
+    // with a native core, there is nothing below to find unless a result has arrived since
+    const input = nativeInput()
+    if (input) {
+      const count = input.frame(asker, maxTimestamp)
+      if (count === arrived) return
+      arrived = count
     }
 
     // then iterate over all new commands
@@ -178,6 +224,10 @@ export function createInputSystem(engine: IEngine): IInputSystem {
   }
 
   function getClick(inputAction: InputAction, entity: Entity) {
+    // a click is an up in the frame, whenever its down was
+    if (!canHave(entity, PointerEventType.PET_UP, inputAction === InputAction.IA_ANY ? undefined : inputAction)) {
+      return null
+    }
     if (inputAction !== InputAction.IA_ANY) {
       return findClick(inputAction, entity)
     }
@@ -241,6 +291,7 @@ export function createInputSystem(engine: IEngine): IInputSystem {
     entity?: Entity
   ): PBPointerEventsResult | null {
     if (entity) {
+      if (!canHave(entity, pointerEventType, inputAction === InputAction.IA_ANY ? undefined : inputAction)) return null
       return getInputCommandFromEntity(inputAction, pointerEventType, entity)
     } else {
       for (const command of globalState.thisFrameCommands) {
@@ -279,6 +330,8 @@ export function createInputSystem(engine: IEngine): IInputSystem {
   // returns true if the provided last action was triggered in the last frame
   function isTriggered(inputAction: InputAction, pointerEventType: PointerEventType, entity?: Entity) {
     if (entity) {
+      // here "any" is only itself, a result's own button
+      if (!canHave(entity, pointerEventType, inputAction)) return false
       const command = findLastAction(pointerEventType, inputAction, entity)
       return (command && timestampIsCurrentFrame(command.timestamp)) || false
     } else {
@@ -299,11 +352,19 @@ export function createInputSystem(engine: IEngine): IInputSystem {
     return globalState.buttonState.get(inputAction)?.state === PointerEventType.PET_DOWN
   }
 
+  function* getInputCommands(): Generator<PBPointerEventsResult> {
+    for (let i = globalState.thisFrameCommands.length - 1; i >= 0; i--) {
+      yield globalState.thisFrameCommands[i] as PBPointerEventsResult
+    }
+  }
+
   return {
     isPressed,
     getClick,
     getInputCommand,
     isClicked,
-    isTriggered
+    isTriggered,
+    getInputCommands,
+    __canHave: canHave
   }
 }

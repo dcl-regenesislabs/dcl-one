@@ -19,10 +19,10 @@ export default defineConfig({
     alias: [
       { find: '@', replacement: resolve(__dirname, './src') },
       { find: '@atoms', replacement: resolve(__dirname, '../creator-hub/renderer/src/atoms') },
-      // The `@dcl/one-ui` entry gives this React 18 host its icon set only, as in build.js.
+      // The inspector takes only the foundations from the `@dcl/one-ui` entry (see build.js).
       {
         find: /^@dcl\/one-ui$/,
-        replacement: resolve(__dirname, '../../../../library/ui/foundations/icons/index.ts'),
+        replacement: resolve(__dirname, '../../../../library/ui/foundations/index.ts'),
       },
       { find: '@dcl/one-ui', replacement: resolve(__dirname, '../../../../library/ui') },
     ],

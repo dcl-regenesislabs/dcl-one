@@ -29,6 +29,24 @@ struct Registration {
     queue: Option<String>,
     handler: NatsHandler,
     live: Option<JoinHandle<()>>,
+    restoration: Option<Restoration>,
+}
+
+struct Restoration {
+    signal: Arc<Notify>,
+    last_fence: Option<(Weak<Link>, u64)>,
+}
+
+impl Restoration {
+    fn fenced(&mut self, link: &Arc<Link>, connects: u64) {
+        if let Some((previous, count)) = &self.last_fence {
+            if previous.as_ptr() == Arc::as_ptr(link) && *count == connects {
+                return;
+            }
+            self.signal.notify_one();
+        }
+        self.last_fence = Some((Arc::downgrade(link), connects));
+    }
 }
 
 struct Link {
@@ -329,6 +347,34 @@ impl BrokerBus {
         }
     }
 
+    fn register(
+        &self,
+        subject: &str,
+        queue: Option<&str>,
+        handler: NatsHandler,
+        restored: Option<Arc<Notify>>,
+    ) -> NatsSubscription {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        self.shared.registrations.lock().insert(
+            id,
+            Registration {
+                subject: subject.into(),
+                queue: queue.map(str::to_string),
+                handler,
+                live: None,
+                restoration: restored.map(|signal| Restoration {
+                    signal,
+                    last_fence: None,
+                }),
+            },
+        );
+        self.shared.invalidate();
+        NatsSubscription {
+            registry: Arc::downgrade(&self.shared) as Weak<dyn SubscriptionRegistry>,
+            id,
+        }
+    }
+
     async fn exchange(&self, subject: &str, payload: Vec<u8>) -> Result<Vec<u8>, RequestError> {
         let Some(link) = self.shared.link().filter(|link| link.ready()) else {
             return Err(RequestError::NoConnection);
@@ -410,21 +456,17 @@ impl NatsBus for BrokerBus {
         queue: Option<&str>,
         handler: NatsHandler,
     ) -> NatsSubscription {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        self.shared.registrations.lock().insert(
-            id,
-            Registration {
-                subject: subject.into(),
-                queue: queue.map(str::to_string),
-                handler,
-                live: None,
-            },
-        );
-        self.shared.invalidate();
-        NatsSubscription {
-            registry: Arc::downgrade(&self.shared) as Weak<dyn SubscriptionRegistry>,
-            id,
-        }
+        self.register(subject, queue, handler, None)
+    }
+
+    fn subscribe_with_restore(
+        &self,
+        subject: &str,
+        queue: Option<&str>,
+        handler: NatsHandler,
+        restored: Arc<Notify>,
+    ) -> NatsSubscription {
+        self.register(subject, queue, handler, Some(restored))
     }
 
     async fn publish(&self, subject: &str, payload: Vec<u8>) -> PublishOutcome {
@@ -754,13 +796,17 @@ async fn restore(shared: &Shared, link: &Arc<Link>, fence: &mut Fence) -> Result
         return Ok(());
     }
     let revision = link.revision.load(Ordering::SeqCst);
+    let client = link.client.get().ok_or(())?;
+    let stats = client.statistics();
+    let connects = stats.connects.load(Ordering::Relaxed);
     timeout(BROKER_DEADLINE, async {
         activate(shared, link).await?;
-        fence.confirm(link.client.get().ok_or(())?).await
+        fence.confirm(client).await
     })
     .await
     .map_err(|_| ())??;
-    let registrations_live = shared.registrations.lock().values().all(|registration| {
+    let mut registrations = shared.registrations.lock();
+    let registrations_live = registrations.values().all(|registration| {
         registration
             .live
             .as_ref()
@@ -768,7 +814,18 @@ async fn restore(shared: &Shared, link: &Arc<Link>, fence: &mut Fence) -> Result
     });
     if registrations_live {
         link.ready_revision.store(revision, Ordering::SeqCst);
+        // The supervisor can replace a client, and the SDK can reconnect within one client.
+        // A registration change or a periodic probe on the same connection only renews readiness.
+        if link.ready() && stats.connects.load(Ordering::Relaxed) == connects {
+            for restoration in registrations
+                .values_mut()
+                .filter_map(|r| r.restoration.as_mut())
+            {
+                restoration.fenced(link, connects);
+            }
+        }
     }
+    drop(registrations);
     super::metrics::nats_connected(link.ready());
     Ok(())
 }

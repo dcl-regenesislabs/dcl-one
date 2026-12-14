@@ -1,13 +1,14 @@
-import { Button, CopyFeedback, JumpInCTA, Spinner, Tag } from '../../../index'
 import {
-  GeneralCheck,
-  GeneralCopy,
-  GeneralPlayers,
-  NavbarCommunities
-} from '../../../foundations/icons'
+  Button,
+  CommunityCard,
+  CopyFeedback,
+  EmptyState,
+  JumpInCTA,
+  Spinner,
+  Tag
+} from '../../../index'
+import { GeneralCheck, GeneralCopy, NavbarCommunities } from '../../../foundations/icons'
 
-import { EmptyMessage } from './EmptyMessage'
-import { useBrokenImage } from '../useBrokenImage'
 import styles from './ProfileCommunities.module.css'
 
 const OWNER_EMPTY_TITLE = 'No communities yet'
@@ -30,56 +31,28 @@ type CommunityCardInfo = {
   members?: string
 }
 
-function CommunityCard({ community }: { community: CommunityCardInfo }) {
-  const { href, picture, joined } = community
-  const { broken, ref, onError } = useBrokenImage(picture)
+function ProfileCommunityCard({ community }: { community: CommunityCardInfo }) {
+  const view = community.joined ? 'Joined' : 'View'
   return (
-    <li className={styles.card}>
-      <div className={styles.media}>
-        {broken ? (
-          <NavbarCommunities size={48} aria-hidden="true" />
-        ) : (
-          <img
-            ref={ref}
-            className={styles.picture}
-            src={picture}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={onError}
-          />
-        )}
-        {community.role ? (
-          <div className={styles.role}>
+    <li>
+      <CommunityCard
+        name={community.name}
+        href={community.href}
+        openLabel={`${view} ${community.name}`}
+        image={community.picture}
+        imageFallback={<NavbarCommunities size={48} aria-hidden="true" />}
+        privacy={community.privacy ?? null}
+        membersLabel={community.members}
+        labels={{ public: 'Public', private: 'Private', view }}
+        coverBadge={
+          community.role ? (
             <Tag variant="role" appearance="emphasized">
               {community.role}
             </Tag>
-          </div>
-        ) : null}
-        {community.members !== undefined ? (
-          <span className={styles.members}>
-            <GeneralPlayers size={16} aria-hidden="true" />
-            {community.members}
-          </span>
-        ) : null}
-      </div>
-      <div className={styles.body}>
-        <h3 className={styles.name}>{community.name}</h3>
-        {community.privacy ? (
-          <span className={styles.visuallyHidden}>
-            {community.privacy === 'private' ? 'Private' : 'Public'}
-          </span>
-        ) : null}
-        <div className={styles.actions}>
-          <Button
-            variant="outline"
-            size="sm"
-            href={href}
-            aria-label={`${joined ? 'Joined' : 'View'} ${community.name}`}
-            leadingIcon={joined ? <GeneralCheck size={16} aria-hidden="true" /> : undefined}
-          >
-            {joined ? 'Joined' : 'View'}
-          </Button>
+          ) : undefined
+        }
+        viewIcon={community.joined ? <GeneralCheck size={16} aria-hidden="true" /> : undefined}
+        secondaryAction={
           <CopyFeedback
             value={community.copyHref}
             successAnnouncement="Community link copied."
@@ -87,8 +60,10 @@ function CommunityCard({ community }: { community: CommunityCardInfo }) {
           >
             {(copy, state) => (
               <Button
-                variant="iconOnly"
-                size="sm"
+                variant="secondaryLight"
+                size="md"
+                viewport="responsive"
+                iconOnly
                 aria-label={`Copy link to ${community.name}`}
                 onClick={copy}
               >
@@ -100,8 +75,8 @@ function CommunityCard({ community }: { community: CommunityCardInfo }) {
               </Button>
             )}
           </CopyFeedback>
-        </div>
-      </div>
+        }
+      />
     </li>
   )
 }
@@ -150,17 +125,20 @@ export function ProfileCommunities({
         </div>
       ) : null}
       {empty && own ? (
-        <EmptyMessage
-          icon={<NavbarCommunities size={56} />}
+        <EmptyState
+          size="lg"
+          iconWash
+          icon={<NavbarCommunities size={48} />}
           title={OWNER_EMPTY_TITLE}
+          titleAnnouncedSeparately
           subtitle="Jump into Decentraland and join the community that better aligns with you. You can also create your own!"
-          action={<JumpInCTA href={exploreHref} size="md" label="Explore communities" />}
+          actions={<JumpInCTA href={exploreHref} size="lg" label="Explore communities" />}
         />
       ) : null}
       {communities?.length ? (
         <ul className={styles.grid}>
           {communities.map((community) => (
-            <CommunityCard key={community.id} community={community} />
+            <ProfileCommunityCard key={community.id} community={community} />
           ))}
         </ul>
       ) : null}

@@ -233,8 +233,15 @@ preview_compose "$WEB_SHA"
 check "the web build row keeps only its download" build.md \
   '| ✅ Built | 21m 40s | [web app](https://github.com/o/r/actions/runs/1/artifacts/11) |'
 check "the preview row links the publish job, its time and the preview" build.md \
-  "| [Web preview](https://github.com/o/r/actions/runs/1/job/Publish-the-web-package) | ✅ Published | 5m 30s | [preview](https://cdn.decentraland.org/@dcl-regenesislabs/bevy-explorer-web/$VERSION/index.html?position=0%2C-2&baseDomain=decentraland.zone) |"
+  "| [Web preview](https://github.com/o/r/actions/runs/1/job/Publish-the-web-package) | ✅ Published | 5m 30s | [preview](https://cdn.decentraland.org/@dcl-regenesislabs/bevy-explorer-web/$VERSION/index.html?position=0%2C-2&gateway=https%3A%2F%2Fdcl.dev&ethereumRpc=wss%3A%2F%2Fdcl.dev%2Frpc&socialRpc=wss%3A%2F%2Fdcl.dev%2Fsocial-rpc&reels=https%3A%2F%2Fdcl.dev%2Freels&imposterSource=https%3A%2F%2Fdcl.dev%2Fbvimposters&pulseServer=dcl-one-poc-rt.decentraland.zone&featureFlags=https%3A%2F%2Ffeature-flags.decentraland.org) |"
 check_absent "a published preview is not publishing" build.md 'is publishing'
+PREVIEW_QUERY='catalyst=https%3A%2F%2Fnode.example&position=4,5' preview_compose "$WEB_SHA"
+check "the preview link takes the configured query" build.md \
+  "bevy-explorer-web/$VERSION/index.html?catalyst=https%3A%2F%2Fnode.example&position=4,5)"
+PREVIEW_QUERY='x=1) [phish](https://example.invalid' preview_compose "$WEB_SHA"
+check "a query with other characters keeps the default" build.md \
+  "bevy-explorer-web/$VERSION/index.html?position=0%2C-2&gateway=https%3A%2F%2Fdcl.dev&ethereumRpc=wss%3A%2F%2Fdcl.dev%2Frpc&socialRpc=wss%3A%2F%2Fdcl.dev%2Fsocial-rpc&reels=https%3A%2F%2Fdcl.dev%2Freels&imposterSource=https%3A%2F%2Fdcl.dev%2Fbvimposters&pulseServer=dcl-one-poc-rt.decentraland.zone&featureFlags=https%3A%2F%2Ffeature-flags.decentraland.org)"
+preview_compose "$WEB_SHA"
 check "the build report distinguishes the PR head from the web build" build.md \
   'PR head `1111111` · Web build `abc1234`'
 check_absent "a newer artifact with another SHA is ignored" build.md 'artifacts/13'

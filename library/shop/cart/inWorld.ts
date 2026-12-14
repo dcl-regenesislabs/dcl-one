@@ -27,13 +27,20 @@
 // the cart's record (which an older page rewrites with only the fields it knows), so no delivery of it, however late,
 // from whichever tab, takes it out twice. See `applyReceipt`.
 //
+// Every write of the record by this page carries a fresh `stamp` (a random id): the cart's revision. CHECKOUT sends the stamp of
+// the record as storage holds it (`checkoutSnapshot`, never with a change of this page's still waiting), and the shell buys only
+// while the cart is still at that stamp (`readCartStamp`), so a confirmation never outlives the cart it was read from. An older
+// page rewrites the record without one: the stamp is gone, and never comes back the same.
+//
 // Its host passes in storage, the storage events of other tabs, the lock and ids (`InWorldCartHost`).
 
 import type { CartStorage } from "./storage";
+import { creditsAt } from "../discovery/lib/sale";
 import { cardPrice } from "../discovery/cardPrice";
 import type { CatalogItem } from "../discovery/lib/catalogItem";
+import { isPolygon } from "../model/chain";
 import { SIGNED_OUT } from "../model/settlement";
-import { ADDRESS, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine } from "./lines";
+import { ADDRESS, CART_STAMP, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine } from "./lines";
 
 export interface InWorldCartLine {
   /** Lowercase. */
@@ -64,6 +71,7 @@ const RECORD_VERSION = 2;
 /** Operations remembered as taken out of the cart (newest kept). */
 const MAX_APPLIED = 100;
 const OPERATION_ID = /^[0-9a-f-]{8,64}$/;
+/** A record's stamp: a random id. */
 const GUEST = "guest";
 
 /** Where a buyer's receipts are kept: apart from the cart's record, which no older page writes over. */
@@ -186,6 +194,8 @@ interface CartRecord {
   transfer?: { id: string; to: string };
   /** On a signed-out cart: what an account's cap left over from taking it, already offered to that account. */
   held?: string;
+  /** The record's revision: fresh with every write of this page's (none: last written by an older page). */
+  stamp?: string;
 }
 const EMPTY: CartRecord = { lines: [], applied: [], adopted: [] };
 /** Transfers remembered as taken (newest kept). */
@@ -200,30 +210,36 @@ const isTaken = (t: unknown): t is Taken =>
   Number.isSafeInteger((t as Taken).units) &&
   (t as Taken).units > 0;
 
-/** A stored record in the shape this page writes, its lines each item once and within the cap; or null. */
-function parseRecord(raw: string): CartRecord | null {
+/**
+ * A stored record in the shape this page writes, its lines each item once and within the cap; or null. Read for display, what
+ * can't be read of it (a malformed line, say) is left out. `strict`, for paying: null instead, wherever that read would leave
+ * anything out, so nothing is bought from, or written back over, a record read only in part.
+ */
+function parseRecord(raw: string, strict = false): CartRecord | null {
   const v = JSON.parse(raw) as unknown;
   if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
   const r = v as Record<string, unknown>;
   if (r.v !== RECORD_VERSION || !Array.isArray(r.lines) || !Array.isArray(r.applied)) return null;
   const lines: InWorldCartLine[] = [];
-  for (const line of r.lines.filter(isLine))
-    if (!lines.some((k) => sameItem(k, line)) && cartUnits(lines) + line.quantity <= MAX_PURCHASE_UNITS)
+  for (const line of r.lines as unknown[]) {
+    if (isLine(line) && !lines.some((k) => sameItem(k, line)) && cartUnits(lines) + line.quantity <= MAX_PURCHASE_UNITS)
       lines.push(line);
-  const applied = r.applied
-    .filter((id): id is string => typeof id === "string" && OPERATION_ID.test(id))
-    .slice(-MAX_APPLIED);
-  const adopted = (Array.isArray(r.adopted) ? r.adopted : [])
-    .filter(
-      (a): a is { id: string; taken: Taken[] } =>
-        a != null &&
-        typeof a === "object" &&
-        typeof a.id === "string" &&
-        OPERATION_ID.test(a.id) &&
-        Array.isArray(a.taken) &&
-        a.taken.every(isTaken),
-    )
-    .slice(-MAX_ADOPTED);
+    else if (strict) return null;
+  }
+  const isApplied = (id: unknown): id is string => typeof id === "string" && OPERATION_ID.test(id);
+  // Strict: one past its cap is refused too, never cut down to it, so reading to pay never drops the oldest.
+  if (strict && (r.applied.length > MAX_APPLIED || !r.applied.every(isApplied))) return null;
+  const applied = r.applied.filter(isApplied).slice(-MAX_APPLIED);
+  const isAdopted = (a: unknown): a is { id: string; taken: Taken[] } =>
+    a != null &&
+    typeof a === "object" &&
+    typeof (a as { id?: unknown }).id === "string" &&
+    OPERATION_ID.test((a as { id: string }).id) &&
+    Array.isArray((a as { taken?: unknown }).taken) &&
+    (a as { taken: unknown[] }).taken.every(isTaken);
+  const listed = r.adopted === undefined ? [] : Array.isArray(r.adopted) ? (r.adopted as unknown[]) : null;
+  if (strict && (listed === null || listed.length > MAX_ADOPTED || !listed.every(isAdopted))) return null;
+  const adopted = (listed ?? []).filter(isAdopted).slice(-MAX_ADOPTED);
   const t = r.transfer as Record<string, unknown> | undefined;
   const transfer =
     t != null &&
@@ -235,7 +251,9 @@ function parseRecord(raw: string): CartRecord | null {
       ? { id: t.id, to: t.to }
       : undefined;
   const held = typeof r.held === "string" && isAddress(r.held) ? r.held : undefined;
-  return { lines, applied, adopted, ...(transfer ? { transfer } : {}), ...(held ? { held } : {}) };
+  const stamp = typeof r.stamp === "string" && CART_STAMP.test(r.stamp) ? r.stamp : undefined;
+  if (strict && ((r.transfer !== undefined && !transfer) || (r.held !== undefined && !held) || (r.stamp !== undefined && !stamp))) return null;
+  return { lines, applied, adopted, ...(transfer ? { transfer } : {}), ...(held ? { held } : {}), ...(stamp ? { stamp } : {}) };
 }
 
 /** The most of one line a cart may hold: what is left of it, within the purchase's cap. */
@@ -251,7 +269,7 @@ export interface InWorldCart {
   /** One more of the item (a new line, or one more of its line). False when the cart can't take it. */
   add(input: InWorldCartInput): Promise<boolean>;
   setQuantity(item: { contract: string; itemId: string }, quantity: number): Promise<void>;
-  remove(item: { contract: string; itemId: string }): Promise<void>;
+  remove(item: { contract: string; itemId: string }): Promise<boolean>;
   /**
    * What `operation`, a purchase from the cart by `buyer`, bought leaves that account's cart: as many of
    * each item as it bought. Once per operation; a repeat changes nothing.
@@ -286,6 +304,21 @@ export interface InWorldCart {
   resolveReceipt(receipt: CartReceipt, confirmed: readonly ShopLine[], opts?: ReceiptOptions): Promise<ReceiptOutcome>;
   /** Whether this page's cart lock holds across the origin's tabs: receipts are taken only then. */
   crossTab(): boolean;
+  /**
+   * What CHECKOUT buys from `account`'s cart: its lines and stamp exactly as storage holds them, read under the lock. `unsaved`
+   * while a change of this page's isn't written yet, or when the cart is empty or can't be stamped; `unreadable` when what
+   * storage holds doesn't read whole (a malformed line, say), which only a change of the cart rewrites. Nothing is bought
+   * then. A record an older page wrote last (no stamp) is written again, whole, with one first, but only under the cart's
+   * lock across tabs; without it nothing is written and it is `oneWindow`, as this browser can't keep the purchase to one
+   * window.
+   */
+  checkoutSnapshot(account: string): Promise<CheckoutSnapshot | "unsaved" | "unreadable" | "oneWindow">;
+}
+
+/** The cart CHECKOUT buys: its lines and the stamp of the record they were read from. */
+export interface CheckoutSnapshot {
+  lines: ShopLine[];
+  stamp: string;
 }
 
 /** Calls back with the storage key another tab wrote (null: it cleared storage); returns the unsubscribe. */
@@ -385,6 +418,8 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
         s.removeItem(key);
         stored.set(key, { raw: null, record: EMPTY });
       } else {
+        // A fresh stamp with every write: a confirmation read from the record before it no longer matches it.
+        const stamp = newId();
         const raw = JSON.stringify({
           v: RECORD_VERSION,
           lines: next.lines,
@@ -392,9 +427,10 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
           adopted: next.adopted,
           ...(next.transfer ? { transfer: next.transfer } : {}),
           ...(next.held ? { held: next.held } : {}),
+          stamp,
         });
         s.setItem(key, raw);
-        stored.set(key, { raw, record: next });
+        stored.set(key, { raw, record: { ...next, stamp } });
       }
       return true;
     } catch {
@@ -760,6 +796,9 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
       const quantity = (lines: readonly { contract: string; itemId: string; quantity: number }[], item: ShopLine): number =>
         lines.find((l) => sameItem(l, { contract: item.contract.toLowerCase(), itemId: item.itemId }))?.quantity ?? 0;
       if (receipt.items.some((item) => quantity(held.lines, item) !== quantity(confirmed.map((c) => ({ ...c, contract: c.contract.toLowerCase() })), item))) return "changed";
+      // Settled by hand is a change of the cart's too: written again with a fresh stamp first, so a confirmation read before it
+      // no longer stands for it.
+      if (!commitRecord(buyer, held)) return "unkept";
       return writeReceipts(buyer, record, receipt.operation, markerOf(receipt, "resolved")) ? "resolved" : "unkept";
     });
 
@@ -798,7 +837,62 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
       return "edited";
     });
 
+  /**
+   * What storage holds under `key`, by parseRecord's strict read: the record and its bytes when it reads whole; `missing`
+   * (no cart); `partial` for bytes that don't (not JSON, not a record, or any line it can't take, every line included);
+   * `blocked` when storage refused the read.
+   */
+  const strictRead = (key: string): { record: CartRecord; raw: string } | "missing" | "partial" | "blocked" => {
+    let raw: string | null;
+    try {
+      raw = readStored(key);
+    } catch {
+      return "blocked";
+    }
+    if (raw === null) return "missing";
+    let record: CartRecord | null;
+    try {
+      record = parseRecord(raw, true);
+    } catch {
+      return "partial";
+    }
+    return record ? { record, raw } : "partial";
+  };
+  const checkoutSnapshot = (who: string): Promise<CheckoutSnapshot | "unsaved" | "unreadable" | "oneWindow"> =>
+    lock((): CheckoutSnapshot | "unsaved" | "unreadable" | "oneWindow" => {
+      const buyer = who.toLowerCase();
+      const key = keyOf(buyer);
+      // A change of this page's that storage didn't take yet: what CHECKOUT shows isn't what the cart holds.
+      if (pending.get(key)?.length) return "unsaved";
+      // Read whole, or not bought: bytes the display read shows only in part, or not at all (a malformed line left out, every
+      // line malformed, not JSON), are neither bought nor written back from that read, and keep what storage holds. Only a
+      // change of the cart rewrites them. What is bought is exactly what that one strict read found, never a second read.
+      const read = strictRead(key);
+      if (read === "partial") return "unreadable";
+      if (typeof read === "string") return "unsaved";
+      let record = read.record;
+      if (record.lines.length === 0) return "unsaved";
+      // Last written by an older page: written again, whole (its taken-out and transfer history with it), with a stamp. Only
+      // under the cart's lock across tabs: a page-local one can't keep another tab from writing between this read and that
+      // write, whose change it would then lose. Even so, only if storage still holds what was read, and read back strictly.
+      if (!record.stamp) {
+        if (!crossTab()) return "oneWindow";
+        try {
+          if (readStored(key) !== read.raw) return "unsaved";
+        } catch {
+          return "unsaved";
+        }
+        if (!commitRecord(buyer, record)) return "unsaved";
+        const again = strictRead(key);
+        if (again === "partial") return "unreadable";
+        if (typeof again === "string" || !again.record.stamp || again.record.lines.length === 0) return "unsaved";
+        record = again.record;
+      }
+      return { lines: cartRequestLines(record.lines), stamp: record.stamp! };
+    });
+
   const cart: InWorldCart = {
+    checkoutSnapshot,
     applyReceipt,
     beginReconcile,
     resolveReceipt,
@@ -846,8 +940,8 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
     async setQuantity(item, quantity) {
       await mutate(account, (record) => withQuantity(record, item, quantity));
     },
-    async remove(item) {
-      await mutate(account, (record) =>
+    remove(item) {
+      return mutate(account, (record) =>
         record.lines.some((l) => sameItem(l, item))
           ? { ...record, lines: record.lines.filter((l) => !sameItem(l, item)) }
           : null,
@@ -873,10 +967,15 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
   return cart;
 }
 
-/** What ADD TO CART keeps of a listing: a primary sale in Credits only (anything else is bought on the web). */
-export function inWorldCartInputFor(item: CatalogItem): InWorldCartInput | null {
+/**
+ * What ADD TO CART keeps of a listing: a primary sale in Credits only (anything else is bought on the web). Credits settle
+ * on Polygon, so every line is a Polygon item: its line names it by contract and item ID, and the purchase reads it back
+ * on Polygon only (an Ethereum item at the same address is another item, never this line's). Its Credits are what the
+ * item costs at `now`: a creator's sale that has ended prices it at its price before the sale again (`creditsAt`).
+ */
+export function inWorldCartInputFor(item: CatalogItem, now: number = Date.now()): InWorldCartInput | null {
   const price = cardPrice(item, SIGNED_OUT);
-  if (price.kind !== "credits" || item.itemId == null || !isAddress(item.contractAddress.toLowerCase())) return null;
+  if (price.kind !== "credits" || !isPolygon(item.chainId) || item.itemId == null || !isAddress(item.contractAddress.toLowerCase())) return null;
   return {
     contract: item.contractAddress.toLowerCase(),
     itemId: String(item.itemId),
@@ -885,9 +984,33 @@ export function inWorldCartInputFor(item: CatalogItem): InWorldCartInput | null 
     rarity: item.rarity || "base",
     category: item.category === "emote" ? "emote" : (item.wearableCategory ?? item.category),
     creator: item.creator,
-    credits: price.credits,
+    credits: price.compareAt == null ? price.credits : creditsAt({ priceCredits: price.credits, compareAtCredits: price.compareAt, saleEndsAt: item.saleEndsAt }, now),
     available: item.available ?? null,
   };
+}
+
+/**
+ * `account`'s cart as storage holds it, for a reader outside the cart (the shell, checking a confirmation still stands for it):
+ * its stamp (null when an older page wrote it last) and lines; null when there is none; `unreadable` when what is stored can't
+ * be read as one.
+ */
+export function readCartStamp(storage: Pick<CartStorage, "getItem">, account: string): { stamp: string | null; lines: ShopLine[] } | "unreadable" | null {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(keyOf(account.toLowerCase()));
+  } catch {
+    return "unreadable";
+  }
+  if (raw === null) return null;
+  let record: CartRecord | null;
+  try {
+    // Read whole: a record read only in part says nothing a confirmation could stand on.
+    record = parseRecord(raw, true);
+  } catch {
+    return "unreadable";
+  }
+  if (!record) return "unreadable";
+  return { stamp: record.stamp ?? null, lines: cartRequestLines(record.lines) };
 }
 
 /** The lines as the purchase request names them. */

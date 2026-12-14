@@ -56,6 +56,7 @@
       }
     },
     "realm_server_restarting": "The Multiplayer Server stopped unexpectedly. Restarting it, which reloads the editor.",
+    "bevy_unsupported_sdk": "This scene's SDK is older than 7.24, so it opens with the Babylon renderer. Update its dependencies to edit it with Bevy.",
     "realm_server_unavailable": "The Multiplayer Server cannot run on this computer, so the scene runs without it.",
     "realm_restarted": "The scene stopped unexpectedly and was reloaded. Changes from the last few seconds may not have been saved.",
     "realm_restart_failed": "Restarting the scene failed. Trying again.",
@@ -288,7 +289,7 @@
     },
     "results": "{count} {count, plural, one {scene} other {scenes}}",
     "parcel_count": "{parcels} {parcels, plural, one {parcel} other {parcels}}",
-    "saving": "Saving...",
+    "loading": "Loading...",
     "badges": {
       "published": "Published"
     }
@@ -721,12 +722,18 @@
         },
         "renderer": {
           "label": "Scene renderer",
-          "babylon": "Babylon (default)",
-          "bevy": "Bevy (experimental)",
-          "toggle": "Enable Bevy Scene Renderer"
+          "toggle": "Use the Bevy renderer",
+          "help": "Bevy is the renderer the Decentraland Explorer uses, so the editor shows your scene as players will see it. Turn this off to use the Babylon renderer instead. Open scenes reload when you change it."
         },
         "experimental": {
           "label": "Experimental features"
+        },
+        "dcl_one_env": {
+          "toggle": "Use dcl.dev",
+          "help": "Run Creator Hub against dcl.dev instead of production: sign-in, your NAMEs, publishing to LAND and Worlds, and Jump in all use dcl.dev. Takes effect after a restart. An --env launch option overrides it.",
+          "restart_pending": "Restart Creator Hub to apply this change.",
+          "restart": "Restart now",
+          "argument_in_use": "An --env launch option sets the environment for this session, so this switch applies once Creator Hub starts without it."
         },
         "dev_asset_catalog": {
           "toggle": "Use development asset CDN",

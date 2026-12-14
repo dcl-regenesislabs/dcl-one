@@ -17,6 +17,7 @@ export enum Texture {
   TT_TEXTURE = 'texture',
   TT_AVATAR_TEXTURE = 'avatarTexture',
   TT_VIDEO_TEXTURE = 'videoTexture',
+  TT_UI_TEXTURE = 'uiTexture',
 }
 
 export type TextureInput = {
@@ -24,6 +25,7 @@ export type TextureInput = {
   src?: string;
   userId?: string;
   videoPlayerEntity?: string;
+  uiCanvasEntity?: string;
   wrapMode: string;
   filterMode: string;
   offset?: {
@@ -71,3 +73,6 @@ export const TEXTURE_TYPES = mapSelectFieldOptions({
   TT_TEXTURE: 'texture',
   TT_VIDEO_TEXTURE: 'videoTexture',
 });
+
+// A UI texture has no editor: the type is listed only for a material that already has one.
+export const UI_TEXTURE_TYPE = { value: Texture.TT_UI_TEXTURE, label: 'UiTexture' };

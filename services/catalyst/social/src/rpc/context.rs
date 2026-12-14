@@ -4,7 +4,7 @@
 //! topology of Pulse islands and World presence.
 
 use crate::comms::gatekeeper::voice::rooms::VoiceRooms;
-use crate::rpc::db::Db;
+use crate::rpc::db::{Db, VoiceNotification};
 use crate::rpc::limits::{Admission, FriendshipMutationLimiter, Protocol};
 use crate::rpc::profiles::Profiles;
 use crate::rpc::proto::v2::{
@@ -13,6 +13,7 @@ use crate::rpc::proto::v2::{
 };
 use crate::rpc::pubsub::{PubSub, SocialEvent};
 use crate::shared::rpc::ws::SocketClose;
+use anyhow::Context as _;
 use dashmap::DashMap;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -507,64 +508,90 @@ impl Context {
 
     /// Shared scope survives restart. Each page is bounded; a generation compare-and-clear
     /// retires notification metadata only, without claiming atomicity with media teardown.
-    pub async fn poll_community_voice_notifications(&self) {
-        if let Err(error) = self.db().expire_social_event_payloads().await {
-            tracing::warn!(%error, "social event payload expiry failed");
+    pub async fn poll_community_voice_notifications(&self) -> anyhow::Result<()> {
+        let mut failures = 0;
+        let mut first = None;
+        let mut record = |error: anyhow::Error| {
+            tracing::warn!(error = %format!("{error:#}"), "community voice notification sweep failed");
+            failures += 1;
+            first.get_or_insert(error);
+        };
+        if let Err(error) = self
+            .db()
+            .expire_social_event_payloads()
+            .await
+            .context("expire social event payloads")
+        {
+            record(error);
         }
         let mut after = String::new();
         loop {
-            let page = match self.db().voice_notifications_page(&after).await {
+            let page = match self
+                .db()
+                .voice_notifications_page(&after)
+                .await
+                .context("read community voice notification page")
+            {
                 Ok(page) => page,
                 Err(error) => {
-                    tracing::warn!(%error, "voice notification poll failed");
-                    return;
+                    record(error);
+                    break;
                 }
             };
             for entry in &page {
                 after.clone_from(&entry.raw_community);
-                if !entry.fresh {
-                    let _ = self.db().clear_voice_notification(entry).await;
-                    continue;
-                }
-                match self
-                    .voice()
-                    .community_voice_chat_active(entry.community)
+                if let Err(error) = self
+                    .poll_community_voice_notification(entry)
                     .await
+                    .with_context(|| {
+                        format!("poll community voice notification {}", entry.raw_community)
+                    })
                 {
-                    Ok(true) => {
-                        let _ = self.db().refresh_voice_notification(entry).await;
-                    }
-                    Ok(false) => {
-                        if self
-                            .db()
-                            .clear_voice_notification(entry)
-                            .await
-                            .unwrap_or(false)
-                            && self
-                                .db()
-                                .voice_generation_is(&entry.raw_community, None)
-                                .await
-                                .unwrap_or(false)
-                        {
-                            self.pubsub()
-                                .community_voice(
-                                    self.db().pool(),
-                                    entry.community,
-                                    crate::rpc::pubsub::community_voice_ended(&entry.raw_community),
-                                    entry.scope == super::fanout::Scope::All,
-                                    None,
-                                )
-                                .await;
-                        }
-                    }
-                    Err(error) => tracing::warn!(%error, "voice status poll failed"),
+                    record(error);
                 }
             }
             if page.len() < 64 {
-                return;
+                break;
             }
             tokio::task::yield_now().await;
         }
+        if let Some(error) = first {
+            anyhow::bail!("{failures} community voice sweep failure(s); first: {error:#}");
+        }
+        Ok(())
+    }
+
+    async fn poll_community_voice_notification(
+        &self,
+        entry: &VoiceNotification,
+    ) -> anyhow::Result<()> {
+        if !entry.fresh {
+            self.db().clear_voice_notification(entry).await?;
+            return Ok(());
+        }
+        if self
+            .voice()
+            .community_voice_chat_active(entry.community)
+            .await?
+        {
+            self.db().refresh_voice_notification(entry).await?;
+        } else if self.db().clear_voice_notification(entry).await?
+            && self
+                .db()
+                .voice_generation_is(&entry.raw_community, None)
+                .await?
+        {
+            self.pubsub()
+                .community_voice(
+                    self.db().pool(),
+                    entry.community,
+                    crate::rpc::pubsub::community_voice_ended(&entry.raw_community),
+                    entry.scope == super::fanout::Scope::All,
+                    None,
+                )
+                .await;
+        }
+        Ok(())
     }
 
     /// Administrative broadcasts also cannot publish a status contrary to current topology.

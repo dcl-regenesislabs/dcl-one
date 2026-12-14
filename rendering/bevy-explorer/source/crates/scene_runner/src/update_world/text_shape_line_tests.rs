@@ -35,6 +35,17 @@ impl LayoutHarness {
         width: Option<f32>,
         justify: JustifyText,
     ) -> LaidOutText {
+        self.shape_spaced(text, line_count, width, justify, 0.0)
+    }
+
+    fn shape_spaced(
+        &mut self,
+        text: &str,
+        line_count: Option<i32>,
+        width: Option<f32>,
+        justify: JustifyText,
+        line_gap: f32,
+    ) -> LaidOutText {
         let spans = [(
             TextSpan::new(text),
             TextFont {
@@ -60,6 +71,42 @@ impl LayoutHarness {
             },
             width,
             line_count,
+            line_gap,
+            20.0,
+            10.0,
+            true,
+            &mut self.pipeline,
+            &self.fonts,
+            &mut self.font_system,
+        )
+        .unwrap()
+    }
+    /// One line of spans at their own sizes, rastered at 20.
+    fn shape_sized(&mut self, spans: &[(&str, f32)]) -> LaidOutText {
+        let spans = spans
+            .iter()
+            .map(|(text, size)| {
+                (
+                    TextSpan::new(*text),
+                    TextFont {
+                        font: self.font.clone(),
+                        font_size: *size,
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    None,
+                )
+            })
+            .collect::<Vec<_>>();
+        layout_text(
+            Entity::PLACEHOLDER,
+            &spans,
+            JustifyText::Left,
+            LineBreak::NoWrap,
+            None,
+            None,
+            0.0,
+            20.0,
             10.0,
             true,
             &mut self.pipeline,
@@ -158,4 +205,82 @@ fn line_count_counts_empty_visual_lines() {
     );
     assert_eq!(limited.bars.len(), 3);
     assert_visible_prefix(&limited, &complete);
+}
+
+#[test]
+fn line_spacing_goes_between_lines_only() {
+    let mut harness = LayoutHarness::new();
+    let gap = 7.0;
+
+    // one line: nothing moves and the block keeps its size
+    let plain = harness.shape("first", None, None, JustifyText::Left);
+    let spaced = harness.shape_spaced("first", None, None, JustifyText::Left, gap);
+    assert_visible_prefix(&spaced, &plain);
+
+    // two lines: the second line, its glyphs and bars move down by the gap, and the block grows
+    // by it
+    let plain = harness.shape("A\nB", None, None, JustifyText::Left);
+    let spaced = harness.shape_spaced("A\nB", None, None, JustifyText::Left, gap);
+    assert_eq!(spaced.size, plain.size + Vec2::new(0.0, gap));
+    assert_eq!(spaced.glyphs[0].pen, plain.glyphs[0].pen);
+    assert_eq!(
+        spaced.glyphs[1].pen,
+        plain.glyphs[1].pen + Vec2::new(0.0, gap)
+    );
+    for (spaced, plain) in spaced.bars[..3].iter().zip(&plain.bars[..3]) {
+        assert_eq!(spaced.min, plain.min);
+        assert_eq!(spaced.max, plain.max);
+    }
+    for (spaced, plain) in spaced.bars[3..].iter().zip(&plain.bars[3..]) {
+        assert_eq!(spaced.min, plain.min + Vec2::new(0.0, gap));
+        assert_eq!(spaced.max, plain.max + Vec2::new(0.0, gap));
+    }
+}
+
+#[test]
+fn every_size_shares_one_raster() {
+    let mut harness = LayoutHarness::new();
+    let text = harness.shape_sized(&[("a", 20.0), ("a", 50.0), ("a", 7.5)]);
+    assert_eq!(text.glyphs.len(), 3);
+    // one raster, scaled to each span's size
+    assert!(text
+        .glyphs
+        .iter()
+        .all(|glyph| glyph.key == text.glyphs[0].key));
+    let scales = text
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.scale)
+        .collect::<Vec<_>>();
+    assert_eq!(scales, [1.0, 2.5, 0.375]);
+}
+
+#[test]
+fn glyphs_kept_apart_leave_the_familys_atlas() {
+    let mut harness = LayoutHarness::new();
+    let mut text = harness.shape_sized(&[("ab", 20.0), ("cd", 20.0), ("e", 20.0)]);
+    let keys = text
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.key)
+        .collect::<Vec<_>>();
+
+    text.keep_apart(|span| span == 1);
+
+    let keys_of =
+        |glyphs: &[LaidOutGlyph]| glyphs.iter().map(|glyph| glyph.key).collect::<Vec<_>>();
+    assert_eq!(keys_of(&text.apart), keys[2..4]);
+    assert_eq!(keys_of(&text.glyphs), [keys[0], keys[1], keys[4]]);
+    let family = AtlasGlyphUse::new(AtlasKey::Builtin(FontName::Mono), [&text]);
+    assert_eq!(family.glyphs, keys_of(&text.glyphs));
+}
+
+#[test]
+fn a_huge_size_lays_out() {
+    let mut harness = LayoutHarness::new();
+    let text = harness.shape_sized(&[("a", 1e30)]);
+    assert_eq!(
+        text.glyphs[0].key,
+        harness.shape_sized(&[("a", 20.0)]).glyphs[0].key
+    );
 }

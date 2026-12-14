@@ -7,9 +7,10 @@ notes = """
 Imports the USD Credits balance as a ledger (credits.ledger, all in the
 'paid' bucket) and its wallet projections, the wallets' program flags, the
 live multi-account flags (credits.wallet_flags, claim-only) and the Stripe
-orders. See MAPPING.md. Run at cutover, with upstream writes stopped:
+orders and admission-only dispute facts. See MAPPING.md. Run at cutover, with upstream writes stopped:
 cutover_guard refuses PENDING/EXPIRED USD intents, in-flight Stripe orders,
-unresolved disputes and unreconciled dispute/refund facts.
+unresolved disputes, unreconciled dispute/refund facts and legacy reversals
+without a complete verified Stripe dispute listing.
 
 Not migrated, by reason:
 - MANA-denominated user_credits (goal, on_demand, legacy iap): each is a
@@ -23,7 +24,7 @@ Not migrated, by reason:
   upstream; the node's usage index would settle a matching CreditUsed log a
   second time. SETTLED intents become 'spend' ledger rows; EXPIRED liabilities
   cannot be proven released from this snapshot and block the import.
-- stripe_events, stripe_payment_refunds, stripe_payment_disputes: webhook
+- stripe_events, stripe_payment_refunds: webhook
   de-duplication and reconciliation state of upstream's endpoint; their
   outcome is folded into purchases.refunded_cents/revoked_credits and the
   refund ledger rows.
@@ -112,6 +113,21 @@ columns = [
   { name = "revoked_credits", type = "numeric" },
   { name = "failure_reason", type = "text" },
   { name = "created_at", type = "timestamptz" },
+  { name = "updated_at", type = "timestamptz" },
+  { name = "paid_at", type = "timestamptz" },
+]
+
+[[step]]
+name = "card_dispute"
+targets = ["credits.imported_card_disputes", "credits.dispute_wins"]
+extract = "card_dispute.extract.sql"
+load = "card_dispute.load.sql"
+key = ["payment_intent_id", "dispute_id"]
+columns = [
+  { name = "payment_intent_id", type = "text" },
+  { name = "dispute_id", type = "text" },
+  { name = "outcome", type = "text" },
+  { name = "inquiry", type = "boolean" },
   { name = "updated_at", type = "timestamptz" },
 ]
 

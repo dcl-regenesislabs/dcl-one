@@ -10,6 +10,11 @@ type ListOptionProps = Props & {
   onMouseEnter?: React.MouseEventHandler<HTMLDivElement>;
 };
 
+// Only a label cut off by its box gets a hover tooltip with its full text.
+function showFullTextWhenCut(e: React.MouseEvent<HTMLElement>) {
+  const el = e.currentTarget;
+  el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : '';
+}
 const Option: React.FC<ListOptionProps> = props => {
   const {
     id,
@@ -126,6 +131,7 @@ const Option: React.FC<ListOptionProps> = props => {
             <span
               className={cx('Option', { Disabled: disabled })}
               style={{ minWidth: minWidth }}
+              onMouseEnter={showFullTextWhenCut}
             >
               {label ?? value}
             </span>

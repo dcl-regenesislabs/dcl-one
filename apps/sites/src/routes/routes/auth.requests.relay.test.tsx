@@ -11,6 +11,8 @@ import { THIRDWEB_SESSION_KEY } from "@/data/lib/auth/thirdweb";
 import { getDeepLinkTarget } from "../lib/auth-deeplink";
 import { COLLECTION_ABI, MANA_ABI } from "../lib/auth-relay-abis";
 import { forgetSubmissionOwners } from "../lib/auth-relayed-owner";
+import { readRelayedSubmission } from "../lib/auth-relayed-submissions";
+import { relayFollowTiming } from "../lib/auth-request-relay";
 import { installFakeLocks, type FakeLocks } from "../lib/auth-web-locks-fixture";
 
 vi.hoisted(() => {
@@ -39,9 +41,24 @@ const gift = encodeFunctionData({ abi: COLLECTION_ABI, functionName: "transferFr
 
 type Call = { url: string; method: string; body: unknown; headers: Headers };
 type Chain = { factories: () => string | null; onRead?: (method: string) => void; tokenUri?: string };
+/**
+ * The node's side of a relayed request: `relay` gives the request's `relay` on its n-th read (absent when undefined), and
+ * `answer` the relayer's answer to a post (a hash when absent).
+ */
+type Node = {
+  relay?: (read: number) => unknown;
+  /** Whether the n-th read finds the request already read by the app (410, with `relay` when there is one). */
+  gone?: (read: number) => boolean;
+  answer?: () => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
+};
 
-function serve(request: { method: string; params: unknown[] }, chain: Chain = { factories: () => FALSE_WORD }) {
+function serve(
+  request: { method: string; params: unknown[] },
+  chain: Chain = { factories: () => FALSE_WORD },
+  node: Node = {},
+) {
   const calls: Call[] = [];
+  let reads = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -52,12 +69,29 @@ function serve(request: { method: string; params: unknown[] }, chain: Chain = { 
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
       if (url.endsWith(`/v2/requests/${REQUEST_ID}`)) {
-        return json({ expiration: new Date(Date.now() + 120_000).toISOString(), code: 7, sender: ACCOUNT, ...request });
+        const read = reads++;
+        const relay = node.relay?.(read);
+        if (node.gone?.(read)) {
+          return json(
+            { error: `Request with id "${REQUEST_ID}" has already been fulfilled`, ...(relay === undefined ? {} : { relay }) },
+            410,
+          );
+        }
+        return json({
+          expiration: new Date(Date.now() + 120_000).toISOString(),
+          code: 7,
+          sender: ACCOUNT,
+          ...request,
+          ...(relay === undefined ? {} : { relay }),
+        });
       }
       if (url.endsWith("/validation")) return json({ requiresValidation: false });
       if (url.endsWith("/outcome")) return json({});
       if (url.endsWith("/internal/thirdweb-sign")) return json({ signature: SIGNATURE });
-      if (url === "/transactions-api/v1/transactions") return json({ ok: true, txHash: TX_HASH });
+      if (url === "/transactions-api/v1/transactions") {
+        const answer = await node.answer?.();
+        return answer ? json(answer.body, answer.status) : json({ ok: true, txHash: TX_HASH });
+      }
       if (url === "/events-notifier/forward-blockchain") return json({ ok: true });
       if (url === METADATA_URL) {
         return json({
@@ -226,6 +260,8 @@ describe("a tip from the Explorer: a MANA transfer on Polygon", () => {
     });
     const relayed = calls.find((c) => c.url === "/transactions-api/v1/transactions");
     expect(relayed?.body).toMatchObject({ transactionData: { from: ACCOUNT, params: [POLYGON_MANA, expect.any(String)] } });
+    // Named to the node's relay, which claims the request for this call before sending it.
+    expect(relayed?.headers.get("X-Auth-Request-Id")).toBe(REQUEST_ID);
     const outcome = calls.find((c) => c.url.endsWith("/outcome"));
     expect(outcome?.body).toEqual({ sender: ACCOUNT, result: TX_HASH });
     await waitFor(() => expect(calls.some((c) => c.url === "/events-notifier/forward-blockchain")).toBe(true));
@@ -435,5 +471,242 @@ describe("a gift from the Explorer: a transfer on a collection", () => {
     const send = wallet.mock.calls.find(([{ method }]) => method === "eth_sendTransaction");
     expect(send?.[0].params).toEqual([{ to: COLLECTION, data: gift, value: "0x0", from: ACCOUNT }]);
     expect(calls.some((c) => c.url === "/transactions-api/v1/transactions")).toBe(false);
+  });
+});
+
+describe("a tip whose call another device relays: the node's relay holds the request", () => {
+  const tipRequest = { method: "eth_sendTransaction", params: [{ from: ACCOUNT, to: POLYGON_MANA, data: tip }] };
+  const posts = (calls: Call[], suffix: string) => calls.filter((c) => c.method === "POST" && c.url.endsWith(suffix));
+  // The page asks the node every two seconds while a call is being sent.
+  const settled = { timeout: 6_000 };
+
+  it("shows a call the node already sent, and asks for no signature", async () => {
+    const wallet = browserWallet();
+    const calls = serve(tipRequest, undefined, { relay: () => ({ state: "sent", txHash: TX_HASH }) });
+    open();
+    expect(await screen.findByText("Approved")).toBeTruthy();
+    expect(screen.getByText(/You're all set/)).toBeTruthy();
+    expect(wallet.mock.calls.some(([{ method }]) => method === "eth_signTypedData_v4")).toBe(false);
+    expect(posts(calls, "/transactions")).toEqual([]);
+    // The node tells the app the hash: the page tells it nothing.
+    expect(posts(calls, "/outcome")).toEqual([]);
+  });
+
+  it("shows a call of unknown fate as unconfirmed, without asking for anything", async () => {
+    const wallet = browserWallet();
+    const calls = serve(tipRequest, undefined, { relay: () => ({ state: "unknown" }) });
+    open();
+    expect(await screen.findByText(/couldn't confirm/)).toBeTruthy();
+    expect(wallet.mock.calls.some(([{ method }]) => method === "eth_signTypedData_v4")).toBe(false);
+    expect(posts(calls, "/transactions")).toEqual([]);
+    expect(posts(calls, "/outcome")).toEqual([]);
+  });
+
+  it("follows a call still being sent until the node has its hash", async () => {
+    const wallet = browserWallet();
+    const calls = serve(tipRequest, undefined, {
+      relay: (read) => (read <= 1 ? { state: "in_flight" } : { state: "sent", txHash: TX_HASH }),
+    });
+    open();
+    expect(await screen.findByText("This request is being sent from another device")).toBeTruthy();
+    expect(await screen.findByText("Approved", undefined, settled)).toBeTruthy();
+    expect(wallet.mock.calls.some(([{ method }]) => method === "eth_signTypedData_v4")).toBe(false);
+    expect(posts(calls, "/transactions")).toEqual([]);
+    expect(posts(calls, "/outcome")).toEqual([]);
+  }, 10_000);
+
+  it("signs nothing when another device's call reached the relay while the tip was being reviewed", async () => {
+    const wallet = browserWallet();
+    const calls = serve(tipRequest, undefined, {
+      // The first read is the review's; the one right before the signature already finds the other call.
+      relay: (read) => (read === 0 ? undefined : read === 1 ? { state: "in_flight" } : { state: "sent", txHash: TX_HASH }),
+    });
+    open();
+    await confirmTransfer();
+    // The reviewed tip's own screen says what became of it.
+    expect(await screen.findByText("Success! 10 MANA tip sent to", undefined, settled)).toBeTruthy();
+    expect(wallet.mock.calls.some(([{ method }]) => method === "eth_signTypedData_v4")).toBe(false);
+    expect(posts(calls, "/transactions")).toEqual([]);
+    expect(posts(calls, "/outcome")).toEqual([]);
+  }, 10_000);
+
+  const inFlight = () => ({
+    status: 409,
+    body: { ok: false, code: "relay_in_flight", message: "The approval request is being sent by another post. This call was not sent." },
+  });
+
+  it("answered relay_in_flight, follows the other device's call at the node, and records or tells nothing itself", async () => {
+    browserWallet();
+    const calls = serve(tipRequest, undefined, {
+      // Unclaimed while reviewed and checked; claimed by the other device by the time this page's call is posted.
+      relay: (read) => (read <= 1 ? undefined : read === 2 ? { state: "in_flight" } : { state: "sent", txHash: TX_HASH }),
+      answer: inFlight,
+    });
+    open();
+    await confirmTransfer();
+    expect(await screen.findByText("Success! 10 MANA tip sent to", undefined, settled)).toBeTruthy();
+    expect(posts(calls, "/transactions")).toHaveLength(1);
+    // This page's call wasn't sent: the node tells the app the other call's hash, and this browser keeps no record.
+    expect(posts(calls, "/outcome")).toEqual([]);
+    expect(readRelayedSubmission(REQUEST_ID)).toBeNull();
+  }, 10_000);
+
+  it("shows the hash of a call the app already read, rather than an already handled request", async () => {
+    browserWallet();
+    const calls = serve(tipRequest, undefined, {
+      relay: (read) => (read <= 1 ? undefined : read === 2 ? { state: "in_flight" } : { state: "sent", txHash: TX_HASH }),
+      // The app read the node's outcome while this page was polling: the 410 still carries the call's hash.
+      gone: (read) => read >= 3,
+      answer: inFlight,
+    });
+    open();
+    await confirmTransfer();
+    expect(await screen.findByText("Success! 10 MANA tip sent to", undefined, settled)).toBeTruthy();
+    expect(screen.queryByText("This request was already handled")).toBeNull();
+    expect(posts(calls, "/outcome")).toEqual([]);
+  }, 10_000);
+
+  it("on load, shows a call whose request the app already read, from the hash on the 410", async () => {
+    const wallet = browserWallet();
+    const calls = serve(tipRequest, undefined, { relay: () => ({ state: "sent", txHash: TX_HASH }), gone: () => true });
+    open();
+    expect(await screen.findByText("Approved")).toBeTruthy();
+    expect(wallet.mock.calls.some(([{ method }]) => method === "eth_signTypedData_v4")).toBe(false);
+    expect(posts(calls, "/outcome")).toEqual([]);
+  });
+
+  describe("when the other device's call is still being sent at the page's deadline", () => {
+    const timing = { ...relayFollowTiming };
+    beforeEach(() => Object.assign(relayFollowTiming, { intervalMs: 20, timeoutMs: 200 }));
+    afterEach(() => Object.assign(relayFollowTiming, timing));
+
+    for (const [later, relay, shown] of [
+      ["lets go of the request", undefined, "Confirm & send"],
+      ["is sent", { state: "sent", txHash: TX_HASH }, "Success! 10 MANA tip sent to"],
+    ] as const) {
+      it(`offers Check again, records and tells nothing, and follows the node when the call ${later}`, async () => {
+        browserWallet();
+        let settledAtNode = false;
+        const calls = serve(tipRequest, undefined, {
+          relay: (read) => (read <= 1 ? undefined : settledAtNode ? relay : { state: "in_flight" }),
+          answer: inFlight,
+        });
+        open();
+        await confirmTransfer();
+        const check = await screen.findByRole("button", { name: /check again/i }, settled);
+        expect(screen.getByText("This tip is still being sent")).toBeTruthy();
+        expect(posts(calls, "/outcome")).toEqual([]);
+        expect(readRelayedSubmission(REQUEST_ID)).toBeNull();
+        settledAtNode = true;
+        fireEvent.click(check);
+        expect(await screen.findByText(shown, undefined, settled)).toBeTruthy();
+        expect(posts(calls, "/transactions")).toHaveLength(1);
+        expect(posts(calls, "/outcome")).toEqual([]);
+      }, 10_000);
+    }
+  });
+
+  it("answered request_answered, shows the request as handled and records no failure", async () => {
+    browserWallet();
+    const calls = serve(tipRequest, undefined, {
+      answer: () => ({
+        status: 409,
+        body: {
+          ok: false,
+          code: "request_answered",
+          message: "The approval request was already answered. Nothing was sent.",
+          not_sent: true,
+        },
+      }),
+    });
+    open();
+    await confirmTransfer();
+    expect(await screen.findByText("This request was already handled")).toBeTruthy();
+    expect(posts(calls, "/transactions")).toHaveLength(1);
+    expect(posts(calls, "/outcome")).toEqual([]);
+  });
+
+  it("takes request_answered without not_sent as indeterminate, and keeps this browser's record", async () => {
+    browserWallet();
+    serve(tipRequest, undefined, {
+      answer: () => ({
+        status: 409,
+        body: { ok: false, code: "request_answered", message: "The approval request was already answered." },
+      }),
+    });
+    open();
+    await confirmTransfer();
+    expect(await screen.findByText(/couldn't confirm/)).toBeTruthy();
+    expect(readRelayedSubmission(REQUEST_ID)).not.toBeNull();
+  });
+
+  it("tells a page opened again while the call was posted that the request was answered, rather than leave it waiting", async () => {
+    browserWallet();
+    let answer: (value: { status: number; body: unknown }) => void = () => {};
+    const posted = new Promise<{ status: number; body: unknown }>((resolve) => {
+      answer = resolve;
+    });
+    const calls = serve(tipRequest, undefined, { answer: () => posted });
+    open();
+    await confirmTransfer();
+    await waitFor(() => expect(posts(calls, "/transactions")).toHaveLength(1));
+    // The page is left and opened again in the same document while the relayer has the call: the new one follows the
+    // first page's owner.
+    cleanup();
+    open();
+    expect(await screen.findByText("This tip is being sent from another tab")).toBeTruthy();
+    answer({
+      status: 409,
+      body: { ok: false, code: "request_answered", message: "The approval request was already answered. Nothing was sent.", not_sent: true },
+    });
+    expect(await screen.findByText("This request was already handled")).toBeTruthy();
+    expect(posts(calls, "/outcome")).toEqual([]);
+  });
+
+  /** A relayer post held until the test answers it. */
+  function heldPost() {
+    let release: (value: { status: number; body: unknown }) => void = () => {};
+    const posted = new Promise<{ status: number; body: unknown }>((resolve) => {
+      release = resolve;
+    });
+    return { answer: () => posted, release: (value: { status: number; body: unknown }) => release(value) };
+  }
+  const reads = (calls: Call[]) => calls.filter((c) => c.method === "GET" && c.url.endsWith(`/v2/requests/${REQUEST_ID}`)).length;
+
+  it("asks the node nothing once the page left, when its post is answered relay_in_flight", async () => {
+    browserWallet();
+    const post = heldPost();
+    const calls = serve(tipRequest, undefined, { relay: (read) => (read <= 1 ? undefined : { state: "in_flight" }), answer: post.answer });
+    open();
+    await confirmTransfer();
+    await waitFor(() => expect(posts(calls, "/transactions")).toHaveLength(1));
+    cleanup();
+    const before = reads(calls);
+    post.release(inFlight());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(reads(calls)).toBe(before);
+    expect(posts(calls, "/outcome")).toEqual([]);
+    expect(readRelayedSubmission(REQUEST_ID)).toBeNull();
+  });
+
+  it("has a page opened again follow the node itself, when the first page's post is answered relay_in_flight", async () => {
+    browserWallet();
+    const post = heldPost();
+    let answered = false;
+    const calls = serve(tipRequest, undefined, {
+      relay: () => (answered ? { state: "sent", txHash: TX_HASH } : undefined),
+      answer: post.answer,
+    });
+    open();
+    await confirmTransfer();
+    await waitFor(() => expect(posts(calls, "/transactions")).toHaveLength(1));
+    cleanup();
+    open();
+    expect(await screen.findByText("This tip is being sent from another tab")).toBeTruthy();
+    answered = true;
+    post.release(inFlight());
+    expect(await screen.findByText(/^Success!/, undefined, settled)).toBeTruthy();
+    expect(posts(calls, "/transactions")).toHaveLength(1);
+    expect(posts(calls, "/outcome")).toEqual([]);
   });
 });

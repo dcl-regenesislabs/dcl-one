@@ -1,5 +1,11 @@
+use std::time::Duration;
+
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use common::runtime_analytics::RuntimeAnalytics;
+use common::structs::PinnedHome;
+use serde::{ser::Error as _, Serialize};
+
+use crate::commerce_wire::{is_payment_alias, payment_event, payment_message_id};
 
 /// The os natively; wasm32-unknown-unknown has no os name (`std::env::consts::OS` is empty).
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,8 +21,10 @@ pub struct SegmentMetricEventBody {
     #[serde(rename = "type")]
     r#type: String,
     event: String,
-    #[serde(rename = "userId")]
-    user_id: String,
+    #[serde(rename = "userId", skip_serializing_if = "Option::is_none")]
+    user_id: Option<String>,
+    #[serde(rename = "anonymousId", skip_serializing_if = "Option::is_none")]
+    anonymous_id: Option<String>,
     // When it happened: the page's time for a page event (which can predate the engine), the
     // queue time for the engine's own, as a batch can leave long after behind the consent gate.
     timestamp: String,
@@ -26,7 +34,8 @@ pub struct SegmentMetricEventBody {
     message_id: String,
     properties: serde_json::Value,
     // The identity the node's client-event webhook verifies (Segment `context`).
-    context: SegmentEventContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<SegmentEventContext>,
 }
 
 /// Segment `context`: the identity the node's client-event webhook reads (`dcl_eth_address`,
@@ -38,6 +47,8 @@ pub struct SegmentEventContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     auth_chain: Option<String>,
     realm: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    realm_name: Option<String>,
     session_id: String,
     dcl_renderer_type: String,
 }
@@ -55,6 +66,12 @@ pub(crate) fn is_client_event(name: &str) -> bool {
     CLIENT_EVENTS.iter().any(|e| e.eq_ignore_ascii_case(name))
 }
 
+// The HUD can observe a passport opening. Movement and playback badge
+// events require observations from the engine.
+pub(crate) fn is_engine_only_page_event(name: &str) -> bool {
+    is_client_event(name) && !name.eq_ignore_ascii_case("passport_opened")
+}
+
 #[derive(Serialize, Clone)]
 // Same for all events sent from the explorer
 pub struct SegmentEventCommonExplorerFields {
@@ -64,6 +81,8 @@ pub struct SegmentEventCommonExplorerFields {
     pub dcl_is_guest: bool,
     // Realm where the user is connected.
     pub realm: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub realm_name: Option<String>,
     // Current user position.
     pub position: String,
     // What type of client was used to render the world (Web/Native/VR)
@@ -72,8 +91,11 @@ pub struct SegmentEventCommonExplorerFields {
     pub session_id: String,
     // Explorer’s release used.
     pub renderer_version: String,
-    // `prod` or `dev` (`segment_system::environment`); the data stack filters on it.
+    // `prod` or `dev`; the data stack filters on it.
     pub environment: String,
+    // Eligibility is captured from the engine's launch host. Each event also checks its scene.
+    #[serde(skip)]
+    pub(crate) dcl_dev_deployment: bool,
     // The landing page's Segment anonymous id, handed over by the host so the warehouse joins
     // this session to the web visit that led to it (as the launcher does for the desktop client).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,7 +109,12 @@ pub struct SegmentEventCommonExplorerFields {
 }
 
 impl SegmentEventCommonExplorerFields {
-    pub fn new(session_id: String, version: String, campaign_anon_user_id: Option<String>) -> Self {
+    pub fn new(
+        session_id: String,
+        version: String,
+        campaign_anon_user_id: Option<String>,
+        environment: &str,
+    ) -> Self {
         let dcl_renderer_type = format!("dao-bevy-{PLATFORM}");
 
         Self {
@@ -95,11 +122,13 @@ impl SegmentEventCommonExplorerFields {
             dcl_eth_address: UNAUTHENTICATED.into(),
             dcl_is_guest: false,
             realm: "no-realm".into(),
+            realm_name: None,
             position: "no-position".into(),
             dcl_renderer_type,
             session_id,
             renderer_version: version,
-            environment: crate::segment_system::environment().to_owned(),
+            environment: environment.to_owned(),
+            dcl_dev_deployment: false,
             campaign_anon_user_id,
             is_local_scene: false,
             auth_chain: None,
@@ -111,12 +140,15 @@ impl SegmentEventCommonExplorerFields {
         self.dcl_is_guest = false;
         self.auth_chain = None;
     }
+
+    pub(crate) fn deployment(&self) -> Option<&'static str> {
+        (self.dcl_dev_deployment && !self.is_local_scene).then_some("dcl_dev")
+    }
 }
 
 pub enum SegmentEvent {
     PerformanceMetrics(SegmentEventPerformanceMetrics),
     ExplorerError(SegmentEventExplorerError),
-    ExplorerSceneLoadTimes(SegmentEventExplorerSceneLoadTimes),
     ExplorerMoveToParcel(String, SegmentEventExplorerMoveToParcel),
     SystemInfoReport(SegmentEventSystemInfoReport),
     ChatMessageSent(SegmentEventChatMessageSent),
@@ -131,8 +163,43 @@ pub enum SegmentEvent {
     VerticalHeightReached(SegmentEventVerticalHeightReached),
     FeatureFlagsResolved(SegmentEventFeatureFlagsResolved),
     ReactSituation(SegmentEventReactSituation),
+    ReactChatMessage {
+        emoji_id: i32,
+        participated: Option<bool>,
+    },
     ReactionVisualization(SegmentEventReactionVisualization),
     SettingsSnapshot(SegmentEventSettingsSnapshot),
+    Runtime(RuntimeAnalytics),
+    HomePositionSet(Option<PinnedHome>),
+    TeleportFinished {
+        source: bevy::math::IVec2,
+        destination: bevy::math::IVec2,
+        elapsed: Duration,
+    },
+    AvatarResolved {
+        wearables_count: usize,
+        visible_wearables_count: usize,
+        wearables_resolved: Duration,
+        instantiated: Duration,
+    },
+    PointerRequests {
+        avatar_attachment: bool,
+        success: bool,
+        batch_count: u64,
+        count: usize,
+        failed_count: usize,
+        duration_ms: u64,
+    },
+    ChatBubbleVisibilityChanged(&'static str),
+    QualitySettings(crate::settings_snapshot::QualitySettings),
+    InitialLoading {
+        state: &'static str,
+        result: Option<&'static str>,
+    },
+    LoadingError {
+        kind: &'static str,
+        reason: &'static str,
+    },
     /// An event the host page reports through `/track`: its name, properties and time as sent.
     Page {
         name: String,
@@ -150,9 +217,6 @@ impl SegmentEvent {
                 ("Performance Metrics", serde_json::to_value(event))
             }
             SegmentEvent::ExplorerError(event) => ("Explorer Error", serde_json::to_value(event)),
-            SegmentEvent::ExplorerSceneLoadTimes(event) => {
-                ("Explorer Scene Load Times", serde_json::to_value(event))
-            }
             // the parcel moved to is the batch item's `position`; the stream gets it the same way
             SegmentEvent::ExplorerMoveToParcel(current_position, event) => (
                 "Explorer Move To Parcel",
@@ -162,7 +226,7 @@ impl SegmentEvent {
                 }),
             ),
             SegmentEvent::SystemInfoReport(event) => {
-                ("System Info Report", serde_json::to_value(event))
+                ("system_info_report", serde_json::to_value(event))
             }
             SegmentEvent::ChatMessageSent(event) => {
                 ("Chat Message Sent", serde_json::to_value(event))
@@ -186,12 +250,125 @@ impl SegmentEvent {
                 ("Feature Flags Resolved", serde_json::to_value(event))
             }
             SegmentEvent::ReactSituation(event) => ("react_situation", serde_json::to_value(event)),
+            SegmentEvent::ReactChatMessage {
+                emoji_id,
+                participated,
+            } => {
+                let mut payload = serde_json::json!({ "emoji_id": emoji_id });
+                if let Some(participated) = participated {
+                    payload["source"] = serde_json::json!(if *participated {
+                        "participated"
+                    } else {
+                        "generated"
+                    });
+                }
+                ("react_chat_message", Ok(payload))
+            }
             SegmentEvent::ReactionVisualization(event) => {
                 ("reaction_visualization", serde_json::to_value(event))
             }
             SegmentEvent::SettingsSnapshot(event) => {
                 ("Settings Snapshot", serde_json::to_value(event))
             }
+            SegmentEvent::Runtime(event) => {
+                return crate::runtime::name_and_properties(event)
+                    .map(|(name, properties)| (name.to_owned(), properties));
+            }
+            SegmentEvent::HomePositionSet(home) => {
+                let (world, coordinates) = home
+                    .as_ref()
+                    .map(|home| {
+                        let realm = home.realm.as_str();
+                        // Private server URLs are never included in the world-name property.
+                        let world = if realm.ends_with(".eth")
+                            && realm.split('.').all(|label| {
+                                !label.is_empty()
+                                    && label
+                                        .bytes()
+                                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                            }) {
+                            realm
+                        } else {
+                            ""
+                        };
+                        (world, home.location)
+                    })
+                    .unwrap_or_default();
+                (
+                    "home_position_set",
+                    Ok(serde_json::json!({
+                        "is_home_set": home.is_some(),
+                        "coordinates": parcel_text(coordinates),
+                        "world_name": world,
+                    })),
+                )
+            }
+            SegmentEvent::TeleportFinished {
+                source,
+                destination,
+                elapsed,
+            } => (
+                "teleport_operation_duration",
+                Ok(serde_json::json!({
+                    "source": parcel_text(*source),
+                    "destination": parcel_text(*destination),
+                    "loading_time": elapsed.as_secs_f64(),
+                })),
+            ),
+            SegmentEvent::AvatarResolved {
+                wearables_count,
+                visible_wearables_count,
+                wearables_resolved,
+                instantiated,
+            } => (
+                "avatar_resolved",
+                Ok(serde_json::json!({
+                    "wearables_count": wearables_count,
+                    "visible_wearables_count": visible_wearables_count,
+                    "wearables_resolution_duration": wearables_resolved.as_millis(),
+                    "instantiation_duration": instantiated.as_millis(),
+                    "total_duration": (*wearables_resolved + *instantiated).as_millis(),
+                })),
+            ),
+            SegmentEvent::PointerRequests {
+                avatar_attachment,
+                success,
+                batch_count,
+                count,
+                failed_count,
+                duration_ms,
+            } => (
+                if *avatar_attachment {
+                    "avatar_attachment_retrieved"
+                } else {
+                    "scene_entities_retrieved"
+                },
+                Ok(serde_json::json!({
+                    "success": success,
+                    "batch_count": batch_count,
+                    "count": count,
+                    "failed_count": failed_count,
+                    "duration": duration_ms,
+                })),
+            ),
+            SegmentEvent::ChatBubbleVisibilityChanged(visibility) => (
+                "chat-bubbles-visibility-changed",
+                Ok(serde_json::json!({ "visibility": visibility })),
+            ),
+            SegmentEvent::QualitySettings(report) => {
+                ("quality_settings_report", serde_json::to_value(report))
+            }
+            SegmentEvent::InitialLoading { state, result } => {
+                let mut properties = serde_json::json!({ "state": state });
+                if let Some(result) = result {
+                    properties["result"] = (*result).into();
+                }
+                ("initial_loading", Ok(properties))
+            }
+            SegmentEvent::LoadingError { kind, reason } => (
+                "loading_error",
+                Ok(serde_json::json!({ "type": kind, "message": reason })),
+            ),
             SegmentEvent::Page { .. } => return None,
         };
         Some((name.to_string(), properties.unwrap()))
@@ -204,6 +381,13 @@ pub struct SegmentEventPerformanceMetrics {
     pub samples: u32,
     // Total length of the performance report.
     pub total_time: f32,
+    pub snapshot_duration_seconds: f64,
+    pub cpu_frame_time_sum_ms: f32,
+    pub entity_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_fps: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_js_heap: Option<common::perf::JsHeapDataPoint>,
     // Amount of hiccups in 1000 frames.
     pub hiccups_in_thousand_frames: u32,
     // Total time length of hiccups measured in seconds.
@@ -255,6 +439,8 @@ pub struct SegmentEventPerformanceMetrics {
     pub used_jsheap_size: i32,
     // Memory used only by the explorer in kilo bytes
     pub memory_usage: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_memory_used_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -313,16 +499,6 @@ pub struct SegmentEventExplorerError {
     pub error_stack: String,
 }
 
-#[derive(Serialize)]
-pub struct SegmentEventExplorerSceneLoadTimes {
-    // Unique hash for the scene.
-    scene_hash: String,
-    // Time to load in seconds.
-    elapsed: f32,
-    // Boolean flag indicating wether the scene loaded without errors.
-    success: bool,
-}
-
 // TODO: maybe important what realm?
 #[derive(Serialize)]
 pub struct SegmentEventExplorerMoveToParcel {
@@ -330,18 +506,23 @@ pub struct SegmentEventExplorerMoveToParcel {
     pub old_parcel: String,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct SegmentEventSystemInfoReport {
-    // Processor used by the user.
-    processor_type: String,
-    // How many processors are available in user’s device.
-    processor_count: u32,
-    // Graphic Device used by the user.
-    graphics_device_name: String,
-    // Graphic device memory in mb.
-    graphics_memory_mb: u32,
-    // RAM memory in mb.
-    system_memory_size_mb: u32,
+    pub(crate) platform: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) operating_system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) processor_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) processor_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) graphics_device_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) graphics_device_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) graphics_device_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) system_memory_size: Option<u64>,
 }
 
 // Same shape as godot's event
@@ -360,6 +541,7 @@ pub struct SegmentEventChatMessageSent {
     pub community_id: Option<String>,
     // Whether the message contains a mention from another User (i.e. @XYZ).
     pub is_mention: bool,
+    pub origin: &'static str,
     // If the user is not in world, this is the screen where the event is fired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_name: Option<String>,
@@ -374,6 +556,7 @@ impl SegmentEventChatMessageSent {
             is_private,
             community_id: None,
             is_mention: message.contains('@'),
+            origin: "chat",
             screen_name: None,
         }
     }
@@ -418,6 +601,7 @@ pub fn build_segment_event_batch_item(
     message_id: String,
 ) -> Result<SegmentMetricEventBody, serde_json::Error> {
     let mut timestamp = queued_at.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let deployment = common.deployment();
     let override_position = match event_data {
         SegmentEvent::ExplorerMoveToParcel(current_position, _) => Some(current_position.clone()),
         _ => None,
@@ -428,18 +612,85 @@ pub fn build_segment_event_batch_item(
             properties,
             timestamp: at,
         } => {
+            if is_engine_only_page_event(name) {
+                return Err(serde_json::Error::custom(
+                    "page cannot report this engine event",
+                ));
+            }
             timestamp = at.clone();
             (name.clone(), serde_json::Value::Object(properties.clone()))
         }
         event => event
             .name_and_properties()
-            .expect("the engine's events are named above"),
+            .ok_or_else(|| serde_json::Error::custom("engine event has no wire representation"))?,
     };
 
+    if let Some(receipt) = payment_event(&event_name) {
+        let serde_json::Value::Object(mut properties) = event_properties else {
+            return Err(serde_json::Error::custom(
+                "commerce event requires an object",
+            ));
+        };
+        receipt.project(&mut properties);
+        properties.extend([
+            (
+                "dcl_renderer_type".into(),
+                common.dcl_renderer_type.clone().into(),
+            ),
+            (
+                "renderer_version".into(),
+                common.renderer_version.clone().into(),
+            ),
+            ("environment".into(), common.environment.clone().into()),
+            ("is_local_scene".into(), common.is_local_scene.into()),
+        ]);
+        if let Some(deployment) = deployment {
+            properties.insert("deployment".into(), deployment.into());
+        }
+        if !receipt.omit_platform {
+            properties.insert("platform".into(), "explorer".into());
+        }
+        let message_id = payment_message_id(Some(&message_id));
+        let timestamp = DateTime::parse_from_rfc3339(&timestamp)
+            .map(|at| at.to_utc())
+            .unwrap_or(queued_at)
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        return Ok(SegmentMetricEventBody {
+            r#type: "track".into(),
+            event: event_name,
+            user_id: None,
+            // Segment requires an identity; payment events carry only their deduplication ID.
+            anonymous_id: Some(message_id.clone()),
+            timestamp,
+            message_id,
+            properties: serde_json::Value::Object(properties),
+            context: None,
+        });
+    }
+    if is_payment_alias(&event_name) {
+        return Err(serde_json::Error::custom(
+            "noncanonical commerce event name",
+        ));
+    }
+
     let mut properties = serde_json::to_value(common)?;
-    // merge specific event properties with common properties
-    for (k, v) in event_properties.as_object().unwrap().iter() {
-        properties[k] = v.clone();
+    // The engine owns warehouse routing fields. Segment normalizes their names for storage.
+    let routing_fields = [
+        "deployment",
+        "environment",
+        "is_local_scene",
+        "renderer_version",
+    ];
+    for (key, value) in event_properties.as_object().unwrap() {
+        if !routing_fields
+            .iter()
+            .any(|field| crate::normalized_wire_name(field).eq(crate::normalized_wire_name(key)))
+        {
+            properties[key] = value.clone();
+        }
+    }
+    if let Some(deployment) = deployment {
+        properties["deployment"] = deployment.into();
     }
 
     if let Some(position) = override_position {
@@ -453,6 +704,7 @@ pub fn build_segment_event_batch_item(
             .clone()
             .filter(|_| is_client_event(&event_name)),
         realm: common.realm.clone(),
+        realm_name: common.realm_name.clone(),
         session_id: common.session_id.clone(),
         dcl_renderer_type: common.dcl_renderer_type.clone(),
     };
@@ -460,11 +712,12 @@ pub fn build_segment_event_batch_item(
     Ok(SegmentMetricEventBody {
         r#type: "track".to_string(),
         event: event_name,
-        user_id,
+        user_id: Some(user_id),
+        anonymous_id: None,
         timestamp,
         message_id,
         properties,
-        context,
+        context: Some(context),
     })
 }
 
@@ -613,11 +866,297 @@ mod tests {
     }
 
     fn signed_in() -> SegmentEventCommonExplorerFields {
-        let mut common = SegmentEventCommonExplorerFields::new("s-1".into(), "1.0".into(), None);
+        let mut common =
+            SegmentEventCommonExplorerFields::new("s-1".into(), "1.0".into(), None, "dev");
         common.dcl_eth_address = "0xabc".into();
         common.realm = "https://peer.decentraland.org/".into();
         common.auth_chain = Some(r#"[{"type":"SIGNER","payload":"0xabc","signature":""}]"#.into());
         common
+    }
+
+    #[test]
+    fn page_events_cannot_claim_a_deployment() {
+        let mut common = signed_in();
+        common.environment = "prod".into();
+        let event = SegmentEvent::Page {
+            name: "places_section_opened".into(),
+            properties: serde_json::Map::from_iter([
+                ("deployment".into(), "dcl_dev".into()),
+                ("DEPLOYMENT".into(), "dcl_dev".into()),
+                ("environment".into(), "dev".into()),
+                ("is_local_scene".into(), true.into()),
+                ("isLocalScene".into(), true.into()),
+                ("is-local-scene".into(), true.into()),
+                ("rendererVersion".into(), "page override".into()),
+                ("screen_name".into(), "MAP".into()),
+            ]),
+            timestamp: "2026-07-02T13:38:08.243Z".into(),
+        };
+        let wire = item(&common, event);
+        assert!(wire["properties"].get("deployment").is_none());
+        assert!(wire["properties"].get("DEPLOYMENT").is_none());
+        assert_eq!(wire["properties"]["environment"], "prod");
+        assert_eq!(wire["properties"]["is_local_scene"], false);
+        assert!(wire["properties"].get("isLocalScene").is_none());
+        assert!(wire["properties"].get("is-local-scene").is_none());
+        assert!(wire["properties"].get("rendererVersion").is_none());
+        assert_eq!(wire["properties"]["renderer_version"], "1.0");
+        assert_eq!(wire["properties"]["screen_name"], "MAP");
+    }
+
+    #[test]
+    fn dcl_dev_deployment_is_engine_owned_on_engine_and_page_events() {
+        let mut common =
+            SegmentEventCommonExplorerFields::new("s".into(), "build".into(), None, "dev");
+        common.dcl_dev_deployment = true;
+        let engine = item(
+            &common,
+            SegmentEvent::InitialLoading {
+                state: "started",
+                result: None,
+            },
+        );
+        assert_eq!(engine["properties"]["deployment"], "dcl_dev");
+        assert_eq!(engine["properties"]["environment"], "dev");
+        assert_eq!(engine["properties"]["dcl_eth_address"], UNAUTHENTICATED);
+
+        let page = item(
+            &common,
+            SegmentEvent::Page {
+                name: "places_section_opened".into(),
+                properties: serde_json::Map::from_iter([
+                    ("deployment".into(), "other".into()),
+                    ("environment".into(), "prod".into()),
+                    ("is_local_scene".into(), true.into()),
+                    ("renderer_version".into(), "spoofed".into()),
+                ]),
+                timestamp: "2026-07-02T13:38:08.243Z".into(),
+            },
+        );
+        assert_eq!(page["properties"]["deployment"], "dcl_dev");
+        assert_eq!(page["properties"]["environment"], "dev");
+        assert_eq!(page["properties"]["is_local_scene"], false);
+        assert_eq!(page["properties"]["renderer_version"], "build");
+    }
+
+    #[test]
+    fn system_info_only_serializes_observed_platform_fields() {
+        let report = SegmentEvent::SystemInfoReport(SegmentEventSystemInfoReport {
+            platform: "web",
+            graphics_device_type: Some("BrowserWebGpu".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            report.name_and_properties(),
+            Some((
+                "system_info_report".to_owned(),
+                serde_json::json!({ "platform": "web", "graphics_device_type": "BrowserWebGpu" }),
+            ))
+        );
+    }
+
+    #[test]
+    fn payment_receipts_have_only_aggregate_fields_and_event_scoped_identity() {
+        let mut common = signed_in();
+        common.dcl_dev_deployment = true;
+        let event = SegmentEvent::Page {
+            name: "Shop Completed Purchase".into(),
+            properties: serde_json::json!({
+                "items_count": 2, "partial": false, "item_id": "private",
+                "transaction_hash": "private", "session_id": "private", "payment_type": {"private": true},
+                "deployment": "other", "environment": "prod", "is_local_scene": true
+            }).as_object().unwrap().clone(),
+            timestamp: "2026-07-02T13:38:08.243Z".into(),
+        };
+        let wire = item(&common, event);
+        assert!(wire.get("userId").is_none());
+        assert!(wire.get("context").is_none());
+        assert_eq!(wire["anonymousId"], wire["messageId"]);
+        assert_eq!(wire["properties"]["items_count"], 2);
+        assert_eq!(wire["properties"]["partial"], false);
+        assert_eq!(wire["properties"]["deployment"], "dcl_dev");
+        assert_eq!(wire["properties"]["environment"], "dev");
+        assert_eq!(wire["properties"]["is_local_scene"], false);
+        for key in [
+            "item_id",
+            "transaction_hash",
+            "session_id",
+            "payment_type",
+            "dcl_eth_address",
+            "campaign_anon_user_id",
+            "realm",
+            "position",
+        ] {
+            assert!(wire["properties"].get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn payment_receipts_reject_scalar_identifiers() {
+        let event = SegmentEvent::Page {
+            name: "Shop Completed Purchase".into(),
+            properties: serde_json::json!({
+                "items_count": "financial-identifier",
+                "payment_type": "financial-identifier",
+                "partial": "financial-identifier",
+                "no_crypto_step": true,
+                "duration_sec": -5,
+                "session_id": "caller-session",
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            timestamp: "financial-identifier".into(),
+        };
+        let wire = item(&signed_in(), event);
+        assert_eq!(wire["event"], "Shop Completed Purchase");
+        assert!(wire.get("userId").is_none());
+        assert!(wire.get("context").is_none());
+        assert_eq!(wire["anonymousId"], wire["messageId"]);
+        let id = uuid::Uuid::parse_str(wire["messageId"].as_str().unwrap()).unwrap();
+        assert_eq!(id.get_version(), Some(uuid::Version::Random));
+        assert!(DateTime::parse_from_rfc3339(wire["timestamp"].as_str().unwrap()).is_ok());
+        assert_eq!(wire["properties"]["no_crypto_step"], true);
+        for field in [
+            "items_count",
+            "payment_type",
+            "partial",
+            "duration_sec",
+            "session_id",
+        ] {
+            assert!(wire["properties"].get(field).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn payment_aliases_cannot_be_serialized_as_identified_events() {
+        for name in [
+            "  shoP--completed_PURCHASE ",
+            "Donation Ended",
+            "shopcompletedpurchase",
+        ] {
+            let result = build_segment_event_batch_item(
+                "user".into(),
+                &signed_in(),
+                &SegmentEvent::Page {
+                    name: name.into(),
+                    properties: serde_json::json!({ "wallet": "financial-identifier" })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    timestamp: "2026-07-02T13:38:08.243Z".into(),
+                },
+                Utc::now(),
+                "private-order-id".into(),
+            );
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
+    fn shell_payment_receipts_use_the_engine_field_contract() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            event: String,
+            input: serde_json::Map<String, serde_json::Value>,
+            expected: serde_json::Map<String, serde_json::Value>,
+        }
+
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/commerce-wire.json")).unwrap();
+        let mut common = signed_in();
+        common.dcl_dev_deployment = true;
+        for case in cases {
+            let wire = item(
+                &common,
+                SegmentEvent::Page {
+                    name: case.event.clone(),
+                    properties: case.input,
+                    timestamp: "2026-07-02T13:38:08.243Z".into(),
+                },
+            );
+            assert_eq!(wire["event"], case.event);
+            assert!(wire.get("userId").is_none());
+            assert!(wire.get("context").is_none());
+
+            let mut props = wire["properties"].as_object().unwrap().clone();
+            assert_eq!(
+                props.remove("deployment"),
+                Some("dcl_dev".into()),
+                "{}",
+                case.event
+            );
+            for key in [
+                "dcl_renderer_type",
+                "renderer_version",
+                "environment",
+                "is_local_scene",
+            ] {
+                props.remove(key);
+            }
+            if !case.event.starts_with("donation_") {
+                assert_eq!(props.remove("platform"), Some("explorer".into()));
+            }
+            assert_eq!(props, case.expected, "{}", case.event);
+        }
+    }
+
+    #[test]
+    fn aggregate_receipts_preserve_supported_fields_and_page_uuid() {
+        let common = signed_in();
+        let message_id = "5420c1a7-6e45-4408-900a-53bd4dcc2e26";
+        for (name, payload) in [
+            (
+                "Shop Buy Credits Failed",
+                serde_json::json!({ "step": "checkout", "error_code": "http_503", "pack_usd": 5.99 }),
+            ),
+            (
+                "Shop Buy Credits Failed",
+                serde_json::json!({ "step": "payment", "error_code": "payment_failed", "pack_usd": 5.99 }),
+            ),
+            (
+                "Shop Buy Credits Pending",
+                serde_json::json!({ "step": "poll_timeout", "pack_usd": 5.99 }),
+            ),
+            (
+                "credits_buy_fallback_web",
+                serde_json::json!({ "source": "shop", "reason": "checkout_unavailable" }),
+            ),
+            (
+                "credits_topup_retry_clicked",
+                serde_json::json!({ "pack_usd": null }),
+            ),
+            (
+                "credits_purchase_retry_clicked",
+                serde_json::json!({ "checkout_source": "cart" }),
+            ),
+            (
+                "donation_ended",
+                serde_json::json!({ "outcome": "unknown", "success": false }),
+            ),
+        ] {
+            let event = SegmentEvent::Page {
+                name: name.into(),
+                properties: payload.as_object().unwrap().clone(),
+                timestamp: "2026-07-02T13:38:08.243Z".into(),
+            };
+            let wire = serde_json::to_value(
+                build_segment_event_batch_item(
+                    "user".into(),
+                    &common,
+                    &event,
+                    Utc::now(),
+                    message_id.into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(wire["messageId"], message_id);
+            assert_eq!(wire["anonymousId"], message_id);
+            for (field, value) in payload.as_object().unwrap() {
+                assert_eq!(wire["properties"].get(field), Some(value), "{name}.{field}");
+            }
+        }
     }
 
     // The node reads the identity from `context`; the chain rides only on the events it stores,

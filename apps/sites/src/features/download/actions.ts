@@ -50,10 +50,6 @@ export function downloadActions(
     },
     store: {
       badge: narrowStore,
-      label:
-        narrowStore === "app_store"
-          ? "Download on the App Store"
-          : "Get it on Google Play",
       href: narrowStore === "google_play" ? googlePlay : STORES.app_store,
     },
   };

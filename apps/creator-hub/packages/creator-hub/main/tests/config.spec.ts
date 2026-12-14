@@ -45,6 +45,7 @@ describe('when a stored config still carries the removed guiEditor setting', () 
     (expected.settings as Record<string, unknown>).aiAssistantPromoted = true;
     (expected.settings as Record<string, unknown>).debugConsolePromoted = true;
     (expected.settings as Record<string, unknown>).scenesPathPromoted = true;
+    (expected.settings as Record<string, unknown>).bevyRendererPromoted = true;
     expect(written).toEqual(expected);
   });
 });

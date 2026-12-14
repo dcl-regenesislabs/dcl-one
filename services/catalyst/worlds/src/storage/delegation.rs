@@ -27,7 +27,7 @@ use super::js::{date_parse, js_trim, node_base64_decode};
 
 pub const AUTHORITATIVE_SCOPE_HEADER: &str = "x-authoritative-scope";
 
-pub const STORAGE_DELEGATION_PREFIX: &str = "Decentraland Authoritative Storage Delegation";
+pub use crate::shared::authoritative_delegation::STORAGE_DELEGATION_PREFIX;
 
 pub const MAX_SCOPE_HEADER_LENGTH: usize = 4096;
 

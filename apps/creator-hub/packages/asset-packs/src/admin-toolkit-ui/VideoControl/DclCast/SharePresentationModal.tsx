@@ -1,47 +1,54 @@
-import ReactEcs, { Input, Label, UiEntity } from '@dcl/react-ecs';
+import ReactEcs, { Label, UiEntity } from '@dcl/react-ecs';
 import { Modal } from '../../Modal';
 import { Button } from '../../Button';
-import { getPresentationBotToken, startPresentation } from '../api';
-import { COLORS, RADIUS, TYPE } from '../../theme';
+import { activeCast, castGeneration, castState, refusal, sendCast } from '../../cast';
+import { TYPE } from '../../theme';
+import { TextField } from '../../Primitives';
 import { getDclCastColors } from './styles';
+
+const PRESENT = ['present', 'slides'];
 
 const SharePresentationModal = ({
   onClose,
-  streamingKey,
 }: {
   onClose: () => void;
-  streamingKey: string;
+  /** @deprecated Not read: the Cast state holds the key. */
+  streamingKey?: string;
 }) => {
   const colors = getDclCastColors();
   const [url, setUrl] = ReactEcs.useState('');
-  const [isLoading, setIsLoading] = ReactEcs.useState(false);
-  const [error, setError] = ReactEcs.useState('');
+  const [sent, setSent] = ReactEcs.useState(false);
+  const [started, setStarted] = ReactEcs.useState(false);
+  const [empty, setEmpty] = ReactEcs.useState(false);
+  const attachGen = castGeneration();
+  const following = castState();
+  const isLoading = following?.tag === 'following' && PRESENT.includes(following.write?.of ?? '');
+  const busy = following?.tag !== 'following' || Boolean(following.write);
+  // The Cast state keeps one refusal, and a later failure of another request replaces it. The
+  // refusal of this share stays until the admin types or shares again.
+  const [failed, setFailed] = ReactEcs.useState('');
+  const refused = sent ? refusal(following, PRESENT) : '';
+  ReactEcs.useEffect(() => {
+    if (refused) setFailed(refused);
+  }, [refused]);
+  const error = empty ? 'Please enter a URL' : refused || failed;
 
-  const handleShare = async () => {
-    if (!url.trim()) {
-      setError('Please enter a URL');
-      return;
-    }
+  // Close only after a `present`/`slides` write was observed in flight and settled without error.
+  ReactEcs.useEffect(() => {
+    if (sent && started && !isLoading && !error) onClose();
+  }, [sent, started, isLoading, error]);
 
-    setIsLoading(true);
-    setError('');
-
-    const [tokenError, tokenData] = await getPresentationBotToken(streamingKey);
-    if (tokenError || !tokenData) {
-      setError(tokenError ?? 'Failed to get presentation token');
-      setIsLoading(false);
-      return;
-    }
-
-    const [presentationError] = await startPresentation(url.trim(), tokenData.token, tokenData.url);
-    if (presentationError) {
-      setError(presentationError);
-      setIsLoading(false);
-      return;
-    }
-
-    setIsLoading(false);
-    onClose();
+  const handleShare = () => {
+    const trimmed = url.trim();
+    setEmpty(!trimmed);
+    if (!trimmed) return;
+    const live = activeCast(attachGen);
+    if (!live || live.write) return;
+    setFailed('');
+    sendCast({ do: 'present', file: trimmed });
+    const after = activeCast(attachGen);
+    setStarted(after?.tag === 'following' && PRESENT.includes(after.write?.of ?? ''));
+    setSent(true);
   };
 
   return (
@@ -64,33 +71,19 @@ const SharePresentationModal = ({
           color={colors.lightGray}
           uiTransform={{ margin: { bottom: 8 } }}
         />
-        <UiEntity
-          uiTransform={{
-            flexDirection: 'row',
-            width: '100%',
-            alignItems: 'center',
+        <TextField
+          onChange={value => {
+            setEmpty(false);
+            setFailed('');
+            setSent(false);
+            setStarted(false);
+            setUrl(value);
           }}
-        >
-          <Input
-            onChange={value => {
-              setError('');
-              setUrl(value);
-            }}
-            value={url}
-            fontSize={TYPE.body}
-            placeholder="https://example.com/slides.pdf"
-            placeholderColor={COLORS.inputPlaceholder}
-            color={COLORS.inputText}
-            uiBackground={{ color: COLORS.inputBackground }}
-            uiTransform={{
-              width: '100%',
-              borderWidth: 1,
-              borderRadius: RADIUS.sm,
-              borderColor: error ? colors.danger : COLORS.inputBorder,
-              height: 48,
-            }}
-          />
-        </UiEntity>
+          value={url}
+          placeholder="https://example.com/slides.pdf"
+          invalid={!!error}
+          uiTransform={{ width: '100%' }}
+        />
         {!!error && (
           <Label
             value={error}
@@ -124,7 +117,7 @@ const SharePresentationModal = ({
             id="share_presentation_submit"
             value={isLoading ? '<b>Sharing...</b>' : '<b>Share</b>'}
             fontSize={TYPE.button}
-            disabled={isLoading}
+            disabled={busy}
             uiTransform={{
               height: 42,
               padding: { left: 16, right: 16 },

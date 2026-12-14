@@ -1725,3 +1725,66 @@ async fn a_panic_while_recording_counts_only_the_unrecorded_entities_lost() {
     assert_eq!(rows, std::slice::from_ref(&recorded));
     delete_entity_rows(&pool, &[&recorded]).await;
 }
+
+/// The deleter update reaches its batch rows by primary key at any batch
+/// size: neither the plan the server caches for every parameter value nor
+/// the plan for a batch of 20 reads the whole deployments table to find them.
+#[tokio::test]
+async fn the_deleter_update_reaches_its_batch_rows_by_primary_key() {
+    use crate::db::scratch::{OwnedDatabase, Schema};
+    let Some(db) = OwnedDatabase::new("sync-deleter-plan", Schema::Full, 1).await else {
+        return;
+    };
+    // Enough history that reading the table costs more than 20 index
+    // probes; four deployments share each pointer.
+    sqlx::query(
+        "INSERT INTO content.deployments
+             (deployer_address, version, entity_type, entity_id, entity_timestamp,
+              entity_pointers, local_timestamp, auth_chain)
+         SELECT '0x0', 'v3', 'wearable', 'plan-' || g,
+                to_timestamp(g), ARRAY['urn:plan:' || (g / 4)], now(), '[]'
+         FROM generate_series(1, 20000) g",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE content.deployments")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let generic: Vec<String> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (GENERIC_PLAN, COSTS OFF) {}",
+        super::RESOLVE_BATCH_DELETERS_SQL
+    )))
+    .fetch_all(&db.pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| sqlx::Row::get(row, 0))
+    .collect();
+    let ids: Vec<i32> =
+        sqlx::query_scalar("SELECT id FROM content.deployments ORDER BY id DESC LIMIT 20")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    let custom: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (COSTS OFF) {}",
+        super::RESOLVE_BATCH_DELETERS_SQL
+    )))
+    .bind(&ids)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    db.drop().await;
+    for (name, plan) in [("generic", &generic), ("20 ids", &custom)] {
+        let ends = |tail: &str| plan.iter().any(|line| line.trim_end().ends_with(tail));
+        assert!(
+            ends("deployments_pkey on deployments n"),
+            "{name}: {plan:#?}"
+        );
+        // The batch rows (`nr`) and the update's targets (`n`); the pointer
+        // lookup inside (`d2`) is free to read as the planner prefers.
+        assert!(!ends("Seq Scan on deployments n"), "{name}: {plan:#?}");
+        assert!(!ends("Seq Scan on deployments nr"), "{name}: {plan:#?}");
+    }
+}

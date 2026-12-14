@@ -9,6 +9,9 @@
 //! Only the `latin` subset of a Fontsource family is loaded for now; other characters fall
 //! through to the built-in fonts via glyph fallback.
 //!
+//! Chinese characters and kana are drawn from one more face, Noto Sans SC, which is fetched the
+//! first time a text has one ([`SceneFontServer::cjk_face`]).
+//!
 //! Text is handed reserved handles which are filled once the source arrives, so a text
 //! entity never has to be re-evaluated when a font lands or fails: bevy's text systems wait
 //! for the handle to load, and on failure the handle is filled with the fallback font's data.
@@ -17,7 +20,7 @@
 //! face's vertical metrics, and the vertical padding a text block needs so glyph ink reaching
 //! beyond the line box (deep descenders, tall swashes) is not clipped.
 
-use std::{path::PathBuf, time::Duration};
+use std::{fmt::Display, path::PathBuf, time::Duration};
 
 use anyhow::anyhow;
 use bevy::{
@@ -32,7 +35,7 @@ use common::util::TaskCompat;
 use dcl_component::proto_components::sdk::components::common::Font as ProtoFont;
 use ipfs::{ipfs_path::IpfsPath, IpfsAssetServer};
 use serde::Deserialize;
-use ui_core::{user_font, FontName, WeightName};
+use ui_core::{user_font, EmojiFont, FontName, WeightName};
 
 use crate::{renderer_context::RendererSceneContext, SceneSets};
 
@@ -76,6 +79,23 @@ impl FamilyKey {
 pub struct SceneFonts {
     families: HashMap<FamilyKey, SceneFontFamily>,
     builtin_metrics: HashMap<FontName, FamilyMetrics>,
+    cjk: Option<Slot>,
+}
+
+/// The version is pinned so the url-hashed cache stays valid.
+const CJK_FACE_URL: &str =
+    "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@5.3.2/chinese-simplified-400-normal.ttf";
+
+/// Whether `c` is drawn from the Chinese face where the text's own face lacks it. Only blocks
+/// the file has characters of: a text waits for the fetch on any character named here.
+pub(crate) fn is_cjk(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3000}'..='\u{30ff}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ff00}'..='\u{ff60}'
+            | '\u{ffe0}'..='\u{ffe6}'
+    )
 }
 
 struct SceneFontFamily {
@@ -90,7 +110,8 @@ struct SceneFontFamily {
 const REFERENCE_LINE_HEIGHT: f32 = 1.2;
 
 /// Ascent + descent + line gap (in ems) shared by every built-in Noto face; a font with this
-/// line metric gets [`REFERENCE_LINE_HEIGHT`].
+/// line metric gets [`REFERENCE_LINE_HEIGHT`]. The built-in Inter faces have a smaller one and
+/// take the floor, which is the same line height.
 const BUILTIN_LINE_METRIC: f32 = 1.362;
 
 /// Vertical metrics of a family, in ems.
@@ -198,16 +219,91 @@ enum SlotSource {
     Done,
 }
 
+impl Slot {
+    /// Fills the handle once the source has landed: with its data, or `fallback`'s where it
+    /// failed or the slot has no source of its own.
+    fn settle(
+        &mut self,
+        name: impl Display,
+        fallback: &Handle<Font>,
+        assets: &mut Assets<Font>,
+        ipfas: &IpfsAssetServer,
+    ) {
+        let font = match &self.source {
+            SlotSource::Loading(source) => match ipfas.load_state(source.id()) {
+                LoadState::Loaded => {
+                    debug!("font {name} loaded");
+                    assets.get(source.id()).cloned()
+                }
+                LoadState::Failed(e) => {
+                    warn!("font {name} failed to load: {e}");
+                    assets.get(fallback.id()).cloned()
+                }
+                _ => None,
+            },
+            SlotSource::Fallback => assets.get(fallback.id()).cloned(),
+            SlotSource::Pending | SlotSource::Done => None,
+        };
+        if let Some(font) = font {
+            assets.insert(self.handle.id(), font);
+            self.source = SlotSource::Done;
+        }
+    }
+}
+
+/// The built-in family a scene's `font` is drawn in, and falls back to when its `font_src`
+/// gives no face. The sans-serif one is scene text's own; the engine's UI has another.
+fn builtin_family(font: ProtoFont) -> FontName {
+    match font {
+        ProtoFont::FSansSerif => FontName::SceneSans,
+        ProtoFont::FSerif => FontName::Serif,
+        ProtoFont::FMonospace => FontName::Mono,
+    }
+}
+
 #[derive(SystemParam)]
 pub struct SceneFontServer<'w, 's> {
     families: ResMut<'w, SceneFonts>,
     assets: ResMut<'w, Assets<Font>>,
     ipfas: IpfsAssetServer<'w, 's>,
+    emoji: Res<'w, EmojiFont>,
 }
 
 impl SceneFontServer<'_, '_> {
+    /// The colour emoji font, which `ui_core` makes at startup.
+    pub(crate) fn emoji_face(&self) -> Handle<Font> {
+        self.emoji.0.clone()
+    }
+
+    /// Whether `face` has a glyph of its own for `c`. A face whose file has not arrived has none.
+    pub(crate) fn has_glyph(&self, face: &Handle<Font>, c: char) -> bool {
+        let font = self.assets.get(face.id());
+        font.and_then(|font| ttf_parser::Face::parse(&font.data, 0).ok())
+            .is_some_and(|face| face.glyph_index(c).is_some())
+    }
+
     pub fn assets(&self) -> &Assets<Font> {
         &self.assets
+    }
+
+    pub(crate) fn requested_cjk_face(&self) -> Option<AssetId<Font>> {
+        self.families.cjk.as_ref().map(|slot| slot.handle.id())
+    }
+
+    /// The Chinese face. The first call starts its fetch; the handle has data once that ends,
+    /// the sans-serif scene face's if it failed.
+    pub(crate) fn cjk_face(&mut self) -> Handle<Font> {
+        if let Some(slot) = &self.families.cjk {
+            return slot.handle.clone();
+        }
+        let path = IpfsPath::new_from_url(CJK_FACE_URL, "ttf");
+        let source = self.ipfas.asset_server().load::<Font>(PathBuf::from(&path));
+        let handle = self.assets.reserve_handle();
+        self.families.cjk = Some(Slot {
+            handle: handle.clone(),
+            source: SlotSource::Loading(source),
+        });
+        handle
     }
 
     pub fn family(
@@ -217,11 +313,7 @@ impl SceneFontServer<'_, '_> {
         font: ProtoFont,
         font_src: Option<&str>,
     ) -> TextFontFamily {
-        let fallback = match font {
-            ProtoFont::FSansSerif => FontName::Sans,
-            ProtoFont::FSerif => FontName::Serif,
-            ProtoFont::FMonospace => FontName::Mono,
-        };
+        let fallback = builtin_family(font);
         match font_src.map(str::trim).filter(|src| !src.is_empty()) {
             None => TextFontFamily::Builtin(fallback),
             Some(src) => TextFontFamily::Scene {
@@ -434,10 +526,16 @@ fn update_scene_fonts(mut fonts: SceneFontServer, scenes: Query<(), With<Rendere
         families,
         assets,
         ipfas,
+        ..
     } = &mut fonts;
     families
         .families
         .retain(|key, _| scenes.contains(key.scene));
+
+    if let Some(slot) = families.cjk.as_mut() {
+        let fallback = user_font(FontName::SceneSans, WeightName::Regular);
+        slot.settle("for Chinese text", &fallback, assets, ipfas);
+    }
 
     for (key, family) in families.families.iter_mut() {
         // stage transitions
@@ -506,35 +604,76 @@ fn update_scene_fonts(mut fonts: SceneFontServer, scenes: Query<(), With<Rendere
         }
 
         // fill handles whose sources have landed
-        let mut landed = Vec::default();
-        for (weight, slot) in family.slots.iter() {
-            match &slot.source {
-                SlotSource::Loading(source) => match ipfas.load_state(source.id()) {
-                    LoadState::Loaded => {
-                        debug!("font `{}` ({weight:?}) loaded", key.src);
-                        landed.push((*weight, Ok(source.id())));
-                    }
-                    LoadState::Failed(e) => {
-                        warn!("font `{}` ({weight:?}) failed to load: {e}", key.src);
-                        landed.push((*weight, Err(())));
-                    }
-                    _ => (),
-                },
-                SlotSource::Fallback => landed.push((*weight, Err(()))),
-                _ => (),
-            }
+        for (weight, slot) in family.slots.iter_mut() {
+            let name = format_args!("`{}` ({weight:?})", key.src);
+            let fallback = user_font(family.fallback, *weight);
+            slot.settle(name, &fallback, assets, ipfas);
         }
-        for (weight, source) in landed {
-            let font = match source {
-                Ok(id) => assets.get(id).cloned(),
-                Err(()) => assets.get(user_font(family.fallback, weight).id()).cloned(),
-            };
-            let Some(font) = font else {
-                continue;
-            };
-            let slot = family.slots.get_mut(&weight).unwrap();
-            assets.insert(slot.handle.id(), font);
-            slot.source = SlotSource::Done;
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::OnceLock;
+
+    use bevy::text::CosmicFontSystem;
+    use ui_core::init_fonts;
+
+    use super::*;
+
+    /// The built-in fonts' assets. `init_fonts` fills a process-wide table once, so every test
+    /// that reads a built-in face shares this one set.
+    pub(crate) fn builtin_fonts() -> &'static Assets<Font> {
+        static FONTS: OnceLock<Assets<Font>> = OnceLock::new();
+        FONTS.get_or_init(|| {
+            let mut fonts = Assets::default();
+            init_fonts(&mut fonts, &mut CosmicFontSystem::default());
+            fonts
+        })
+    }
+
+    /// The file of a built-in face.
+    fn face(name: FontName, weight: WeightName) -> &'static Font {
+        let font = builtin_fonts().get(user_font(name, weight).id());
+        font.expect("a built-in face")
+    }
+
+    /// The weight class and the italic flag of a built-in face.
+    fn style(name: FontName, weight: WeightName) -> (u16, bool) {
+        let face = ttf_parser::Face::parse(&face(name, weight).data, 0).expect("a font file");
+        (face.weight().to_number(), face.is_italic())
+    }
+
+    #[test]
+    fn scene_text_in_the_sans_serif_font_is_semi_bold_and_bold_in_bold() {
+        let sans = builtin_family(ProtoFont::FSansSerif);
+
+        assert_eq!(style(sans, WeightName::Regular), (600, false));
+        assert_eq!(style(sans, WeightName::Bold), (700, false));
+        assert_eq!(style(sans, WeightName::Italic), (600, true));
+        assert_eq!(style(sans, WeightName::BoldItalic), (700, true));
+    }
+
+    #[test]
+    fn the_other_scene_fonts_and_the_engine_ui_keep_their_regular_weight() {
+        for name in [
+            builtin_family(ProtoFont::FSerif),
+            builtin_family(ProtoFont::FMonospace),
+            FontName::Sans,
+        ] {
+            assert_eq!(style(name, WeightName::Regular), (400, false), "{name:?}");
+            assert_eq!(style(name, WeightName::Bold).0, 700, "{name:?}");
         }
+    }
+
+    #[test]
+    fn the_sans_serif_font_takes_the_reference_line_height() {
+        let face = FaceMetrics::parse(face(FontName::SceneSans, WeightName::Regular));
+        let face = face.expect("a font file");
+
+        assert_eq!(
+            FamilyMetrics::from_face(&face).line_height,
+            REFERENCE_LINE_HEIGHT
+        );
     }
 }

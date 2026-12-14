@@ -53,8 +53,9 @@
 //! [`REFRESH_MIN`] once it has, until the feed publishes a newer round (a
 //! round past the tolerance is a good read, not a failure). While reads fail
 //! (the endpoint, not the feed) it backs off, doubling up to
-//! [`REFRESH_BACKOFF_MAX`], so an outage does not hammer the endpoint. Each read runs in its own task: one
-//! that panics is a failed read and the refresher goes on. [`health`] reports
+//! [`REFRESH_BACKOFF_MAX`], so an outage does not hammer the endpoint. The process-local
+//! job polls each read directly and records a panic as a failed read. Shutdown
+//! cancels the current read or sleep. [`health`] reports
 //! the slot (the transactions API's `/health`, `shop_mana_usd_feed`).
 //!
 //! The rate can still move between a quote and the block that settles it:
@@ -70,6 +71,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 
 use crate::credits::feed::{FeedReading, MarketplaceFeed};
+use crate::jobs::Jobs;
 use crate::types::ManaUsdRate;
 
 /// How often the refresher reads while the round is far from the tolerance.
@@ -343,6 +345,7 @@ pub fn settlement_venue(book: &super::venues::Book, chain_id: u64) -> Option<(St
 /// Wires the slot of the settlement chain's newest marketplace for this
 /// process and starts its refresher; a second call is ignored.
 pub fn install(
+    jobs: &Jobs,
     feed: Arc<dyn MarketplaceFeed>,
     chain_id: u64,
     marketplace: Address,
@@ -352,28 +355,37 @@ pub fn install(
     if SLOT.set(slot.clone()).is_err() {
         return;
     }
-    spawn_refresher(slot, feed, chain_id, marketplace);
+    spawn_refresher(jobs, slot, feed, chain_id, marketplace);
 }
 
-/// Keeps `slot` current from `feed`: each read in its own task, so a panic is
-/// a failed read and the loop goes on.
-pub fn spawn_refresher(
+/// Keeps the rate current on each serving replica, including API-only replicas.
+fn spawn_refresher(
+    jobs: &Jobs,
     slot: Arc<RateSlot>,
     feed: Arc<dyn MarketplaceFeed>,
     chain_id: u64,
     marketplace: Address,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+) {
+    jobs.spawn("shop-mana-usd-feed", move |ctx| async move {
         loop {
-            let reader = feed.clone();
             let (started, started_wall) = (Instant::now(), Utc::now());
-            let read = tokio::spawn(async move { reader.read(chain_id, marketplace).await })
-                .await
-                .unwrap_or_else(|e| Err(format!("the feed read ended abnormally: {e}")));
+            let read = tokio::select! {
+                biased;
+                () = ctx.cancel.cancelled() => return Ok(()),
+                result = crate::jobs::catch_panic(async {
+                    feed.read(chain_id, marketplace).await
+                }) => result.unwrap_or_else(|panic| {
+                    Err(format!("the feed read panicked: {panic}"))
+                }),
+            };
             slot.record(read, started, started_wall);
-            tokio::time::sleep(slot.next_read_in(Instant::now())).await;
+            ctx.pass_done();
+            tokio::select! {
+                () = ctx.cancel.cancelled() => return Ok(()),
+                () = tokio::time::sleep(slot.next_read_in(Instant::now())) => {}
+            }
         }
-    })
+    });
 }
 
 #[cfg(test)]
@@ -812,7 +824,8 @@ pub(crate) mod tests {
         let feed = Arc::new(Scripted {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
-        let refresher = spawn_refresher(slot.clone(), feed.clone(), 80_002, Address::ZERO);
+        let jobs = Jobs::new();
+        spawn_refresher(&jobs, slot.clone(), feed.clone(), 80_002, Address::ZERO);
         tokio::time::sleep(REFRESH_MIN + Duration::from_millis(100)).await;
         assert!(
             feed.calls.load(std::sync::atomic::Ordering::SeqCst) >= 2,
@@ -822,8 +835,42 @@ pub(crate) mod tests {
             slot.at(Instant::now()).unwrap().usd_per_mana(),
             "0.26960836"
         );
-        assert!(!refresher.is_finished());
-        refresher.abort();
+        assert!(jobs.report()[0].passes >= 2);
+        assert!(jobs.shutdown(Duration::from_secs(1)).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stopping_the_refresher_drops_its_in_flight_read() {
+        struct PendingFeed(Arc<tokio::sync::Notify>);
+
+        #[async_trait::async_trait]
+        impl MarketplaceFeed for PendingFeed {
+            async fn read(&self, _: u64, _: Address) -> Result<FeedReading, String> {
+                self.0.notify_one();
+                std::future::pending().await
+            }
+        }
+
+        let started = Arc::new(tokio::sync::Notify::new());
+        let feed = Arc::new(PendingFeed(started.clone()));
+        let held = Arc::downgrade(&feed);
+        // The refresher must run locally even when leased fleet jobs are disabled.
+        let jobs = Jobs::new().with_fleet_jobs(false);
+        spawn_refresher(
+            &jobs,
+            Arc::new(RateSlot::new(3_600)),
+            feed,
+            80_002,
+            Address::ZERO,
+        );
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("an API-only replica starts its feed read");
+        assert!(jobs.shutdown(Duration::from_secs(1)).await.is_empty());
+        assert!(
+            held.upgrade().is_none(),
+            "the pending read still holds its feed"
+        );
     }
 
     #[test]

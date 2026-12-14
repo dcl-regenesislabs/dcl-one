@@ -1,9 +1,7 @@
 //! The operator routes behind [`RequireAdmin`]: grants, revokes, the claim
 //! block, the multi-accounting flags (notified over `wallet_flags.rs` or
 //! posted by an operator), the pack
-//! catalogue, the purchase/checkout/ledger pages, the manual
-//! refund and force-fulfil of a checkout, the escrow reclaim/release of a
-//! lease (through the economy broker), the reconciler and the test send of
+//! catalogue, the purchase/ledger pages, the reconciler and the test send of
 //! the purchase receipt. Every mutation and every test send audits into
 //! `ops.admin_audit` with the server-chosen actor.
 
@@ -18,8 +16,7 @@ use serde_json::{Value as JsonValue, json};
 use crate::credits::SharedState;
 use crate::credits::admin::{
     FlagBody, RequireAdmin, normalize_address, paginate, refuse_studio_name, validate_currency,
-    validate_escrow_ref, validate_idempotency_key, validate_positive_amount, validate_price_cents,
-    validated_reason,
+    validate_idempotency_key, validate_positive_amount, validate_price_cents, validated_reason,
 };
 use crate::credits::admin_store::{GrantRequest, PackAdminRow, PackSpec};
 use crate::credits::errors::ApiError;
@@ -43,15 +40,7 @@ pub fn router() -> Router<SharedState> {
             put(update_pack).delete(erase(delete_pack)),
         )
         .route("/admin/purchases", get(list_purchases))
-        .route("/admin/checkouts", get(list_checkouts))
         .route("/admin/ledger", get(list_ledger))
-        .route("/admin/checkouts/{id}/refund", post(refund_checkout))
-        .route(
-            "/admin/checkouts/{id}/force-fulfill",
-            post(force_fulfill_checkout),
-        )
-        .route("/admin/grants/{escrow_ref}/reclaim", post(reclaim_grant))
-        .route("/admin/grants/{escrow_ref}/release", post(release_grant))
         .route("/admin/reconcile", get(reconcile))
         .route("/admin/test-purchase-email", post(test_purchase_email))
 }
@@ -71,15 +60,7 @@ pub fn shop_router() -> Router<SharedState> {
             put(update_pack).delete(erase(delete_pack)),
         )
         .route("/admin/purchases", get(list_purchases))
-        .route("/admin/checkouts", get(list_checkouts))
         .route("/admin/credits/ledger", get(list_ledger))
-        .route("/admin/checkouts/{id}/refund", post(refund_checkout))
-        .route(
-            "/admin/checkouts/{id}/force-fulfill",
-            post(force_fulfill_checkout),
-        )
-        .route("/admin/grants/{escrow_ref}/reclaim", post(reclaim_grant))
-        .route("/admin/grants/{escrow_ref}/release", post(release_grant))
         .route("/admin/credits/reconcile", get(reconcile))
         .route(
             "/admin/credits/test-purchase-email",
@@ -370,88 +351,6 @@ async fn list_purchases(
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CheckoutListQuery {
-    address: Option<String>,
-    status: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-struct OutboxLineOut {
-    id: i64,
-    #[serde(rename = "itemId")]
-    item_id: String,
-    urn: String,
-    #[serde(rename = "tokenId")]
-    token_id: Option<String>,
-    #[serde(rename = "unitPriceCredits")]
-    unit_price_credits: String,
-    mode: String,
-    status: String,
-    attempts: i32,
-    #[serde(rename = "lastError")]
-    last_error: Option<String>,
-    #[serde(rename = "externalRef")]
-    external_ref: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CheckoutOut {
-    id: i64,
-    address: String,
-    #[serde(rename = "totalCredits")]
-    total_credits: String,
-    status: String,
-    #[serde(rename = "createdAt")]
-    created_at: String,
-    lines: Vec<OutboxLineOut>,
-}
-
-async fn list_checkouts(
-    _admin: RequireAdmin,
-    State(state): State<SharedState>,
-    Query(q): Query<CheckoutListQuery>,
-) -> Result<Json<Vec<CheckoutOut>>, ApiError> {
-    let address = match q.address.as_deref() {
-        Some(a) => Some(normalize_address(a)?),
-        None => None,
-    };
-    let (limit, offset) = paginate(q.limit, q.offset);
-    let rows = state
-        .credits
-        .admin_list_checkouts(address.as_deref(), q.status.as_deref(), limit, offset)
-        .await?;
-    let out = rows
-        .into_iter()
-        .map(|c| CheckoutOut {
-            id: c.id,
-            address: c.address,
-            total_credits: c.total_credits,
-            status: c.status,
-            created_at: rfc3339(c.created_at),
-            lines: c
-                .lines
-                .into_iter()
-                .map(|l| OutboxLineOut {
-                    id: l.id,
-                    item_id: l.item_id,
-                    urn: l.urn,
-                    token_id: l.token_id,
-                    unit_price_credits: l.unit_price_credits,
-                    mode: l.mode,
-                    status: l.status,
-                    attempts: l.attempts,
-                    last_error: l.last_error,
-                    external_ref: l.external_ref,
-                })
-                .collect(),
-        })
-        .collect();
-    Ok(Json(out))
-}
-
-#[derive(Debug, Deserialize)]
 pub struct LedgerListQuery {
     address: String,
     limit: Option<i64>,
@@ -493,217 +392,6 @@ async fn list_ledger(
         })
         .collect();
     Ok(Json(out))
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct ManualOpBody {
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-async fn refund_checkout(
-    admin: RequireAdmin,
-    State(state): State<SharedState>,
-    Path(id): Path<i64>,
-    body: Option<Json<ManualOpBody>>,
-) -> Result<Json<JsonValue>, ApiError> {
-    let reason = validated_reason(&body.map(|b| b.0.reason).unwrap_or(None))?;
-    let actor = admin.audit_actor_description();
-
-    let checkout = state
-        .credits
-        .get_checkout(id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("checkout not found"))?;
-
-    // re-checked under the checkout's lock by the refund
-    if checkout.status != "fulfilling" && checkout.status != "fulfilled" {
-        return Err(ApiError::conflict(
-            crate::credits::checkout::NOT_MANUALLY_REFUNDABLE,
-        ));
-    }
-
-    tracing::info!(
-        action = "checkout.refund",
-        checkout_id = id,
-        "admin manual refund"
-    );
-    let (outcome, _closed) = state
-        .credits
-        .refund_checkout_manual_audited(
-            id,
-            &checkout.address,
-            &checkout.total_credits,
-            &actor,
-            |outcome| {
-                json!({
-                    "checkoutId": id, "address": checkout.address,
-                    "requested": checkout.total_credits, "applied": outcome.applied,
-                    "replayed": outcome.replayed, "reason": reason,
-                })
-            },
-        )
-        .await?;
-
-    Ok(Json(json!({
-        "checkoutId": id,
-        "address": checkout.address,
-        "refunded": outcome.applied,
-        "available": outcome.available,
-        "replayed": outcome.replayed,
-    })))
-}
-
-async fn force_fulfill_checkout(
-    admin: RequireAdmin,
-    State(state): State<SharedState>,
-    Path(id): Path<i64>,
-    body: Option<Json<ManualOpBody>>,
-) -> Result<Json<JsonValue>, ApiError> {
-    let reason = validated_reason(&body.map(|b| b.0.reason).unwrap_or(None))?;
-    let actor = admin.audit_actor_description();
-
-    tracing::info!(
-        action = "checkout.force_fulfill",
-        checkout_id = id,
-        "admin force-fulfill"
-    );
-    let rearmed = state.credits.admin_force_fulfill(id).await?;
-
-    let detail = json!({ "checkoutId": id, "rearmedLines": rearmed, "reason": reason });
-    state
-        .credits
-        .admin_audit_op(
-            "checkout.force_fulfill",
-            Some(&id.to_string()),
-            &actor,
-            &detail,
-        )
-        .await?;
-
-    Ok(Json(json!({ "checkoutId": id, "rearmedLines": rearmed })))
-}
-
-async fn reclaim_grant(
-    admin: RequireAdmin,
-    State(state): State<SharedState>,
-    Path(escrow_ref): Path<String>,
-    body: Option<Json<ManualOpBody>>,
-) -> Result<Json<JsonValue>, ApiError> {
-    let escrow_ref = validate_escrow_ref(&escrow_ref)?;
-    let reason = validated_reason(&body.map(|b| b.0.reason).unwrap_or(None))?;
-    let actor = admin.audit_actor_description();
-
-    let grant = state
-        .credits
-        .fetch_usage_grant(&escrow_ref)
-        .await?
-        .ok_or_else(|| ApiError::not_found("usage_grant not found"))?;
-
-    if grant.status != "active" && grant.status != "revoked" {
-        return Err(ApiError::conflict(
-            "usage_grant is not reclaimable (must be active or a resumable revoked)",
-        ));
-    }
-    let (Some(collection), Some(token_id)) =
-        (grant.collection.as_deref(), grant.token_id.as_deref())
-    else {
-        return Err(ApiError::bad_request(
-            "grant has no on-chain token_id/collection; cannot reclaim (primary mint pending)",
-        ));
-    };
-
-    let idem = format!("admin:reclaim:{}", escrow_ref);
-    tracing::info!(action = "grant.reclaim", escrow_ref = %escrow_ref, "admin reclaim");
-    let tx_hash = state.broker.reclaim(collection, token_id, &idem).await?;
-
-    state.credits.revoke_usage_grant(&escrow_ref).await?;
-
-    let refunded = match state
-        .credits
-        .find_confirmed_line_by_ref(&escrow_ref)
-        .await?
-    {
-        Some((checkout_id, address, amount)) => {
-            let tx_ref = format!("checkout:{}", checkout_id);
-            let outcome = state
-                .credits
-                .refund(&address, &amount, &tx_ref, Some(&idem))
-                .await?;
-            Some((address, amount, outcome.applied))
-        }
-        None => None,
-    };
-
-    let detail = json!({
-        "escrowRef": escrow_ref, "grantee": grant.grantee_address, "urn": grant.urn,
-        "txHash": tx_hash,
-        "refundRequested": refunded.as_ref().map(|(_, req, _)| req.clone()),
-        "refunded": refunded.as_ref().map(|(_, _, app)| app.clone()),
-        "reason": reason,
-    });
-    state
-        .credits
-        .admin_audit_op("grant.reclaim", Some(&escrow_ref), &actor, &detail)
-        .await?;
-
-    Ok(Json(json!({
-        "escrowRef": escrow_ref,
-        "txHash": tx_hash,
-        "refunded": refunded.map(|(addr, _, app)| json!({ "address": addr, "amount": app })),
-    })))
-}
-
-async fn release_grant(
-    admin: RequireAdmin,
-    State(state): State<SharedState>,
-    Path(escrow_ref): Path<String>,
-    body: Option<Json<ManualOpBody>>,
-) -> Result<Json<JsonValue>, ApiError> {
-    let escrow_ref = validate_escrow_ref(&escrow_ref)?;
-    let reason = validated_reason(&body.map(|b| b.0.reason).unwrap_or(None))?;
-    let actor = admin.audit_actor_description();
-
-    let grant = state
-        .credits
-        .fetch_usage_grant(&escrow_ref)
-        .await?
-        .ok_or_else(|| ApiError::not_found("usage_grant not found"))?;
-
-    if grant.status != "active" {
-        return Err(ApiError::conflict(
-            "usage_grant is not releasable (must be active)",
-        ));
-    }
-    if grant.unlock_at > crate::credits::store::now() {
-        return Err(ApiError::conflict(format!(
-            "usage_grant is still in the return window; release is not allowed until unlock_at ({}). Use reclaim to return during the window.",
-            rfc3339(grant.unlock_at)
-        )));
-    }
-    let (Some(collection), Some(token_id)) =
-        (grant.collection.as_deref(), grant.token_id.as_deref())
-    else {
-        return Err(ApiError::bad_request(
-            "grant has no on-chain token_id/collection; cannot release (primary mint pending)",
-        ));
-    };
-
-    let idem = format!("admin:release:{}", escrow_ref);
-    tracing::info!(action = "grant.release", escrow_ref = %escrow_ref, "admin release");
-    let tx_hash = state
-        .broker
-        .release(collection, token_id, &grant.grantee_address, &idem)
-        .await?;
-    state.credits.mark_usage_grant_released(&escrow_ref).await?;
-
-    let detail = json!({ "escrowRef": escrow_ref, "grantee": grant.grantee_address, "urn": grant.urn, "txHash": tx_hash, "reason": reason });
-    state
-        .credits
-        .admin_audit_op("grant.release", Some(&escrow_ref), &actor, &detail)
-        .await?;
-
-    Ok(Json(json!({ "escrowRef": escrow_ref, "txHash": tx_hash })))
 }
 
 async fn reconcile(

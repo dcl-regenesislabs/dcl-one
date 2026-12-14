@@ -28,6 +28,8 @@ export interface SceneRunBridge {
    * stopped, before any Play. A Pause keeps the scene as it was when paused, so it
    * is frozen but not stopped. Starts true (the editor opens the scene stopped). */
   isStopped(): boolean;
+  /** Called after `isStopped()` changes. */
+  onStoppedChange(cb: (stopped: boolean) => void): () => void;
   /** The engine restarted the scene from its initial state outside a Stop (a
    * reboot for a parcel-layout change): unless it is running, it is stopped again. */
   markRestarted(): void;
@@ -38,6 +40,8 @@ export interface SceneRunBridge {
    * initial state (via the engine's scene-scoped `reload`). Fast — no engine
    * reboot. The caller re-asserts freeze afterwards. */
   reset(): void;
+  /** Hot-reload: restart the scene as `reset` does, keeping the player where it is. */
+  reload(): void;
   disconnect(): void;
 }
 
@@ -66,6 +70,12 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
   // it can be re-asserted after a scene reload.
   let running = false;
   let stopped = true;
+  const stoppedHandlers = new Set<(stopped: boolean) => void>();
+  const setStopped = (next: boolean): void => {
+    if (next === stopped) return;
+    stopped = next;
+    for (const cb of [...stoppedHandlers]) cb(next);
+  };
 
   if (options.onResetComplete || options.onSceneError) {
     channel.onmessage = ({ data }: { data: unknown }) => {
@@ -80,31 +90,35 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
 
   const setRunning = (next: boolean): void => {
     running = next;
-    if (next) stopped = false;
     const msg: PageToScene = { kind: 'set-scene-frozen', frozen: !next };
     const envelope: BusEnvelope = { to: 'scene', msg };
     channel.postMessage(envelope);
+    if (next) setStopped(false);
   };
 
-  const reset = (): void => {
-    stopped = true;
-    const msg: PageToScene = { kind: 'reset-scene' };
+  const restart = (kind: 'reset-scene' | 'reload-scene'): void => {
+    const msg: PageToScene = { kind };
     const envelope: BusEnvelope = { to: 'scene', msg };
     channel.postMessage(envelope);
+    setStopped(true);
   };
 
   return {
     setRunning,
     isRunning: () => running,
     isStopped: () => stopped,
+    onStoppedChange: cb => {
+      stoppedHandlers.add(cb);
+      return () => stoppedHandlers.delete(cb);
+    },
     markRestarted: () => {
-      if (!running) stopped = true;
+      if (!running) setStopped(true);
     },
-    markRunPending: () => {
-      stopped = false;
-    },
-    reset,
+    markRunPending: () => setStopped(false),
+    reset: () => restart('reset-scene'),
+    reload: () => restart('reload-scene'),
     disconnect: () => {
+      stoppedHandlers.clear();
       if (channel.onmessage) channel.onmessage = null;
       channel.close();
     },

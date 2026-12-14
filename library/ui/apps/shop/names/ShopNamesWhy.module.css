@@ -1,0 +1,169 @@
+/* names-why-section, viewport=large-desktop: the header (heading/1, body/lg in text/secondary-on-brand at 907px) space/64
+   over four feature-cards in one row, space/24 apart, with space/48 on each side. desktop (1024-1535px): a 2x2 grid;
+   mobile: stacked.
+   feature-card: space/64 kept free on top for the illustration (223x180, centred), then the 100px header at radius/xl
+   on top, space/32, the title (heading/4, in capitals) and the description (body/sm in Neutrals/Pearl) space/12 apart,
+   space/24 under it. The surface (Transparencies/Black 40) stretches with the card from the header down. */
+@layer dcl.components {
+  .why {
+    display: flex;
+    box-sizing: border-box;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dcl-space-64);
+    width: 100%;
+    padding: 0 var(--dcl-space-48);
+  }
+
+  .header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dcl-space-24);
+    text-align: center;
+  }
+
+  .title {
+    margin: 0;
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-heading-1);
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .subtitle {
+    max-width: 907px;
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-lg);
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--dcl-space-24);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-32);
+    padding: var(--dcl-space-64) 0 var(--dcl-space-24);
+  }
+
+  .surface {
+    position: absolute;
+    inset: var(--dcl-space-64) 0 0;
+    border-radius: var(--dcl-radius-xl);
+    background: var(--dcl-transparencies-black-40);
+  }
+
+  .band {
+    position: relative;
+    flex: none;
+    width: 100%;
+    height: 100px;
+    border-radius: var(--dcl-radius-xl) var(--dcl-radius-xl) 0 0;
+    background-position: center;
+    background-size: cover;
+  }
+
+  .band[data-header='amethyst'] {
+    background-image: var(--dcl-gradient-amethyst);
+  }
+
+  .band[data-header='lightRainbow'] {
+    background-image: linear-gradient(
+      152.51deg,
+      var(--dcl-brand-yellow) 0%,
+      var(--dcl-brand-ruby) 50.521%,
+      var(--dcl-brand-lavender) 100%
+    );
+  }
+
+  .band[data-header='rainbow'] {
+    background-image: linear-gradient(
+      90deg,
+      var(--dcl-brand-yellow) 0%,
+      var(--dcl-brand-melon) 17.071%,
+      var(--dcl-brand-orange) 33.612%,
+      var(--dcl-brand-ruby) 50.997%,
+      var(--dcl-brand-lavender) 66.801%,
+      var(--dcl-brand-violet) 83.342%,
+      var(--dcl-brand-purple) 100%
+    );
+  }
+
+  .info {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-12);
+    padding: 0 var(--dcl-space-24);
+  }
+
+  .cardTitle {
+    margin: 0;
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-heading-4);
+    font-weight: 600;
+    line-height: 1.25;
+    text-transform: uppercase;
+  }
+
+  .cardText {
+    margin: 0;
+    color: var(--dcl-neutrals-pearl);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  .art {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 223px;
+    height: 180px;
+    object-fit: contain;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  @media (max-width: 1535px) {
+    .cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .why {
+      gap: var(--dcl-space-48);
+      padding: 0;
+    }
+
+    .title {
+      font-size: var(--dcl-font-size-heading-2);
+      font-weight: 600;
+    }
+
+    .subtitle {
+      font-size: var(--dcl-font-size-body-md);
+    }
+
+    .cards {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

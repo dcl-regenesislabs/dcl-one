@@ -6,6 +6,9 @@ description = "Vocabulary every catalyst domain shares: signed fetch, identities
 publish = false
 
 [dependencies]
+# The read scope only (`catalyst_db::read_scope`): a failed read shared by
+# `cache::TtlMap` carries its cut to the requests that waited on it.
+catalyst-db = { path = "../db" }
 dcl-http = { workspace = true, features = ["db"] }
 dcl-auth.workspace = true
 dcl-livekit-token.workspace = true
@@ -29,7 +32,7 @@ parking_lot.workspace = true
 ipnet.workspace = true
 hex.workspace = true
 base64.workspace = true
-alloy-primitives.workspace = true
+alloy-primitives = { workspace = true, features = ["k256"] }
 sha1.workspace = true
 sha2.workspace = true
 reqwest.workspace = true
@@ -41,12 +44,15 @@ ts-rs = { workspace = true, optional = true }
 alloy = { workspace = true, optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [features]
 ts = ["dep:ts-rs"]
 test-support = ["dep:alloy", "dep:tower"]
 
 [dev-dependencies]
-catalyst-db = { path = "../db", features = ["scratch"] }
+catalyst-db = { path = "../db", features = ["test-support"] }
 alloy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }

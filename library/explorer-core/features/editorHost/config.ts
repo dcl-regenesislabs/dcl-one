@@ -1,6 +1,7 @@
 // Whether this page offers the scene editor. The rest (the package, its services, the project the
 // entry url names) is read in the Create page's own chunk (source.ts), so it costs the HUD nothing.
 
+import { isLoopback } from '../../lib/loopback'
 import type { EditorPin, EditorRelease } from './source'
 
 /** The released package the page follows (react-web/AGENTS.md, "The scene editor host") and the hosts besides
@@ -24,8 +25,6 @@ export const PINNED_EDITOR = {
 
 // false folds every Create entry point out of a production build that has no release
 export const EDITOR_BUILD = import.meta.env.DEV || RELEASED_EDITOR != null
-
-export const isLoopback = (hostname: string): boolean => hostname === 'localhost' || hostname === '127.0.0.1'
 
 /** `?editor-features=<a,b>`: what the entry url turns on. `experimental` offers the editor on a
  *  released host; `advanced` lets the editor show its whole machinery beside the assistant. A link

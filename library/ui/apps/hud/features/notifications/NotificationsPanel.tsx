@@ -2,14 +2,38 @@
 // the new ones its poll pushes (`notificationsNew`). Title/body/image come from `summary.ts`.
 // Mark-all-read clears the badge and persists through the bridge's signed PUT.
 
+import { EventEntry, NotificationsPanel as SharedNotificationsPanel, eventEntryBadge } from '@dcl/one-ui'
 import { ControlButton } from '../../design'
 import type { AppNotification } from '@explorer-core/engine/protocol'
-import type { ChatState, FriendsState, NotificationsState, VoiceChatSession } from '../session/useEngineSession'
-import { ago, communityTarget, friendshipTarget, giftTarget, referralTarget, rewardTarget, tipTarget, streamTarget, summarize } from './summary'
+import type { ChatState, EngineSession, FriendsState, NotificationsState, VoiceChatSession } from '../session/useEngineSession'
+import type { OpenExternalUrl } from '../gallery/reelActions'
+import { openCommunityModal } from '../communities/CommunityModal'
+import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
+import emptyArt from '../../../../assets/notifications-empty.webp'
+import { ago, banTarget, communityTarget, friendshipTarget, giftTarget, referralTarget, rewardTarget, tipTarget, streamTarget, summarize } from './summary'
 import styles from './NotificationsPanel.module.css'
 
 // The kind badge on the thumbnail's corner, marking each notification: a
 // rosette for badges and rewards, a person for friendships and communities, a bell for the rest.
+// The community the empty inbox suggests, as the Sites inbox does.
+const FOUNDATION_COMMUNITY_ID = 'e99471aa-31c4-4952-abf6-99905445f43b'
+
+function EmptyInbox({ onOpenCommunity }: { onOpenCommunity: () => void }): React.JSX.Element {
+  return (
+    <div className={styles.empty}>
+      <img className={styles.emptyArt} src={emptyArt} width={120} height={120} alt="" />
+      <h3 className={styles.emptyTitle}>No Notifications Yet</h3>
+      <p className={styles.emptyText}>
+        Say hi 👋, join the{' '}
+        <button type="button" className={styles.emptyLink} onClick={onOpenCommunity}>
+          Decentraland Foundation Community
+        </button>
+        , or drop into an event—this space will come to life.
+      </p>
+    </div>
+  )
+}
+
 function KindBadge({ type }: { type: string }): React.JSX.Element {
   const kind = /badge|reward|credit/.test(type) ? 'award' : /friend|communit|tip|referral/.test(type) ? 'person' : 'bell'
   return (
@@ -33,9 +57,27 @@ function KindBadge({ type }: { type: string }): React.JSX.Element {
   )
 }
 
-function NotificationRow({ n, friends, voiceChat, chat }: { n: AppNotification; friends?: FriendsState; voiceChat?: VoiceChatSession; chat?: ChatState }): React.JSX.Element {
+function NotificationRow({
+  n,
+  friends,
+  voiceChat,
+  chat,
+  platformBan,
+  openExternalUrl
+}: {
+  n: AppNotification
+  friends?: FriendsState
+  voiceChat?: VoiceChatSession
+  chat?: ChatState
+  platformBan?: Pick<EngineSession['platformBan'], 'recheck'>
+  openExternalUrl?: OpenExternalUrl
+}): React.JSX.Element {
   const { title, body, image, fitImage } = summarize(n)
-  const onOpen = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n)
+  const eventBadge = eventEntryBadge(n.type)
+  if (eventBadge) {
+    return <EventEntry variant="explorer" badge={eventBadge} title={title} description={body} time={ago(n.timestamp)} image={image} unread={!n.read} />
+  }
+  const onOpen = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n) ?? banTarget(n, platformBan, openExternalUrl)
   return (
     <div
       className={`${styles.row} ${onOpen ? styles.clickable : ''}`.trim()}
@@ -63,6 +105,8 @@ export function NotificationsPanel({
   friends,
   voiceChat,
   chat,
+  platformBan,
+  openExternalUrl,
   anchor = 'rail'
 }: {
   notifications: NotificationsState
@@ -74,28 +118,44 @@ export function NotificationsPanel({
   voiceChat?: VoiceChatSession
   /** A stream notification opens the community's chat. */
   chat?: ChatState
+  /** Makes a platform ban notification check the ban again. */
+  platformBan?: Pick<EngineSession['platformBan'], 'recheck'>
+  /** Opens a ban warning's Support page in the system browser on native. */
+  openExternalUrl?: OpenExternalUrl
 }): React.JSX.Element | null {
   if (!notifications.open) return null
   return (
     <div className={`${styles.root} ${anchor === 'rail' ? '' : styles[anchor]}`.trim()}>
-      <header className={styles.head}>
-        <span className={styles.heading}>Notifications</span>
-        {notifications.unread > 0 && (
-          <button type="button" className={styles.markRead} onClick={notifications.markAllRead}>
-            Mark all read
-          </button>
-        )}
-        <ControlButton variant="solid" className={styles.closeGlyph} aria-label="Close notifications" onClick={notifications.toggle}>
-          ×
-        </ControlButton>
-      </header>
+      <SharedNotificationsPanel
+        product="explorer"
+        title="Notifications"
+        actions={
+          <>
+            {notifications.unread > 0 && (
+              <button type="button" className={styles.markRead} onClick={notifications.markAllRead}>
+                Mark all read
+              </button>
+            )}
+            <ControlButton variant="solid" className={styles.closeGlyph} aria-label="Close notifications" onClick={notifications.toggle}>
+              ×
+            </ControlButton>
+          </>
+        }
+      >
       <div className={styles.body}>
         {notifications.list.length === 0 ? (
-          <div className={styles.empty}>You’re all caught up.</div>
+          <EmptyInbox
+            onOpenCommunity={() => {
+              notifications.toggle()
+              trackCommunityProfileClick(FOUNDATION_COMMUNITY_ID)
+              openCommunityModal(FOUNDATION_COMMUNITY_ID, () => undefined)
+            }}
+          />
         ) : (
-          notifications.list.map((n) => <NotificationRow key={n.id} n={n} friends={friends} voiceChat={voiceChat} chat={chat} />)
+          notifications.list.map((n) => <NotificationRow key={n.id} n={n} friends={friends} voiceChat={voiceChat} chat={chat} platformBan={platformBan} openExternalUrl={openExternalUrl} />)
         )}
       </div>
+      </SharedNotificationsPanel>
     </div>
   )
 }

@@ -15,8 +15,9 @@ use bevy::{
     pbr::NotShadowCaster,
     prelude::*,
     render::{
-        mesh::MeshTag,
+        mesh::{skinning::SkinnedMesh, MeshTag},
         render_resource::{AsBindGroup, ShaderRef},
+        view::DynamicSkinnedMeshBounds,
     },
     scene::{InstanceId, SceneSpawner},
 };
@@ -41,11 +42,6 @@ const HANDOVER_DURATION: f32 = 0.5;
 const GHOST_BODY_PATH: &str = "embedded://avatars/ghost_body.glb";
 /// the file's only animation is Idle_Male
 const IDLE_PATH: &str = "embedded://animations/idle.glb";
-
-/// the wearable bounds (`process_avatar`): the idle moves the body off its bind pose, so the
-/// ghost's meshes are culled by these instead of their own extent
-const AVATAR_BOUNDS_MIN: Vec3 = Vec3::new(-1.24, 0.0, -0.7);
-const AVATAR_BOUNDS_MAX: Vec3 = Vec3::new(1.24, 2.42, 0.7);
 
 pub struct GhostAvatarPlugin;
 
@@ -305,11 +301,12 @@ fn dress_ghosts(
     asset_server: Res<AssetServer>,
     gltfs: Res<Assets<Gltf>>,
     mut scene_spawner: ResMut<SceneSpawner>,
-    mut bodies: Query<(Entity, &GlobalTransform, &mut GhostDressing)>,
-    nodes: Query<(&Name, &ChildOf, Option<&GlobalTransform>, Has<Mesh3d>)>,
+    mut bodies: Query<(Entity, &mut GhostDressing)>,
+    nodes: Query<(&Name, &ChildOf, Option<&Mesh3d>, Has<SkinnedMesh>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    for (root, root_gt, mut dressing) in &mut bodies {
+    for (root, mut dressing) in &mut bodies {
         let Some(scene) = dressing.scene else {
             if asset_server.load_state(&body.gltf).is_failed() {
                 warn!("the ghost body didn't load: ghosts stay invisible");
@@ -339,7 +336,7 @@ fn dress_ghosts(
         let mut armature = None;
         let mut bones = Vec::new();
         for entity in scene_spawner.iter_instance_entities(scene) {
-            let Ok((name, _, gt, has_mesh)) = nodes.get(entity) else {
+            let Ok((name, _, mesh, skinned)) = nodes.get(entity) else {
                 continue;
             };
             let name = name.to_lowercase();
@@ -348,19 +345,13 @@ fn dress_ghosts(
             } else if name.starts_with("avatar_") {
                 bones.push(entity);
             }
-            if has_mesh {
+            if let Some(mesh) = mesh {
                 commands
                     .entity(entity)
                     .try_remove::<MeshMaterial3d<StandardMaterial>>()
                     .try_insert((MeshMaterial3d(dressing.material.clone()), NotShadowCaster));
-                if let Some(gt) = gt {
-                    commands
-                        .entity(entity)
-                        .try_insert(crate::calculate_local_aabb(
-                            AVATAR_BOUNDS_MIN + root_gt.translation(),
-                            AVATAR_BOUNDS_MAX + root_gt.translation(),
-                            gt,
-                        ));
+                if skinned && crate::generate_joint_bounds(&mut meshes, mesh.id()) {
+                    commands.entity(entity).try_insert(DynamicSkinnedMeshBounds);
                 }
             }
         }
@@ -686,6 +677,80 @@ mod tests {
             missing, 0,
             "{missing} animated bones are not in the ghost body"
         );
+    }
+
+    #[test]
+    fn a_dressed_ghost_is_culled_by_its_joints() {
+        use bevy::{
+            asset::AssetPlugin,
+            gltf::GltfPlugin,
+            render::{
+                mesh::skinning::SkinnedMeshInverseBindposes,
+                view::{visibility::VisibilityClass, VisibilityPlugin},
+            },
+            scene::ScenePlugin,
+        };
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            assets::EmbedAssetsPlugin,
+            TransformPlugin,
+            VisibilityPlugin,
+            ScenePlugin,
+            GltfPlugin::default(),
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<GhostMaterial>()
+        .init_asset::<SkinnedMeshInverseBindposes>()
+        .init_asset::<AnimationClip>()
+        .init_asset::<AnimationGraph>()
+        // the scene spawner fails an instance whose component types are not registered
+        .register_type::<Mesh3d>()
+        .register_type::<MeshMaterial3d<StandardMaterial>>()
+        .register_type::<SkinnedMesh>()
+        .register_type::<bevy::render::primitives::Aabb>()
+        .register_type::<Visibility>()
+        .register_type::<InheritedVisibility>()
+        .register_type::<ViewVisibility>()
+        .register_type::<VisibilityClass>()
+        .add_systems(Startup, load_ghost_body)
+        .add_systems(Update, dress_ghosts);
+        app.finish();
+        app.cleanup();
+        load_ghost_body_in(&mut app);
+        let body = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Visibility::Hidden,
+                GhostDressing {
+                    material: Handle::default(),
+                    scene: None,
+                },
+            ))
+            .id();
+        let started = Instant::now();
+        while app.world().get::<AnimationPlayer>(body).is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the ghost never dressed"
+            );
+            app.update();
+        }
+
+        let world = app.world_mut();
+        let mut meshes = world.query::<(&Mesh3d, Has<DynamicSkinnedMeshBounds>)>();
+        let marked: Vec<bool> = meshes.iter(world).map(|(_, marked)| marked).collect();
+        // feet, hands, head, lower and upper body
+        assert_eq!(marked, [true; 5]);
+        let assets = world.resource::<Assets<Mesh>>();
+        for (mesh, _) in meshes.iter(world) {
+            assert!(assets.get(mesh).unwrap().skinned_mesh_bounds().is_some());
+        }
     }
 
     /// The ghost's shader, and the avatar shaders with the reveal clip, compile on this machine's

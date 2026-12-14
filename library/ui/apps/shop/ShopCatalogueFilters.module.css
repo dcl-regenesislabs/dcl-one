@@ -1,19 +1,5 @@
 @layer dcl.components {
   /* from: shop@2d3bf62:app/src/components/Filters/Filters.styles.ts, app/src/components/CategoryFilter/CategoryFilter.styles.ts */
-  .filters {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: 100%;
-    font-family: var(--shop-sans, 'Inter', system-ui, sans-serif);
-  }
-  .filter_divider {
-    width: 100%;
-    height: 1px;
-    margin: 0;
-    border: 0;
-    background: rgba(255, 255, 255, 0.25);
-  }
   .filter_section {
     display: flex;
     flex-direction: column;
@@ -79,21 +65,6 @@
       transition: none;
     }
   }
-  @media (min-width: 901px) {
-    .filter_section[data-static] .filter_collapse {
-      grid-template-rows: 1fr;
-    }
-    .filter_section[data-static] .filter_head {
-      cursor: default;
-    }
-    .filter_section[data-static] .filter_head:hover {
-      background: transparent;
-    }
-    .filter_section[data-static] .filter_head > svg,
-    .filter_section[data-static] .filter_summary {
-      display: none;
-    }
-  }
   @media (max-width: 900px) {
     .filter_head {
       height: 52px;
@@ -106,138 +77,12 @@
     padding: 4px 0 8px;
   }
 
-  .filter_prices {
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 6px;
-    padding: 8px 4px 0;
-  }
-  .filter_prices label {
-    display: flex;
-    flex: 1;
-    min-width: 0;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--dcl-neutrals-gray);
-  }
-  .filter_pricebox {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 42px;
-    padding: 8px;
-    border: 0.5px solid var(--dcl-neutrals-gray);
-    border-radius: 8px;
-    background: var(--dcl-transparencies-white-10);
-  }
-  .filter_pricebox:focus-within {
-    border-color: var(--dcl-brand-orange);
-  }
-  .filter_pricebox input {
-    width: 100%;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-size: 13px;
-    color: var(--dcl-text-primary);
-    -moz-appearance: textfield;
-  }
-  .filter_pricebox input:focus {
-    outline: 0;
-  }
-  .filter_pricebox input::-webkit-outer-spin-button,
-  .filter_pricebox input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-  .filter_to {
-    padding-bottom: 12px;
-    color: var(--dcl-text-primary);
-    font-size: 13px;
-  }
-  .filter_slider {
-    position: relative;
-    height: 20px;
-    margin: 24px 4px 0;
-  }
-  .filter_track,
-  .filter_fill {
-    position: absolute;
-    top: 50%;
-    height: 2px;
-    border-radius: 2px;
-    transform: translateY(-50%);
-  }
-  .filter_track {
-    left: 0;
-    right: 0;
-    background: rgba(255, 255, 255, 0.3);
-  }
-  .filter_fill {
-    left: var(--min-pct, 0%);
-    right: calc(100% - var(--max-pct, 100%));
-    background: var(--dcl-brand-orange);
-  }
-  .filter_slider input {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 20px;
-    margin: 0;
-    -webkit-appearance: none;
-    appearance: none;
-    background: none;
-    pointer-events: none;
-  }
-  .filter_slider input[data-on-top] {
-    z-index: 2;
-  }
-  .filter_slider input::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    pointer-events: auto;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--dcl-text-primary);
-    border: 2px solid var(--dcl-brand-orange);
-    box-shadow: 0 1px 3px rgba(22, 21, 24, 0.25);
-    cursor: pointer;
-  }
-  .filter_slider input::-moz-range-thumb {
-    pointer-events: auto;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--dcl-text-primary);
-    border: 2px solid var(--dcl-brand-orange);
-    box-shadow: 0 1px 3px rgba(22, 21, 24, 0.25);
-    cursor: pointer;
-  }
-  .filter_range {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 4px 0;
-  }
-  .filter_range > span {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    font-size: 13px;
-    color: var(--dcl-text-primary);
-  }
-
+  /* The chips start space/12 in, under the section's title, and wrap space/12 before its right edge. */
   .filter_rarities {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 9px 4px 9px 8px;
+    padding: 9px var(--dcl-space-12);
   }
   .filter_rarity {
     display: inline-flex;
@@ -290,204 +135,136 @@
     }
   }
 
-  .filter_radio {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 40px;
-    padding: 4px 4px 4px 24px;
-    font-size: 14px;
-    line-height: 1.43;
-    color: var(--dcl-neutrals-gray);
-    cursor: pointer;
-  }
-  .filter_radio input[type='radio'] {
-    appearance: none;
-    flex: none;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    border: 2px solid var(--dcl-text-primary);
-    border-radius: 50%;
-    background: transparent;
-    cursor: pointer;
-    transition:
-      border-color 0.15s ease,
-      background 0.15s ease;
-  }
-  @media (hover: hover) {
-    .filter_radio:hover input[type='radio'] {
-      border-color: var(--dcl-brand-ruby);
-    }
-  }
-  .filter_radio input[type='radio']:checked {
-    border-color: var(--dcl-brand-ruby);
-    background: radial-gradient(circle at center, var(--dcl-brand-ruby) 0 4px, transparent 4.5px);
-  }
-  .filter_radio input[type='radio']:focus-visible {
-    outline: 2px solid var(--dcl-brand-ruby);
-    outline-offset: 2px;
-  }
-
-  /* Checkboxes rather than switches, as decentraland.org's Shop: a switch reads as turning a feature on or off, a
-   checkbox under "Filter by type" as narrowing the grid. */
-  .filter_typerow {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 40px;
-    padding: 4px 4px 4px 24px;
-    box-sizing: border-box;
-  }
-  .filter_typename {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 14px;
-    line-height: 1.43;
-    color: var(--dcl-neutrals-gray);
-  }
-  .filter_typename[data-kind='smart'] {
-    text-transform: uppercase;
-  }
-
-  .filter_smart {
-    color: var(--dcl-text-primary);
-  }
-  .filter_info {
-    display: inline-flex;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--dcl-text-secondary);
-    cursor: help;
-  }
-
-  @media (max-width: 900px) {
-    .filter_typerow {
-      height: 52px;
-    }
-    .filter_smart {
-      width: 16px;
-      height: 16px;
-    }
-  }
-
-  /* from: shop@3a322cf9:app/src/components/CategoryFilter/CategoryFilter.styles.ts (Title) */
-  .category_title {
-    margin: 0 0 4px;
-    padding: 8px 16px 0;
-    font-weight: 600;
-    font-size: 13px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dcl-neutrals-gray);
-  }
-
-  .categories,
-  .category_group,
-  .category_subsinner {
+  /* filter-status's radio-label rows: the design system's radio (style outline, md): a 32px box with a 20px ring
+     (1.5px, White 40), the Ruby dot when checked; the body/sm label (line-height 1) space/4 after it, rows space/4
+     apart. */
+  .filter_radios {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    align-items: flex-start;
+    gap: var(--dcl-space-4);
+    /* The ring on the section title's line, space/12 in: the radio's 32px box holds its 20px ring 6px in. */
+    padding-inline-start: calc(var(--dcl-space-12) - 6px);
   }
-  .category_subs {
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 0.22s ease;
+  /* The price range's fields, slider and ends between the section's space/12 insets, under its title. */
+  .filter_price {
+    padding: 0 var(--dcl-space-12);
   }
-  .category_subs[data-open] {
-    grid-template-rows: 1fr;
-  }
-  .category_subsinner {
-    overflow: hidden;
-    min-height: 0;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .category_subs {
-      transition: none;
-    }
-  }
-  .category_cat,
-  .category_sub {
+  /* The row around the shared md radio (its 32px box, 20px ring and Ruby dot) and its body/sm label. */
+  .filter_radio {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    height: 40px;
-    padding: 4px 8px;
-    box-sizing: border-box;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    font: inherit;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
+    min-height: 32px;
   }
-  .category_cat:hover,
-  .category_sub:hover {
-    background: rgba(255, 255, 255, 0.08);
+  /* An option's icon (Body shape's), between the radio and its label, in the label's colour. */
+  .filter_radio_icon {
+    flex: none;
+    margin-inline-end: var(--dcl-space-4);
+    vertical-align: middle;
   }
-  .category_cat {
-    font-weight: 600;
-    font-size: 14px;
-    line-height: 1.57;
-    color: var(--dcl-text-primary);
-  }
-  .category_cat[data-selected] {
-    background: rgba(255, 255, 255, 0.3);
-  }
-  .category_cat svg {
-    color: var(--dcl-text-primary);
-  }
-  .category_sub {
-    padding-left: 24px;
-  }
-  .category_sub__leaf {
-    padding-left: 48px;
-  }
-  .category_left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .category_left svg {
-    color: var(--dcl-neutrals-gray);
-  }
-  .category_label {
-    font-weight: 400;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--dcl-neutrals-gray);
-  }
-  .category_sub > .category_chev {
-    color: var(--dcl-neutrals-gray);
-  }
-  .category_sub:hover > .category_chev,
-  .category_sub[data-active] > .category_chev {
-    color: var(--dcl-text-primary);
-  }
-  .category_sub[data-active] {
-    background: rgba(255, 255, 255, 0.16);
-  }
-  .category_sub[data-active] .category_label {
-    color: var(--dcl-text-primary);
-    font-weight: 600;
-  }
-  .category_sub__leaf[data-active] {
-    background: rgba(161, 75, 243, 0.3);
-  }
-  .category_sub__leaf[data-active] .category_label {
-    color: #a14bf3;
-    font-weight: 600;
-  }
+
   .category_chev {
     transition: transform 0.15s ease;
   }
   .category_chev__open {
     transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .category_chev {
+      transition: none;
+    }
+  }
+
+  /* ShopCategoryFilter: the shop-filters categories. filter-wearables and filter-emotes (and
+     Head and Accessories inside Wearables) are filter-sections of their own: the header with a 16px icon, its rows
+     space/16 in. The other rows are bold/menu-item: 36px, space/12 in, a 20px icon space/8 before the label. Every
+     icon starts on the section title's line, space/12 in, and every label after an icon on one line too. */
+  .fs_content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+  }
+  .fs_group {
+    display: flex;
+    flex-direction: column;
+    padding: var(--dcl-space-8) 0;
+  }
+  .fs_rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    margin-top: var(--dcl-space-8);
+    padding-left: var(--dcl-space-16);
+  }
+  .fs_head,
+  .fs_item {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    width: 100%;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: none;
+    color: var(--dcl-text-primary);
+    font-family: inherit;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .fs_head {
+    justify-content: space-between;
+    padding: var(--dcl-space-8) var(--dcl-space-12);
+  }
+  .fs_item {
+    gap: var(--dcl-space-8);
+    height: 36px;
+    padding: 0 var(--dcl-space-12);
+  }
+  .fs_head:hover,
+  .fs_item:hover {
+    background: var(--dcl-bg-hover);
+  }
+  /* The filter-section's selected header (the category being browsed): Transparencies/White 20. */
+  .fs_head[data-selected] {
+    background: var(--dcl-transparencies-white-20);
+  }
+  /* The pressed menu row's fill, as the NAMEs filters draw the checked row: White at 5%, which has no token. */
+  .fs_item[data-selected] {
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .fs_head:focus-visible,
+  .fs_item:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: -2px;
+  }
+  /* The header's 16px icon space/12 before its label, so the label starts where a row's does after its 20px icon and
+     space/8: Head's and Upper Body's labels on one line. */
+  .fs_title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-12);
+  }
+  .fs_title > *,
+  .fs_item > svg {
+    flex: none;
+  }
+  .fs_label {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* navbar/places: its pin sits inside the 20px box, inset as the design's vector is. */
+  .fs_places {
+    display: inline-flex;
+    flex: none;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    padding: 3.28px 4.29px 3.02px 4.72px;
   }
 }

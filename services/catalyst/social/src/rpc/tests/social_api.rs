@@ -23,9 +23,21 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Option<Self> {
+        Self::with_expiration_ms(EXPIRATION_MS).await
+    }
+
+    async fn with_expiration_ms(expiration_ms: i64) -> Option<Self> {
         let pool = scratch_pool().await?;
         let voice = Arc::new(FakeVoiceRooms::new(pool.clone()));
-        let ctx = test_ctx(Db::new(pool.clone()), voice.clone());
+        let ctx = Context::new(
+            VoiceSettings {
+                private_voice_chat_expiration_ms: expiration_ms,
+                ..VoiceSettings::default()
+            },
+            Db::new(pool.clone()),
+            Profiles::new(Some(pool.clone())),
+            voice.clone(),
+        );
         let state = Arc::new(State::with_context(Settings::default(), ctx.clone(), None));
         // Mounted as `social::router` mounts it: at the root and under the gateway prefix.
         let app = Router::new()
@@ -835,6 +847,32 @@ async fn a_private_call_runs_through_the_http_routes() {
         body,
         json!({ "data": { "callId": call_id, "callerAddress": a } })
     );
+    for (blocker, blocked) in [(&a, &b), (&b, &a)] {
+        rig.ctx.db().block_user(blocker, blocked).await.unwrap();
+        let (status, body) = rig
+            .call(
+                "GET",
+                "/v1/private-voice-chats/incoming",
+                Some(&b_key),
+                None,
+            )
+            .await;
+        let message = format!("The incoming voice chat for the address {b} was not found");
+        assert_eq!(
+            (status, body),
+            (StatusCode::NOT_FOUND, error("Not Found", &message))
+        );
+        let reply = SocialServiceImpl
+            .get_incoming_private_voice_chat_request(procedure_ctx(&rig.ctx, &b, 55))
+            .await
+            .unwrap();
+        assert!(matches!(
+            reply.response,
+            Some(get_incoming_private_voice_chat_request_response::Response::NotFound(err))
+                if err.message.as_deref() == Some(message.as_str())
+        ));
+        rig.ctx.db().unblock_user(blocker, blocked).await.unwrap();
+    }
     let (status, body) = rig
         .call(
             "GET",
@@ -939,6 +977,45 @@ async fn a_private_call_runs_through_the_http_routes() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn both_incoming_handlers_hide_a_call_past_its_configured_lifetime_before_the_sweep() {
+    let Some(rig) = Rig::with_expiration_ms(5_000).await else {
+        return;
+    };
+    let _turn = VOICE_TABLE.lock().await;
+    let (_, caller) = wallet();
+    let (key, callee) = wallet();
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO social.private_voice_chats (id, caller_address, callee_address, created_at) VALUES ($1, $2, $3, (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 seconds')")
+        .bind(id)
+        .bind(&caller)
+        .bind(&callee)
+        .execute(&rig.pool)
+        .await
+        .unwrap();
+    let (status, body) = rig
+        .call("GET", "/v1/private-voice-chats/incoming", Some(&key), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let reply = SocialServiceImpl
+        .get_incoming_private_voice_chat_request(procedure_ctx(&rig.ctx, &callee, 55))
+        .await
+        .unwrap();
+    assert!(matches!(
+        reply.response,
+        Some(get_incoming_private_voice_chat_request_response::Response::NotFound(_))
+    ));
+    assert!(
+        call_exists(rig.ctx.db(), id).await,
+        "expiry sweep has not run"
+    );
+    sqlx::query("DELETE FROM social.private_voice_chats WHERE id=$1")
+        .bind(id)
+        .execute(&rig.pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

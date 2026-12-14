@@ -94,7 +94,7 @@ fn scene_source(place_id: &str, version: NaiveDateTime) -> String {
 
 #[derive(Clone)]
 pub struct Moderation {
-    pool: PgPool,
+    pub(super) pool: PgPool,
     social: Option<Arc<dyn SocialDirectory>>,
 }
 
@@ -267,7 +267,7 @@ impl Moderation {
     ) -> Result<(Vec<String>, i64), ApiError> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT banned_address, count(*) OVER () FROM social.scene_bans WHERE place_id = $1 \
-             ORDER BY banned_at DESC LIMIT $2 OFFSET $3",
+             ORDER BY banned_at DESC, banned_address LIMIT $2 OFFSET $3",
         )
         .bind(place_id)
         .bind(limit)

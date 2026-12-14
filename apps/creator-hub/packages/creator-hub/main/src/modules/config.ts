@@ -12,14 +12,15 @@ import {
 import {
   DEFAULT_CONFIG,
   dropCompressAssetsSettings,
+  dropExperimentalSetting,
   dropGuiEditorSetting,
   mergeConfig,
   promoteAiAssistantSetting,
+  promoteBevyRenderer,
   promoteDebugConsoleSetting,
   promoteScenesPath,
   type Config,
 } from '/shared/types/config';
-import { DEFAULT_RENDERER } from '/shared/types/settings';
 
 import { getHome, getUserDataPath } from './electron';
 import { waitForMigrations } from './migrations';
@@ -56,25 +57,15 @@ export async function getConfigStorage(): Promise<IFileSystemStorage<Config>> {
     // Read before the merge, which fills a missing folder with the new default.
     const storedScenesPath = existingConfig.settings?.scenesPath;
 
-    // One-time: the `experimental` flag was added after the `renderer` setting. A
-    // config that predates it must derive the toggle from its active renderer —
-    // otherwise the new `false` default would hide the picker while an existing
-    // non-default (Bevy) renderer keeps rendering. Only when the field is truly
-    // absent (a brand-new config has no `settings` yet → skip, default applies).
-    const storedSettings = existingConfig.settings as
-      | (Partial<Config['settings']> & { experimental?: boolean })
-      | undefined;
-    if (storedSettings && storedSettings.experimental === undefined && storedSettings.renderer) {
-      storedSettings.experimental = storedSettings.renderer !== DEFAULT_RENDERER;
-    }
-
     // Deep merge with defaults if config exists but might be missing properties
     const mergedConfig = mergeConfig(existingConfig, defaultConfig);
 
     dropGuiEditorSetting(mergedConfig.settings);
+    dropExperimentalSetting(mergedConfig.settings);
     dropCompressAssetsSettings(mergedConfig.settings);
     promoteAiAssistantSetting(mergedConfig.settings);
     promoteDebugConsoleSetting(mergedConfig.settings);
+    promoteBevyRenderer(mergedConfig.settings);
     if (!mergedConfig.settings?.scenesPathPromoted) {
       const legacyPath = getLegacyScenesPath(getUserDataPath());
       promoteScenesPath(mergedConfig.settings, {

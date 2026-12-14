@@ -321,6 +321,16 @@ describe('system-action menu shortcuts', () => {
     expect(isDebugPanelOpen()).toBe(false)
   })
 
+  it('tells the page the debug panel takes a Cancel, which holds no input, so fullscreen stays (boot.js)', async () => {
+    const h = await world()
+    const takes = (): boolean | undefined => (window as Window & { __hudTakesCancel?: () => boolean }).__hudTakesCancel?.()
+    expect(takes()).toBe(false)
+    act(() => toggleDebugPanel())
+    expect(takes()).toBe(true)
+    act(() => h.driver.emit(action('Cancel')))
+    expect(takes()).toBe(false)
+  })
+
   it("a 'Cancel' action closes the in-world lobby before the debug panel under it", async () => {
     const h = await world()
     act(() => toggleDebugPanel())
@@ -379,7 +389,7 @@ describe('bindings slice', () => {
     const h = renderSession({ userId: null })
     await enterAsGuest(h, { keepSent: true }) // keep the world-entry auto-fetches visible
     expect(h.driver.sentOf('getBindings').length).toBeGreaterThan(0)
-    h.driver.emit({ kind: 'bindings', bindings: [[{ System: 'Places' }, ['KeyZ']]] })
+    h.driver.emit({ kind: 'bindings', bindings: [[{ System: 'Places' }, ['KeyZ']]], defaults: [] })
     expect(h.session().bindings.list).toEqual([[{ System: 'Places' }, ['KeyZ']]])
   })
 

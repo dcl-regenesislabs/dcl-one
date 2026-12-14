@@ -4,6 +4,7 @@ import avatarFace from './assets/avatar-face.webp'
 import careerMondays from './assets/career-mondays.webp'
 import creatorFace from './assets/creator-face.webp'
 import genesisPlaza from './assets/genesis-plaza.webp'
+import placeThumbnail from './assets/place-thumbnail.webp'
 import gloves from './assets/gloves.webp'
 import skaterFace from './assets/skater-face.webp'
 import theatre from './assets/theatre.webp'
@@ -21,6 +22,7 @@ export function picture(url: string): string {
 
 export const covers = {
   plaza: picture(genesisPlaza),
+  place: picture(placeThumbnail),
   festival: picture(careerMondays),
   gallery: picture(watchParty),
   wearable: picture(gloves),

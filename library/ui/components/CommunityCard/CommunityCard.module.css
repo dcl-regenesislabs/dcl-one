@@ -1,6 +1,5 @@
-/* Figma: Communities / CommunityCard (View, Hover, Loading). The card is 280px wide in Figma and fills its
-   grid cell here, so the cover's two heights are cqw of that width (260 / 280 and 206 / 280); a cqw
-   length has no token. */
+/* Figma's community-card is 280px wide. The cover scales with its grid cell using the 200px
+   resting, 155px revealed and 231px loading heights at the design width. */
 @layer dcl.reset, dcl.foundations, dcl.components;
 
 @layer dcl.components {
@@ -9,20 +8,27 @@
     width: 100%;
   }
 
-  /* The reveal swaps room between the cover and the description (54 of the 280px card in Figma), so the
-     card's own box keeps its height at rest, on hover and on focus, and its row does not move. */
+  /* The cover gives the description the same space it gives up, so the grid row stays put. */
   .card {
-    --reveal: 19.286cqw;
+    --cover-height: calc(100cqw * 200 / 280);
+    --reveal: calc(100cqw * 45 / 280);
+    --card-motion: 250ms ease-out;
+    --description-lines: 1;
+    --cta-height: 40px;
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--dcl-space-12);
     box-sizing: border-box;
     width: 100%;
     overflow: hidden;
     border-radius: var(--dcl-radius-lg);
     background: var(--dcl-transparencies-black-40);
     color: var(--dcl-neutrals-snow);
+  }
+
+  .card[data-private-request] {
+    --reveal: calc(100cqw * 77 / 280);
+    --description-lines: 3;
   }
 
   .card:has(.link:focus-visible) {
@@ -34,10 +40,10 @@
   .media {
     position: relative;
     flex: none;
-    height: 92.857cqw;
+    height: var(--cover-height);
     overflow: hidden;
     border-radius: var(--dcl-radius-lg);
-    transition: height 200ms;
+    transition: height var(--card-motion);
   }
 
   .cover {
@@ -45,17 +51,28 @@
     inset: 0;
   }
 
+  .coverBadge {
+    position: absolute;
+    inset-block-start: var(--dcl-space-8);
+    inset-inline-start: var(--dcl-space-8);
+  }
+
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--dcl-space-4);
     box-sizing: border-box;
     min-width: 0;
-    padding: 0 var(--dcl-space-16) var(--dcl-space-16);
+    padding: var(--dcl-space-12) var(--dcl-space-16);
+  }
+
+  .header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
   }
 
   .name {
-    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
     margin: 0;
     overflow: hidden;
     white-space: nowrap;
@@ -64,9 +81,23 @@
 
   /* The name link covers the card, so the whole card opens the community. */
   .link {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    vertical-align: top;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font: inherit;
     color: inherit;
     text-decoration: none;
     outline: none;
+  }
+
+  button.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
   }
 
   .link::after {
@@ -75,9 +106,19 @@
     inset: 0;
   }
 
+  .ownerRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dcl-space-4);
+    min-width: 0;
+  }
+
   .owner {
-    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
     margin: 0;
+    line-height: 20px;
+    color: var(--dcl-transparencies-white-60);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -89,7 +130,8 @@
     display: flex;
     align-items: center;
     gap: var(--dcl-space-8);
-    min-height: 20px; /* Figma's 20px row; no token */
+    min-height: 22px;
+    min-width: 0;
     margin: 0;
     color: var(--dcl-transparencies-white-60);
   }
@@ -100,47 +142,71 @@
     gap: var(--dcl-space-4);
   }
 
-  .members {
+  .privacy + .members {
     padding-left: var(--dcl-space-8);
     border-left: 1px solid var(--dcl-transparencies-white-20);
   }
 
   /* Revealed by keyboard focus, and by hover on a device that hovers from 768px. */
   .description {
-    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
-    display: -webkit-box;
     flex: none;
     height: 0;
-    margin: 0;
     overflow: hidden;
     opacity: 0;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
     transition:
-      height 200ms,
-      opacity 200ms;
+      height var(--card-motion),
+      opacity var(--card-motion);
   }
 
-  /* Figma's CardCTA "View": 38px, a 10px corner (the nearest radius token is 12px), white at 10%. */
+  /* Keep the reveal space for the cover swap and clip the text at a line boundary. */
+  .descriptionText {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: -webkit-box;
+    max-block-size: calc(var(--reveal) - var(--dcl-space-12));
+    margin: var(--dcl-space-12) 0 0;
+    line-height: 20px;
+    color: var(--dcl-transparencies-white-60);
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--description-lines);
+    line-clamp: var(--description-lines);
+  }
+
+  @supports (max-block-size: round(down, 40px, 1lh)) {
+    .descriptionText {
+      max-block-size: round(down, calc(var(--reveal) - var(--dcl-space-12)), 1lh);
+    }
+  }
+
+  .actions {
+    display: flex;
+    gap: var(--dcl-space-8);
+    margin-top: var(--dcl-space-12);
+  }
+
+  /* Only the actual controls sit above the name link’s card-wide hit area. */
+  .actions > :not(.cta) {
+    position: relative;
+    z-index: 1;
+  }
+
   .cta {
-    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    composes: text627574746f6e2f6d64 from '../../foundations/typography/text-styles.module.css';
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 38px; /* Figma's 38px CTA; no token */
-    margin-top: var(--dcl-space-8);
+    gap: var(--dcl-space-4);
+    flex: 1;
+    min-width: 0;
+    min-height: var(--cta-height);
     border-radius: var(--dcl-radius-md);
     background: var(--dcl-transparencies-white-10);
     text-transform: uppercase;
-    transition: background 200ms;
   }
 
-  /* Figma "Hover": the cover drops from 260 to 206 of the 280px card and the description takes the room;
-     without a description the cover stays. Keyboard focus does the same on any device, so a keyboard on a
-     hover-less tablet still reveals the description; pointer hover only where it exists and from 768px. */
+  /* Pointer hover follows desktop settings. A keyboard can reveal the description at any width. */
   .card:has(.description):has(:focus-visible) .media {
-    height: calc(92.857cqw - var(--reveal));
+    height: calc(var(--cover-height) - var(--reveal));
   }
 
   .card:has(:focus-visible) .description {
@@ -148,61 +214,62 @@
     opacity: 1;
   }
 
-  .card:has(:focus-visible) .cta {
-    background: var(--dcl-transparencies-white-20);
-  }
-
   @media (hover: hover) and (min-width: 768px) {
     .card:has(.description):hover .media {
-      height: calc(92.857cqw - var(--reveal));
+      height: calc(var(--cover-height) - var(--reveal));
     }
 
     .card:hover .description {
       height: var(--reveal);
       opacity: 1;
     }
-
-    .card:hover .cta {
-      background: var(--dcl-transparencies-white-20);
-    }
   }
 
   /* Under reduced motion every state changes at once, in place. */
   @media (prefers-reduced-motion: reduce) {
     .media,
-    .description,
-    .cta {
+    .description {
       transition: none;
     }
   }
 
-  /* Figma "Loading": the cover and two text bars (22px and 16px tall, no token) on a 20% black card. */
   .loading {
+    background: var(--dcl-transparencies-black-20);
+  }
+
+  .loading .body {
     gap: var(--dcl-space-12);
     padding-bottom: var(--dcl-space-16);
-    background: var(--dcl-transparencies-black-20);
+  }
+
+  .loading .header {
+    gap: var(--dcl-space-8);
   }
 
   .skeletonCover {
     display: block;
     width: 100%;
-    height: 92.857cqw;
+    height: 82.5cqw;
     border-radius: var(--dcl-radius-lg);
   }
 
   .skeletonName {
     display: block;
-    width: 71%;
-    height: 22px;
-    margin-left: var(--dcl-space-16);
+    width: min(200px, 100%);
+    height: 20px;
     border-radius: var(--dcl-radius-full);
   }
 
   .skeletonLine {
     display: block;
-    width: 50%;
-    height: 16px;
-    margin-left: var(--dcl-space-16);
+    width: min(140px, 100%);
+    height: 14px;
     border-radius: var(--dcl-radius-full);
+  }
+
+  .skeletonCTA {
+    display: block;
+    width: 100%;
+    height: var(--cta-height);
   }
 }

@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -15,9 +16,19 @@ SPEC.loader.exec_module(publish)
 
 class PublicationTest(unittest.TestCase):
     def test_gateway_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('gateway')
+
+    def test_multiplayer_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('multiplayer')
+
+    def test_scene_insights_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('scene-insights')
+
+    def check_own_component(self, component):
         sha = 'a' * 40
+        variable = f'QUAY_{component.upper().replace("-", "_")}_REPOSITORY'
         env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
-               'QUAY_GATEWAY_REPOSITORY': 'quay.io/example/dcl-one-gateway',
+               variable: f'quay.io/example/dcl-one-{component}',
                'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
 
         def command(*args, **kwargs):
@@ -25,7 +36,7 @@ class PublicationTest(unittest.TestCase):
             if args[:2] == ('skopeo', 'inspect'):
                 arch = 'arm64' if '-arm64-' in args[3] else 'amd64'
                 self.assertEqual(args[3],
-                    f'docker-archive:/archives/gateway-image-linux-{arch}-{sha}/image.tar.gz')
+                    f'docker-archive:/archives/{component}-image-linux-{arch}-{sha}/image.tar.gz')
                 output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
                     'org.opencontainers.image.revision': sha}}})
             elif args[:2] == ('skopeo', 'copy'):
@@ -36,7 +47,7 @@ class PublicationTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=output)
 
         with patch.dict(publish.os.environ, env, clear=True), \
-                patch('sys.argv', ['image-publish.py', '/archives', '--component', 'gateway']), \
+                patch('sys.argv', ['image-publish.py', '/archives', '--component', component]), \
                 patch.object(publish, 'run', side_effect=command) as commands, \
                 patch('sys.stdout', new_callable=io.StringIO):
             publish.main()
@@ -44,11 +55,45 @@ class PublicationTest(unittest.TestCase):
         self.assertTrue(all(call[:2] == ('skopeo', 'inspect') for call in calls[:2]))
         copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
         self.assertEqual([call[-1] for call in copies], [
-            f'docker://quay.io/example/dcl-one-gateway:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
+            f'docker://quay.io/example/dcl-one-{component}:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
         indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
         self.assertEqual(len(indexes), 1)
-        self.assertIn('quay.io/example/dcl-one-gateway:main', indexes[0])
-        self.assertIn(f'quay.io/example/dcl-one-gateway:sha-{sha}', indexes[0])
+        self.assertIn(f'quay.io/example/dcl-one-{component}:main', indexes[0])
+        self.assertIn(f'quay.io/example/dcl-one-{component}:sha-{sha}', indexes[0])
+
+    def test_scene_supervisor_publishes_both_architectures_to_its_own_repository(self):
+        sha = 'b' * 40
+        env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
+               'QUAY_SCENE_SUPERVISOR_REPOSITORY': 'quay.io/example/dcl-one-scene-supervisor',
+               'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+
+        def command(*args, **kwargs):
+            output = ''
+            if args[:2] == ('skopeo', 'inspect'):
+                arch = 'arm64' if '-arm64-' in args[3] else 'amd64'
+                self.assertEqual(args[3],
+                    f'docker-archive:/archives/scene-supervisor-image-linux-{arch}-{sha}/image.tar.gz')
+                output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
+                    'org.opencontainers.image.revision': sha}}})
+            elif args[:2] == ('skopeo', 'copy'):
+                Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '2' * 64)
+            elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                output = json.dumps({'manifests': [
+                    {'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]})
+            return subprocess.CompletedProcess(args, 0, stdout=output)
+
+        with patch.dict(publish.os.environ, env, clear=True), \
+                patch('sys.argv', ['image-publish.py', '/archives', '--component', 'scene-supervisor']), \
+                patch.object(publish, 'run', side_effect=command) as commands, \
+                patch('sys.stdout', new_callable=io.StringIO):
+            publish.main()
+        calls = [call.args for call in commands.call_args_list]
+        copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
+        self.assertEqual([call[-1] for call in copies], [
+            f'docker://quay.io/example/dcl-one-scene-supervisor:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
+        indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+        self.assertEqual(len(indexes), 1)
+        self.assertIn('quay.io/example/dcl-one-scene-supervisor:main', indexes[0])
 
     def test_apis_and_sites_publish_both_architectures_from_renamed_artifacts(self):
         sha = 'a' * 40
@@ -130,30 +175,84 @@ class PublicationTest(unittest.TestCase):
         env = {'GITHUB_SHA': 'b' * 40, 'GITHUB_REF': 'refs/heads/dev',
                'QUAY_BEVY_EXPLORER_HEADLESS_REPOSITORY': 'quay.io/example/bevy-headless',
                'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+        # ARM64 is optional for headless: published when its tested archive exists, never awaited
+        for arches in (('amd64', 'arm64'), ('amd64',)):
+            with self.subTest(arches=arches), tempfile.TemporaryDirectory() as root:
+                for arch in arches:
+                    archive = Path(root) / f'bevy-explorer-headless-image-linux-{arch}-{sha}' / 'image.tar.gz'
+                    archive.parent.mkdir()
+                    archive.write_bytes(b'')
 
-        def command(*args, **kwargs):
-            output = ''
-            if args[:2] == ('skopeo', 'inspect'):
-                output = json.dumps({'architecture': 'amd64', 'os': 'linux', 'config': {'Labels': {
-                    'org.opencontainers.image.revision': sha}}})
-            elif args[:2] == ('skopeo', 'copy'):
-                Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '1' * 64)
-            elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
-                output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': 'amd64'}}]})
-            return subprocess.CompletedProcess(args, 0, stdout=output)
+                def command(*args, **kwargs):
+                    output = ''
+                    if args[:2] == ('skopeo', 'inspect'):
+                        arch = 'arm64' if '-linux-arm64-' in args[-1] else 'amd64'
+                        output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
+                            'org.opencontainers.image.revision': sha}}})
+                    elif args[:2] == ('skopeo', 'copy'):
+                        Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '1' * 64)
+                    elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                        output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': arch}}
+                                                           for arch in arches]})
+                    return subprocess.CompletedProcess(args, 0, stdout=output)
 
-        with patch.dict(publish.os.environ, env, clear=True), patch('sys.argv',
-                ['image-publish.py', '/archives', '--component', 'bevy-explorer-headless',
-                 '--revision', sha, '--ref', 'refs/heads/main']), \
-                patch.object(publish, 'run', side_effect=command) as commands, patch('sys.stdout', new_callable=io.StringIO):
-            publish.main()
-        copies = [call.args for call in commands.call_args_list if call.args[:2] == ('skopeo', 'copy')]
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(copies[0][-1], f'docker://quay.io/example/bevy-headless:sha-{sha}-amd64')
-        indexes = [call.args for call in commands.call_args_list
-                   if call.args[:4] == ('docker', 'buildx', 'imagetools', 'create')]
-        self.assertIn(f'quay.io/example/bevy-headless:main', indexes[0])
-        self.assertIn(f'quay.io/example/bevy-headless:sha-{sha}', indexes[0])
+                with patch.dict(publish.os.environ, env, clear=True), patch('sys.argv',
+                        ['image-publish.py', root, '--component', 'bevy-explorer-headless',
+                         '--revision', sha, '--ref', 'refs/heads/main']), \
+                        patch.object(publish, 'run', side_effect=command) as commands, \
+                        patch('sys.stdout', new_callable=io.StringIO):
+                    publish.main()
+                copies = [call.args for call in commands.call_args_list if call.args[:2] == ('skopeo', 'copy')]
+                self.assertEqual([copy[-1] for copy in copies],
+                                 [f'docker://quay.io/example/bevy-headless:sha-{sha}-{arch}' for arch in arches])
+                indexes = [call.args for call in commands.call_args_list
+                           if call.args[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+                self.assertIn('quay.io/example/bevy-headless:main', indexes[0])
+                self.assertIn(f'quay.io/example/bevy-headless:sha-{sha}', indexes[0])
+
+    def test_profile_images_publishes_arm64_alone_and_refuses_another_platform(self):
+        sha = 'c' * 40
+        env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
+               'QUAY_PROFILE_IMAGES_REPOSITORY': 'quay.io/example/dcl-one-profile-images',
+               'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+        for published, error in ((('arm64',), None), (('amd64', 'arm64'), 'unexpected platforms')):
+            def command(*args, **kwargs):
+                output = ''
+                if args[:2] == ('skopeo', 'inspect'):
+                    self.assertEqual(args[3],
+                        f'docker-archive:/archives/profile-images-image-linux-arm64-{sha}/image.tar.gz')
+                    output = json.dumps({'architecture': 'arm64', 'os': 'linux', 'config': {'Labels': {
+                        'org.opencontainers.image.revision': sha}}})
+                elif args[:2] == ('skopeo', 'copy'):
+                    Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '3' * 64)
+                elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                    output = json.dumps({'manifests': [
+                        {'platform': {'os': 'linux', 'architecture': arch}} for arch in published]})
+                return subprocess.CompletedProcess(args, 0, stdout=output)
+
+            with self.subTest(published=published), patch.dict(publish.os.environ, env, clear=True), \
+                    patch('sys.argv', ['image-publish.py', '/archives', '--component', 'profile-images']), \
+                    patch.object(publish, 'run', side_effect=command) as commands, \
+                    patch('sys.stdout', new_callable=io.StringIO):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        publish.main()
+                    continue
+                publish.main()
+                calls = [call.args for call in commands.call_args_list]
+                copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
+                self.assertEqual([call[-1] for call in copies],
+                                 [f'docker://quay.io/example/dcl-one-profile-images:sha-{sha}-arm64'])
+                indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+                self.assertEqual(len(indexes), 1)
+                self.assertIn('quay.io/example/dcl-one-profile-images:main', indexes[0])
+                self.assertIn(f'quay.io/example/dcl-one-profile-images:sha-{sha}', indexes[0])
+                self.assertIn(f'quay.io/example/dcl-one-profile-images@sha256:{"3" * 64}', indexes[0])
+
+    def test_only_headless_arm64_is_optional(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(publish.platforms(Path(root), 'bevy-explorer-web', 'a' * 40), ('amd64', 'arm64'))
+            self.assertEqual(publish.platforms(Path(root), 'bevy-explorer-headless', 'a' * 40), ('amd64',))
 
     def test_the_polygon_credits_variant_settles_through_the_manager_the_server_guards(self):
         # One address in two languages: the Sites variant's build input (infra/containers/images.nix)

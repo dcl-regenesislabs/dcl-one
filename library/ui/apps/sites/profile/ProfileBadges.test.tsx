@@ -42,8 +42,9 @@ describe('ProfileBadges', () => {
       await user.hover(slot)
       const tip = screen.getByRole('tooltip')
       expect(tip.textContent).toBe('WalkerWalk 10 kmUnlocked on Mar 3, 2026')
-      // 224px of text plus the 8px padding on each side keeps the 240px tip.
-      expect(tip.style.getPropertyValue('--tt-max-width')).toBe('224px')
+      // The dark-bold surface counts its padding in the width, so the tip stays 240px wide.
+      expect(tip.style.getPropertyValue('--tt-max-width')).toBe('240px')
+      expect(tip.classList.contains('tt__tip--arrow')).toBe(true)
       await user.unhover(slot)
       expect(screen.queryByRole('tooltip')).toBeNull()
     })

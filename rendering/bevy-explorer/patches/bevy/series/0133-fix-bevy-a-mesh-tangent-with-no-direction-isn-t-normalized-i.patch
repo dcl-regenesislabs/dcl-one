@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000
+Subject: fix(bevy): a mesh tangent with no direction isn't normalized into NaN
+Date: 2026-12-09T02:20:57+00:00
+
+---
+diff --git a/crates/bevy_pbr/src/render/mesh_functions.wgsl b/crates/bevy_pbr/src/render/mesh_functions.wgsl
+index 6d4c53a19fa96c1bdb734a9046c1a96f9a7a0ddd..9442358a998ab3558330ec4d0e42f5df1e47212e 100644
+--- a/crates/bevy_pbr/src/render/mesh_functions.wgsl
++++ b/crates/bevy_pbr/src/render/mesh_functions.wgsl
+@@ -104,9 +104,11 @@ fn mesh_tangent_local_to_world(world_from_local: mat4x4<f32>, vertex_tangent: ve
+     // and normal maps so that the exact inverse process is applied when shading. Blender, Unity,
+     // Unreal Engine, Godot, and more all use the mikktspace method.
+     // We only skip normalization for invalid tangents so that they don't become NaN.
++    // A tangent is invalid when its direction is zero, whatever its sign: mikktspace writes
++    // (0, 0, 0, 1) for a vertex whose triangles give it no tangent direction.
+     // Do not change this code unless you really know what you are doing.
+     // http://www.mikktspace.com/
+-    if any(vertex_tangent != vec4<f32>(0.0)) {
++    if any(vertex_tangent.xyz != vec3<f32>(0.0)) {
+         return vec4<f32>(
+             normalize(
+                 mat3x3<f32>(

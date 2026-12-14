@@ -1,5 +1,5 @@
 // Where a catalogue item leads: the URN a try-on puts on the avatar and its page on the web Shop; an
-// outfit's page there; and a NAME's.
+// outfit's page there; a NAME's; and a token's (a NAME or a LAND on sale).
 
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 export { tryOnUrn } from '@shop/detail/lib/tryOn'
@@ -25,8 +25,8 @@ export function webNameUrl(name: string): string {
   return withUtm(siteUrl(`/shop/names?name=${encodeURIComponent(name)}`))
 }
 
-/** A NAME's page on the web Shop (the Marketplace's), where its resale is bought. */
-export function webNameTokenUrl(contract: string, tokenId: string): string {
+/** A token's page on the web Shop (the Marketplace's): where a NAME on resale, or a LAND on sale, is bought. */
+export function webTokenUrl(contract: string, tokenId: string): string {
   return withUtm(siteUrl(`/shop/token/${encodeURIComponent(contract.toLowerCase())}/${encodeURIComponent(tokenId)}`))
 }
 

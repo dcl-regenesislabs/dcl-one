@@ -24,6 +24,7 @@ export const fs = {
   isDirectory: fsService.isDirectory,
   mkdir: fsService.mkdir,
   readFile: fsService.readFile,
+  readFileRange: fsService.readFileRange,
   readdir: fsService.readdir,
   resolve: fsService.resolve,
   resolveWithin: fsService.resolveWithin,

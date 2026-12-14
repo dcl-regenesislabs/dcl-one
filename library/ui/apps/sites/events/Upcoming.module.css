@@ -5,6 +5,7 @@
 @media (max-width: 767px) {
   .root {
     padding: var(--dcl-space-32) var(--dcl-space-16);
+    container: upcoming / inline-size;
   }
 }
 
@@ -42,6 +43,13 @@
 
 .item {
   scroll-snap-align: start;
+}
+
+/* Two 320px cards and their gutter fit before the desktop grid takes over. */
+@container upcoming (min-width: 656px) {
+  .grid {
+    grid-auto-columns: calc((100% - var(--dcl-space-16)) / 2);
+  }
 }
 
 @media (min-width: 768px) {

@@ -350,16 +350,15 @@ async fn every_pledge_transition_is_counted() {
     assert_eq!(retired.retired, 2);
     assert_eq!(value(&handle, &pledge("retired")), 2.0);
 
-    // Past their expiry, with no CreditUsed index to wait for.
+    // Past their expiry, and the CreditUsed index has read past it.
     sqlx::query("UPDATE credits.authorizations SET expires_at = timezone('UTC', now()) - interval '1 minute' WHERE id = ANY($1)")
         .bind(vec![ids[0].to_string(), ids[2].to_string()])
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        state.credits.expire_stale_authorizations().await.unwrap(),
-        2
-    );
+    super::usage_tests::index_folded_past_now(&pool).await;
+    let indexed = state.credits.clone().with_usage_index(137);
+    assert_eq!(indexed.expire_stale_authorizations().await.unwrap(), 2);
     assert_eq!(value(&handle, &pledge("released")), 1.0);
     assert_eq!(value(&handle, &pledge("expired")), 1.0);
     sqlx::query("UPDATE credits.authorizations SET expires_at = timezone('UTC', now()) - interval '1 minute' WHERE id = ANY($1)")
@@ -367,7 +366,7 @@ async fn every_pledge_transition_is_counted() {
         .execute(&pool)
         .await
         .unwrap();
-    state.outbox_worker().run_once().await.unwrap();
+    super::maintenance::run_once(&indexed).await.unwrap();
     assert_eq!(value(&handle, &pledge("released")), 2.0);
     assert_eq!(value(&handle, &pledge("expired")), 2.0);
     assert_eq!(auth_status(&pool, &ids[3]).await, "expired");
@@ -649,7 +648,7 @@ async fn a_job_clears_its_gauges_when_its_lease_ends() {
         Outbound::for_tests(),
         settings,
         std::sync::Arc::new(super::tests::FakeMarket::default()),
-        std::sync::Arc::new(super::tests::MockBroker::configured()),
+        std::sync::Arc::new(super::tests::MockPayments::default()),
         None,
     ));
     let jobs = crate::jobs::Jobs::new().with_first_pass_now(true);

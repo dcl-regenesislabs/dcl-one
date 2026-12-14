@@ -13,7 +13,9 @@ import { parseParcel, playerMarkerPosition, worldToGrid, type Vec2 } from '@expl
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import type { EventMarker, PlaceMarker } from '@explorer-core/features/map/mapMarkers'
 import { CAMERA_CENTER_SECONDS, CAMERA_MOVE_SECONDS } from '@explorer-core/features/map/mapZoom'
-import { isRouteTo, navigation } from '@explorer-core/features/map/navigation'
+import { isRouteTo, navigation, placeParcel } from '@explorer-core/features/map/navigation'
+import { placeAnalytics } from '@explorer-core/features/places/placesAnalytics'
+import { track } from '@explorer-core/lib/analytics'
 import { Navmap } from '@explorer-core/features/map/navmap'
 import timeIcon from '../../assets/events/time-icn.png'
 import { showToast } from '../../design'
@@ -63,8 +65,9 @@ export function MapPage({
   onNavigate: (page: string) => void
 }): React.JSX.Element | null {
   const open = map.open || compact != null
-  const camera = useMapCamera()
-  const fetchSatelliteTile = useOptionalSession()?.fetchSatelliteTile
+  const session = useOptionalSession()
+  const playSound = session?.playSound
+  const camera = useMapCamera((zoomIn) => playSound?.(zoomIn ? 'mapZoomIn' : 'mapZoomOut'))
   const layers = useSyncExternalStore(mapLayers.subscribe, mapLayers.getSnapshot)
   const nav = useMemo(() => new Navmap(), [])
   const snap = useSyncExternalStore(nav.subscribe, nav.getSnapshot)
@@ -242,7 +245,6 @@ export function MapPage({
           onEvent={onEvent}
           onPlace={onPlace}
           onHome={showHome}
-          fetchSatelliteTile={fetchSatelliteTile}
           satelliteDetail={open && genesis}
         >
           <RouteLayer destination={destination} pose={pose} active={open} />
@@ -309,7 +311,11 @@ export function MapPage({
               navigating={isRouteTo(destination, snap.place.place)}
               onPlaceChange={(place) => nav.updatePlace(place)}
               onHome={map.canPinHome ? () => snap.place != null && toggleHome(snap.place.place, snap.place.origin) : undefined}
-              onStartNavigation={() => navigation.start(snap.place?.place ?? null)}
+              onStartNavigation={() => {
+                const place = snap.place?.place ?? null
+                navigation.start(place)
+                if (place != null && placeParcel(place) != null) track('place_navigation_started', placeAnalytics(place))
+              }}
               onStopNavigation={navigation.stop}
               onJumpIn={jumpInPlace}
               onOpenEvent={(event: EventData) => void nav.selectEvent(event, snap.place?.place ?? null)}

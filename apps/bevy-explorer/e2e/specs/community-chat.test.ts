@@ -8,7 +8,7 @@
 // once the scenario is done, so the account ends as it started.
 import assert from 'node:assert/strict'
 import { closeToRest, spec, until, type CommunityState, type Explorer } from '../driver/index.ts'
-import { cardSelector, closePage, openWithKey, withoutInitial } from './pages.ts'
+import { closePage, openWithKey } from './pages.ts'
 
 const scenario = spec(import.meta.url)
 
@@ -28,50 +28,39 @@ const INPUT_IDLE = { name: 'Press Enter to chat', role: 'textbox' } as const
  *  member of one: My Communities lists only the user's own, wherever the browse order puts them. */
 const VIEW_ALL = { name: 'VIEW ALL ›', role: 'button' } as const
 const BACK_TO_BROWSE = { name: '‹ BACK', role: 'button' } as const
-/** A member's card ends in View; a card the player could join ends in Join. */
-const MEMBER_CARD = /\s*(?:Public|Private)\s*·\s*\d+\s*Members\s+View$/
-const JOIN_CARD = /\s*Public\s*·\s*\d+\s*Members\s+Join$/
-/** What names a card whatever its member count and button: its name and owner. */
-const keyOf = (card: string): string => withoutInitial(card).replace(/\s*(?:Public|Private)\s*·\s*\d+\s*Members\s+(?:Join|View)$/, '')
+const CARD_PREFIX = 'Open community: '
+const JOIN_PREFIX = 'Join community: '
 const MORE = { name: 'More', role: 'button' } as const
 const LEAVE = { name: 'Leave community', role: 'button' } as const
 
-/** The member cards' names, without the initial a cover shows for an image that did not load. */
+/** The card names in the My Communities grid. */
 async function memberCards(explorer: Explorer): Promise<string[]> {
   const buttons = await explorer.hud.list('button')
-  return buttons.map((button) => button.name).filter((name) => MEMBER_CARD.test(name)).map(withoutInitial)
+  return buttons.map((button) => button.name).filter((name) => name.startsWith(CARD_PREFIX)).map((name) => name.slice(CARD_PREFIX.length))
 }
 
 /** The community cards once the grid's first page has arrived. */
 async function waitForCards(explorer: Explorer): Promise<void> {
-  await until(() => explorer.hud.list('button'), (buttons) => buttons.some((b) => /Members\s+(?:Join|View)$/.test(b.name)), { timeoutMs: CONTROL_TIMEOUT_MS, what: 'the community cards to load' })
+  await until(() => explorer.hud.list('button'), (buttons) => buttons.some((b) => b.name.startsWith(CARD_PREFIX)), { timeoutMs: CONTROL_TIMEOUT_MS, what: 'the community cards to load' })
 }
 
 /** The member cards, from My Communities; none when the account is a member of no community. */
 async function myCommunities(explorer: Explorer): Promise<string[]> {
-  if (await explorer.hud.isVisible(VIEW_ALL)) {
-    await explorer.hud.click(VIEW_ALL)
-    await explorer.hud.wait(BACK_TO_BROWSE, { timeoutMs: TEXT_TIMEOUT_MS })
-  }
+  if (!(await explorer.hud.isVisible(VIEW_ALL))) return []
+  await explorer.hud.click(VIEW_ALL)
+  await explorer.hud.wait(BACK_TO_BROWSE, { timeoutMs: TEXT_TIMEOUT_MS })
   return memberCards(explorer)
 }
 
-/** A public community of the browse grid to join: one named as a test's when there is one, else
- *  the first. Its card's Join is the button of that name at the card's place among the Join
- *  cards, each holding one. */
-async function joinable(explorer: Explorer): Promise<{ card: string; index: number } | undefined> {
-  const joins = (await explorer.hud.list('button')).map((button) => button.name).filter((name) => JOIN_CARD.test(name))
-  if (joins.length === 0) return undefined
-  const index = Math.max(0, joins.findIndex((name) => /\btest\b/i.test(name)))
-  return { card: keyOf(joins[index]!), index }
+/** A public community of the browse grid to join, preferring one named as a test's. */
+async function joinable(explorer: Explorer): Promise<string | undefined> {
+  const joins = (await explorer.hud.list('button')).map((button) => button.name).filter((name) => name.startsWith(JOIN_PREFIX))
+  return (joins.find((name) => /\btest\b/i.test(name)) ?? joins[0])?.slice(JOIN_PREFIX.length)
 }
 
-/** Open a community's card from the Communities page: its cover, near the card's top (the card's
- *  centre can be its button). */
+/** Open a community from the Communities page. */
 async function openCard(explorer: Explorer, card: string): Promise<void> {
-  const target = await explorer.hud.wait(cardSelector(card), { state: 'actionable', timeoutMs: TEXT_TIMEOUT_MS })
-  assert.ok(target.found, `"${card}" was not found`)
-  await explorer.clickAt(target.x + target.width / 2, target.y + Math.min(24, target.height / 4))
+  await explorer.hud.click({ name: CARD_PREFIX + card, role: 'button' })
   await explorer.hud.wait(DETAIL, { timeoutMs: TEXT_TIMEOUT_MS })
 }
 
@@ -84,7 +73,7 @@ async function leave(explorer: Explorer, card: string): Promise<void> {
   await openCard(explorer, card)
   await explorer.hud.click(MORE)
   await explorer.hud.click(LEAVE)
-  await until(() => explorer.hud.list('button'), (buttons) => !buttons.some((b) => MEMBER_CARD.test(b.name) && keyOf(b.name) === card), {
+  await until(() => explorer.hud.isVisible({ name: JOIN_PREFIX + card, role: 'button' }), Boolean, {
     timeoutMs: CONTROL_TIMEOUT_MS,
     what: `the card of "${card}" to be no member's`
   })
@@ -101,12 +90,12 @@ scenario("a member's community card opens its chat, whose tab and title bar name
       await closePage(explorer, 'communities')
       assert.fail('the automation account is a member of no community and the browse grid offers none to join, so community chat cannot be exercised')
     }
-    restore(() => leave(explorer, join.card))
-    await explorer.hud.click({ name: 'Join', role: 'button', index: join.index })
+    restore(() => leave(explorer, join))
+    await explorer.hud.click({ name: JOIN_PREFIX + join, role: 'button' })
     // the HUD reads the list again once the join is written: My Communities appears with it
     await explorer.hud.wait(VIEW_ALL, { timeoutMs: CONTROL_TIMEOUT_MS })
-    cards = (await myCommunities(explorer)).filter((name) => keyOf(name) === join.card)
-    assert.ok(cards.length > 0, `the joined community "${join.card}" should be under My Communities`)
+    cards = (await myCommunities(explorer)).filter((name) => name === join)
+    assert.ok(cards.length > 0, `the joined community "${join}" should be under My Communities`)
   }
   const card = cards[0]!
   await openCard(explorer, card)

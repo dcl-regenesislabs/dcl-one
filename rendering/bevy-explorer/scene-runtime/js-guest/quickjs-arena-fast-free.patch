@@ -1,0 +1,276 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -306,10 +306,14 @@
+     uint16_t first_free_block;    /* JS_ARENA_FREE_NIL if none */
+     _Alignas(JS_ARENA_ALIGN) uint8_t blocks[];
+ } JSArena;
++
++#define JS_ARENA_FAST_FREE_CAP     128
+ 
+ typedef struct JSArenaState {
+     struct list_head arena_list[JS_ARENA_BLOCK_SIZE_COUNT];
+     struct list_head free_arena_list[JS_ARENA_BLOCK_SIZE_COUNT];
++    void *fast_free[JS_ARENA_BLOCK_SIZE_COUNT];
++    uint16_t fast_free_cnt[JS_ARENA_BLOCK_SIZE_COUNT];
+     _Alignas(JS_ARENA_ALIGN) uint8_t zero_size_block[sizeof(JSMallocBlockHeader)];
+ } JSArenaState;
+ 
+@@ -1712,7 +1716,7 @@
+     288, 320, 352, 384, 416, 448, 480, 512,
+ };
+ 
+-static int arena_get_size_index(size_t size)
++static inline int arena_get_size_index(size_t size)
+ {
+     if (size <= 16)
+         return 0;
+@@ -1739,7 +1743,30 @@
+     for (i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++) {
+         init_list_head(&s->arena_list[i]);
+         init_list_head(&s->free_arena_list[i]);
++        s->fast_free[i] = NULL;
++        s->fast_free_cnt[i] = 0;
++    }
++}
++
++static void js_arena_free_slow(JSRuntime *rt, void *ptr);
++
++static no_inline void js_arena_flush_fast(JSRuntime *rt)
++{
++#if !JS_ARENA_LARGE_BLOCKS_ONLY
++    JSArenaState *s = &rt->arena_state;
++    for (int i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++) {
++        void *p = s->fast_free[i];
++        s->fast_free[i] = NULL;
++        s->fast_free_cnt[i] = 0;
++        while (p) {
++            void *next = *(void **)p;
++            js_arena_free_slow(rt, p);
++            p = next;
++        }
+     }
++#else
++    (void)rt;
++#endif
+ }
+ 
+ static inline void *arena_get_block(JSArena *ar, unsigned int idx,
+@@ -1758,8 +1785,13 @@
+     n_blocks = (JS_ARENA_SIZE - sizeof(JSArena)) / block_size;
+     ar = rt->mf.js_malloc(rt->malloc_state.opaque,
+                           sizeof(JSArena) + (size_t)n_blocks * block_size);
+-    if (!ar)
+-        return NULL;
++    if (unlikely(!ar)) {
++        js_arena_flush_fast(rt);
++        ar = rt->mf.js_malloc(rt->malloc_state.opaque,
++                              sizeof(JSArena) + (size_t)n_blocks * block_size);
++        if (!ar)
++            return NULL;
++    }
+     ar->block_size_idx = block_size_idx;
+     ar->n_blocks = n_blocks;
+     ar->n_used_blocks = 0;
+@@ -1782,8 +1814,13 @@
+     JSMallocBlockHeader *b;
+     b = rt->mf.js_malloc(rt->malloc_state.opaque,
+                          sizeof(JSMallocBlockHeader) + size);
+-    if (!b)
+-        return NULL;
++    if (unlikely(!b)) {
++        js_arena_flush_fast(rt);
++        b = rt->mf.js_malloc(rt->malloc_state.opaque,
++                             sizeof(JSMallocBlockHeader) + size);
++        if (!b)
++            return NULL;
++    }
+     b->u.block_idx = JS_ARENA_FREE_NIL;
+     b->block_size_idx = 0xff; /* fail safe */
+     return b->user_data;
+@@ -1794,8 +1831,13 @@
+     JSMallocBlockHeader *b;
+     b = rt->mf.js_calloc(rt->malloc_state.opaque, 1,
+                          sizeof(JSMallocBlockHeader) + size);
+-    if (!b)
+-        return NULL;
++    if (unlikely(!b)) {
++        js_arena_flush_fast(rt);
++        b = rt->mf.js_calloc(rt->malloc_state.opaque, 1,
++                             sizeof(JSMallocBlockHeader) + size);
++        if (!b)
++            return NULL;
++    }
+     b->u.block_idx = JS_ARENA_FREE_NIL;
+     b->block_size_idx = 0xff; /* fail safe */
+     return b->user_data;
+@@ -1815,8 +1857,15 @@
+         JSMallocBlockHeader *b;
+         JSArena *ar;
+         struct list_head *el, *head;
++        void *cached;
+ 
+         block_size_idx = arena_get_size_index(total_size);
++        cached = rt->arena_state.fast_free[block_size_idx];
++        if (likely(cached != NULL)) {
++            rt->arena_state.fast_free[block_size_idx] = *(void **)cached;
++            rt->arena_state.fast_free_cnt[block_size_idx]--;
++            return cached;
++        }
+         block_size = arena_block_sizes[block_size_idx];
+         head = &rt->arena_state.free_arena_list[block_size_idx];
+         el = head->next;
+@@ -1840,7 +1889,7 @@
+     }
+ }
+ 
+-static void js_arena_free(JSRuntime *rt, void *ptr)
++static void js_arena_free_slow(JSRuntime *rt, void *ptr)
+ {
+     JSMallocBlockHeader *b;
+ 
+@@ -1871,8 +1920,30 @@
+             list_del(&ar->link);
+             list_del(&ar->free_link);
+             rt->mf.js_free(rt->malloc_state.opaque, ar);
++        }
++    }
++}
++
++static inline void js_arena_free(JSRuntime *rt, void *ptr)
++{
++    if (!ptr)
++        return;
++#if !JS_ARENA_LARGE_BLOCKS_ONLY
++    {
++        JSMallocBlockHeader *b = container_of(ptr, JSMallocBlockHeader, user_data);
++        if (likely(b->u.block_idx != JS_ARENA_FREE_NIL)) {
++            unsigned int idx = b->block_size_idx;
++            JSArenaState *as = &rt->arena_state;
++            if (likely(as->fast_free_cnt[idx] < JS_ARENA_FAST_FREE_CAP)) {
++                *(void **)ptr = as->fast_free[idx];
++                as->fast_free[idx] = ptr;
++                as->fast_free_cnt[idx]++;
++                return;
++            }
+         }
+     }
++#endif
++    js_arena_free_slow(rt, ptr);
+ }
+ 
+ static size_t js_arena_usable_size(JSRuntime *rt, const void *ptr)
+@@ -1909,8 +1980,13 @@
+             JSMallocBlockHeader *nb;
+             nb = rt->mf.js_realloc(rt->malloc_state.opaque, b,
+                                    sizeof(JSMallocBlockHeader) + size);
+-            if (!nb)
+-                return NULL;
++            if (unlikely(!nb)) {
++                js_arena_flush_fast(rt);
++                nb = rt->mf.js_realloc(rt->malloc_state.opaque, b,
++                                       sizeof(JSMallocBlockHeader) + size);
++                if (!nb)
++                    return NULL;
++            }
+             nb->u.block_idx = JS_ARENA_FREE_NIL;
+             nb->block_size_idx = 0xff;
+             return nb->user_data;
+@@ -1975,6 +2051,8 @@
+         }
+         init_list_head(&s->arena_list[i]);
+         init_list_head(&s->free_arena_list[i]);
++        s->fast_free[i] = NULL;
++        s->fast_free_cnt[i] = 0;
+     }
+ }
+ 
+@@ -2018,6 +2096,23 @@
+     if (unlikely(s->malloc_size + size > s->malloc_limit - 1))
+         return NULL;
+ 
++#if !JS_ARENA_LARGE_BLOCKS_ONLY
++    if (likely(size <= JS_ARENA_MAX_SMALL_SIZE - sizeof(JSMallocBlockHeader))) {
++        size_t total_size = ((size + JS_ARENA_ALIGN - 1) & ~(size_t)(JS_ARENA_ALIGN - 1)) +
++            sizeof(JSMallocBlockHeader);
++        int idx = arena_get_size_index(total_size);
++        JSArenaState *as = &rt->arena_state;
++        ptr = as->fast_free[idx];
++        if (likely(ptr != NULL)) {
++            as->fast_free[idx] = *(void **)ptr;
++            as->fast_free_cnt[idx]--;
++            s->malloc_count++;
++            s->malloc_size += arena_block_sizes[idx] - sizeof(JSMallocBlockHeader) + MALLOC_OVERHEAD;
++            return ptr;
++        }
++    }
++#endif
++
+     ptr = js_arena_malloc(rt, size);
+     if (!ptr)
+         return NULL;
+@@ -2035,6 +2130,30 @@
+         return;
+ 
+     s = &rt->malloc_state;
++#if !JS_ARENA_LARGE_BLOCKS_ONLY
++    {
++        JSMallocBlockHeader *b = container_of(ptr, JSMallocBlockHeader, user_data);
++        if (likely(b->u.block_idx != JS_ARENA_FREE_NIL)) {
++            unsigned int idx = b->block_size_idx;
++            size_t free_size = arena_block_sizes[idx] - sizeof(JSMallocBlockHeader) + MALLOC_OVERHEAD;
++            if (unlikely(free_size > s->malloc_size)) {
++                printf("js_free_rt: malloc_size underflow: freeing %zu but only %zu tracked\n", free_size, s->malloc_size);
++                abort();
++            }
++            s->malloc_count--;
++            s->malloc_size -= free_size;
++            JSArenaState *as = &rt->arena_state;
++            if (likely(as->fast_free_cnt[idx] < JS_ARENA_FAST_FREE_CAP)) {
++                *(void **)ptr = as->fast_free[idx];
++                as->fast_free[idx] = ptr;
++                as->fast_free_cnt[idx]++;
++                return;
++            }
++            js_arena_free_slow(rt, ptr);
++            return;
++        }
++    }
++#endif
+     size_t free_size = js_arena_usable_size(rt, ptr) + MALLOC_OVERHEAD;
+     if (unlikely(free_size > s->malloc_size)) {
+         printf("js_free_rt: malloc_size underflow: freeing %zu but only %zu tracked\n", free_size, s->malloc_size);
+@@ -2042,7 +2161,7 @@
+     }
+     s->malloc_count--;
+     s->malloc_size -= free_size;
+-    js_arena_free(rt, ptr);
++    js_arena_free_slow(rt, ptr);
+ }
+ 
+ void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
+@@ -2087,6 +2206,25 @@
+  */
+ void *js_mallocz_rt(JSRuntime *rt, size_t size)
+ {
++#if !JS_ARENA_LARGE_BLOCKS_ONLY
++    if (likely(size > 0 && size <= JS_ARENA_MAX_SMALL_SIZE - sizeof(JSMallocBlockHeader))) {
++        JSMallocState *s = &rt->malloc_state;
++        if (unlikely(s->malloc_size + size > s->malloc_limit - 1))
++            return NULL;
++        size_t total_size = ((size + JS_ARENA_ALIGN - 1) & ~(size_t)(JS_ARENA_ALIGN - 1)) +
++            sizeof(JSMallocBlockHeader);
++        int idx = arena_get_size_index(total_size);
++        JSArenaState *as = &rt->arena_state;
++        void *ptr = as->fast_free[idx];
++        if (likely(ptr != NULL)) {
++            as->fast_free[idx] = *(void **)ptr;
++            as->fast_free_cnt[idx]--;
++            s->malloc_count++;
++            s->malloc_size += arena_block_sizes[idx] - sizeof(JSMallocBlockHeader) + MALLOC_OVERHEAD;
++            return memset(ptr, 0, size);
++        }
++    }
++#endif
+     return js_calloc_rt(rt, 1, size);
+ }
+ 

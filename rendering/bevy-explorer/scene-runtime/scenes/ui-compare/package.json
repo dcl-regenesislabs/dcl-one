@@ -1,0 +1,14 @@
+{
+  "name": "ui-compare",
+  "version": "1.0.0",
+  "description": "user interfaces that change with the tick count, for comparing what the engine is sent in the guest and in V8; built against the SDK in library/js-sdk-toolchain",
+  "scripts": {
+    "build": "sdk-commands build"
+  },
+  "devDependencies": {
+    "@dcl/ecs": "file:../../../../../library/js-sdk-toolchain/packages/@dcl/ecs",
+    "@dcl/js-runtime": "file:../../../../../library/js-sdk-toolchain/packages/@dcl/js-runtime",
+    "@dcl/sdk": "file:../../../../../library/js-sdk-toolchain/packages/@dcl/sdk",
+    "@dcl/sdk-commands": "file:../../../../../library/js-sdk-toolchain/packages/@dcl/sdk-commands"
+  }
+}

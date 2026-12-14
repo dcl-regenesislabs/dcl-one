@@ -1,4 +1,7 @@
+pub mod read_scope;
 pub mod schema_migrate;
+#[cfg(test)]
+mod test_logs;
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -132,6 +135,11 @@ where
 /// per-request SET LOCAL round trip), and once `bootstrap` has verified the
 /// schema, every new connection re-reads `meta.schema` and is refused (the
 /// acquire fails, loudly) when the identity, version or `applied_at` moved.
+///
+/// Every acquire also runs [`read_scope`]'s one statement in place of the
+/// liveness ping: inside a read scope, the scope's statement bound and
+/// `application_name`; outside one, both reset to the values set here. A
+/// connection that fails it is closed and replaced, as a failed ping was.
 pub async fn connect_pool(url: &str, settings: &PoolSettings) -> Result<PgPool, PoolError> {
     let statement_timeout = settings.statement_timeout_ms.to_string();
     let mut options: Vec<(&str, &str)> = vec![
@@ -157,34 +165,79 @@ pub async fn connect_pool(url: &str, settings: &PoolSettings) -> Result<PgPool, 
         pool_opts = pool_opts.acquire_timeout(std::time::Duration::from_secs(secs));
     }
     let key = pool_key(&connect_opts);
-    pool_opts = pool_opts.after_connect(move |conn, _meta| {
-        let key = key.clone();
-        Box::pin(async move {
-            let Some(expected) = verified_stamp(&key) else {
-                return Ok(());
-            };
-            let found = read_stamp(&mut *conn).await;
-            match found {
-                Ok(Some(stamp)) if stamp == expected => Ok(()),
-                other => {
-                    tracing::error!(
-                        database = %key,
-                        expected = ?expected,
-                        found = ?other,
-                        "meta.schema changed under the running node: the database was replaced or reset; refusing the connection"
-                    );
-                    Err(sqlx::Error::Configuration(
-                        "meta.schema no longer matches the schema verified at startup (database replaced?)".into(),
-                    ))
-                }
-            }
+    pool_opts = pool_opts
+        .after_connect(move |conn, _meta| {
+            let key = key.clone();
+            Box::pin(async move {
+                check_stamp(&key, &mut *conn).await?;
+                read_scope::prepare(conn, true).await
+            })
         })
-    });
+        .test_before_acquire(false)
+        .before_acquire(|conn, _meta| {
+            Box::pin(async move { read_scope::prepare(conn, false).await.map(|()| true) })
+        });
 
     pool_opts
         .connect_with(connect_opts)
         .await
         .map_err(PoolError::Connect)
+}
+
+/// Whether `pool`'s sessions start read-only (`transaction_read_only`): a hot
+/// standby, or `default_transaction_read_only` set in the URL, the role or the
+/// database.
+pub async fn sessions_read_only(pool: &PgPool) -> sqlx::Result<bool> {
+    let setting: String = sqlx::query_scalar("SELECT current_setting('transaction_read_only')")
+        .fetch_one(pool)
+        .await?;
+    Ok(setting == "on")
+}
+
+/// Refuses a new connection when `meta.schema` no longer matches the stamp
+/// `bootstrap` verified for this pool's database (none verified yet: any).
+async fn check_stamp(key: &str, conn: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    let Some(expected) = verified_stamp(key) else {
+        return Ok(());
+    };
+    match read_stamp(conn).await {
+        Ok(Some(stamp)) if stamp == expected => Ok(()),
+        other => {
+            tracing::error!(
+                database = %key,
+                expected = ?expected,
+                found = ?other,
+                "meta.schema changed under the running node: the database was replaced or reset; refusing the connection"
+            );
+            Err(sqlx::Error::Configuration(
+                "meta.schema no longer matches the schema verified at startup (database replaced?)"
+                    .into(),
+            ))
+        }
+    }
+}
+
+/// How many connections the server admits to this role on this database: its
+/// `max_connections` less the slots it reserves, capped by the role's and the
+/// database's own limits where one is set. A pooler in front has its own
+/// limit, which this cannot see.
+pub async fn connection_limit(pool: &PgPool) -> sqlx::Result<u32> {
+    let (server, role, database): (i32, Option<i32>, Option<i32>) = sqlx::query_as(
+        "SELECT current_setting('max_connections')::int
+                - current_setting('superuser_reserved_connections')::int
+                - coalesce(current_setting('reserved_connections', true)::int, 0),
+                (SELECT rolconnlimit FROM pg_roles WHERE rolname = current_user),
+                (SELECT datconnlimit FROM pg_database WHERE datname = current_database())",
+    )
+    .fetch_one(pool)
+    .await?;
+    // -1 is "no limit" in both catalogs.
+    let limit = [role, database]
+        .into_iter()
+        .flatten()
+        .filter(|limit| *limit >= 0)
+        .fold(server, i32::min);
+    Ok(u32::try_from(limit).unwrap_or(0))
 }
 
 /// Refuses the TLS settings sqlx would silently weaken, then logs the mode in effect.
@@ -1162,6 +1215,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pool_whose_sessions_start_read_only_is_told() {
+        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+            return;
+        };
+        let settings = PoolSettings {
+            max_connections: 1,
+            ..Default::default()
+        };
+        let writable = connect_pool(&base, &settings).await.unwrap();
+        assert!(!sessions_read_only(&writable).await.unwrap());
+        writable.close().await;
+        let mut url = url::Url::parse(&base).unwrap();
+        url.query_pairs_mut()
+            .append_pair("options", "-c default_transaction_read_only=on");
+        let read_only = connect_pool(url.as_str(), &settings).await.unwrap();
+        assert!(sessions_read_only(&read_only).await.unwrap());
+        read_only.close().await;
+    }
+
+    #[tokio::test]
     async fn isolated_pools_do_not_share_facts() {
         let Some(first) = scratch::isolated_pool(1).await else {
             return;
@@ -1248,7 +1321,8 @@ mod tests {
                  UNION ALL SELECT 'schema ' || nspname || ' ' || coalesce(nspacl::text, '') \
                    FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' \
                  UNION ALL SELECT 'relation ' || c.oid::regclass::text || ' ' || c.relkind::text || ' ' \
-                        || coalesce(c.relacl::text, '') \
+                        || c.relpersistence::text || ' ' || coalesce(c.relacl::text, '') || ' ' \
+                        || coalesce(c.reloptions::text, '') \
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
                  UNION ALL SELECT 'constraint ' || conrelid::regclass::text || ' ' || conname || ' ' \
@@ -1426,6 +1500,58 @@ mod tests {
         .await;
     }
 
+    /// The limit is the server's own, lowered by the database's where one is set.
+    #[tokio::test]
+    async fn the_connection_limit_follows_the_server_and_the_database() {
+        let Some(url) = scratch::url().await else {
+            return;
+        };
+        let opts: PgConnectOptions = url.parse().unwrap();
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts.clone().database("postgres"))
+            .await
+            .unwrap();
+        let run = std::env::var("CATALYST_TEST_RUN_ID").ok();
+        let prefix = scratch::prefix_for_run(run.as_deref()).unwrap();
+        let name = format!(
+            "{prefix}{}_limit_{}",
+            std::process::id(),
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        );
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
+
+        let server = connection_limit(&pool).await.unwrap();
+        let max: i64 = sqlx::query_scalar("SELECT current_setting('max_connections')::bigint")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(server > 1 && i64::from(server) <= max, "{server} of {max}");
+
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER DATABASE \"{name}\" CONNECTION LIMIT 1"
+        )))
+        .execute(&admin)
+        .await
+        .unwrap();
+        assert_eq!(connection_limit(&pool).await.unwrap(), 1);
+
+        pool.close().await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE \"{name}\" WITH (FORCE)"
+        )))
+        .execute(&admin)
+        .await;
+    }
+
     #[test]
     fn schema_sql_stamps_the_version_this_binary_expects() {
         assert!(SCHEMA_SQL.contains("CREATE SCHEMA content"));
@@ -1503,46 +1629,6 @@ mod tests {
         }
     }
 
-    /// The deploy validator's per-item probe (`content::validator::chain`,
-    /// `granted`) is served by the grantee's partial index; its `urn = ANY
-    /// OR urn LIKE ANY` clause is a filter no btree on `urn` answers, which
-    /// is why `usage_grants_urn_idx` is not carried.
-    #[tokio::test]
-    async fn the_usage_grant_probe_plans_on_the_grantee_index() {
-        let Some(pool) = scratch::pool(1).await else {
-            return;
-        };
-        let mut tx = pool.begin().await.unwrap();
-        sqlx::query("SET LOCAL enable_seqscan = off")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        let plan: Vec<(String,)> = sqlx::query_as(
-            "EXPLAIN SELECT urn, token_id FROM shop.usage_grants \
-             WHERE grantee_address = lower($1) AND status = 'active' \
-               AND unlock_at > timezone('UTC', now()) \
-               AND (urn = ANY($2) OR urn LIKE ANY($3))",
-        )
-        .bind("0xAB")
-        .bind(vec!["urn:a".to_string()])
-        .bind(vec!["urn:b:%".to_string()])
-        .fetch_all(&mut *tx)
-        .await
-        .unwrap();
-        let plan: Vec<String> = plan.into_iter().map(|(l,)| l).collect();
-        assert!(
-            plan.iter()
-                .any(|l| l.contains("Index Scan using usage_grants_grantee_idx")),
-            "{plan:#?}"
-        );
-        assert!(
-            plan.iter()
-                .any(|l| l.contains("Filter:") && l.contains("urn")),
-            "the urn clause is a filter on the grantee's rows: {plan:#?}"
-        );
-        tx.rollback().await.unwrap();
-    }
-
     /// A database `schema apply` created carries every step of this binary
     /// from birth: `schema migrate` on it applies nothing, and `status` says
     /// up to date.
@@ -1600,6 +1686,114 @@ mod tests {
             .await
             .unwrap();
         admin.close().await;
+    }
+
+    #[tokio::test]
+    async fn onboarding_retirement_preserves_progress_until_explicit_release() {
+        let Some(pool) = scratch::isolated_pool(1).await else {
+            return;
+        };
+        let present = "SELECT to_regclass('explore_api.onboarding_checkpoints') IS NOT NULL";
+        assert!(
+            !sqlx::query_scalar::<_, bool>(present)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "fresh databases have no checkpoint storage"
+        );
+        sqlx::raw_sql(include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/services/catalyst/tests/fixtures/schema/onboarding-checkpoints.sql"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(r#"INSERT INTO explore_api.onboarding_checkpoints(user_id,checkpoint,email,wallet,reached_at,metadata) VALUES('user@example.com',7,'user@example.com','0x0000000000000000000000000000000000000001',now(),'{"fixture":true}'); DELETE FROM meta.schema_steps WHERE step = '0131_onboarding_checkpoints_retired';"#)
+            .execute(&pool).await.unwrap();
+        let snapshot = "SELECT row_to_json(c)::text FROM explore_api.onboarding_checkpoints c";
+        let before: String = sqlx::query_scalar(snapshot).fetch_one(&pool).await.unwrap();
+        let release = include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/schemas/releases/onboarding-checkpoints-retired.sql"
+        ))
+        .replace("\\set ON_ERROR_STOP on\n", "");
+        let mut connection = pool.acquire().await.unwrap();
+        let refused = sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("migrate"));
+        sqlx::query("ROLLBACK")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        drop(connection);
+        schema_migrate::migrate(&pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(snapshot)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            before,
+            "additive migration preserves every checkpoint field"
+        );
+        let mut connection = pool.acquire().await.unwrap();
+        let refused = sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("onboarding_writers_stopped"));
+        sqlx::query("ROLLBACK")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(snapshot)
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap(),
+            before
+        );
+        sqlx::query("SET catalyst.onboarding_writers_stopped = 'on'")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            assert!(
+                !sqlx::query_scalar::<_, bool>(present)
+                    .fetch_one(&mut *connection)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT to_regclass('social.client_events') IS NOT NULL")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap(),
+            "ordinary event storage survives"
+        );
+        drop(connection);
+        assert!(
+            schema_migrate::migrate(&pool, SCHEMA_SQL, MIGRATIONS_SQL)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !sqlx::query_scalar::<_, bool>(present)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "migration never recreates retired checkpoint storage"
+        );
+        pool.close().await;
     }
 
     #[test]

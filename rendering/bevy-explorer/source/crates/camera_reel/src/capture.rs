@@ -446,7 +446,7 @@ fn finish_encode(
                 captured.write(PhotoCaptured {
                     preview_jpeg_base64: BASE64_STANDARD.encode(&encoded.preview_jpeg),
                 });
-                audio.write(SystemAudio(SHUTTER_SOUND.to_owned()));
+                audio.write(SystemAudio::new(SHUTTER_SOUND));
                 stats.effect_until = time.elapsed_secs_f64() + CAPTURE_EFFECT_SECS;
                 encoding.encoded = Some(encoded);
             }

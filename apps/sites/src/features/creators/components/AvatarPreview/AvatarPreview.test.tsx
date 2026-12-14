@@ -5,6 +5,7 @@ import { act, render, screen } from '@testing-library/react'
 import { BodyShape, PreviewEmote, PreviewEmoteEventType, PreviewMessageType, PreviewRenderer } from '@dcl/schemas'
 import mitt from 'mitt'
 import type { AvatarAttributes } from '@/data/lib/creators/avatar'
+import { ItemType, type Item } from '@/data/lib/creators/items'
 import { useAvatarPreview } from '../../store/avatarPreview'
 
 type PreviewProps = Record<string, unknown> & { id: string; onLoad?: () => void }
@@ -138,5 +139,50 @@ describe('AvatarPreview', () => {
       </AvatarPreview>
     )
     expect(screen.getByTestId('avatar-preview-overlay')).toHaveTextContent('Play')
+  })
+
+  it('keeps its loader up while the subject is pending, and shows an error instead of an empty avatar', () => {
+    const { rerender } = render(<AvatarPreview id="preview" source={source} avatar={avatar} isPending />)
+    ready()
+    expect(screen.getByTestId('avatar-preview-loading')).toBeInTheDocument()
+
+    rerender(<AvatarPreview id="preview" source={source} avatar={avatar} error="The files could not be read" />)
+    expect(screen.queryByTestId('avatar-preview-loading')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('The files could not be read')
+  })
+
+  it('names a private draft to the iframe only once its files are read, and then as blobs', () => {
+    const draft = {
+      id: 'draft',
+      name: 'Hat',
+      description: '',
+      thumbnail: 'thumbnail.png',
+      isPublished: false,
+      isApproved: false,
+      type: ItemType.WEARABLE,
+      data: {
+        category: 'hat',
+        representations: [{ bodyShapes: [BodyShape.MALE], mainFile: 'male/hat.glb', contents: ['male/hat.glb'] }]
+      },
+      contents: { 'male/hat.glb': 'bafyhat' }
+    } as unknown as Item
+    const items = { kind: 'items' as const, items: [draft] }
+    const { rerender } = render(<AvatarPreview id="preview" source={items} avatar={avatar} isPending />)
+    const postMessage = vi.fn()
+    Object.defineProperty(iframe(), 'contentWindow', { value: { postMessage }, configurable: true })
+    ready()
+    expect(postMessage.mock.calls[0][0].payload.options).toMatchObject({ base64s: [] })
+    expect(postMessage.mock.calls[0][0].payload.options.blob).toBeUndefined()
+
+    const blobs = { 'male/hat.glb': new Blob(['hat']) }
+    rerender(<AvatarPreview id="preview" source={{ ...items, unsaved: { itemId: draft.id, blobs } }} avatar={avatar} />)
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    const named = postMessage.mock.calls.map(([message]) => message.payload.options).filter(options => options.blob)
+    expect(named[0].base64s).toEqual([])
+    expect(named[0].blob.data.representations[0].contents).toEqual([
+      { key: 'male/hat.glb', blob: blobs['male/hat.glb'] }
+    ])
   })
 })

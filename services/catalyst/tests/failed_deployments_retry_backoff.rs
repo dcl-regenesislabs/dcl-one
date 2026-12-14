@@ -366,7 +366,7 @@ async fn the_due_page_is_ordered_by_deadline_then_id_and_holds_only_actionable_r
         cursor.as_ref().map(|c| c.entity_id.as_str()),
         Some("bafyd-now")
     );
-    assert_eq!(store.count_waiting(NOW_MS).await.unwrap(), 1);
+    assert_eq!(store.cycle_counts(NOW_MS).await.unwrap().waiting, 1);
 
     let (none, no_cursor) = due_ids(&store, cursor.as_ref(), 100).await;
     assert!(none.is_empty());
@@ -547,7 +547,7 @@ async fn two_workers_over_one_due_page_keep_the_fresher_failure_and_its_backoff(
 
     let (due_now, _) = due_ids(&store, None, 10).await;
     assert!(due_now.is_empty());
-    assert_eq!(store.count_waiting(NOW_MS).await.unwrap(), 1);
+    assert_eq!(store.cycle_counts(NOW_MS).await.unwrap().waiting, 1);
     let (due_later, _) = {
         let batch = store.select_due(deadline, CAP, None, 10).await.unwrap();
         (

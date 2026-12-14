@@ -200,6 +200,7 @@ describe("services", () => {
     assert.deepEqual(fromShopApi("GET", "/v1/outfits"), { service: "shop-server", path: "/v1/outfits" });
     assert.deepEqual(fromShopApi("POST", "/v1/purchase-offers"), { service: "offers", path: "/v1/purchase-offers" });
     assert.deepEqual(fromNodePath("GET", "/lambdas/profiles/0x1"), { service: "peer", path: "/lambdas/profiles/0x1" });
+    assert.deepEqual(fromNodePath("POST", "/shop-api/v1/profiles/faces"), { service: "peer", path: "/lambdas/profiles" });
   });
   it("answers the node's camera reel, and the gateway's alias of it, from the recorded camera-reel service", () => {
     const upstream = { service: "camera-reel", path: "/api/wearables/0xabc-0/images" };

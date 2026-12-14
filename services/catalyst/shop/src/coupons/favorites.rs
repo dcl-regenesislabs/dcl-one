@@ -35,7 +35,7 @@ const COUPONS_PER_RUN: i64 = 20;
 const CATALOGUE_GRACE_SECS: i64 = 30 * 60;
 const RETRY_BASE_SECS: u32 = 5 * 60;
 const MAX_ATTEMPTS: i32 = 6;
-const MAX_ANNOUNCE_AGE_SECS: u32 = 24 * 3600;
+pub(crate) const MAX_ANNOUNCE_AGE_SECS: u32 = 24 * 3600;
 const ITEM_COOLDOWN_SECS: u32 = 7 * 24 * 3600;
 
 /// A coupon's discounted listings (the Shop catalogue; a fake in tests).

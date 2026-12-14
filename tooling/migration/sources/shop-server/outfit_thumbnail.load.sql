@@ -1,5 +1,5 @@
 -- shop.outfit_thumbnails names its bytes by blob cid in the ONE store.
--- Moving them is out of scope here: the blob copy records each thumbnail's
+-- `blobs shop-server` records each thumbnail's
 -- sha256 hex (object_key), the cid it stored the bytes under (hash,
 -- `hash_bytes_v1`) and their size in dcl_migration.blob_inventory (source
 -- 'shop-server'). A thumbnail missing there, or stored with another size,

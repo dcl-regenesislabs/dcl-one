@@ -5,6 +5,7 @@
 - Status changed: 2026-11-04
 - Decided by: user, through the explicit instruction to remove SQS/SNS and retain NATS.
 - Supersedes: [Bounded referral Slack effects](2026-11-04-referral-slack-effect-budget.md), for native login delivery ordering; its provider time and retry bounds remain.
+- Amended by: [Referral logins from the comms handshake](2026-11-23-referral-logins-from-comms-handshake.md), for unchanged clients and for `client-login` on a date already counted (204, no receipt).
 - Decision: Replace internal SQS/SNS transport with native monorepo integration; retain NATS and preserve external client contracts.
 
 ## Context
@@ -70,7 +71,7 @@ The runtime needs no SQS queue, SNS topic or AWS credentials for Social events.
 Existing HTTP/RPC contracts remain; the owned client uses an additive login
 endpoint. An unchanged third-party client that does not report native logins
 needs its own producer integration before referral-login coverage can be claimed.
-Existing NATS subjects and delivery guarantees are unchanged.
+Existing NATS subjects retain transient delivery. The [private-ring decision](2026-12-02-pending-private-call-rings.md) covers recovery of unanswered calls from PostgreSQL.
 
 Run `catalyst schema migrate` before rolling out the new server; bootstrap
 requires the login receipt relation. Remove `AWS_SQS_ENDPOINT`,

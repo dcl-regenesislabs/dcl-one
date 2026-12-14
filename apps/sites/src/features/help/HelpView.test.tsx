@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
+import { SitesLocaleContext, type SitesLocale } from "@dcl/one-ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { CREATOR_FUND_CONTACT_EMAIL, CREATOR_FUND_CONTACT_PROMPT, CREATOR_FUND_FAQ } from "../creator-fund/faq";
-import { HELP_FAQ, HELP_SUPPORT_UPDATES } from "./content";
+import { HELP_FAQ, HELP_SUPPORT_UPDATES, helpContent } from "./content";
 import { HelpView, type HelpViewProps } from "./HelpView";
+import { INTERCOM_HANDOFF_MS } from "./intercom";
 
 vi.hoisted(() =>
   Object.assign(window, {
@@ -33,22 +35,28 @@ beforeEach(() => {
   ];
   fetchMock = vi.fn(async (url: string) => new Response(null, { status: url === UP ? 200 : 503 }));
   vi.stubGlobal("fetch", fetchMock);
-  user = userEvent.setup();
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Lets the unmounted page's chat session shut down before the next test.
+  await act(() => vi.advanceTimersByTimeAsync(INTERCOM_HANDOFF_MS));
+  vi.useRealTimers();
   auth.address = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as Window & { Intercom?: unknown }).Intercom;
 });
 
-function renderView(props: Partial<HelpViewProps> = {}) {
+function renderView(props: Partial<HelpViewProps> = {}, locale: SitesLocale = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = () => (
     <QueryClientProvider client={client}>
-      <HelpView services={services} statusPageUrl="https://status.example/" intercomAppId="" {...props} />
+      <SitesLocaleContext.Provider value={{ locale, onSelect: vi.fn() }}>
+        <HelpView services={services} statusPageUrl="https://status.example/" intercomAppId="" {...props} />
+      </SitesLocaleContext.Provider>
     </QueryClientProvider>
   );
   const view = render(tree());
@@ -57,7 +65,57 @@ function renderView(props: Partial<HelpViewProps> = {}) {
 
 const panel = () => screen.getByRole("tabpanel");
 
+describe("localized Help content", () => {
+  it.each(["es", "fr", "zh", "ja", "ko"] as const)("should cover every English question and Creator Fund id in %s", (locale) => {
+    const content = helpContent[locale];
+    expect(content.faq.items).toHaveLength(HELP_FAQ.length);
+    expect(content.supportUpdates.items).toHaveLength(HELP_SUPPORT_UPDATES.length);
+    expect(content.creatorFund.items.map((item) => item.id)).toEqual(CREATOR_FUND_FAQ.map((item) => item.id));
+    for (const [items, english] of [
+      [content.faq.items, HELP_FAQ],
+      [content.supportUpdates.items, HELP_SUPPORT_UPDATES],
+      [content.creatorFund.items, CREATOR_FUND_FAQ],
+    ] as const) {
+      for (const [index, item] of items.entries()) {
+        expect(item.question.trim()).not.toBe("");
+        expect(item.answer.trim()).not.toBe("");
+        expect(item.answer).not.toEqual(english[index].answer);
+      }
+    }
+  });
+
+  it("should translate the questions and contact link while preserving the Creator Fund event name", async () => {
+    const onClick = vi.fn();
+    renderView({ onCreatorFundClick: onClick }, "es");
+    expect(screen.getByRole("heading", { name: "Centro de Ayuda" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "¿Cómo entro a Decentraland?" }));
+    expect(within(panel()).getByText(/Descarga la aplicación en decentraland.org/)).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "FONDO PARA CREADORES" }));
+    await user.click(screen.getByRole("button", { name: "¿Cómo me uno?" }));
+    expect(onClick).toHaveBeenCalledWith("How Do I Join");
+    expect(within(panel()).getByRole("link", { name: CREATOR_FUND_CONTACT_EMAIL }).getAttribute("href")).toBe(`mailto:${CREATOR_FUND_CONTACT_EMAIL}`);
+  });
+});
+
 describe("HelpView tabs", () => {
+  it.each([
+    ["en", "FAQ", "CREATOR FUND", "SUPPORT UPDATES", "Creator Fund"],
+    ["es", "PREGUNTAS FRECUENTES", "FONDO PARA CREADORES", "ACTUALIZACIONES DE SOPORTE", "Fondo para creadores"],
+    ["fr", "QUESTIONS FRÉQUENTES", "FONDS POUR LES CRÉATEURS", "MISES À JOUR DU SUPPORT", "Fonds pour les créateurs"],
+    ["ja", "よくある質問", "クリエイターファンド", "サポートアップデート", "クリエイターファンド"],
+    ["ko", "자주 묻는 질문", "크리에이터 펀드", "지원 업데이트", "크리에이터 펀드"],
+    ["zh", "常见问题", "创作者基金", "支持更新", "创作者基金"],
+  ] as const)("should show the %s tab labels and name the selected panel", async (locale, faq, fund, updates, fundTitle) => {
+    renderView({}, locale);
+    const tabs = within(screen.getByRole("tablist"));
+    for (const name of [faq, fund, updates]) {
+      expect(tabs.getByRole("tab", { name }).textContent).toBe(name);
+    }
+    await user.click(tabs.getByRole("tab", { name: fund }));
+    const selected = within(screen.getByRole("tabpanel", { name: fund }));
+    expect(selected.getByRole("heading", { name: fundTitle })).toBeTruthy();
+  });
+
   describe("when the view opens", () => {
     beforeEach(() => {
       renderView();
@@ -362,13 +420,24 @@ describe("HelpView chat banner", () => {
     expect(document.activeElement).toBe(contactLink());
   }
 
+  it.each([
+    ["en", "Need Help?", "Our support team is here to answer your questions!", "CHAT NOW"],
+    ["es", "¿Necesitas ayuda?", "¡Nuestro equipo de soporte está aquí para responder tus preguntas!", "CHATEAR AHORA"],
+    ["fr", "Besoin d’aide ?", "Notre équipe est là pour répondre à vos questions !", "DISCUTER MAINTENANT"],
+    ["ja", "お困りですか？", "サポートチームがご質問にお答えします。", "今すぐチャットする"],
+    ["ko", "도움이 필요하신가요?", "궁금한 점이 있으면 지원팀에 문의해 주세요.", "지금 채팅하기"],
+    ["zh", "需要帮助吗？", "我们的支持团队会为你答疑解惑。", "立即咨询"],
+  ] as const)("should render the %s chat banner", (locale, title, subtitle, action) => {
+    renderView({}, locale);
+    const banner = within(screen.getByRole("complementary", { name: title }));
+    expect(banner.getByRole("heading", { name: title })).toBeTruthy();
+    expect(banner.getByText(subtitle)).toBeTruthy();
+    expect(banner.getByRole("button", { name: action })).toBeTruthy();
+  });
+
   describe("when chat is disabled", () => {
     beforeEach(() => {
       renderView({ intercomAppId: "" });
-    });
-
-    it("should keep the original banner", () => {
-      expect(screen.getByText("Our support team is here to answer your questions!")).toBeTruthy();
     });
 
     it("should reveal a contact on click without loading the widget", async () => {
@@ -387,6 +456,8 @@ describe("HelpView chat banner", () => {
       await checkEmailFallback();
       act(() => (intercom.mock.calls.find(([command]) => command === "ready")![1] as () => void)());
       expect(document.activeElement).toBe(contactLink());
+      await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy email" }));
       await user.tab();
       expect(document.activeElement).toBe(chatButton());
       await user.keyboard("{Enter}");

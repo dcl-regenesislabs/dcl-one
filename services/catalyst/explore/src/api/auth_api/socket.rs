@@ -72,43 +72,55 @@ impl SocketBindings {
         let now = now_micros();
         self.0
             .retain(|_, binding| binding.expiration >= now && binding.socket.connected());
-        let ids: Vec<_> = self.0.iter().map(|entry| entry.key().clone()).collect();
+        let ids: Vec<_> = self
+            .0
+            .iter()
+            .map(|entry| (entry.key().clone(), !entry.validation_sent))
+            .collect();
         if ids.is_empty() {
             return Ok(());
         }
-        let ready: Vec<(String, i16, bool, String)> = sqlx::query_as(
+        for page in ids.chunks(256) {
+            let (ids, validation): (Vec<_>, Vec<_>) = page
+                .iter()
+                .map(|(id, wanted)| (id.as_str(), *wanted))
+                .unzip();
+            let ready: Vec<(String, i16, bool, String)> = sqlx::query_as(
             "SELECT request_id, code, requires_validation, status
              FROM explore_api.auth_requests
-             WHERE request_id = ANY($1) AND expiration >= $2
-               AND (requires_validation OR status <> 'pending')",
+             JOIN unnest($1::text[], $3::boolean[]) AS bound(id, wants_validation) ON request_id=bound.id
+             WHERE expiration >= $2
+               AND ((requires_validation AND bound.wants_validation) OR status <> 'pending')",
         )
         .bind(&ids)
         .bind(naive(now))
+        .bind(validation)
         .fetch_all(&state.pool)
         .await?;
 
-        for (id, code, needs_validation, status) in ready {
-            if status == "fulfilled" {
-                self.0.remove(&id);
-                continue;
-            }
-            let Some(mut binding) = self.0.get_mut(&id) else {
-                continue;
-            };
-            if needs_validation && !binding.validation_sent {
-                binding.validation_sent = binding
-                    .socket
-                    .emit(
-                        "request-validation-status",
-                        &json!({ "requestId": id, "code": code }),
-                    )
-                    .is_ok();
-            }
-            if status == "signed" {
-                let socket = binding.socket.clone();
-                drop(binding);
-                if let Err(error) = self.deliver_outcome(state, &id, &socket).await {
-                    tracing::warn!(%error, "auth relay socket outcome delivery failed");
+            for (id, code, needs_validation, status) in ready {
+                if status == "fulfilled" {
+                    self.0.remove(&id);
+                    continue;
+                }
+                let Some(mut binding) = self.0.get_mut(&id) else {
+                    continue;
+                };
+                if needs_validation && !binding.validation_sent {
+                    binding.validation_sent = binding
+                        .socket
+                        .emit(
+                            "request-validation-status",
+                            &json!({ "requestId": id, "code": code }),
+                        )
+                        .is_ok();
+                }
+                if status == "signed" {
+                    let socket = binding.socket.clone();
+                    drop(binding);
+                    if let Err(error) = self.deliver_outcome(state, &id, &socket).await {
+                        tracing::warn!(%error, "auth relay socket outcome delivery failed");
+                    }
                 }
             }
         }

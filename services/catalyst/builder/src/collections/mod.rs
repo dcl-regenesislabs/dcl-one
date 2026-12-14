@@ -268,11 +268,12 @@ impl ItemsComponent {
     /// `GET /v1/collections/:id`: the full body, or the public detail for a
     /// caller `read` admits to that only.
     pub async fn collection(&self, read: &CollectionRead) -> Result<Value, ApiError> {
-        let mut conn = self.pool.acquire().await?;
-        let view = chain_state::for_read(&mut conn, &self.clock, self.network.chain_id).await?;
-        let row = row(&mut conn, &view, read)
+        let (mut tx, view) =
+            chain_state::read_catalogue(&self.pool, &self.clock, self.network.chain_id).await?;
+        let row = row(&mut tx, &view, read)
             .await?
             .ok_or_else(|| ApiError::not_found("Not found"))?;
+        tx.commit().await?;
         let programmatic = row.third_party().then_some(read.programmatic());
         project(
             row.out(&self.network, programmatic),

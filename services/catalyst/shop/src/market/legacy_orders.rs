@@ -52,7 +52,7 @@ use super::chain_walk::ChainNet;
 /// 1`), not a join of two derived sets: the planner estimates those at one
 /// row each, and as a join it rescanned every order per order (a rebuild of
 /// 300,000 orders did not finish in ten minutes).
-const FOLD_SQL: &str = "
+pub(super) const FOLD_SQL: &str = "
 WITH queued AS (
     DELETE FROM shop.legacy_order_refold WHERE network = $1 RETURNING contract_address, token_id
 ), touched AS (

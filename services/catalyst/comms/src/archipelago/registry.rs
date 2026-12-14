@@ -489,11 +489,13 @@ impl PeersRegistry {
                 })
             })
             .collect();
-        rooms.candidates.retain(|address, (id, _)| {
-            candidates
-                .iter()
-                .any(|c| &c.address == address && c.link.id == *id)
-        });
+        let candidate_ids: HashMap<&str, u64> = candidates
+            .iter()
+            .map(|c| (c.address.as_str(), c.link.id))
+            .collect();
+        rooms
+            .candidates
+            .retain(|address, (id, _)| candidate_ids.get(address.as_str()).copied() == Some(*id));
         candidates
     }
 

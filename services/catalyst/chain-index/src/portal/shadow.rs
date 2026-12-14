@@ -12,7 +12,7 @@
 //! The [`ShadowWorker`] samples one read at a time: the dataset's chain
 //! (fixed by its name) and its advertised first block (metadata, cached for
 //! ten minutes), then [`compare::fetch`] with up to two drain rounds, then
-//! [`compare::compare`], all within one deadline (limiter waits included).
+//! `compare_with_filters`, all within one deadline (limiter waits included).
 //! Every comparable sample is anchored on its own common hash; the cached
 //! metadata never stands in for it.
 //! Every outcome is counted ([`WINDOWS`], [`SKIPPED`], [`LOGS`], [`BLOCKS`],
@@ -221,7 +221,7 @@ impl ShadowWorker {
             EXTRA_ROUNDS,
         )
         .await;
-        compare::compare(read, &fetched, self.coverage())
+        compare::compare_with_filters(read, &fetched, self.coverage(), &filters)
     }
 
     fn record(&self, read: &AcceptedRead, out: &Outcome, before: SendCounts, after: SendCounts) {

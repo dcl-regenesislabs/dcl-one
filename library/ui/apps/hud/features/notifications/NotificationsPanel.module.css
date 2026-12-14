@@ -11,7 +11,8 @@
   display: flex;
   flex-direction: column;
   width: min(420px, calc(100vw / var(--ui-scale) - var(--rail-panel-left) - 16px));
-  background: var(--panel);
+  /* The Explorer panel surface (bg/page) on every Explorer host, native and web; the Sites inbox keeps its own. */
+  background: var(--dcl-bg-page);
   border-radius: 12px;
   box-shadow: 0 6px 8px rgba(0, 0, 0, 0.25);
   font-family: var(--font-family);
@@ -42,21 +43,6 @@
   height: auto;
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 47px;
-  padding: 7px 13px 0 20px;
-  flex: none;
-}
-.heading {
-  flex: 1;
-  font-size: var(--type-18);
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--text);
-}
 .markRead {
   border: none;
   background: transparent;
@@ -80,20 +66,10 @@
 }
 
 .body {
-  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  overflow-y: auto;
   padding: 0 20px 12px;
-  scrollbar-width: thin;
-}
-.body::-webkit-scrollbar {
-  width: 6px;
-}
-.body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 3px;
 }
 
 .row {
@@ -205,9 +181,44 @@
   background: var(--brand);
 }
 
+/* The empty inbox: the bell illustration, its title and the community suggestion, centred in the sheet. */
 .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   padding: 32px 18px;
   text-align: center;
+}
+.emptyArt {
+  display: block;
+  width: 120px;
+  height: 120px;
+}
+.emptyTitle {
+  margin: 0;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: 20px;
+  color: var(--text);
+}
+.emptyText {
+  margin: 0;
   font-size: 13px;
+  line-height: 18px;
   color: var(--ink-45);
+}
+.emptyLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lavender);
+  font: inherit;
+  font-weight: var(--fw-bold);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.emptyLink:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

@@ -6,9 +6,10 @@
   box-sizing: border-box;
   min-height: 100vh;
   padding: 98px 100px var(--dcl-space-32);
-  background:
+  --event-editor-gradient:
     radial-gradient(ellipse at 50% 80%, rgb(105 31 169 / 30%), transparent 60%),
     radial-gradient(52.86% 115.71% at 9.01% 25.79%, var(--dcl-profile-gradient-start) 0%, var(--dcl-profile-gradient-middle) 37.11%, var(--dcl-profile-gradient-end) 100%);
+  background: var(--event-editor-gradient);
   background-attachment: fixed;
 }
 
@@ -76,10 +77,27 @@
 }
 
 .editorColumns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+}
+
+.editorFields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: var(--dcl-space-48);
-  padding-bottom: var(--dcl-space-32);
+}
+
+.editorActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  align-self: flex-end;
+  width: calc((100% - var(--dcl-space-48)) / 2);
+  padding-block: var(--dcl-space-12);
+  background: var(--dcl-profile-gradient-end);
 }
 
 .coverPanel,
@@ -99,7 +117,6 @@
 }
 
 .schedulePanel {
-  justify-content: space-between;
   gap: var(--dcl-space-24);
   padding-top: var(--dcl-space-24);
 }
@@ -253,14 +270,24 @@
 .authoring .coverImage { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 20px; }
 .authoring .verticalCover .coverImage { max-width: 200px; aspect-ratio: 2 / 3; }
 
+@media (min-width: 1024px) {
+  .editorActions {
+    /* Cover scrolling fields with the same viewport-aligned gradient as the editor. */
+    background: var(--event-editor-gradient);
+    background-attachment: fixed;
+  }
+}
+
 @media (max-width: 1279px) {
   .authoring[data-editor] { padding-inline: var(--dcl-space-48); }
-  .editorColumns { grid-template-columns: 1fr; gap: var(--dcl-space-32); }
+  .editorFields { grid-template-columns: minmax(0, 1fr); gap: var(--dcl-space-32); }
+  .editorActions { width: 100%; }
 }
 
 @media (max-width: 1023px) {
   .authoring[data-editor] { padding: 66px 0 0; }
-  .editorColumns { gap: 0; }
+  .editorFields { gap: 0; }
+  .editorActions { padding: var(--dcl-space-8) var(--dcl-space-16) max(var(--dcl-space-8), env(safe-area-inset-bottom)); }
   .authoring .editorHeader { gap: 0; min-height: 44px; padding-inline: 0 36px; }
   .editorHeader h1 { flex: 1; font-size: 20px; line-height: 1.6; text-align: center; }
   .coverPanel, .schedulePanel { padding: var(--dcl-space-24) var(--dcl-space-16); }

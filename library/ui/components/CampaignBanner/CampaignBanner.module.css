@@ -1,0 +1,121 @@
+.banner {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+  background: var(--campaign-bg, var(--dcl-bg-surface));
+}
+
+/* The art covers the box, anchored where campaigns keep their wordmark clear of the action. */
+.art,
+.art img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center right;
+}
+
+.action {
+  position: relative;
+  z-index: 2;
+  display: flex;
+}
+
+.banner[data-side='left'] {
+  justify-content: flex-start;
+}
+
+.banner[data-side='right'] {
+  justify-content: flex-end;
+}
+
+.banner[data-side='left'] .art,
+.banner[data-side='left'] .art img {
+  object-position: center left;
+}
+
+.banner[data-variant='web'] {
+  aspect-ratio: 1920 / 300;
+  max-height: 300px;
+  /* A host lands the action on its page's content edge through --campaign-banner-inset. */
+  padding-inline: var(--campaign-banner-inset, var(--dcl-space-64));
+}
+
+.banner[data-variant='inWorld'] {
+  max-width: 1321px;
+  aspect-ratio: 1321 / 228;
+  border-radius: var(--dcl-radius-lg);
+  /* The design's action ends 122px short of the banner's 1321px edge. */
+  padding-inline: 9.25%;
+}
+
+/* The design's BuyItem action: 258 by 48. */
+.hudCta {
+  width: 258px;
+}
+
+/* A long label must not squeeze the chevron in the button's fixed width. */
+.hudCta svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* Past the art's own width the art stays centred, never upscaled, its edges faded into a blurred copy of itself on
+   either side. Each side samples the art's edge nearest it, stretched to 600% so the fill carries the art's light and
+   none of its subject; overscanned top and bottom so the blur does not fade out at the strip's edges. */
+@media (min-width: 1921px) {
+  .banner[data-variant='web']::before,
+  .banner[data-variant='web']::after {
+    content: '';
+    position: absolute;
+    top: -6%;
+    bottom: -6%;
+    z-index: 0;
+    background-image: var(--campaign-art);
+    background-size: 600% 100%;
+    filter: blur(32px);
+    pointer-events: none;
+  }
+
+  .banner[data-variant='web']::before {
+    left: -6%;
+    right: 50%;
+    background-position: left center;
+  }
+
+  .banner[data-variant='web']::after {
+    left: 50%;
+    right: -6%;
+    background-position: right center;
+  }
+
+  .banner[data-variant='web'] .art img {
+    left: 50%;
+    width: 1920px;
+    transform: translateX(-50%);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 140px, #000 calc(100% - 140px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 140px, #000 calc(100% - 140px), transparent);
+  }
+}
+
+@media (max-width: 768px) {
+  .banner[data-variant='web'] {
+    aspect-ratio: 1 / 1;
+    max-height: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: var(--dcl-space-24) var(--dcl-space-24) var(--dcl-space-48);
+  }
+
+  .banner[data-variant='web'] .art img {
+    object-position: center;
+  }
+}

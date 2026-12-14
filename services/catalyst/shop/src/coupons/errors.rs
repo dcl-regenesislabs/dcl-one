@@ -24,6 +24,36 @@ pub enum CouponError {
     NotFound(String),
     Db(sqlx::Error),
     Internal(String),
+    /// A job's admission found its lease taken by another process: nothing
+    /// was stored, and the pass is stale.
+    Fenced(String),
+}
+
+impl CouponError {
+    /// A stable name for the refusal, for counters and logs.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            CouponError::InvalidBody(_) => "schema",
+            CouponError::InvalidSigner => "signer",
+            CouponError::UnsupportedChain(_) => "unsupported_chain",
+            CouponError::InvalidNetwork => "network",
+            CouponError::AlreadyUnusable(_) => "already_unusable",
+            CouponError::InvalidAddress => "address",
+            CouponError::NotAllowed => "not_allowed",
+            CouponError::InvalidDiscount(_) => "discount",
+            CouponError::InvalidCollections(_) => "collections",
+            CouponError::InvalidChecks(_) => "checks",
+            CouponError::InvalidSignature => "signature",
+            CouponError::InvalidSignatureIndex => "signature_index",
+            CouponError::NotCollectionCreator(_) => "not_creator",
+            CouponError::CatalogueUnavailable(_) => "catalogue_unavailable",
+            CouponError::Duplicate => "duplicate",
+            CouponError::NotFound(_) => "not_found",
+            CouponError::Db(_) => "db",
+            CouponError::Internal(_) => "internal",
+            CouponError::Fenced(_) => "fenced",
+        }
+    }
 }
 
 pub const ONLY_PERCENTAGE_DISCOUNTS: &str = "Only percentage discounts are supported";
@@ -88,12 +118,16 @@ impl std::fmt::Display for CouponError {
             CouponError::NotFound(id) => write!(f, "Coupon not found for id {id}"),
             CouponError::Db(e) => write!(f, "database error: {e}"),
             CouponError::Internal(why) => write!(f, "{why}"),
+            CouponError::Fenced(why) => write!(f, "{why}"),
         }
     }
 }
 
+/// A cancelled statement is counted here as the read request's cut
+/// ([`crate::db::read_scope::observe`]).
 impl From<sqlx::Error> for CouponError {
     fn from(e: sqlx::Error) -> Self {
+        crate::db::read_scope::observe(&e);
         CouponError::Db(e)
     }
 }

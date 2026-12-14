@@ -87,7 +87,7 @@ describe("when loading profiles", () => {
       return new Response(JSON.stringify([{ avatars: [{ name: "Maker", hasClaimedName: true, ethAddress: "0xDEAD", avatar: { snapshots: { face256: "https://profile-images.decentraland.org/entities/bafyface/face.png" } } }] }]), { status: 200 });
     }) as typeof fetch;
     const profiles = await loadProfiles(["0xDEAD", "0xdead", "0xBEEF"], { fetchImpl, base: "http://node.test" });
-    expect(calls).toEqual(['POST /lambdas/profiles {"ids":["0xdead","0xbeef"]}']);
+    expect(calls).toEqual(['POST /shop-api/v1/profiles/faces {"ids":["0xdead","0xbeef"]}']);
     expect(profiles).toEqual({ "0xdead": { address: "0xDEAD", name: "Maker", hasClaimedName: true, face: "/profile-images/entities/bafyface/face.png" } });
   });
 });

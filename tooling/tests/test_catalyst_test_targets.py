@@ -112,3 +112,54 @@ class TargetPlanTests(unittest.TestCase):
             (workspace / "tests/gated.rs").touch()
             subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=workspace, check=True)
             self.assertEqual(compile_inventory(), {"first", "second", "third", "gated"})
+
+    def test_sliced_binary_runs_every_test_once_across_real_cargo_shards(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tooling = root / "tooling"
+            tooling.mkdir()
+            for name in ("catalyst-test.sh", "catalyst-test-targets.py", "catalyst-test-binary.sh"):
+                shutil.copy2(ROOT / "tooling" / name, tooling / name)
+            (tooling / "catalyst-test-durations.tsv").write_text("src/lib.rs\tlib\t300\t6\n")
+            workspace = root / "services/catalyst"
+            (workspace / "src").mkdir(parents=True)
+            (workspace / "Cargo.toml").write_text(
+                '[package]\nname="sample"\nversion="0.1.0"\nedition="2024"\n'
+            )
+            marker_dir = root / "ran"
+            marker_dir.mkdir()
+            tests_src = [
+                'fn mark(name: &str) {',
+                '    let dir = std::path::PathBuf::from(std::env::var("MARKER_DIR").unwrap());',
+                '    std::fs::OpenOptions::new().create_new(true).write(true).open(dir.join(name)).unwrap();',
+                '}',
+            ]
+            expected = []
+            for i in range(10):
+                name = f"case_{i:02d}"
+                expected.append(name)
+                tests_src.append(f'#[test] fn {name}() {{ mark("{name}"); }}')
+            tests_src.append('#[test] #[ignore] fn ignored_case() { mark("ignored_case"); }')
+            (workspace / "src/lib.rs").write_text("\n".join(tests_src) + "\n")
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=workspace, check=True)
+
+            outputs = []
+            for shard in ("1/3", "2/3", "3/3"):
+                res = subprocess.run(
+                    [tooling / "catalyst-test.sh", "--workspace"],
+                    env={
+                        **os.environ,
+                        "CATALYST_TEST_SHARD": shard,
+                        "CATALYST_TEST_DOC_SHARD": "2",
+                        "CARGO_TARGET_DIR": str(workspace / "target"),
+                        "MARKER_DIR": str(marker_dir),
+                    },
+                    capture_output=True, text=True, check=True,
+                )
+                outputs.append(res.stdout)
+
+            ran = sorted(p.name for p in marker_dir.iterdir())
+            self.assertEqual(ran, expected)
+            combined = "\n".join(outputs)
+            for part in range(1, 7):
+                self.assertIn(f"[{part}/6]: ok.", combined)

@@ -5,12 +5,13 @@
 // --ignore-scripts / --no-optional install) into a readable message at install time
 // rather than a confusing failure at first run.
 
-const { resolveBinary, platformKey } = require('./lib/resolve-binary')
+const { resolveBinary, platformKey, UnsupportedPlatformError } = require('./lib/resolve-binary')
 
 try {
   resolveBinary()
 } catch (err) {
-  const key = platformKey()
+  // nothing to install when no build exists for this platform
+  const key = err instanceof UnsupportedPlatformError ? undefined : platformKey()
   process.stderr.write(
     `\n@dcl-regenesislabs/bevy-headless-server: ${err.message}\n` +
       (key

@@ -502,6 +502,54 @@ async fn world_rows(pool: &sqlx::PgPool) -> (i64, i64) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_only_read_through_checks_access_and_about_independently_of_scheduled_names() {
+    let Some(scratch) = db::scratch_database().await else {
+        return;
+    };
+    let (fake, base) = start_fake().await;
+    let mut settings = MirrorSettings::for_tests(&base).read_through_only();
+    settings.public_only = true;
+    settings.scheduled_names = vec!["scheduled.dcl.eth".to_owned()];
+    let downloads = Downloads::new(
+        MAX_CONCURRENT_DOWNLOADS,
+        Arc::new(ByteBudget::new(1024 * 1024 * 1024)),
+    );
+    let node = Node::with_settings(
+        scratch.pool.clone(),
+        settings,
+        &base,
+        "public-only",
+        Some(downloads),
+    )
+    .await;
+    let (restricted_id, restricted_file) = add_world(&fake, "restricted.dcl.eth").await;
+    let (blocked_id, blocked_file) = add_world(&fake, "blocked.dcl.eth").await;
+    add_world(&fake, "open.dcl.eth").await;
+    {
+        let mut st = fake.lock();
+        let mut body = permissions(&address(OWNER_KEY), &[]);
+        body["permissions"]["access"] = json!({"type": "allow-list", "wallets": []});
+        st.permissions.insert("restricted.dcl.eth".to_owned(), body);
+        st.worlds.remove("blocked.dcl.eth");
+    }
+    for world in ["restricted.dcl.eth", "blocked.dcl.eth"] {
+        assert_eq!(
+            node.get(&format!("/world/{world}/about")).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(world_rows(&scratch.pool).await, (0, 0));
+    for hash in [restricted_id, restricted_file, blocked_id, blocked_file] {
+        assert_eq!(content_calls(&fake, &hash), 0);
+    }
+    assert_eq!(
+        node.get("/world/open.dcl.eth/about").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(world_rows(&scratch.pool).await, (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_world_not_held_is_mirrored_on_first_read_then_served_locally() {
     let Some(scratch) = db::scratch_database().await else {
         eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");

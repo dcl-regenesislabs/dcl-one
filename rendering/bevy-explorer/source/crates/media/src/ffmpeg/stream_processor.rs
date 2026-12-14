@@ -49,6 +49,8 @@ impl AudioOutput {
     }
 }
 
+// R14 exception: kira's `stop` writes the command to a lock-free buffer its audio thread reads, a
+// non-blocking signal.
 impl Drop for AudioOutput {
     fn drop(&mut self) {
         if let Some(sound) = &mut self.sound {

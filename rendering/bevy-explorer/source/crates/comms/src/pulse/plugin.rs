@@ -22,6 +22,7 @@
 //! from `Down` when the [`ReconnectPolicy`] says, or parks in `Dead` for a terminal reason. Initial
 //! connect is just the first such build.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use alloy_core::primitives::Address;
@@ -45,6 +46,7 @@ use wallet::Wallet;
 #[path = "debug.rs"]
 mod debug;
 
+use super::grant::{expires_at_ms, PulseListenerGrants, RENEW_WITHIN_MS};
 use super::pacing::DiscreteEventPacer;
 use super::reconnect::{Failure, Next, ReconnectPolicy};
 use super::transport::{
@@ -113,6 +115,11 @@ const RETRY_COOLDOWN_SECS: f64 = 2.0;
 /// How long the server has to answer the handshake, from the moment it is sent, before the
 /// connection is closed as failed. The servers' own pre-auth deadline is 30 s.
 const HANDSHAKE_RESPONSE_TIMEOUT_SECS: f64 = 10.0;
+
+/// How long a renewing listener has to be accepted again before its held peers are let go.
+const RENEWAL_REDIAL_SECS: f64 = 15.0;
+/// How long the accepted session has to name a held peer: Pulse marks no end of its first view.
+const RENEWAL_SETTLE_SECS: f64 = 5.0;
 /// Minimum spacing between a listener's `SceneListenerUpdate`s. An update rides the server's
 /// discrete-event bucket (20/s sustained, 16 burst) and overrunning it is a terminal disconnect,
 /// while a busy server's scene set changes many frames in a row — an orchestrator re-adding every
@@ -182,6 +189,14 @@ pub(crate) struct PulseSession {
     /// never owed: a realm the server never hears of would leave the avatar frozen in the old one.
     placed_realm: Option<String>,
     state: Connection,
+    /// The scene and grant the current listener handshake carried.
+    grant_carried: Option<(String, pulse::SceneListenerGrant)>,
+    /// Pulse refused that grant (disconnect 20); handled once per refusal.
+    grant_refused: bool,
+    /// Peers kept through a grant renewal until the next session names them, and whether emoting.
+    held_peers: BTreeMap<Address, bool>,
+    /// When the peers still held are given up.
+    held_until: f64,
 }
 
 /// Where the LSD realm key for the realm we're on is at — see `resolve_lsd_realm`.
@@ -248,8 +263,9 @@ struct ListenerRole {
     transport_by_parcel: HashMap<String, HashMap<IVec2, Entity>>,
     /// The AoI we want observed: one entry per hosted realm. A world is its hosted parcels'
     /// bounding box ([`is_world_realm`]), which counts its whole area against the server's Σ-area
-    /// budget. Any other realm is its parcels consolidated into one rect per contiguous rectangular
-    /// block ([`scene_regions`]), which tile the parcel set exactly — no overlap, no
+    /// budget; with grants required it is its exact rects instead, since a grant admits nothing
+    /// outside its own. Any other realm is its parcels consolidated into one rect per contiguous
+    /// rectangular block ([`scene_regions`]), which tile the parcel set exactly — no overlap, no
     /// over-coverage — so for those consolidating is purely a wire-size win.
     aoi: Vec<pulse::SceneListenerAoi>,
     /// The AoI the server holds: what the handshake carried, then what the last update carried.
@@ -379,6 +395,7 @@ impl PulseRole {
             },
             Self::Listener(listener) => Announcement::Listener {
                 aoi: listener.aoi.clone(),
+                grant: None,
             },
         })
     }
@@ -434,6 +451,7 @@ enum Announcement {
     },
     Listener {
         aoi: Vec<pulse::SceneListenerAoi>,
+        grant: Option<pulse::SceneListenerGrant>,
     },
 }
 
@@ -448,9 +466,11 @@ impl Announcement {
                 build_handshake_request(&wallet, &server_id, profile_version, initial_state)
                     .await?,
             ),
-            Self::Listener { aoi } => pulse::client_message::Message::SceneListenerHandshake(
-                build_listener_handshake_request(&wallet, &server_id, aoi).await?,
-            ),
+            Self::Listener { aoi, grant } => {
+                pulse::client_message::Message::SceneListenerHandshake(
+                    build_listener_handshake_request(&wallet, &server_id, aoi, grant).await?,
+                )
+            }
         };
 
         Ok(pulse::ClientMessage {
@@ -589,6 +609,7 @@ impl Plugin for PulsePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(debug::PulseDebugPlugin);
         app.add_event::<PlayerTeleported>();
+        app.init_resource::<PulseListenerGrants>();
         app.add_systems(Startup, configure_pulse);
         app.add_systems(
             Update,
@@ -774,6 +795,10 @@ fn connect_pulse(
         teleport_owed: false,
         placed_realm: None,
         state: Connection::Down { respawn_at: 0.0 },
+        grant_carried: None,
+        grant_refused: false,
+        held_peers: BTreeMap::new(),
+        held_until: 0.0,
     });
 
     info!(
@@ -966,6 +991,7 @@ fn pump_pulse(
     sinks: Query<&PulseSink>,
     world_hold: Option<Res<WorldHold>>,
     mut realm_rooms: Query<&mut RoomRecovery, With<RealmRoom>>,
+    mut grants: ResMut<PulseListenerGrants>,
 ) {
     let Some(session) = session else {
         return;
@@ -992,6 +1018,10 @@ fn pump_pulse(
             recovery.failure = Some(FailureKind::IdentityConflict);
         }
     }
+    // Only a discarded grant changes which scene is listened; the rest is bookkeeping that must
+    // not wake `update_listener_aoi` every frame.
+    let tracked = grants.bypass_change_detection();
+    let discarded = follow_grant(session, &sinks, tracked, now);
     drive_connection(
         session,
         &sinks,
@@ -1000,6 +1030,7 @@ fn pump_pulse(
         in_world,
         world_hold.is_some(),
         profile_version,
+        tracked,
         now,
     );
     flush_replay(session, &sinks, &realm);
@@ -1012,8 +1043,82 @@ fn pump_pulse(
         profile_version,
         now,
     );
+    settle_held_peers(session, &sinks, now);
     retry_resyncs(session, Instant::now(), now);
     flush_listener_aoi(session, now);
+    if let (Connection::Established, Some((scene, _))) = (&session.state, &session.grant_carried) {
+        tracked.on_accepted(scene);
+    }
+    if discarded {
+        grants.set_changed();
+    }
+}
+
+/// A listener's grant against what Pulse did with it. A refused grant is discarded and the
+/// session waits in `Down` for its replacement rather than ending; a session whose grant no
+/// longer belongs to the listened scene, or was renewed, is closed so the next one carries it.
+/// Whether a grant was discarded.
+fn follow_grant(
+    session: &mut PulseSession,
+    sinks: &Query<&PulseSink>,
+    grants: &mut PulseListenerGrants,
+    now: f64,
+) -> bool {
+    let refused = std::mem::take(&mut session.grant_refused);
+    if !grants.is_required() {
+        if refused {
+            warn!("pulse: terminal disconnect — not reconnecting until restart");
+        }
+        return false;
+    }
+    grants.poll(now);
+    if refused {
+        info!("pulse: listener grant refused — waiting for a new one");
+        let discarded = session.grant_carried.take();
+        if let Some((scene, grant)) = &discarded {
+            grants.on_refused(scene, &grant.signature, now);
+        }
+        // terminal for that grant only: `drive_connection` dials again once a usable one lands
+        session.policy.reset();
+        session.state = Connection::Down { respawn_at: now };
+        return discarded.is_some();
+    }
+    let listened = grants.listened().map(|(scene, _)| scene);
+    if session.link.is_some()
+        && session
+            .grant_carried
+            .as_ref()
+            .is_some_and(|(scene, _)| Some(scene.as_str()) != listened)
+    {
+        info!("pulse: the listened scene changed — reconnecting with its grant");
+        session.grant_carried = None;
+        lost_connection(session, sinks, Failure::Unreached, now);
+        return false;
+    }
+    // Pulse ends a session at its grant's expiry: renew ahead and move over to the new grant.
+    if matches!(session.state, Connection::Established) && session.link.is_some() {
+        if let Some((scene, carried)) = session.grant_carried.clone() {
+            match grants.listened() {
+                // a grant that adds less than the renewal window would be renewed again at once
+                Some((listened, grant)) if listened == scene && outlasts(grant, &carried) => {
+                    info!("pulse: listener grant renewed — reconnecting with it");
+                    session.grant_carried = None;
+                    renew_connection(session, sinks, now);
+                }
+                _ => grants.renew_if_due(unix_millis(), now),
+            }
+        }
+    }
+    false
+}
+
+/// Whether `grant` expires at least the renewal window after `carried`.
+fn outlasts(grant: &pulse::SceneListenerGrant, carried: &pulse::SceneListenerGrant) -> bool {
+    match (expires_at_ms(grant), expires_at_ms(carried)) {
+        (Some(new), Some(old)) => new >= old.saturating_add(RENEW_WITHIN_MS),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 fn retry_resyncs(session: &mut PulseSession, now: Instant, stats_now: f64) {
@@ -1199,6 +1304,8 @@ fn drain_status(session: &mut PulseSession, sinks: &Query<&PulseSink>, now: f64)
                     );
                 }
                 taken_over |= reason == transport::PulseDisconnect::DuplicateSession;
+                session.grant_refused |=
+                    reason == transport::PulseDisconnect::SceneListenerGrantRejected;
                 let failure = Failure::Disconnected {
                     reason,
                     accepted: session.accepted,
@@ -1234,6 +1341,7 @@ fn drive_connection(
     in_world: bool,
     world_held: bool,
     profile_version: i32,
+    grants: &mut PulseListenerGrants,
     now: f64,
 ) {
     match &mut session.state {
@@ -1253,6 +1361,13 @@ fn drive_connection(
                 || now < *respawn_at
                 || wallet.address().is_none()
                 || world_held
+            {
+                return;
+            }
+            // a listener dials only with a grant it can use, when one is required
+            if matches!(session.role, PulseRole::Listener(_))
+                && grants.is_required()
+                && !grants.ready_to_dial(unix_millis(), now)
             {
                 return;
             }
@@ -1280,15 +1395,33 @@ fn drive_connection(
                 in_world,
                 now,
             );
+            // A required grant gone while the link came up (its scene removed): close and wait in
+            // `Down` for one, rather than sign a handshake Pulse can only refuse.
+            let required = Some(&*grants).filter(|grants| grants.is_required());
+            if matches!(session.role, PulseRole::Listener(_))
+                && required.is_some_and(|grants| grants.listened().is_none())
+            {
+                info!("pulse: no listener grant to sign with — closing until one arrives");
+                lost_connection(session, sinks, Failure::Unreached, now);
+                session.policy.reset();
+                session.state = Connection::Down { respawn_at: now };
+                return;
+            }
             // Nothing to announce means nothing to connect for — a listener with no scenes yet
             // would only earn a rejection for an empty AoI.
-            let Some(announcement) = session.role.announcement(profile_version, initial) else {
+            let Some(mut announcement) = session.role.announcement(profile_version, initial) else {
                 return;
             };
+            if let Announcement::Listener { grant, .. } = &mut announcement {
+                let listened = required.and_then(PulseListenerGrants::listened);
+                session.grant_carried =
+                    listened.map(|(scene, listened)| (scene.to_owned(), listened.clone()));
+                *grant = listened.map(|(_, listened)| listened.clone());
+            }
             // What the handshake carries is what the server will hold once it is accepted; a
             // change that lands while it is in flight goes out as an update afterwards — a
             // listener's AoI as one, a player's realm as a teleport on acceptance.
-            if let (Announcement::Listener { aoi }, Some(listener)) =
+            if let (Announcement::Listener { aoi, .. }, Some(listener)) =
                 (&announcement, session.role.listener_mut())
             {
                 listener.announced = aoi.clone();
@@ -1456,6 +1589,14 @@ fn drain_inbound(
                     if !for_engine(&realm) {
                         continue;
                     }
+                    // its stop may have been missed; Pulse names the emote again if it plays
+                    if session.held_peers.remove(&address) == Some(true) {
+                        session.forward(
+                            sinks,
+                            address,
+                            PlayerMessage::EmoteStop { completed: false },
+                        );
+                    }
                     session.forward_at(sinks, address, &realm, parcel, PlayerMessage::Joined);
                     bridge_profile_version(session, sinks, address, profile_version);
                 }
@@ -1524,6 +1665,8 @@ fn lost_connection(
     for wallet in session.decoder.reset() {
         session.forget(sinks, wallet);
     }
+    // a renewal that did not come back up: the peers it held go too
+    release_held_peers(session, sinks);
     session.accepted = false;
     session.state = match session.policy.next(failure, now) {
         Next::RetryAt(respawn_at) => {
@@ -1539,10 +1682,46 @@ fn lost_connection(
                 PulseRole::Player(_) => "the realm changes",
                 PulseRole::Listener(_) => "restart",
             };
-            warn!("pulse: terminal disconnect — not reconnecting until {until}");
+            // a refused grant is `follow_grant`'s to report: it may revive the session
+            if !session.grant_refused {
+                warn!("pulse: terminal disconnect — not reconnecting until {until}");
+            }
             Connection::Dead
         }
     };
+}
+
+/// Close the link to dial again with a renewed grant, holding the peers instead of dropping them.
+fn renew_connection(session: &mut PulseSession, sinks: &Query<&PulseSink>, now: f64) {
+    // an earlier renewal's leftovers were not named by the session now closing
+    release_held_peers(session, sinks);
+    session.link = None;
+    session._driver = None;
+    let emoting = session.decoder.emoting();
+    session.held_peers = session
+        .decoder
+        .reset()
+        .into_iter()
+        .map(|wallet| (wallet, emoting.contains(&wallet)))
+        .collect();
+    session.held_until = now + RENEWAL_REDIAL_SECS;
+    session.accepted = false;
+    session.policy.reset();
+    session.state = Connection::Down { respawn_at: now };
+}
+
+/// Report every peer still held from a renewal as left.
+fn release_held_peers(session: &mut PulseSession, sinks: &Query<&PulseSink>) {
+    for wallet in std::mem::take(&mut session.held_peers).into_keys() {
+        session.forget(sinks, wallet);
+    }
+}
+
+/// Let go of held peers the new session did not name in time, or that it never came up for.
+fn settle_held_peers(session: &mut PulseSession, sinks: &Query<&PulseSink>, now: f64) {
+    if now >= session.held_until {
+        release_held_peers(session, sinks);
+    }
 }
 
 /// Handle the server's `HandshakeResponse`. On success, send the first gameplay message — a
@@ -1576,6 +1755,7 @@ fn on_handshake_response(
     // A listener has no position to announce and is refused every message but `Resync`; its AoI went
     // out with the handshake.
     if matches!(session.role, PulseRole::Listener(_)) {
+        session.held_until = now + RENEWAL_SETTLE_SECS;
         return;
     }
     // Suppress the connect-time teleport while out of world — our position is provisional behind the
@@ -1628,6 +1808,7 @@ fn update_listener_aoi(
     mut announced_default: Local<Option<String>>,
     mut scene_definitions: Local<HashSet<AssetId<EntityDefinition>>>,
     mut rebuild_pending: Local<bool>,
+    grants: Res<PulseListenerGrants>,
 ) {
     // The whole map is rebuilt from scratch below, so only do it when one of its inputs moved: the
     // loaded scene definitions, the scene→context registry, a context's state landing (spawned by
@@ -1655,10 +1836,15 @@ fn update_listener_aoi(
         };
     }
     // kept until a complete rebuild, so a change seen before the listener exists is not lost
+    // With grants required, only the granted scene is announced: Pulse refuses the rest.
+    let listened = grants
+        .is_required()
+        .then(|| grants.listened().map(|(scene, _)| scene.to_owned()));
     *rebuild_pending |= definitions_changed
         || crdt_contexts.is_changed()
         || scene_realms.is_changed()
-        || !added_states.is_empty();
+        || !added_states.is_empty()
+        || (grants.is_required() && grants.is_changed());
 
     let Some(session) = session else {
         return;
@@ -1697,6 +1883,12 @@ fn update_listener_aoi(
         let Some(first) = parcels.next() else {
             continue;
         };
+        if listened
+            .as_ref()
+            .is_some_and(|scene| scene.as_deref() != Some(definition.id.as_str()))
+        {
+            continue;
+        }
         let Some(context) = crdt_contexts.try_for_scene_hash(&definition.id) else {
             continue;
         };
@@ -1776,8 +1968,9 @@ fn update_listener_aoi(
         })
         .collect();
 
-    // One entry per realm: a world as the bounding box of its hosted parcels, anything else with
-    // its parcels consolidated into one rect per contiguous rectangular block — blocks from
+    // One entry per realm: a world as the bounding box of its hosted parcels (exact rects when
+    // grants are required, since a grant admits nothing outside its own rects), anything else
+    // with its parcels consolidated into one rect per contiguous rectangular block — blocks from
     // adjacent scenes in the same realm merging is fine, the AoI is only a filter. Sorted so an
     // unchanged AoI compares equal across frames (HashMap iteration order does not). A realm whose
     // scenes have no transport yet is left out: the server rejects a realm with no rects.
@@ -1786,7 +1979,8 @@ fn update_listener_aoi(
         .iter()
         .filter(|(_, parcels)| !parcels.is_empty())
         .map(|(realm, parcels)| {
-            let parcel_rects = if is_world_realm(realm) {
+            // a grant admits only rects inside its own, so a granted scene is never boxed
+            let parcel_rects = if listened.is_none() && is_world_realm(realm) {
                 let min = parcels.keys().fold(IVec2::MAX, |a, b| a.min(*b));
                 let max = parcels.keys().fold(IVec2::MIN, |a, b| a.max(*b));
                 vec![parcel_rect(min, max)]
@@ -1815,7 +2009,8 @@ fn update_listener_aoi(
 /// is something else (renamed, or with `.dcl.eth` stripped by the worlds server that publishes it)
 /// is announced exactly. A world is announced as its bounding box, one rect however irregular it
 /// is: only the world's own scenes are inside it, so the extra parcels are empty ground, and
-/// routing still uses the exact parcels, so a peer standing there reaches no scene.
+/// routing still uses the exact parcels, so a peer standing there reaches no scene. With grants
+/// required the granted scene is announced exactly, world or not.
 fn is_world_realm(realm: &str) -> bool {
     realm.ends_with(".eth")
 }
@@ -2281,11 +2476,13 @@ async fn build_listener_handshake_request(
     wallet: &Wallet,
     server_id: &str,
     aoi: Vec<pulse::SceneListenerAoi>,
+    grant: Option<pulse::SceneListenerGrant>,
 ) -> Result<pulse::SceneListenerHandshakeRequest, String> {
     Ok(pulse::SceneListenerHandshakeRequest {
         protocol_features: 0,
         auth_chain: build_auth_chain(wallet, server_id).await?,
         aoi,
+        grant,
     })
 }
 
@@ -2306,6 +2503,14 @@ async fn build_handshake_request(
         profile_version,
         initial_state,
     })
+}
+
+fn unix_millis() -> i64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// The signed-fetch auth chain both handshakes carry: sign `connect:/{server_id}:{ts}:{}` with the

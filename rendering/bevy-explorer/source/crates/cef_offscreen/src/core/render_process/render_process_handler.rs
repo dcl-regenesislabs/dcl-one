@@ -65,6 +65,11 @@ impl ImplRenderProcessHandler for RenderProcessHandlerBuilder {
     ) {
         if let Some(g) = context.and_then(|c| c.global())
             && let Some(frame) = frame
+            // Only the page's main frame gets `window.cef`: `LISTEN_EVENTS` is shared across the
+            // render process by event id. A child frame in this process can still reach the main
+            // frame's object through `parent`, whatever its origin (the browser runs with
+            // `disable-web-security`), so the HUD page embeds no frames.
+            && frame.is_main() != 0
             && let Some(mut cef) = v8_value_create_object(
                 Some(&mut V8DefaultAccessorBuilder::build()),
                 Some(&mut V8DefaultInterceptorBuilder::build()),

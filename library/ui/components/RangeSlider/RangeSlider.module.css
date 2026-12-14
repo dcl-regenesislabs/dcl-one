@@ -1,0 +1,142 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+/* Figma's slider-range-bar, product=web: a 4px bg/hover track with the action/primary range between two 16px
+ * handles (a white dot in an action/primary ring) that grow to 20px under the pointer; disabled at 50 % opacity.
+ * The 24px thumb is the design's hit area, so the track ends 12px in from each side, under the handles' centres
+ * at the two ends. The keyboard's focus rings the handle in White 60, as slider-bar's focus. */
+@layer dcl.components {
+  .root {
+    position: relative;
+    width: 100%;
+    height: 24px;
+  }
+
+  .root[data-disabled] {
+    opacity: 0.5;
+  }
+
+  .track,
+  .range {
+    position: absolute;
+    top: 50%;
+    height: 4px;
+    border-radius: var(--dcl-radius-full);
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .track {
+    right: 12px;
+    left: 12px;
+    background: var(--dcl-bg-hover);
+  }
+
+  .range {
+    right: calc(12px + (100% - 24px) * (1 - var(--high)));
+    left: calc(12px + (100% - 24px) * var(--low));
+    background: var(--dcl-action-primary);
+  }
+
+  /* Both inputs cover the whole track; only their thumbs take the pointer, so each handle is grabbed by itself. */
+  .handle {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 24px;
+    margin: 0;
+    padding: 0;
+    -webkit-appearance: none;
+    appearance: none;
+    background: none;
+    outline: none;
+    pointer-events: none;
+  }
+
+  .handle[data-on-top] {
+    z-index: 1;
+  }
+
+  .handle::-webkit-slider-runnable-track {
+    height: 24px;
+    background: none;
+  }
+
+  .handle::-moz-range-track {
+    height: 24px;
+    background: none;
+  }
+
+  .handle::-webkit-slider-thumb {
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    border: 4px solid transparent;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-white) padding-box;
+    box-shadow: inset 0 0 0 2.5px var(--dcl-action-primary);
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+    pointer-events: auto;
+    transition:
+      border-width 120ms ease-out,
+      box-shadow 120ms ease-out;
+  }
+
+  .handle::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    border: 4px solid transparent;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-white) padding-box;
+    box-shadow: inset 0 0 0 2.5px var(--dcl-action-primary);
+    cursor: pointer;
+    pointer-events: auto;
+    transition:
+      border-width 120ms ease-out,
+      box-shadow 120ms ease-out;
+  }
+
+  .handle:disabled::-webkit-slider-thumb {
+    cursor: not-allowed;
+  }
+
+  .handle:disabled::-moz-range-thumb {
+    cursor: not-allowed;
+  }
+
+  /* Hover and pressed: 16px to 20px. A touch screen has no hover; its press still grows the handle. */
+  @media (hover: hover) {
+    .handle:not(:disabled):hover::-webkit-slider-thumb {
+      border-width: 2px;
+      box-shadow: inset 0 0 0 3px var(--dcl-action-primary);
+    }
+
+    .handle:not(:disabled):hover::-moz-range-thumb {
+      border-width: 2px;
+      box-shadow: inset 0 0 0 3px var(--dcl-action-primary);
+    }
+  }
+
+  .handle:not(:disabled):active::-webkit-slider-thumb {
+    border-width: 2px;
+    box-shadow: inset 0 0 0 3px var(--dcl-action-primary);
+  }
+
+  .handle:not(:disabled):active::-moz-range-thumb {
+    border-width: 2px;
+    box-shadow: inset 0 0 0 3px var(--dcl-action-primary);
+  }
+
+  .handle:focus-visible::-webkit-slider-thumb {
+    box-shadow:
+      inset 0 0 0 2.5px var(--dcl-action-primary),
+      0 0 0 3px var(--dcl-transparencies-white-60);
+  }
+
+  .handle:focus-visible::-moz-range-thumb {
+    box-shadow:
+      inset 0 0 0 2.5px var(--dcl-action-primary),
+      0 0 0 3px var(--dcl-transparencies-white-60);
+  }
+}

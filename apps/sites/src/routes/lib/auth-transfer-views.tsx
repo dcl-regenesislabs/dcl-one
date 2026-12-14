@@ -19,7 +19,7 @@ const EXPLORERS: Readonly<Record<number, { name: string; url: string }>> = {
 };
 
 const PLACE_NOT_VERIFIED =
-  "This account deployed the place shown above. Decentraland can't tell whether it's the place that asked you to pay \u{2014} check the location against where you are.";
+  "The place shown above is listed with this account as its owner or creator. That listing doesn't prove who made it, and Decentraland can't tell whether it's the place that asked you to pay \u{2014} check the location against where you are.";
 
 export function tipAmount(review: Extract<TransferReview, { kind: "tip" }>): string {
   return `${review.amount} MANA`;

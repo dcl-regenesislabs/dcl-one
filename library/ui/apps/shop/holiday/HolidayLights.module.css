@@ -1,0 +1,62 @@
+/* Hung from the bottom edge of the positioned bar it is placed in, full width, never in the way. The wire, socket and
+   bulb colours (the bulbs' are in HolidayLights.tsx) are the web Shop's string of lights and have no token. */
+.string {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--holiday-lights-h);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.string svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+}
+
+.wire {
+  fill: none;
+  stroke: #0d3b25;
+  stroke-width: 2;
+}
+
+.socket {
+  fill: #1a5a3a;
+}
+
+/* The glow is static, so it is drawn once into its group's layer instead of being redrawn as the bulb fades. */
+.bulb {
+  fill: var(--bulb);
+  filter: drop-shadow(0 0 4px var(--bulb)) drop-shadow(0 2px 9px var(--bulb));
+}
+
+.twinkle {
+  will-change: opacity;
+  animation: twinkle var(--twinkle-s) ease-in-out var(--twinkle-delay) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .twinkle {
+    will-change: auto;
+    animation: none;
+  }
+}
+
+/* Mostly lit, with a short dip: a string of lights that spends half its time dark reads as broken, not as twinkling. */
+@keyframes twinkle {
+  0%,
+  62%,
+  100% {
+    opacity: 1;
+  }
+  74% {
+    opacity: 0.35;
+  }
+  86% {
+    opacity: 0.9;
+  }
+}

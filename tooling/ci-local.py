@@ -108,8 +108,10 @@ def touches(changed, *patterns):
 
 
 class Step:
-    def __init__(self, name, command, nix=True, tools=()):
+    # unchecked: an exit code meaning the step passed having checked nothing; it is not cached.
+    def __init__(self, name, command, nix=True, tools=(), unchecked=None):
         self.name, self.command, self.nix, self.tools = name, command, nix, tools
+        self.unchecked = unchecked
 
 
 # The Sites /play web host: a package of its own that Sites compiles, which also runs library/shop's and
@@ -130,6 +132,12 @@ def web_steps(changed_play=True):
 # Without Nix, the steps that need the dev shell (Python 3.11+, bash 4+) are skipped rather than failed.
 STRUCTURE = [Step('ownership catalogue', 'python3 tooling/owners.py --check', tools=('python3',)),
              Step('module layers', 'bash services/catalyst/scripts/check-module-dag.sh', tools=('nix',))]
+# Pre-push only: it reads the merge base of HEAD, which the worktree holds only for a pushed commit.
+# A clone without origin/main checks nothing here, and that pass is not cached, so a run after a fetch
+# checks; structure.yml always has its base.
+UNCHECKED = 75
+MIGRATION_STEPS = Step('migration steps', 'python3 tooling/migration-immutable-check.py --allow-missing-base '
+                       f'--unchecked-exit {UNCHECKED}', tools=('python3',), unchecked=UNCHECKED)
 # The nix shell's prebuilt V8 for catalyst's pin (flake.nix); left unset outside it.
 CATALYST_V8 = '{ [ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; }'
 # The development workflow's unused-dependency check, from the flake's nixpkgs.
@@ -194,7 +202,7 @@ def image_system():
 
 
 def pre_push_steps(changed):
-    steps = [*STRUCTURE, WORKFLOW_TESTS]
+    steps = [*STRUCTURE, MIGRATION_STEPS, WORKFLOW_TESTS]
     # Pull requests run it unfiltered (its CI gate always reports); what it tests is its push.paths.
     development = triggered('development.yml', changed, event='push')
     images = triggered('apis-sites-images.yml', changed)
@@ -213,6 +221,19 @@ def pre_push_steps(changed):
                 steps.append(Step('gateway smoke', 'docker load --input .cache/gateway-image && '
                                   'python3 infra/gateway/smoke.py --revision "$(git rev-parse HEAD)" '
                                   f'--arch {arch}', tools=('docker',)))
+    # Its full build runs in CI; locally the image's own inputs are checked to evaluate.
+    if touches(changed, 'infra/packages/multiplayer.nix', 'infra/packages/default.nix',
+               'infra/containers/images.nix', '.github/workflows/multiplayer-images.yml'):
+        system = image_system()
+        steps.append(Step('multiplayer image', None if system is None else
+                          f'nix eval --raw .#packages.{system}.image-multiplayer.drvPath',
+                          tools=('nix',)))
+    if touches(changed, 'infra/packages/scene-insights.nix', 'infra/packages/default.nix',
+               'infra/containers/images.nix', '.github/workflows/scene-insights-images.yml'):
+        system = image_system()
+        steps.append(Step('scene-insights image', None if system is None else
+                          f'nix eval --raw .#packages.{system}.image-scene-insights.drvPath',
+                          tools=('nix',)))
     bevy = triggered('bevy-explorer-ci.yml', changed, event='push')
     if bevy:
         steps.append(Step('bevy-explorer formatting', 'cd rendering/bevy-explorer/source && cargo fmt --all -- --check', tools=('cargo',)))
@@ -221,6 +242,7 @@ def pre_push_steps(changed):
     if development:
         steps.append(Step('dev stack smoke', 'bash tooling/dev-smoke.sh', tools=('nix',)))
         steps += web_steps()
+        steps.append(Step('catalyst formatting', 'bash tooling/dev-fmt.sh --check', tools=('cargo',)))
         steps.append(Step('catalyst clippy', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
                           '--workspace --all-targets -- -D warnings', tools=('cargo',)))
         steps.append(Step('catalyst clippy (ts)', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
@@ -229,6 +251,8 @@ def pre_push_steps(changed):
         steps.append(Step('rust and sites e2e suites', 'bash tooling/dev-test.sh', tools=('nix',)))
     elif triggered('sdk.yml', changed):
         # the workspace clippy above covers it otherwise
+        steps.append(Step('scene cli formatting', 'bash tooling/dev-fmt.sh --check -p dcl-scene-cli',
+                          tools=('cargo',)))
         steps.append(Step('scene cli clippy', 'cd services/catalyst && cargo clippy --locked '
                           '-p dcl-scene-cli --all-targets -- -D warnings', tools=('cargo',)))
         steps.append(Step('scene cli unused dependencies', SCENE_CLI_MACHETE, tools=('nix',)))
@@ -349,6 +373,9 @@ def run_steps(label, treeish, steps):
         else:
             code = subprocess.run(['bash', '-c', f'set -e; {step.command}'], cwd=TREE, env=env).returncode
         timings.append((step.name, f'{time.monotonic() - started:.0f}s'))
+        if step.unchecked is not None and code == step.unchecked:
+            skipped.append(f'{step.name}: nothing checked; not cached')
+            continue
         if code:
             failures.append(step.name)
             break

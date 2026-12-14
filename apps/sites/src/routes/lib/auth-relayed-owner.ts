@@ -22,11 +22,19 @@ import {
 
 export type OwnerDelivery = "pending" | "delivering" | "delivered" | "failed";
 
+/**
+ * Why an owner let go without an outcome: `answered` when the request turned out to be answered elsewhere, `released`
+ * when nothing was posted and the request may still be pending.
+ */
+export type Abandonment = "answered" | "released";
+
 export type OwnerView = {
   sender: string;
   /** Null while the call is with the relayer. */
   settlement: Settlement | null;
   delivery: OwnerDelivery;
+  /** Set once the owner let go without an outcome: a page following it shows that, or looks the request up again. */
+  abandoned: Abandonment | null;
 };
 
 export type SubmissionOwner = {
@@ -37,8 +45,11 @@ export type SubmissionOwner = {
   settle: (settlement: Settlement) => void;
   /** Tells the app again, when it hasn't been told and no attempt is under way. */
   deliver: () => void;
-  /** Nothing was posted and nothing is to be told: the record is forgotten and the lock let go. */
-  abandon: () => void;
+  /**
+   * Nothing is to be recorded or told from here: the record is forgotten and the lock let go. A page following the
+   * owner is told why (`released` by default).
+   */
+  abandon: (why?: Abandonment) => void;
 };
 
 /** Posts the outcome to the auth API: true when the request now has an answer (auth-api-client.ts `deliverOutcome`). */
@@ -79,9 +90,10 @@ export function ownSubmission(
   let retries = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let ended = false;
+  let abandoned: Abandonment | null = null;
   const listeners = new Set<(view: OwnerView) => void>();
 
-  const view = (): OwnerView => ({ sender, settlement, delivery });
+  const view = (): OwnerView => ({ sender, settlement, delivery, abandoned });
   const notify = () => {
     const current = view();
     for (const listener of [...listeners]) listener(current);
@@ -99,7 +111,7 @@ export function ownSubmission(
 
   // No page shows the owner: a failed delivery is tried again a bounded number of times, and then the lock goes.
   const whileUnshown = () => {
-    if (listeners.size > 0 || delivery !== "failed" || retryTimer !== null) return;
+    if (ended || listeners.size > 0 || delivery !== "failed" || retryTimer !== null) return;
     if (retries >= retryDelaysMs.length) {
       finish();
       return;
@@ -133,13 +145,16 @@ export function ownSubmission(
     view,
     subscribe: (listener) => {
       listeners.add(listener);
+      // Shown again: the reader tells the app from the page.
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
       return () => {
         listeners.delete(listener);
         whileUnshown();
       };
     },
     settle: (next) => {
-      if (ended || settlement) return;
+      if (ended || settlement || abandoned) return;
       settlement = next;
       recorded = settleRelayedSubmission(requestId, next);
       if (recorded) letGo();
@@ -149,10 +164,13 @@ export function ownSubmission(
     deliver: () => {
       void attempt();
     },
-    abandon: () => {
-      if (ended || settlement) return;
+    abandon: (why = "released") => {
+      if (ended || settlement || abandoned) return;
+      abandoned = why;
       forgetRelayedSubmission(requestId);
       finish();
+      // A page that adopted this owner (opened again in this document) is waiting on it: it is told.
+      notify();
     },
   };
   const end = () => {

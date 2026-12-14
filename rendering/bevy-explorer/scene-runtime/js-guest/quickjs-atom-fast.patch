@@ -1,0 +1,375 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -3613,8 +3613,13 @@
+         }
+         /* try and locate an already registered atom */
+         len = str->len;
+-        h = hash_string(str, atom_type);
+-        h &= JS_ATOM_HASH_MASK;
++        if (atom_type == JS_ATOM_TYPE_STRING && str->atom_type == 0 &&
++            str->hash != 0) {
++            h = str->hash;
++        } else {
++            h = hash_string(str, atom_type);
++            h &= JS_ATOM_HASH_MASK;
++        }
+         h1 = h & (rt->atom_hash_size - 1);
+         i = rt->atom_hash[h1];
+         while (i != 0) {
+@@ -3790,6 +3795,101 @@
+     return JS_ATOM_NULL;
+ }
+ 
++/* Read-only atom lookup for an existing JSString (no interning, no refcount bump).
++ * Caches the 28-bit string hash in s->hash on non-atom strings so repeated lookups
++ * on the same key skip re-hashing. Caller must handle numeric-index strings first. */
++static inline JSAtom js_find_existing_str_atom(JSRuntime *rt, JSString *s)
++{
++    uint32_t h, h1, i, len;
++    JSAtomStruct *p;
++
++    if (s->atom_type == JS_ATOM_TYPE_STRING)
++        return js_get_atom_index(rt, s);
++    if (likely(s->atom_type == 0)) {
++        h = s->hash;
++        if (h == 0) {
++            h = hash_string(s, JS_ATOM_TYPE_STRING) & JS_ATOM_HASH_MASK;
++            if (h != 0)
++                s->hash = h;
++        }
++    } else {
++        /* the description of a symbol is the symbol's own string: its hash
++           field is the symbol's, not that of the text, and is not ours to set */
++        h = hash_string(s, JS_ATOM_TYPE_STRING) & JS_ATOM_HASH_MASK;
++    }
++    len = s->len;
++    h1 = h & (rt->atom_hash_size - 1);
++    i = rt->atom_hash[h1];
++    while (i != 0) {
++        p = rt->atom_array[i];
++        if (p->hash == h &&
++            p->atom_type == JS_ATOM_TYPE_STRING &&
++            p->len == len &&
++            js_string_memcmp(p, s, len) == 0) {
++            return i;
++        }
++        i = p->hash_next;
++    }
++    return JS_ATOM_NULL;
++}
++
++static inline JSAtom js_find_existing_str8_atom(JSRuntime *rt, const uint8_t *str, uint32_t len)
++{
++    uint32_t h, h1, i;
++    JSAtomStruct *p;
++
++    h = hash_string8(str, len, JS_ATOM_TYPE_STRING) & JS_ATOM_HASH_MASK;
++    h1 = h & (rt->atom_hash_size - 1);
++    i = rt->atom_hash[h1];
++    while (i != 0) {
++        p = rt->atom_array[i];
++        if (p->hash == h &&
++            p->atom_type == JS_ATOM_TYPE_STRING &&
++            p->len == len) {
++            if (likely(!p->is_wide_char)) {
++                if (memcmp(str8(p), str, len) == 0)
++                    return i;
++            } else {
++                const uint16_t *w = str16(p);
++                uint32_t k;
++                for (k = 0; k < len; k++) {
++                    if (w[k] != str[k])
++                        break;
++                }
++                if (k == len)
++                    return i;
++            }
++        }
++        i = p->hash_next;
++    }
++    return JS_ATOM_NULL;
++}
++
++static uint8_t *js_copy_rope8(JSValueConst val, uint8_t *dst)
++{
++    if (JS_VALUE_GET_TAG(val) == JS_TAG_STRING) {
++        JSString *s = JS_VALUE_GET_STRING(val);
++        if (s->len > 0) {
++            memcpy(dst, str8(s), s->len);
++            dst += s->len;
++        }
++        return dst;
++    } else {
++        JSStringRope *r = JS_VALUE_GET_STRING_ROPE(val);
++        dst = js_copy_rope8(r->left, dst);
++        return js_copy_rope8(r->right, dst);
++    }
++}
++
++static inline bool js_proto_chain_is_plain(JSObject *p)
++{
++    for (; p != NULL; p = p->shape->proto) {
++        if (unlikely(p->is_exotic))
++            return false;
++    }
++    return true;
++}
++
+ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
+ {
+     uint32_t i = p->hash_next;  /* atom_index */
+@@ -3845,6 +3945,8 @@
+ {
+     JSRuntime *rt = ctx->rt;
+     uint32_t n;
++    if (p->atom_type == JS_ATOM_TYPE_STRING)
++        return __JS_NewAtom(rt, p, JS_ATOM_TYPE_STRING);
+     if (is_num_string(&n, p)) {
+         if (n <= JS_ATOM_MAX_INT) {
+             js_free_string(rt, p);
+@@ -5598,8 +5700,10 @@
+         goto ret_op1;
+     }
+     if (JS_REF_COUNT(p1) == 1 && p1->is_wide_char == p2->is_wide_char
++    &&  p1->atom_type == 0
+     &&  js_malloc_usable_size(ctx, p1) >= sizeof(*p1) + ((p1->len + p2->len) << p2->is_wide_char) + 1 - p1->is_wide_char) {
+         /* Concatenate in place in available space at the end of p1 */
++        p1->hash = 0; /* dcl: a hash kept for the text as it was */
+         if (p1->is_wide_char) {
+             memcpy(str16(p1) + p1->len, str16(p2), p2->len << 1);
+             p1->len += p2->len;
+@@ -10073,6 +10177,16 @@
+         (uint32_t)JS_VALUE_GET_INT(val) <= JS_ATOM_MAX_INT) {
+         /* fast path for integer values */
+         atom = __JS_AtomFromUInt32(JS_VALUE_GET_INT(val));
++    } else if (tag == JS_TAG_STRING) {
++        JSString *p = JS_VALUE_GET_STRING(val);
++        if (p->atom_type == JS_ATOM_TYPE_STRING) {
++            atom = js_get_atom_index(ctx->rt, p);
++            if (!__JS_AtomIsConst(atom))
++                JS_REF_COUNT(p)++;
++            return atom;
++        }
++        JS_REF_COUNT(p)++;
++        atom = JS_NewAtomStr(ctx, p);
+     } else if (tag == JS_TAG_SYMBOL) {
+         JSAtomStruct *p = JS_VALUE_GET_PTR(val);
+         atom = JS_DupAtom(ctx, js_get_atom_index(ctx->rt, p));
+@@ -10167,13 +10281,92 @@
+ 
+     tag = JS_VALUE_GET_TAG(this_obj);
+     if (likely(tag == JS_TAG_OBJECT)) {
+-        if (JS_VALUE_GET_TAG(prop) == JS_TAG_INT) {
+-            JSObject *p = JS_VALUE_GET_OBJ(this_obj);
++        uint32_t ptag = JS_VALUE_GET_TAG(prop);
++        JSObject *p = JS_VALUE_GET_OBJ(this_obj);
++        if (ptag == JS_TAG_INT) {
+             uint32_t idx = JS_VALUE_GET_INT(prop);
+             JSValue val;
+             /* fast path for array and typed array access */
+             if (js_get_fast_array_element(ctx, p, idx, &val))
+                 return val;
++        } else if (ptag == JS_TAG_STRING) {
++            JSString *s = JS_VALUE_GET_STRING(prop);
++            uint32_t n;
++            if (s->atom_type == JS_ATOM_TYPE_STRING) {
++                atom = js_get_atom_index(ctx->rt, s);
++                if (likely(!p->is_exotic)) {
++                    JSProperty *pr;
++                    JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                    if (prs && likely((prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL)) {
++                        ret = js_dup(pr->u.value);
++                        JS_FreeValue(ctx, prop);
++                        return ret;
++                    }
++                }
++                ret = JS_GetPropertyInternal(ctx, this_obj, atom, this_obj, false);
++                JS_FreeValue(ctx, prop);
++                return ret;
++            }
++            if (unlikely(is_num_string(&n, s) && n <= JS_ATOM_MAX_INT)) {
++                if (js_get_fast_array_element(ctx, p, n, &ret)) {
++                    JS_FreeValue(ctx, prop);
++                    return ret;
++                }
++                atom = __JS_AtomFromUInt32(n);
++                JS_FreeValue(ctx, prop);
++                return JS_GetPropertyInternal(ctx, this_obj, atom, this_obj, false);
++            }
++            atom = js_find_existing_str_atom(ctx->rt, s);
++            if (atom != JS_ATOM_NULL) {
++                if (likely(!p->is_exotic)) {
++                    JSProperty *pr;
++                    JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                    if (prs && likely((prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL)) {
++                        ret = js_dup(pr->u.value);
++                        JS_FreeValue(ctx, prop);
++                        return ret;
++                    }
++                }
++                JS_DupAtom(ctx, atom);
++                JS_FreeValue(ctx, prop);
++                ret = JS_GetPropertyInternal(ctx, this_obj, atom, this_obj, false);
++                JS_FreeAtom(ctx, atom);
++                return ret;
++            }
++            if (likely(js_proto_chain_is_plain(p))) {
++                JS_FreeValue(ctx, prop);
++                return JS_UNDEFINED;
++            }
++        } else if (ptag == JS_TAG_STRING_ROPE) {
++            JSStringRope *r = JS_VALUE_GET_STRING_ROPE(prop);
++            if (likely(!r->is_wide_char && r->len <= 128 && r->depth <= 16)) {
++                uint8_t buf[128];
++                uint32_t len = r->len;
++                js_copy_rope8(prop, buf);
++                if (likely(len == 0 || len > 10 || !is_num(buf[0]) || (buf[0] == '0' && len != 1))) {
++                    atom = js_find_existing_str8_atom(ctx->rt, buf, len);
++                    if (atom != JS_ATOM_NULL) {
++                        if (likely(!p->is_exotic)) {
++                            JSProperty *pr;
++                            JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                            if (prs && likely((prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL)) {
++                                ret = js_dup(pr->u.value);
++                                JS_FreeValue(ctx, prop);
++                                return ret;
++                            }
++                        }
++                        JS_DupAtom(ctx, atom);
++                        JS_FreeValue(ctx, prop);
++                        ret = JS_GetPropertyInternal(ctx, this_obj, atom, this_obj, false);
++                        JS_FreeAtom(ctx, atom);
++                        return ret;
++                    }
++                    if (likely(js_proto_chain_is_plain(p))) {
++                        JS_FreeValue(ctx, prop);
++                        return JS_UNDEFINED;
++                    }
++                }
++            }
+         }
+     } else if (unlikely(tag == JS_TAG_NULL || tag == JS_TAG_UNDEFINED)) {
+         // per spec: not allowed to call ToPropertyKey before ToObject
+@@ -10952,6 +11145,29 @@
+                                JSValue prop, JSValue val, int flags)
+ {
+     if (likely(JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT &&
++               JS_VALUE_GET_TAG(prop) == JS_TAG_STRING)) {
++        JSString *s = JS_VALUE_GET_STRING(prop);
++        uint32_t n;
++        if (s->atom_type == JS_ATOM_TYPE_STRING) {
++            JSAtom atom = js_get_atom_index(ctx->rt, s);
++            int ret = JS_SetPropertyInternal(ctx, this_obj, atom, val, flags);
++            JS_FreeValue(ctx, prop);
++            return ret;
++        }
++        if (likely(!(is_num_string(&n, s) && n <= JS_ATOM_MAX_INT))) {
++            JSAtom atom = js_find_existing_str_atom(ctx->rt, s);
++            if (atom != JS_ATOM_NULL) {
++                int ret;
++                JS_DupAtom(ctx, atom);
++                JS_FreeValue(ctx, prop);
++                ret = JS_SetPropertyInternal(ctx, this_obj, atom, val, flags);
++                JS_FreeAtom(ctx, atom);
++                return ret;
++            }
++        }
++        goto slow_path;
++    }
++    if (likely(JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT &&
+                JS_VALUE_GET_TAG(prop) == JS_TAG_INT)) {
+         JSObject *p;
+         uint32_t idx;
+@@ -16538,6 +16754,61 @@
+         JS_ThrowTypeError(ctx, "invalid 'in' operand");
+         return -1;
+     }
++    if (likely(JS_VALUE_GET_TAG(op1) == JS_TAG_STRING)) {
++        JSString *s = JS_VALUE_GET_STRING(op1);
++        JSObject *p = JS_VALUE_GET_OBJ(op2);
++        uint32_t n;
++        if (s->atom_type == JS_ATOM_TYPE_STRING) {
++            atom = js_get_atom_index(ctx->rt, s);
++            if (likely(!p->is_exotic)) {
++                JSProperty *pr;
++                JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                if (prs && likely((prs->flags & JS_PROP_TMASK) != JS_PROP_VARREF)) {
++                    JS_FreeValue(ctx, op1);
++                    JS_FreeValue(ctx, op2);
++                    sp[-2] = JS_TRUE;
++                    return 0;
++                }
++            }
++            ret = JS_HasProperty(ctx, op2, atom);
++            if (ret < 0)
++                return -1;
++            JS_FreeValue(ctx, op1);
++            JS_FreeValue(ctx, op2);
++            sp[-2] = js_bool(ret);
++            return 0;
++        }
++        if (likely(!(is_num_string(&n, s) && n <= JS_ATOM_MAX_INT))) {
++            atom = js_find_existing_str_atom(ctx->rt, s);
++            if (atom != JS_ATOM_NULL) {
++                if (likely(!p->is_exotic)) {
++                    JSProperty *pr;
++                    JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                    if (prs && likely((prs->flags & JS_PROP_TMASK) != JS_PROP_VARREF)) {
++                        JS_FreeValue(ctx, op1);
++                        JS_FreeValue(ctx, op2);
++                        sp[-2] = JS_TRUE;
++                        return 0;
++                    }
++                }
++                JS_DupAtom(ctx, atom);
++                ret = JS_HasProperty(ctx, op2, atom);
++                JS_FreeAtom(ctx, atom);
++                if (ret < 0)
++                    return -1;
++                JS_FreeValue(ctx, op1);
++                JS_FreeValue(ctx, op2);
++                sp[-2] = js_bool(ret);
++                return 0;
++            }
++            if (likely(js_proto_chain_is_plain(p))) {
++                JS_FreeValue(ctx, op1);
++                JS_FreeValue(ctx, op2);
++                sp[-2] = JS_FALSE;
++                return 0;
++            }
++        }
++    }
+     atom = JS_ValueToAtom(ctx, op1);
+     if (unlikely(atom == JS_ATOM_NULL))
+         return -1;
+@@ -41911,6 +42182,30 @@
+     JSObject *p;
+     int ret;
+ 
++    if (likely(JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT && argc >= 1 &&
++               JS_VALUE_GET_TAG(argv[0]) == JS_TAG_STRING)) {
++        JSString *s = JS_VALUE_GET_STRING(argv[0]);
++        p = JS_VALUE_GET_OBJ(this_val);
++        if (likely(!p->is_exotic)) {
++            uint32_t n;
++            if (s->atom_type == JS_ATOM_TYPE_STRING) {
++                atom = js_get_atom_index(ctx->rt, s);
++            } else if (likely(!(is_num_string(&n, s) && n <= JS_ATOM_MAX_INT))) {
++                atom = js_find_existing_str_atom(ctx->rt, s);
++                if (atom == JS_ATOM_NULL)
++                    return JS_FALSE;
++            } else {
++                atom = __JS_AtomFromUInt32(n);
++            }
++            JSProperty *pr;
++            JSShapeProperty *prs = find_own_property(&pr, p, atom);
++            if (!prs)
++                return JS_FALSE;
++            if (likely((prs->flags & JS_PROP_TMASK) != JS_PROP_VARREF))
++                return JS_TRUE;
++        }
++    }
++
+     atom = JS_ValueToAtom(ctx, argv[0]); /* must be done first */
+     if (unlikely(atom == JS_ATOM_NULL))
+         return JS_EXCEPTION;

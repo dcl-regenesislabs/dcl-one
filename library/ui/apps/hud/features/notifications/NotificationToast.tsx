@@ -3,16 +3,34 @@
 // design/Toast: queueNotificationToasts() from the session, <NotificationToastHost/> mounted once.
 // Clicking a toast opens where it leads (a friend request, a passport) or the notifications panel.
 // A gift's toast takes its turn in the same queue and is drawn as the gift pill, at the top centre.
+// A friend request, an accepted one, a badge, a completed Credits goal and a gift each show with a
+// sound of their own; the other toasts are silent.
 
-import { useSyncExternalStore } from 'react'
-import type { AppNotification } from '@explorer-core/engine/protocol'
-import type { ChatState, FriendsState, NotificationsState, VoiceChatSession } from '../session/useEngineSession'
+import { EventEntry, eventEntryBadge } from '@dcl/one-ui'
+import { useEffect, useSyncExternalStore } from 'react'
+import type { AppNotification, UiSound } from '@explorer-core/engine/protocol'
+import type { ChatState, EngineSession, FriendsState, NotificationsState, VoiceChatSession } from '../session/useEngineSession'
+import { useOptionalSession } from '../session/SessionContext'
+import type { OpenExternalUrl } from '../gallery/reelActions'
 import { giftOf } from '../gifting/GiftReceivedPopup'
 import { GiftToast } from '../gifting/GiftToast'
-import { communityTarget, friendshipTarget, giftTarget, referralTarget, rewardTarget, tipTarget, streamTarget, summarize } from './summary'
+import { ago, banTarget, communityTarget, friendshipTarget, giftTarget, referralTarget, rewardTarget, tipTarget, streamTarget, summarize } from './summary'
 import styles from './NotificationToast.module.css'
 
 export const TOAST_MS = 5000
+
+const TOAST_SOUNDS: Readonly<Record<string, UiSound>> = {
+  social_service_friendship_request: 'toastFriendRequest',
+  social_service_friendship_accepted: 'toastFriendAccepted',
+  badge_granted: 'toastReward',
+  credits_goal_completed: 'toastReward'
+}
+
+/** The sound a notification's toast shows with, if it has one. */
+function toastSound(n: AppNotification): UiSound | null {
+  if (giftOf(n) != null) return 'toastGift'
+  return Object.hasOwn(TOAST_SOUNDS, n.type) ? TOAST_SOUNDS[n.type] : null
+}
 
 let queue: AppNotification[] = []
 let current: AppNotification | null = null
@@ -54,23 +72,53 @@ export function NotificationToastHost({
   notifications,
   friends,
   voiceChat,
-  chat
+  chat,
+  platformBan,
+  openExternalUrl
 }: {
   notifications: NotificationsState
   friends?: FriendsState
   voiceChat?: VoiceChatSession
   chat?: ChatState
+  platformBan?: Pick<EngineSession['platformBan'], 'recheck'>
+  openExternalUrl?: OpenExternalUrl
 }): React.JSX.Element | null {
   const n = useSyncExternalStore(subscribe, getSnapshot)
+  const playSound = useOptionalSession()?.playSound
+  const shown = n?.id
+  const sound = n != null ? toastSound(n) : null
+  // once per toast, as it shows
+  useEffect(() => {
+    if (shown != null && sound != null) playSound?.(sound)
+  }, [shown, sound, playSound])
   if (n == null) return null
   const { title, body, image, fitImage } = summarize(n)
-  const target = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n)
+  const target = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n) ?? banTarget(n, platformBan, openExternalUrl)
   const open = (): void => {
     showNext()
     if (target != null) target()
     else if (!notifications.open) notifications.toggle()
   }
   const label = body != null ? `${title}. ${body}` : title
+  const eventBadge = eventEntryBadge(n.type)
+  if (eventBadge) {
+    return (
+      <div className={styles.host} aria-live="polite">
+        <EventEntry
+          key={n.id}
+          variant="floating"
+          badge={eventBadge}
+          title={title}
+          description={body}
+          image={image}
+          time={ago(n.timestamp)}
+          openLabel={label}
+          onOpen={open}
+          onDismiss={showNext}
+        />
+      </div>
+    )
+  }
   const gift = giftOf(n)
   if (gift != null) {
     return (

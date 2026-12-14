@@ -118,10 +118,13 @@ impl Flags {
     }
 }
 pub(super) fn spawn(state: &super::SharedState, jobs: &Jobs) {
+    if state.goal_flags.source.url.is_empty() {
+        return;
+    }
     let state = Arc::clone(state);
     jobs.spawn_periodic(
         "credits-goal-flags",
-        PeriodicCfg::every(state.settings.goal_flags_source.refresh),
+        PeriodicCfg::every(state.goal_flags.source.refresh),
         move |_| {
             let state = state.clone();
             async move { state.goal_flags.refresh().await }

@@ -7,7 +7,7 @@ use chrono::NaiveDateTime;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::super::{CommsState, errors::ApiError};
+use super::super::{CommsState, STREAMING_CLEANUP_JOB, errors::ApiError};
 use crate::Address;
 use crate::gatekeeper::removed_places::{PlaceContext, RemovedPlaces};
 use crate::interfaces::{StreamingNotification, StreamingNotificationKind};
@@ -53,11 +53,14 @@ fn reconcile_bounds(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
 /// Each workflow has its own fleet lease and full execution budget. Slow owner
 /// preparation in enforcement cannot consume ingress cleanup's scheduling slot.
 pub fn spawn_jobs(state: &Arc<CommsState>, jobs: &Jobs) {
+    if !state.livekit.configured {
+        return;
+    }
     for (name, interval, workflow) in [
         ("comms-streaming-ttl", 60, Workflow::Streaming),
         ("comms-streaming-key-expiry", 600, Workflow::Keys),
         ("comms-streaming-key-recheck", 600, Workflow::Recheck),
-        ("comms-streaming-cleanup", 60, Workflow::Cleanup),
+        (STREAMING_CLEANUP_JOB, 60, Workflow::Cleanup),
     ] {
         let (state, cursor) = (state.clone(), Arc::new(parking_lot::Mutex::default()));
         jobs.spawn_periodic_leased(
@@ -67,9 +70,6 @@ pub fn spawn_jobs(state: &Arc<CommsState>, jobs: &Jobs) {
             move |ctx| {
                 let (state, cursor) = (state.clone(), cursor.clone());
                 async move {
-                    if !state.livekit.configured {
-                        return Ok(());
-                    }
                     run_budgeted(&ctx.cancel, async {
                         match workflow {
                             Workflow::Streaming => {
@@ -99,9 +99,6 @@ pub fn spawn_jobs(state: &Arc<CommsState>, jobs: &Jobs) {
     jobs.spawn_leased("comms-streaming-key-listener", move |ctx| {
         let state = state.clone();
         async move {
-            if !state.livekit.configured {
-                return Ok(());
-            }
             state.authority_hints.changed("");
             let work = async {
                 loop {

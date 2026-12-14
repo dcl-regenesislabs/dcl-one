@@ -523,10 +523,10 @@ impl SocialServiceImpl {
         context: ProcedureContext<Context>,
     ) -> Result<GetIncomingPrivateVoiceChatRequestResponse, SocialError> {
         let me = Self::caller(&context)?;
-        match context
-            .server_context
+        let ctx = &context.server_context;
+        match ctx
             .db()
-            .incoming_private_voice_chat(&me)
+            .incoming_private_voice_chat(&me, ctx.voice_settings().private_voice_chat_expiration_ms)
             .await
         {
             Ok(Some(chat)) => Ok(GetIncomingPrivateVoiceChatRequestResponse {

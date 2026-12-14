@@ -206,6 +206,8 @@ const messages = {
     '캘린더에 추가',
     'カレンダーに追加'
   ],
+  Share: ['Compartir', 'Partager', '分享', '공유', '共有'],
+  'Share on X': ['Compartir en X', 'Partager sur X', '分享到 X', 'X에 공유', 'Xで共有'],
   'Copy link': ['Copiar enlace', 'Copier le lien', '复制链接', '링크 복사', 'リンクをコピー'],
   Copied: ['Copiado', 'Copié', '已复制', '복사됨', 'コピーしました'],
   'Copied!': ['¡Copiado!', 'Copié !', '已复制！', '복사했어요!', 'コピーしました！'],
@@ -686,12 +688,12 @@ const messages = {
     '추천 웨어러블, 이모트 또는 컬렉션',
     '注目のウェアラブル、エモート、コレクション'
   ],
-  'Selected: {asset}': [
-    'Seleccionado: {asset}',
-    'Sélection : {asset}',
-    '已选择：{asset}',
-    '선택됨: {asset}',
-    '選択済み：{asset}'
+  'Selected asset': [
+    'Elemento seleccionado',
+    'Élément sélectionné',
+    '已选道具',
+    '선택한 아이템',
+    '選択済みのアイテム'
   ],
   'Remove featured asset': [
     'Quitar elemento destacado',
@@ -749,8 +751,15 @@ const messages = {
     '추천 아이템 검색 결과',
     '注目アイテムの検索結果'
   ],
-  Collection: ['Colección', 'Collection', '系列', '컬렉션', 'コレクション'],
-  Item: ['Elemento', 'Objet', '道具', '아이템', 'アイテム'],
+  Collections: ['Colecciones', 'Collections', '系列', '컬렉션', 'コレクション'],
+  Items: ['Elementos', 'Objets', '道具', '아이템', 'アイテム'],
+  'By {creator}': [
+    'Por {creator}',
+    'Par {creator}',
+    '作者：{creator}',
+    '{creator} 제작',
+    '作者：{creator}'
+  ],
   Community: ['Comunidad', 'Communauté', '社区', '커뮤니티', 'コミュニティ'],
   'Untitled community': [
     'Comunidad sin nombre',
@@ -1010,6 +1019,20 @@ const messages = {
     '다음 라이브 장면 표시',
     '次のライブシーンを表示'
   ],
+  'Show previous live events': [
+    'Mostrar eventos en vivo anteriores',
+    'Afficher les événements en direct précédents',
+    '显示上一个直播活动',
+    '이전 진행 중인 이벤트 표시',
+    '前の開催中のイベントを表示'
+  ],
+  'Show next live events': [
+    'Mostrar los siguientes eventos en vivo',
+    'Afficher les événements en direct suivants',
+    '显示下一个直播活动',
+    '다음 진행 중인 이벤트 표시',
+    '次の開催中のイベントを表示'
+  ],
   'Repeats daily': [
     'Se repite diariamente',
     'Se répète tous les jours',
@@ -1231,6 +1254,17 @@ const messages = {
     '(최근 24시간)',
     '（過去24時間）'
   ],
+  'Starting day': ['Día de inicio', 'Jour de début', '起始日期', '시작일', '開始日'],
+  'Previous month': ['Mes anterior', 'Mois précédent', '上个月', '이전 달', '前の月'],
+  'Next month': ['Mes siguiente', 'Mois suivant', '下个月', '다음 달', '次の月'],
+  'Arrow keys move between days, Home and End to the start and end of the week, Page Up and Page Down between months.':
+    [
+      'Las flechas mueven entre días, Inicio y Fin al comienzo y al final de la semana, Re Pág y Av Pág entre meses.',
+      'Les flèches passent d’un jour à l’autre, Début et Fin au début et à la fin de la semaine, Page précédente et Page suivante d’un mois à l’autre.',
+      '方向键在日期间移动，Home 和 End 移到一周的开始和结束，Page Up 和 Page Down 在月份间切换。',
+      '화살표 키로 날짜 사이를 이동하고, Home과 End로 주의 시작과 끝으로, Page Up과 Page Down으로 달 사이를 이동합니다.',
+      '矢印キーで日付間を移動し、Home と End で週の始めと終わりへ、Page Up と Page Down で月の間を移動します。'
+    ],
   Reject: ['Rechazar', 'Refuser', '拒绝', '거부', '却下する']
 } as const
 

@@ -17,65 +17,272 @@ pub fn aggregate_sales(sales: &[SignalSale]) -> HashMap<ItemKey, SaleSignal> {
     out
 }
 
-/// The old two-pass ranking over the hydrated rows: the first 60% of the
-/// slots by sale count, the rest by volume among what that pass left. Only
-/// rows the signal holds rank: a row of the other network at the same
-/// contract and item ID has no sales of its own.
-pub fn rank_trending(
-    mut items: Vec<UnifiedItem>,
-    signals: &HashMap<ItemKey, SaleSignal>,
-    first: i64,
-) -> Vec<TrendingItem> {
-    let key = |i: &UnifiedItem| {
-        (
-            i.network.db_name().to_string(),
-            i.contract_address.clone(),
-            i.item_id.clone().unwrap_or_default(),
-        )
-    };
-    items.retain(|i| signals.contains_key(&key(i)));
-    let signal = |i: &UnifiedItem| signals.get(&key(i)).cloned().unwrap_or_default();
+/// The trending slots of a page of `first`: the first 60% by sale count, the
+/// rest by volume.
+fn trending_slots(first: i64) -> (usize, usize) {
     let first_f = f64::from(crate::market::casts::clamp_i32(first));
     #[allow(
         clippy::cast_possible_truncation,
         reason = "a share of `first`, which fits i32"
     )]
     let sales_slots = (first_f * TRENDING_SALES_CUT).ceil() as i64;
-    let volume_slots = first - sales_slots;
-    items.sort_by(|a, b| {
-        let (sa, sb) = (signal(a), signal(b));
-        sb.sales
-            .cmp(&sa.sales)
-            .then(sb.volume.cmp(&sa.volume))
-            .then(a.contract_address.cmp(&b.contract_address))
-            .then(a.item_id.cmp(&b.item_id))
-            .then(a.network.db_name().cmp(b.network.db_name()))
+    (
+        crate::market::casts::page(sales_slots),
+        crate::market::casts::page(first - sales_slots),
+    )
+}
+
+/// What the trending orders compare of an item: its signal, then its
+/// contract, item ID and network name, which break ties.
+#[derive(Clone, Copy)]
+struct RankKey<'a> {
+    signal: &'a SaleSignal,
+    contract: &'a str,
+    item: &'a str,
+    network: &'a str,
+}
+
+impl<'a> RankKey<'a> {
+    fn of_key(key: &'a ItemKey, signal: &'a SaleSignal) -> Self {
+        let (network, contract, item) = key;
+        Self {
+            signal,
+            contract,
+            item,
+            network,
+        }
+    }
+
+    fn ties(self, other: Self) -> std::cmp::Ordering {
+        self.contract
+            .cmp(other.contract)
+            .then(self.item.cmp(other.item))
+            .then(self.network.cmp(other.network))
+    }
+
+    /// The sales order: sale count, then volume, both descending.
+    fn by_sales(self, other: Self) -> std::cmp::Ordering {
+        other
+            .signal
+            .sales
+            .cmp(&self.signal.sales)
+            .then(other.signal.volume.cmp(&self.signal.volume))
+            .then(self.ties(other))
+    }
+
+    /// The volume order: volume, then sale count, both descending.
+    fn by_volume(self, other: Self) -> std::cmp::Ordering {
+        other
+            .signal
+            .volume
+            .cmp(&self.signal.volume)
+            .then(other.signal.sales.cmp(&self.signal.sales))
+            .then(self.ties(other))
+    }
+}
+
+/// An item's signal key: its network, contract and item ID.
+fn unified_item_key(i: &UnifiedItem) -> ItemKey {
+    (
+        i.network.db_name().to_string(),
+        i.contract_address.clone(),
+        i.item_id.clone().unwrap_or_default(),
+    )
+}
+
+/// The old two-pass ranking over the hydrated rows: the first 60% of the
+/// slots by sale count, the rest by volume among what that pass left. Only
+/// rows the signal holds rank: a row of the other network at the same
+/// contract and item ID has no sales of its own.
+pub fn rank_trending(
+    items: Vec<UnifiedItem>,
+    signals: &HashMap<ItemKey, SaleSignal>,
+    first: i64,
+) -> Vec<TrendingItem> {
+    let mut items: Vec<(ItemKey, UnifiedItem)> = items
+        .into_iter()
+        .map(|i| (unified_item_key(&i), i))
+        .filter(|(k, _)| signals.contains_key(k))
+        .collect();
+    let (sales_slots, volume_slots) = trending_slots(first);
+    items.sort_by(|(a, _), (b, _)| {
+        RankKey::of_key(a, &signals[a]).by_sales(RankKey::of_key(b, &signals[b]))
     });
-    let rest = items.split_off(crate::market::casts::page(sales_slots).min(items.len()));
+    let rest = items.split_off(sales_slots.min(items.len()));
     let mut by_sales = items;
     let mut by_volume = rest;
-    by_volume.sort_by(|a, b| {
-        let (sa, sb) = (signal(a), signal(b));
-        sb.volume
-            .cmp(&sa.volume)
-            .then(sb.sales.cmp(&sa.sales))
-            .then(a.contract_address.cmp(&b.contract_address))
-            .then(a.item_id.cmp(&b.item_id))
-            .then(a.network.db_name().cmp(b.network.db_name()))
+    by_volume.sort_by(|(a, _), (b, _)| {
+        RankKey::of_key(a, &signals[a]).by_volume(RankKey::of_key(b, &signals[b]))
     });
-    by_volume.truncate(crate::market::casts::page(volume_slots));
+    by_volume.truncate(volume_slots);
     by_sales.extend(by_volume);
     by_sales.truncate(crate::market::casts::page(first));
     by_sales
         .into_iter()
-        .map(|item| {
-            let trending_sales = signal(&item).sales;
-            TrendingItem {
-                item,
-                trending_sales,
-            }
+        .map(|(key, item)| TrendingItem {
+            item,
+            trending_sales: signals[&key].sales,
         })
         .collect()
+}
+
+/// The signalled keys [`rank_trending`] needs hydrated, chosen round by
+/// round. Its answer over a set of hydrated rows depends on two prefixes
+/// only:
+/// - the first `sales_slots` available keys in sales order;
+/// - the first `volume_slots` available keys in volume order, skipping those
+///   sales picks.
+///
+/// Once every key up to both cut-offs has been checked, more rows change
+/// nothing: the answer equals the answer over every key. Each round takes
+/// the next keys of each order still open, twice as many as the round
+/// before (from `2 × first`), so a signal of `n` keys takes at most
+/// `2 + log2(n / (2 × first) + 1)` rounds whatever is sold out.
+pub(super) struct TrendingRounds<'a> {
+    by_sales: Vec<&'a ItemKey>,
+    by_volume: Vec<&'a ItemKey>,
+    sales_slots: usize,
+    volume_slots: usize,
+    checked: HashSet<&'a ItemKey>,
+    available: HashSet<ItemKey>,
+    round_size: usize,
+    rounds: usize,
+}
+
+impl<'a> TrendingRounds<'a> {
+    pub(super) fn new(signals: &'a HashMap<ItemKey, SaleSignal>, first: i64) -> Self {
+        let (sales_slots, volume_slots) = trending_slots(first);
+        let rank = |k: &&'a ItemKey| RankKey::of_key(k, &signals[*k]);
+        let mut by_sales: Vec<&ItemKey> = signals.keys().collect();
+        by_sales.sort_by(|a, b| rank(a).by_sales(rank(b)));
+        let mut by_volume = by_sales.clone();
+        by_volume.sort_by(|a, b| rank(a).by_volume(rank(b)));
+        Self {
+            by_sales,
+            by_volume,
+            sales_slots,
+            volume_slots,
+            checked: HashSet::new(),
+            available: HashSet::new(),
+            round_size: (2 * (sales_slots + volume_slots)).max(1),
+            rounds: 0,
+        }
+    }
+
+    /// Whether the sales prefix, and then the volume prefix, still has an
+    /// unchecked key before its cut-off. The volume prefix is decided only
+    /// once the sales picks are.
+    fn open(&self) -> (bool, bool) {
+        let mut picked: HashSet<&ItemKey> = HashSet::new();
+        for &key in &self.by_sales {
+            if picked.len() == self.sales_slots {
+                break;
+            }
+            if !self.checked.contains(key) {
+                return (true, false);
+            }
+            if self.available.contains(key) {
+                picked.insert(key);
+            }
+        }
+        let mut found = 0;
+        for &key in &self.by_volume {
+            if found == self.volume_slots {
+                break;
+            }
+            if picked.contains(key) {
+                continue;
+            }
+            if !self.checked.contains(key) {
+                return (false, true);
+            }
+            if self.available.contains(key) {
+                found += 1;
+            }
+        }
+        (false, false)
+    }
+
+    /// The keys to hydrate next, or `None` once the answer is decided. The
+    /// first round reads both orders; a later one, each order still open.
+    pub(super) fn next_batch(&mut self) -> Option<Vec<ItemKey>> {
+        let (sales_open, volume_open) = self.open();
+        if !sales_open && !volume_open {
+            return None;
+        }
+        let first_round = self.rounds == 0;
+        let mut batch: Vec<&ItemKey> = Vec::new();
+        if sales_open {
+            take_unchecked(
+                &self.by_sales,
+                &mut self.checked,
+                self.round_size,
+                &mut batch,
+            );
+        }
+        if volume_open || first_round {
+            take_unchecked(
+                &self.by_volume,
+                &mut self.checked,
+                self.round_size,
+                &mut batch,
+            );
+        }
+        self.rounds += 1;
+        self.round_size = self.round_size.saturating_mul(2);
+        let mut batch: Vec<ItemKey> = batch.into_iter().cloned().collect();
+        batch.sort_unstable();
+        Some(batch)
+    }
+
+    /// Records a round's rows: the keys that answered are available.
+    pub(super) fn hydrated(&mut self, rows: &[UnifiedItem]) {
+        self.available.extend(rows.iter().map(unified_item_key));
+    }
+}
+
+/// Moves the first `n` unchecked keys of `order` into `batch`, checked.
+fn take_unchecked<'a>(
+    order: &[&'a ItemKey],
+    checked: &mut HashSet<&'a ItemKey>,
+    n: usize,
+    batch: &mut Vec<&'a ItemKey>,
+) {
+    let next: Vec<&'a ItemKey> = order
+        .iter()
+        .copied()
+        .filter(|k| !checked.contains(k))
+        .take(n)
+        .collect();
+    for key in next {
+        checked.insert(key);
+        batch.push(key);
+    }
+}
+
+/// What the trending rounds read a batch of keys' rows with. Every batch
+/// of one hydration must read the same snapshot, or the rounds can
+/// disagree.
+pub(super) trait HydrateKeys {
+    type Error;
+    async fn hydrate(&mut self, keys: Vec<ItemKey>) -> Result<Vec<UnifiedItem>, Self::Error>;
+}
+
+/// The rows [`rank_trending`] ranks `signals` from, hydrated by `hydrator`
+/// in [`TrendingRounds`].
+pub(super) async fn hydrate_trending<H: HydrateKeys>(
+    signals: &HashMap<ItemKey, SaleSignal>,
+    first: i64,
+    hydrator: &mut H,
+) -> Result<Vec<UnifiedItem>, H::Error> {
+    let mut rounds = TrendingRounds::new(signals, first);
+    let mut items = Vec::new();
+    while let Some(batch) = rounds.next_batch() {
+        let rows = hydrator.hydrate(batch).await?;
+        rounds.hydrated(&rows);
+        items.extend(rows);
+    }
+    Ok(items)
 }
 
 /// Personal rows the rail needs before it calls itself personalised.

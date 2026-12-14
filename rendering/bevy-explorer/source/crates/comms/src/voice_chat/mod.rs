@@ -21,9 +21,10 @@ use bevy_console::ConsoleCommand;
 use common::structs::AudioSettings;
 use common::{
     rpc::RpcStreamSender,
+    scrub::credentials,
     sets::SceneSets,
     structs::{ClientWindowFocus, SystemAudio},
-    util::{redact_access_token, AsH160},
+    util::AsH160,
 };
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 #[cfg(not(target_arch = "wasm32"))]
@@ -592,7 +593,7 @@ fn drive_voice_chat(
     mut social_events: EventReader<VoiceEventReceived>,
     social: Res<SocialClient>,
     wallet: Res<Wallet>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut rooms: VoiceRoomQuery,
     participants: CallParticipants,
     mut participant_changes: CallParticipantChanges,
@@ -643,7 +644,7 @@ fn drive_voice_chat(
 
     // the social service
     for VoiceEventReceived(event) in social_events.read() {
-        debug!(target: "comms::voice_chat", "social event {}", redact_access_token(&format!("{event:?}")));
+        debug!(target: "comms::voice_chat", "social event {}", credentials(&format!("{event:?}")));
         match event {
             VoiceEvent::Connected => inputs.0.push_back(Input::SocialConnected),
             VoiceEvent::Disconnected => inputs.0.push_back(Input::SocialDisconnected),
@@ -674,7 +675,7 @@ fn drive_voice_chat(
         let mut pending = std::mem::take(&mut voice.pending);
         pending.retain_mut(|p| match (p.0)() {
             Some(reply) => {
-                debug!(target: "comms::voice_chat", "reply {}", redact_access_token(&format!("{reply:?}")));
+                debug!(target: "comms::voice_chat", "reply {}", credentials(&format!("{reply:?}")));
                 inputs.0.push_back(Input::Reply(reply));
                 false
             }
@@ -776,15 +777,15 @@ fn drive_voice_chat(
         if let Some(ring) = voice.ring.as_mut() {
             ring.tick(time.delta());
             if ring.just_finished() {
-                commands.send_event(SystemAudio(
-                    sound_clip(Sound::RingStart).unwrap_or_default().to_owned(),
+                commands.send_event(SystemAudio::new(
+                    sound_clip(Sound::RingStart).unwrap_or_default(),
                 ));
             }
         }
     }
 
     // drive; an idle tick must not mark the resource changed
-    let mut effects = voice.bypass_change_detection().state.tick(now);
+    let mut effects = Vec::new();
     let had_inputs = !inputs.0.is_empty();
     if had_inputs {
         let mut queued = std::mem::take(&mut inputs.0);
@@ -792,11 +793,12 @@ fn drive_voice_chat(
             effects.extend(voice.state.apply(input, now));
         }
     }
+    effects.extend(voice.bypass_change_detection().state.tick(now));
     let changed = had_inputs || !effects.is_empty();
     // the query cannot see a room spawned by an earlier effect of this drive
     let mut spawned: Option<Entity> = None;
     for effect in effects {
-        debug!(target: "comms::voice_chat", "effect {}", redact_access_token(&format!("{effect:?}")));
+        debug!(target: "comms::voice_chat", "effect {}", credentials(&format!("{effect:?}")));
         match effect {
             Effect::Rpc(rpc) => {
                 let (query, pending) = query(rpc);
@@ -818,7 +820,7 @@ fn drive_voice_chat(
                     commands.entity(entity).despawn();
                 }
                 let Some(("livekit", address)) = url.split_once(':') else {
-                    warn!(target: "comms::voice_chat", "unsupported voice adapter `{}`", redact_access_token(&url));
+                    warn!(target: "comms::voice_chat", "unsupported voice adapter `{}`", credentials(&url));
                     inputs.0.push_back(Input::RoomDisconnected {
                         terminal: true,
                         ending: CallEnding::Refused,
@@ -856,7 +858,7 @@ fn drive_voice_chat(
                     _ => {}
                 }
                 if let Some(clip) = sound_clip(sound) {
-                    commands.send_event(SystemAudio(clip.to_owned()));
+                    commands.send_event(SystemAudio::new(clip));
                 }
             }
             Effect::SetCallMic(enabled) => {
@@ -977,7 +979,11 @@ fn participant_metadata_changed(
     participants: Query<&CallParticipant>,
     mut inputs: ResMut<VoiceInputs>,
 ) {
-    let ParticipantMetadataChanged { participant, room } = trigger.event();
+    let ParticipantMetadataChanged {
+        participant,
+        room,
+        metadata,
+    } = trigger.event();
     let Ok(index) = rooms.get(*room) else {
         return;
     };
@@ -987,7 +993,7 @@ fn participant_metadata_changed(
     let Some(&entity) = index.get(&ParticipantIndex::key(participant.identity().as_str())) else {
         return;
     };
-    let metadata = Metadata::parse(&participant.metadata());
+    let metadata = Metadata::parse(metadata);
     let previous = participants.get(entity).ok();
     if previous.is_some_and(|p| p.metadata == metadata) {
         return;
@@ -1132,7 +1138,7 @@ mod tests {
             .init_resource::<SocialClient>()
             .init_resource::<Wallet>()
             .init_resource::<DisableSceneRoomGatekeeper>()
-            .insert_resource(Time::<()>::default())
+            .insert_resource(Time::<Real>::default())
             .init_resource::<Dials>()
             .add_observer(|_: Trigger<OnAdd, Connecting>, mut dials: ResMut<Dials>| {
                 dials.0 += 1;
@@ -1238,7 +1244,7 @@ mod tests {
 
     fn refuse(app: &mut App, room: Entity) {
         app.world_mut().entity_mut(room).remove::<Connecting>();
-        let now = app.world().resource::<Time>().elapsed_secs_f64();
+        let now = app.world().resource::<Time<Real>>().elapsed_secs_f64();
         app.world_mut().get_mut::<RoomRecovery>(room).unwrap().fail(
             now,
             crate::room_connection::AdmissionError::new(
@@ -1250,7 +1256,7 @@ mod tests {
 
     fn wait(app: &mut App, secs: f64) {
         app.world_mut()
-            .resource_mut::<Time>()
+            .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_secs_f64(secs));
         app.update();
     }

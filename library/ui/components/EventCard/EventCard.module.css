@@ -1,6 +1,4 @@
-/* Hand-written. The small card follows the design system's event-card `size=small` (default and hover,
-   live and not), through the foundations tokens. The day column card follows decentraland.org/events'
-   All Events column; no FDS capture of an event card exists. */
+/* The Events design uses size=small for upcoming events and size=large for day columns. */
 @layer dcl.reset, dcl.foundations, dcl.components;
 
 @layer dcl.components {
@@ -12,10 +10,10 @@
     border-radius: var(--dcl-radius-lg);
     background: var(--dcl-transparencies-black-40);
     color: var(--dcl-neutrals-snow);
-    /* Small cards lift and glow over 200ms. */
-    transition:
-      transform 200ms,
-      box-shadow 200ms;
+    /* Every change a hover or a focus brings runs the design's prototype motion: ease out over 250ms,
+       on the curve the Explorer HUD's cards use. No foundations token for motion. */
+    --event-card-motion-duration: 250ms;
+    --event-card-motion: var(--event-card-motion-duration) cubic-bezier(0.25, 0.46, 0.45, 0.94);
   }
 
   .card:has(.link:focus-visible) {
@@ -40,7 +38,6 @@
     position: relative;
     flex: none;
     overflow: hidden;
-    background: var(--dcl-neutrals-onix);
   }
 
   /* A dimmed card fades its cover only, so the title, host and time keep their contrast. */
@@ -62,15 +59,15 @@
   }
 
   .title {
-    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
     flex: none;
     margin: 0;
     overflow: hidden;
   }
 
   /* size=small (an Upcoming row, the phone's day list): the text on the left, centred, beside a
-     135px square cover with its own rounded corners. Tall enough for a two-line title in every state,
-     so revealing the actions on hover never resizes the card. */
+     135px square cover with its own rounded corners. The title keeps to one line, so on a device that
+     hovers the card is 135px in every state and revealing the actions never resizes or moves it. */
   .small {
     min-height: 135px;
   }
@@ -82,23 +79,39 @@
     padding: var(--dcl-space-4) var(--dcl-space-16) var(--dcl-space-4) 18px;
   }
 
-  /* The cover stays a 135px square: a taller card (every row shown on a touch screen) centres it. */
+  /* The design's 135px square. In a narrow card it gives way to the actions row, but stays a square:
+     never narrower than tall, so a cover is never cropped to a portrait. The cover follows the title in
+     the markup, so it would sit over the card link's hit area: it leaves the pointer to the link. */
   .small .media {
+    flex: 0 1 135px;
+    pointer-events: none;
     align-self: center;
-    width: 135px;
-    height: 135px;
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 1;
     border-radius: var(--dcl-radius-lg);
     background: var(--dcl-neutrals-gray);
   }
 
+  /* The actions row sets the text block's narrowest width, so the row never wraps (share stays beside
+     JUMP IN); the title, host and time take what is left and end in an ellipsis. */
+  .small .body {
+    min-width: auto;
+  }
+
+  .small .body > :not(.showOnHover) {
+    contain: inline-size;
+  }
+
   .smallTitle {
     composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
-    display: -webkit-box;
     flex: none;
     margin: 0;
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* "by UserName", muted, with no face. Its padding is the 4px under the title and half of the 16px
@@ -109,7 +122,8 @@
     padding: var(--dcl-space-4) 0 var(--dcl-space-8);
     overflow: hidden;
     color: var(--dcl-transparencies-white-60);
-    line-height: 1;
+    /* the design's 20px line for body/sm, no token */
+    line-height: 20px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -120,25 +134,28 @@
     pointer-events: none;
   }
 
-  .timeRow {
-    padding-top: var(--dcl-space-8);
-  }
-
+  /* The design's tag (light container, primary tone, with an icon): 24px tall, 26px on a desktop.
+     Its 8px above is a margin, so a folded row takes no room. */
   .smallTime {
-    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
     display: inline-flex;
     box-sizing: border-box;
     align-items: center;
     gap: var(--dcl-space-4);
     max-width: 100%;
-    margin: 0;
-    /* the design's 2px block padding (space/2), no foundations token */
-    padding: 2px var(--dcl-space-4);
+    height: var(--dcl-space-24);
+    margin: var(--dcl-space-8) 0 0;
+    padding: 0 var(--dcl-space-8);
     overflow: hidden;
-    border-radius: var(--dcl-radius-xs);
+    border-radius: var(--dcl-radius-sm);
     background: var(--dcl-transparencies-white-10);
-    line-height: 1.25;
     white-space: nowrap;
+  }
+
+  @media (min-width: 768px) {
+    .smallTime {
+      height: 26px; /* the design's desktop tag; no token */
+    }
   }
 
   .smallTime svg {
@@ -150,22 +167,20 @@
     text-overflow: ellipsis;
   }
 
-  .actionsRow {
-    padding-top: var(--dcl-space-8);
-  }
-
-  /* A live card's JUMP IN sits 20px under the title (12px gap and 8px row padding in the design). */
-  .small.isLive .actionsRow {
-    padding-top: calc(var(--dcl-space-12) + var(--dcl-space-8));
-  }
-
+  /* The 8px above the actions is a margin, so the folded row takes no room. */
   .small .actions {
     position: relative;
     z-index: 1;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: var(--dcl-space-8);
     width: fit-content;
     max-width: 100%;
+    margin-top: var(--dcl-space-8);
+  }
+
+  /* A live card's JUMP IN sits 20px under the title (12px gap and 8px row padding in the design). */
+  .small.isLive .actions {
+    margin-top: calc(var(--dcl-space-12) + var(--dcl-space-8));
   }
 
   .small .actions > * {
@@ -188,8 +203,9 @@
   }
 
   /* Live: the design's Event Live surface (#680d4a) under two Event Live glows (#e00061) rising from
-     below the card, and a 5px live bar on the leading edge. Neither colour has a foundations token
-     (the HUD keeps the surface as its own --events-card-live, outside the shared foundations). */
+     below the card, and a 5px live bar on the leading edge in the design's feedback/live red. None of
+     the three has a foundations token (the HUD keeps the surface as its own --events-card-live, outside
+     the shared foundations). */
   .small.isLive {
     background:
       radial-gradient(
@@ -213,27 +229,120 @@
     inset: 0 auto 0 0;
     z-index: 1;
     width: 5px;
-    background: var(--dcl-system-red);
+    background: var(--event-card-live);
     pointer-events: none;
   }
 
+  /* size=small-mobile (the phone's day list): the small card mirrored, cover first and the live bar on
+     the trailing edge. The text keeps its 18px inset, now beside the cover, and comes first in the
+     markup, so reading and tab order do not change. */
+  .small.coverStart {
+    flex-direction: row-reverse;
+  }
+
+  .small.coverStart.isLive::before {
+    inset-inline: auto 0;
+  }
+
+  @media (width < 768px) {
+    .small.mobileCoverStart {
+      flex-direction: row-reverse;
+    }
+
+    .small.mobileCoverStart.isLive::before {
+      inset-inline: auto 0;
+    }
+  }
+
   /* A day column: a 16:9 cover above the text. A live event is marked on its leading edge. */
+  /* size=large (a day column, My Events): a 16:9 cover with its own corners over the title, the host
+     and the start time, in a block at least 96px tall. A live card takes the Event Live surface and bar,
+     a card whose reminder is on the Remind Me surface, each with its glyph faint in the corner. */
   .day {
     flex-direction: column;
     container-type: inline-size;
   }
 
-  .day .media {
-    aspect-ratio: 16 / 9;
+  .day .cover {
+    background: var(--dcl-neutrals-onix);
   }
 
+  .day .media {
+    aspect-ratio: 16 / 9;
+    border-radius: var(--dcl-radius-lg);
+  }
+
+  /* The gaps are margins inside each row, so a folded actions row leaves none behind. */
   .day .body {
-    padding: var(--dcl-space-8) var(--dcl-space-12);
+    box-sizing: border-box;
+    justify-content: center;
+    gap: 0;
+    min-height: var(--dcl-space-96);
+    padding: 0 var(--dcl-space-16);
+  }
+
+  .day .time {
+    margin-top: var(--dcl-space-8);
+  }
+
+  .heading {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
 
   .day .title {
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* "by UserName", muted and without a face, as in the small card; the name keeps its profile link. */
+  .dayBy {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    overflow: hidden;
+    color: var(--dcl-transparencies-white-60);
+    line-height: 20px; /* the design's body/sm line; no token */
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dayName {
+    position: relative;
+    z-index: 1;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .dayName:hover {
+    text-decoration: underline;
+  }
+
+  .dayName:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  .isLive {
+    --event-card-live: #f00; /* the design's feedback/live; no token */
+  }
+
+  .day.isLive {
+    background:
+      radial-gradient(33% 25% at 50% 115%, rgb(224 0 97 / 0.35), rgb(224 0 97 / 0.105) 60%, transparent),
+      radial-gradient(53% 37% at 50% 115%, rgb(224 0 97 / 0.5), rgb(224 0 97 / 0.125) 60%, transparent),
+      #680d4a;
+  }
+
+  /* Remind Me uses its Figma palette. See a11y exception eventcard-reminder-on-contrast
+     (docs/ui-standards.md), pending Design sign-off. A small card takes it only with `reminderSurface`
+     (Sites Events), and with the day card's glow geometry, so both sizes read as the same state. */
+  .day:not(.isLive):has(.action[aria-pressed='true']),
+  .reminderSurface:not(.isLive):has(.action[aria-pressed='true']) {
+    background:
+      radial-gradient(33% 25% at 50% 115%, rgb(227 85 255 / 0.35), rgb(227 85 255 / 0.105) 60%, transparent),
+      radial-gradient(53% 37% at 50% 115%, rgb(227 85 255 / 0.5), rgb(227 85 255 / 0.125) 60%, transparent),
+      #b02eeb;
   }
 
   .day.isLive::before {
@@ -242,23 +351,65 @@
     inset: 0 auto 0 0;
     z-index: 1;
     width: 5px;
-    background: var(--dcl-brand-ruby);
+    background: var(--event-card-live);
     pointer-events: none;
   }
 
-  .day.isLive .media {
-    height: min(62.5cqw, 200px);
-    aspect-ratio: auto;
+  .decor {
+    position: absolute;
+    right: 13px;
+    bottom: 9px;
+    display: none;
+    width: 80px;
+    height: 80px;
+    color: var(--dcl-neutrals-snow);
+    opacity: 0.1;
+    pointer-events: none;
   }
 
-  .day.isLive .body {
-    background: var(--dcl-transparencies-black-60);
+  .decor svg {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
 
-  .day.isLive .actions > * {
-    position: relative;
-    z-index: 1;
+  .day.isLive .decor,
+  .day:has(.action[aria-pressed='true']) .decor {
+    display: block;
+  }
+
+  .day .reveal {
+    pointer-events: none;
+  }
+
+  .day .actions > * {
     pointer-events: auto;
+  }
+
+  /* The design's live tag and people count: 26px tags 10px under the cover's top, 16px in. */
+  .day .badges {
+    top: 10px;
+  }
+
+  .day .live,
+  .day .players {
+    height: 26px;
+  }
+
+  .day .live {
+    background: var(--event-card-live);
+    font-size: var(--dcl-font-size-label-sm-caps);
+    letter-spacing: 0.5px;
+  }
+
+  .day .players {
+    font-size: var(--dcl-font-size-body-sm-strong);
+    line-height: 1.5;
+  }
+
+  .day .players svg {
+    width: 16px;
+    height: 16px;
   }
 
   .announcement {
@@ -326,7 +477,10 @@
   .small .badges {
     /* the design's 10px inset, no spacing token */
     top: 10px;
+    right: 10px;
     left: 10px;
+    /* A cover that gave way keeps the count, under LIVE. */
+    flex-wrap: wrap;
   }
 
   .small .live {
@@ -334,6 +488,20 @@
     width: 26px;
     height: 26px;
     padding: 0;
+    background: var(--event-card-live);
+  }
+
+  /* The count is the design's 26px tag: 6px inline padding, a 16px glyph and body/sm-strong. */
+  .small .players {
+    height: 26px;
+    padding: 0 6px;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    line-height: 1.5;
+  }
+
+  .small .players svg {
+    width: 16px;
+    height: 16px;
   }
 
   .small .liveIcon {
@@ -397,30 +565,31 @@
     outline-offset: 2px;
   }
 
-  /* Start time and actions. At rest (a touch or narrow screen) the actions sit under the time. */
-
-  .footer {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--dcl-space-8);
-    margin-top: auto;
-    /* Empty footer space opens the card: only the actions themselves take the pointer. */
-    pointer-events: none;
-  }
-
+  /* The start time as the design's tag: 24px tall, 26px from tablet width. */
   .time {
     composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-8);
+    align-self: flex-start;
+    gap: var(--dcl-space-4);
     max-width: 100%;
+    height: var(--dcl-space-24);
     margin: 0;
-    padding: var(--dcl-space-4) var(--dcl-space-8);
+    padding: 0 var(--dcl-space-8);
     overflow: hidden;
     border-radius: var(--dcl-radius-sm);
-    background: var(--dcl-transparencies-black-40);
+    background: var(--dcl-transparencies-white-10);
     white-space: nowrap;
+  }
+
+  @media (min-width: 768px) {
+    .time {
+      height: 26px; /* the design's desktop tag; no token */
+    }
+  }
+
+  .time svg {
+    flex: none;
   }
 
   .time time {
@@ -432,6 +601,19 @@
     display: flex;
     align-items: center;
     gap: var(--dcl-space-4);
+  }
+
+  /* A large card's actions: 48px, the labelled one and JUMP IN taking the rest of the row. */
+  .day .actions {
+    gap: var(--dcl-space-12);
+    width: 100%;
+    margin: var(--dcl-space-12) 0 var(--dcl-space-4);
+  }
+
+  .day .actions > a:not(.action),
+  .day .labelled {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   .action {
@@ -452,6 +634,9 @@
     text-decoration: none;
     cursor: pointer;
     pointer-events: auto;
+    transition:
+      background-color var(--event-card-motion),
+      color var(--event-card-motion);
   }
 
   .action:hover:not(:disabled) {
@@ -472,105 +657,137 @@
     color: var(--dcl-brand-ruby);
   }
 
+  .day .action {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-transparencies-white-10);
+    color: var(--dcl-neutrals-snow);
+  }
+
+  .day .action:hover:not(:disabled) {
+    background: var(--dcl-transparencies-white-20);
+  }
+
+  /* The pressed reminder turns the whole card to the Remind Me surface, so its glyph stays white. */
+  .day .action[aria-pressed='true'],
+  .reminderSurface .action[aria-pressed='true'] {
+    color: var(--dcl-neutrals-snow);
+  }
+
   .labelled {
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-4);
+    justify-content: center;
+    gap: var(--dcl-space-8);
     width: auto;
-    padding-inline: var(--dcl-space-8);
+    padding-inline: var(--dcl-space-24);
   }
 
   .actionLabel {
-    composes: text627574746f6e2f736d from '../../foundations/typography/text-styles.module.css';
+    composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* A narrow column: Remind me gives up its side padding first, then its word, keeping its bell and
+     its name for assistive technology, so the row never wraps and the card keeps its height. */
+  @container (max-width: 299px) {
+    .day .labelled {
+      padding-inline: var(--dcl-space-8);
+    }
+  }
+
+  @container (max-width: 283px) {
+    .day .body {
+      padding-inline: var(--dcl-space-8);
+    }
+
+    .day .actionLabel {
+      display: none;
+    }
   }
 
   /* Hover or focus reveals future event actions over the start time. Waiting actions stay in
      the accessibility tree so they can be reached by reverse Tab. */
+  @media (hover: none), (max-width: 767px) {
+    .small.hasActions .hideOnHover {
+      display: none;
+    }
+
+    /* From a 340px card down to 320px the text insets close from the design's 18px and 16px to 12px,
+       so a phone's card keeps its full-height cover beside JUMP IN and share. */
+    .small .body {
+      padding-block: var(--dcl-space-12);
+      padding-inline: clamp(var(--dcl-space-12), 30% - 84px, 18px)
+        clamp(var(--dcl-space-12), 20% - 52px, var(--dcl-space-16));
+    }
+
+    .small .actions :is(button, a) {
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    /* The time tag sits on its line's top, so the line keeps no descender room under it: the open card's
+       text is 133px, the card keeps its 135px and its cover stays a full-height square. */
+    .smallTime {
+      vertical-align: top;
+    }
+
+    /* Without hover the actions row is always open, so the text block keeps the design's open height,
+       the hover state's 160px below; centred in it, the row sits 13.5px above the card's lower edge. */
+    .day.hasActions .body {
+      min-height: 160px;
+    }
+  }
+
   @media (hover: hover) and (min-width: 768px) {
-    .small:hover,
-    .small:focus-within {
-      transform: translateY(-4px);
-      box-shadow: 0 2px 12px 12px color-mix(in srgb, var(--dcl-neutrals-white) 30%, transparent);
+    /* A large card yields the lower 64px of its cover to the actions row: the cover's picture ends
+       64px higher and the text block grows by as much, so the card keeps its height. */
+    /* A card without a cover has nothing to yield: it keeps the actions row's room from the start. */
+    .day.hasActions:not(:has(> .media)) .body {
+      min-height: 160px;
     }
 
-    .day.isLive .media {
-      transition: height 250ms ease;
+    .day.hasActions .media {
+      transition: margin-bottom var(--event-card-motion);
     }
 
-    .day.isLive:hover .media {
-      height: min(78cqw, 260px);
+    .day.hasActions .cover {
+      height: 100%;
+      transition: height var(--event-card-motion);
     }
 
-    .day.hasActions:not(.isLive) .footer {
-      position: relative;
-      flex-direction: row;
-      align-items: center;
-      min-height: 32px;
+    .day.hasActions .cover img {
+      transition: object-position var(--event-card-motion);
     }
 
-    .day.hasActions .time {
-      transition: opacity 200ms;
+    .day.hasActions .body {
+      transition: min-height var(--event-card-motion);
     }
 
-    .day.hasActions:hover .time,
-    .day.hasActions:focus-within .time {
-      opacity: 0;
-    }
-
-    .day.hasActions:not(.isLive) .actions {
-      position: absolute;
-      inset: 0;
-      opacity: 0;
-      transform: translateY(8px);
-      transition:
-        opacity 200ms,
-        transform 200ms;
-    }
-
-    .day.hasActions:not(.isLive) .action {
-      height: 32px;
-      pointer-events: none;
-    }
-
-    .day.hasActions:not(.isLive) .action:not(.labelled) {
-      width: 32px;
-    }
-
-    @container (max-width: 224px) {
-      .day.hasActions:not(.isLive) .labelled {
-        flex-shrink: 1;
-        min-width: 0;
-        padding-inline: var(--dcl-space-4);
-      }
-
-      .day.hasActions:not(.isLive) .labelled > svg {
-        display: none;
-      }
-
-      .day.hasActions:not(.isLive) .actionLabel {
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-    }
-
-    .day.hasActions:hover .actions,
-    .day.hasActions:focus-within .actions {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .day.hasActions:hover .action,
-    .day.hasActions:focus-within .action {
-      pointer-events: auto;
+    .day.hasActions .decor {
+      transition: opacity var(--event-card-motion);
     }
 
     /* A small card folds the host away (and a live one its time) and opens the 32px actions row under
-       the time, each row's height and opacity changing together over 200ms; the actions also rise 8px.
+       the time, each row's height and opacity changing together; the actions also rise 8px.
        A folded row clips its content. */
     .small .action {
       width: 32px;
       height: 32px;
+    }
+
+    /* At rest the design sets the text 16px above the card's lower edge, 28px under the upper one;
+       with the actions open it is centred. This 12px above the title is the difference, and folds
+       away with the rows. A card with the title alone has no row to set off, and stays centred. */
+    .small .body:has(> .reveal)::before {
+      content: '';
+      flex: none;
+      height: var(--dcl-space-12);
+      transition: height var(--event-card-motion);
     }
 
     .reveal {
@@ -578,13 +795,19 @@
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: 1fr;
       transition:
-        grid-template-rows 200ms,
-        opacity 200ms,
-        transform 200ms;
+        grid-template-rows var(--event-card-motion),
+        opacity var(--event-card-motion),
+        transform var(--event-card-motion);
     }
 
     .revealInner {
       min-height: 0;
+    }
+
+    /* A small card's folded actions row still claims its width, so the cover gives way at rest, not
+       on hover, and the open row never wraps. */
+    .small .showOnHover {
+      grid-template-columns: minmax(max-content, 1fr);
     }
 
     .showOnHover {
@@ -593,33 +816,70 @@
       transform: translateY(8px);
     }
 
-    .showOnHover .revealInner,
-    .hasActions:hover .hideOnHover .revealInner,
-    .hasActions:focus-within .hideOnHover .revealInner {
+    .showOnHover .revealInner {
       overflow: hidden;
     }
 
-    .hasActions:hover .showOnHover,
-    .hasActions:focus-within .showOnHover {
-      grid-template-rows: 1fr;
-      opacity: 1;
-      transform: translateY(0);
+    /* Keep the whole action row visible while it fades out, then clip the collapsed grid. */
+    .day .showOnHover .revealInner {
+      transition: overflow 0s var(--event-card-motion-duration) allow-discrete;
     }
 
-    .hasActions:hover .showOnHover .revealInner,
-    .hasActions:focus-within .showOnHover .revealInner {
-      overflow: visible;
-    }
+    /* An action's menu may move pointer and focus into a portal. Keep its anchor and the rest of
+       the revealed card in place until the menu closes. */
+    .hasActions:is(:hover, :focus-within, :has(:where(.actions [aria-haspopup='menu'])[aria-expanded='true'])) {
+      &.day .media {
+        margin-bottom: calc(-1 * var(--dcl-space-64));
+      }
 
-    .hasActions:hover .hideOnHover,
-    .hasActions:focus-within .hideOnHover {
-      grid-template-rows: 0fr;
-      opacity: 0;
+      &.day .cover {
+        height: calc(100% - var(--dcl-space-64));
+      }
+
+      &.day .cover img {
+        /* The design keeps the subject slightly above the thumbnail's centre on reveal. */
+        object-position: 50% 45%;
+      }
+
+      &.day .body {
+        min-height: 160px; /* the design's text block with its actions; no token */
+      }
+
+      &.day .decor {
+        opacity: 0;
+      }
+
+      &.small .body::before {
+        height: 0;
+      }
+
+      .showOnHover {
+        grid-template-rows: 1fr;
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .showOnHover .revealInner {
+        overflow: visible;
+      }
+
+      &.day .showOnHover .revealInner {
+        transition-delay: 0s;
+      }
+
+      .hideOnHover {
+        grid-template-rows: 0fr;
+        opacity: 0;
+      }
+
+      .hideOnHover .revealInner {
+        overflow: hidden;
+      }
     }
   }
 
-  /* A day card has no line of its own, as in decentraland.org/events' day column. Forced colours drop
-     its background, so it takes a system-colour boundary there; the focus outline still wins. */
+  /* A day card has no line of its own. Forced colours drop its background, so it takes a system-colour
+     boundary there; the focus outline still wins. */
   @media (forced-colors: active) {
     .day {
       outline: 1px solid CanvasText;
@@ -627,24 +887,90 @@
     }
   }
 
+  /* Attendees beside the count: overlapping faces with their white ring, then "+N" on a dark disc. */
+  .attendees {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .attendees > * + * {
+    margin-inline-start: calc(-1 * var(--dcl-space-8));
+  }
+
+  .moreFaces {
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-grid;
+    place-items: center;
+    min-width: 26px;
+    height: 26px;
+    padding-inline: var(--dcl-space-4);
+    box-sizing: border-box;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-shadow);
+    color: var(--dcl-neutrals-snow);
+  }
+
+  /* size=web: the artwork alone, 16:9 inside an 8px frame, at most 750px wide. Hover fades in a 4px
+     Cerise ring on the frame; the card keeps its size in every state. */
+  .web {
+    width: 100%;
+    max-width: 750px;
+    padding: var(--dcl-space-8);
+    border-radius: var(--dcl-radius-xl);
+    background: none;
+  }
+
+  .web::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 4px;
+    border-radius: inherit;
+    background: var(--dcl-gradient-cerise);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    opacity: 0;
+    transition: opacity var(--event-card-motion);
+    pointer-events: none;
+  }
+
+  .web:hover::before,
+  .web:has(.link:focus-visible)::before {
+    opacity: 1;
+  }
+
+  /* Inside the card, so a slide that clips its overflow keeps the outline; forced colours draw it too. */
+  .web:has(.link:focus-visible) {
+    outline-offset: -2px;
+  }
+
+  .web .link {
+    display: block;
+    width: 100%;
+  }
+
+  .webImage {
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-xl);
+  }
+
   /* Under reduced motion every state changes at once, in place. */
   @media (prefers-reduced-motion: reduce) {
-    .day.isLive .media {
-      transition: none;
-    }
-
-    .card,
-    .day.hasActions .time,
-    .day.hasActions .actions,
+    .action,
+    .day.hasActions .media,
+    .day.hasActions .cover,
+    .day.hasActions .cover img,
+    .day.hasActions .body,
+    .day.hasActions .decor,
+    .small .body:has(> .reveal)::before,
+    .day .showOnHover .revealInner,
+    .web::before,
     .reveal {
       transition: none;
     }
 
-    .card:hover,
-    .card:focus-within,
-    .day.hasActions .actions,
-    .day.hasActions:hover .actions,
-    .day.hasActions:focus-within .actions,
     .showOnHover {
       transform: none;
     }

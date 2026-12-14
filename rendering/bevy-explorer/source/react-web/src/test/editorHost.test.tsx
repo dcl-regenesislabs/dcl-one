@@ -146,9 +146,9 @@ describe('editor host', () => {
     expect(source!.base).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@dcl-regenesislabs\/web-editor@\d+\.\d+\.\d+\/$/)
   })
 
-  it('offers Create in the rail\'s System panel and the menu top bar only where an editor is available; both open the Create page', async () => {
+  it('offers Create as a rail button and in the menu top bar only where an editor is available; both open the Create page', async () => {
     const navigate = vi.fn()
-    const system = (): HTMLElement => within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'System' })
+    const rail = (): HTMLElement => screen.getByRole('navigation', { name: 'Main navigation' })
     const s = fakeSession()
     const surfaces = (
       <>
@@ -159,16 +159,19 @@ describe('editor host', () => {
       </>
     )
     const plain = await renderSettled(surfaces)
-    await userEvent.click(system())
+    expect(screen.queryAllByRole('button', { name: /Create/ })).toEqual([])
+    // the System panel no longer carries a Create row in any build
+    await userEvent.click(within(rail()).getByRole('button', { name: 'System' }))
     expect(screen.queryAllByRole('button', { name: /Create/ })).toEqual([])
     plain.unmount()
 
     await renderSettled(<EditorOffered.Provider value>{surfaces}</EditorOffered.Provider>)
-    await userEvent.click(system())
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'System' })).getByRole('button', { name: 'Create' }))
+    await userEvent.click(within(rail()).getByRole('button', { name: 'Create' }))
     expect(s.create.toggle).toHaveBeenCalledTimes(1)
-    // the row closed its panel: the top bar's tab is the one Create left
-    await userEvent.click(screen.getByRole('button', { name: /Create/ }))
+    await userEvent.click(within(rail()).getByRole('button', { name: 'System' }))
+    expect(within(screen.getByRole('dialog', { name: 'System' })).queryAllByRole('button', { name: 'Create' })).toEqual([])
+    // the top bar's Create is the one outside the rail
+    await userEvent.click(screen.getAllByRole('button', { name: /Create/ }).find((b) => !rail().contains(b))!)
     expect(navigate).toHaveBeenCalledWith('create')
   })
 

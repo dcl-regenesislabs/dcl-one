@@ -6,6 +6,7 @@ use crate::gatekeeper::streaming::notifications::{
 use crate::gatekeeper::{CommsState, SharedState, admission::scene, errors::ApiError, streaming};
 use crate::interfaces::StreamingNotificationKind;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 use crate::interfaces::StreamingNotification;
@@ -16,10 +17,23 @@ use crate::{Address, world_identity::Parcel};
 #[cfg(test)]
 use chrono::NaiveDateTime;
 
+#[cfg(test)]
 async fn cleanup(
     state: &SharedState,
     feed: &RemovedPlaces,
     event: &RemovedPlace,
+) -> Result<(), ApiError> {
+    cleanup_until(state, feed, event, &CancellationToken::new()).await
+}
+
+/// One removal's cleanup. Once `cancel` fires (the lease was lost, or the
+/// process is stopping) it sends no further notice: the removal stays pending
+/// at its saved checkpoint for the process that holds the lease.
+async fn cleanup_until(
+    state: &SharedState,
+    feed: &RemovedPlaces,
+    event: &RemovedPlace,
+    cancel: &CancellationToken,
 ) -> Result<(), ApiError> {
     let mut tx = state.pool.begin().await?;
     // Serialize safety cleanup for this event.
@@ -183,6 +197,9 @@ async fn cleanup(
     }
     let key = format!("place-removed-{}", event.event_id);
     for (index, recipient) in event.recipients.iter().enumerate().skip(cursor) {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let index = i32::try_from(index)
             .map_err(|_| ApiError::internal("place notification cursor out of range"))?;
         let notice = notification(
@@ -201,7 +218,8 @@ async fn cleanup(
         let changed=sqlx::query("UPDATE explore.place_removal_pending SET recipient_cursor=$3 WHERE event_id=$1 AND recipient_cursor=$2 AND recipients_resolved")
             .bind(event.event_id).bind(index).bind(index+1).execute(&state.pool).await?;
         if changed.rows_affected() == 0 {
-            return Err(ApiError::internal("place notification checkpoint changed"));
+            // A peer advanced the immutable recipient list or acknowledged the event.
+            return Ok(());
         }
     }
     feed.acknowledge(event.event_id).await?;
@@ -487,13 +505,23 @@ pub(crate) async fn refresh(state: &CommsState) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn run_once(state: &SharedState) -> anyhow::Result<()> {
-    if let Err(error) = crate::gatekeeper::revocation::sweep(state).await {
-        tracing::warn!(%error, "world access revocation sweep retained for retry");
+/// On lease loss, leave unfinished removals due at their committed checkpoints.
+pub async fn drain_removed_places(
+    state: &SharedState,
+    cancel: &CancellationToken,
+) -> anyhow::Result<()> {
+    if cancel.is_cancelled() {
+        return Ok(());
     }
     let feed = RemovedPlaces::new(state.pool.clone());
     for event in feed.pending().await? {
-        if let Err(error) = cleanup(state, &feed, &event).await {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        if let Err(error) = cleanup_until(state, &feed, &event, cancel).await {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
             tracing::warn!(event_id = %event.event_id, place_id = %event.place_id, error = %error.message, "place cleanup retained for retry");
             feed.retry(event.event_id).await?;
         }
@@ -673,6 +701,7 @@ mod tests {
 
     struct Directory {
         fail: AtomicBool,
+        delivery_barrier: std::sync::OnceLock<tokio::sync::Barrier>,
         stub: StubDirectory,
     }
     #[async_trait::async_trait]
@@ -712,6 +741,9 @@ mod tests {
             &self,
             n: &StreamingNotification,
         ) -> Result<(), sqlx::Error> {
+            if let Some(barrier) = self.delivery_barrier.get() {
+                barrier.wait().await;
+            }
             if self.fail.load(Ordering::SeqCst) {
                 Err(sqlx::Error::PoolClosed)
             } else {
@@ -731,6 +763,7 @@ mod tests {
     async fn setup(pool: sqlx::PgPool) -> (CommsState, Arc<Directory>, RemovedPlace) {
         let directory = Arc::new(Directory {
             fail: AtomicBool::new(false),
+            delivery_barrier: Default::default(),
             stub: StubDirectory::default(),
         });
         let state = CommsState::new(
@@ -759,12 +792,78 @@ mod tests {
         let event = sqlx::query_as("SELECT event_id, place_id, owner_address, world, world_name, base_position, positions, removed_at, cleaned_at, admin_keys, recipients, recipients_resolved, recipient_cursor, notify FROM explore.place_removal_pending WHERE place_id = $1").bind(&id).fetch_one(&pool).await.unwrap();
         (state, directory, event)
     }
+
+    #[tokio::test]
+    async fn concurrent_place_drains_accept_the_same_delivery_checkpoint() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let (state, directory, event) = setup(pool.clone()).await;
+        let recipient = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        sqlx::query("UPDATE explore.place_removal_pending SET recipients_resolved=true, recipients=ARRAY[$2::text] WHERE event_id=$1")
+            .bind(event.event_id).bind(recipient).execute(&pool).await.unwrap();
+        directory
+            .delivery_barrier
+            .set(tokio::sync::Barrier::new(2))
+            .unwrap();
+        let feed = RemovedPlaces::new(pool.clone());
+        let state = Arc::new(state);
+        let (first, second) = tokio::join!(
+            cleanup(&state, &feed, &event),
+            cleanup(&state, &feed, &event)
+        );
+        first.unwrap();
+        second.unwrap();
+
+        assert_eq!(directory.stub.streaming_attempts.lock().len(), 2);
+        assert_eq!(directory.stub.streaming_notifications.lock().len(), 1);
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM explore.place_removal_pending WHERE event_id=$1)",
+        )
+        .bind(event.event_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!pending);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_pass_cleans_no_removal_and_leaves_it_due() {
+        // A database of its own: the pass takes every pending removal.
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let (state, _, event) = setup(pool.clone()).await;
+        let state = Arc::new(state);
+        let pending = || async {
+            sqlx::query_as::<_, (bool, i32)>(
+                "SELECT cleaned_at IS NOT NULL, attempts FROM explore.place_removal_pending WHERE event_id=$1",
+            )
+            .bind(event.event_id)
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        drain_removed_places(&state, &cancel).await.unwrap();
+        assert_eq!(
+            pending().await,
+            Some((false, 0)),
+            "the removal waits, with no retry delay, for the process that holds the lease"
+        );
+
+        drain_removed_places(&state, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_ne!(pending().await, Some((false, 0)), "a live pass takes it");
+    }
+
     #[tokio::test]
     async fn failed_revocation_sweep_does_not_block_cleanup_or_independent_metadata_inventory() {
         use axum::{Json, Router, extract::State, response::IntoResponse, routing::post};
         use std::sync::atomic::AtomicUsize;
-        // A database of its own: `run_once` takes every pending removal, and
-        // would clean those of the tests that share the scratch database.
+        // The drain takes every pending removal in this database.
         let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
             return;
         };
@@ -784,7 +883,10 @@ mod tests {
         state.livekit.configured = true;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let state = Arc::new(state);
-        run_once(&state).await.unwrap();
+        assert!(crate::gatekeeper::revocation::sweep(&state).await.is_err());
+        drain_removed_places(&state, &CancellationToken::new())
+            .await
+            .unwrap();
         refresh(&state).await.unwrap();
         server.abort();
         assert_eq!(

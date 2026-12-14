@@ -6,6 +6,7 @@
 // waits in prefs, so the sign-in screen's events survive the auth redirect.
 
 import { getPref, PREF, setPref } from './prefs'
+import { queryString } from './queryString'
 import { onShellMessage } from './shell'
 
 export interface QueuedEvent {
@@ -15,6 +16,10 @@ export interface QueuedEvent {
   // Minted here, so a batch re-sent after a failed hand-over keeps its ids and Segment drops the
   // duplicates; a queue persisted before it had one leaves the engine to mint.
   messageId?: string
+  // Transport-only. The engine cannot assign a wallet to a click made before sign-in.
+  preAuth?: true
+  // Transport-only. A saved event cannot establish the current deployment's eligibility.
+  restored?: true
 }
 
 export type EngineConsole = (line: string) => Promise<string>
@@ -47,7 +52,9 @@ const persist = (): void => {
 function restore(): QueuedEvent[] {
   try {
     const parsed: unknown = JSON.parse(getPref(PREF.analyticsQueue) || '[]')
-    return Array.isArray(parsed) ? parsed.filter(isQueuedEvent) : []
+    return Array.isArray(parsed)
+      ? parsed.filter(isQueuedEvent).map((event) => ({ ...event, restored: true }))
+      : []
   } catch {
     return []
   }
@@ -62,7 +69,8 @@ function isQueuedEvent(value: unknown): value is QueuedEvent {
     !Number.isNaN(Date.parse(e.timestamp)) &&
     e.properties != null &&
     typeof e.properties === 'object' &&
-    (e.messageId === undefined || typeof e.messageId === 'string')
+    (e.messageId === undefined || typeof e.messageId === 'string') &&
+    (e.preAuth === undefined || e.preAuth === true)
   )
 }
 
@@ -83,12 +91,22 @@ async function flush(): Promise<void> {
 
 // The session is the load's own: a persisted event the next load sends keeps it, over the one
 // the engine would stamp.
-export function track(event: string, properties: Record<string, unknown> = {}): void {
+export function track(event: string, properties: Record<string, unknown> = {}, options?: { preAuth?: true }): void {
   const list = items()
-  list.push({ event, properties: { ...properties, session_id: session }, timestamp: new Date().toISOString(), messageId: crypto.randomUUID() })
+  list.push({
+    event,
+    properties: { ...properties, session_id: session },
+    timestamp: new Date().toISOString(),
+    messageId: crypto.randomUUID(),
+    ...(options?.preAuth === true ? { preAuth: true } : {})
+  })
   if (list.length > QUEUE_CAP) list.splice(0, list.length - QUEUE_CAP)
   persist()
   void flush()
+}
+
+export function trackPreAuth(event: string): void {
+  track(event, {}, { preAuth: true })
 }
 
 export function screenViewed(screenName: string, extra?: Record<string, unknown>): void {
@@ -144,7 +162,7 @@ export function isAttributionParam(name: string): boolean {
 export function dropAttributionParams(also: string[] = []): void {
   const q = new URLSearchParams(location.search)
   for (const name of [...q.keys()]) if (isAttributionParam(name) || name === ANALYTICS_SESSION_PARAM || also.includes(name)) q.delete(name)
-  const search = q.size > 0 ? '?' + q.toString() : ''
+  const search = q.size > 0 ? '?' + queryString(q) : ''
   if (search !== location.search) history.replaceState(null, '', location.pathname + search + location.hash)
 }
 

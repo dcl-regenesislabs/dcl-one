@@ -27,7 +27,7 @@
 // its own Unequip and its emote is the card equipped back from the grid.
 //
 // Partial, TestEmotesPagination: the pager shows only past 16 emotes (Unity's account has more).
-// The HUD lists the ten base emotes plus the owned ones, so a base-only account has no second page;
+// The HUD lists the owned emotes, then the ten base ones, so a base-only account has no second page;
 // the scenario is then skipped with that reason, which the report counts apart from a pass.
 //
 // Beyond explorer-automation: selecting a slot that holds an emote plays it on the Backpack's own

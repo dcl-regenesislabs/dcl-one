@@ -8,6 +8,7 @@ const SET_SIZE: usize = 100;
 #[derive(Debug, Clone, Hash, Serialize, Deserialize)]
 pub struct CrdtGOEntry {
     // timestamp: SceneCrdtTimestamp,
+    #[serde(with = "common::rpc::binary_bytes")]
     pub data: Vec<u8>,
 }
 

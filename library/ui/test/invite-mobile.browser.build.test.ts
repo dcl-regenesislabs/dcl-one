@@ -62,11 +62,16 @@ describe.each([
   it('should keep the avatar above the title', () => {
     expect(measured.avatarAboveTitle).toBe(true)
   })
+
+  it('should keep the hero to one screen', () => {
+    expect(measured.heroFitsScreen).toBe(true)
+  })
 })
 
 describe.each([
   { width: 485, height: 878 },
   { width: 390, height: 640 },
+  { width: 320, height: 568 },
   { width: 320, height: 480 }
 ])(
   'when the avatar drawn in the slot is taller than a $width × $height phone',

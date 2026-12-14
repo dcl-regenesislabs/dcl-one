@@ -1,8 +1,12 @@
+import { clearReferrer } from "@/core/lib/referrer";
 import type { AuthIdentity } from "../../auth/types";
-import { signedGetJSON } from "../client";
+import { withDeadline } from "../../request-deadline";
+import { CatalystError, postJSON, signedGetJSON } from "../client";
 import { ReferralProgressStatsSchema } from "../generated-schemas/communities";
+import { checkNoProfile } from "./profile";
 
 const PATH = "/v1/referral-progress";
+const ATTRIBUTION_TIMEOUT_MS = 5_000;
 
 export type ReferralProgress = {
   /** Invited friends who count toward the rewards. */
@@ -27,6 +31,69 @@ export async function fetchReferralProgress(
     if (/^https:\/\//i.test(image.url)) rewardImages[image.tier] = image.url;
   }
   return { accepted: raw.invitedUsersAccepted, viewed: raw.invitedUsersAcceptedViewed, rewardImages };
+}
+
+type PostOutcome = "accepted" | "refused" | "transient";
+
+export function classifyReferralFailure(err: unknown): PostOutcome {
+  const status = err instanceof CatalystError ? (err.status ?? 0) : 0;
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return "refused";
+  }
+  return "transient";
+}
+
+async function postReferral(
+  identity: AuthIdentity,
+  referrer: string,
+  signal?: AbortSignal,
+): Promise<PostOutcome> {
+  try {
+    await postJSON(PATH, { referrer }, { identity, method: "POST", signal });
+    return "accepted";
+  } catch (err) {
+    const status = err instanceof CatalystError ? (err.status ?? 0) : 0;
+    console.warn(`[referral] POST failed (${status || "no answer"})`);
+    return classifyReferralFailure(err);
+  }
+}
+
+/**
+ * Attributes a brand-new account signing in from an invite link (`POST /v1/referral-progress`).
+ * Best effort under a single 5 s budget: clears the stored inviter on any final answer (accepted,
+ * refused 4xx, existing profile, or self-referral) and keeps it only on transient/network errors.
+ */
+export async function attributeInvitedSignIn(
+  identity: AuthIdentity,
+  referrer: string | null | undefined,
+  opts: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<boolean> {
+  if (!referrer) return false;
+  const inviter = referrer.toLowerCase();
+  if (identity.signer.toLowerCase() === inviter) {
+    clearReferrer();
+    return false;
+  }
+  try {
+    return await withDeadline(
+      async (deadline) => {
+        const profile = await checkNoProfile(identity.signer, { signal: deadline, fetchImpl: opts.fetchImpl });
+        if (profile === "existing") {
+          clearReferrer();
+          return false;
+        }
+        if (profile !== "new") return false;
+        const outcome = await postReferral(identity, inviter, deadline);
+        if (outcome !== "transient") clearReferrer();
+        return outcome === "accepted";
+      },
+      ATTRIBUTION_TIMEOUT_MS,
+      opts.signal,
+    );
+  } catch {
+    console.warn("[referral] attribution aborted or timed out");
+    return false;
+  }
 }
 
 export type ReferralRarity = "epic" | "legendary" | "exotic" | "mythic" | "swag";

@@ -135,9 +135,66 @@ describe('claiming, saving and failing', () => {
     expect(save.compareDocumentPosition(claim) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('shows why a save failed instead of closing', () => {
-    renderModal(UNCLAIMED, [], { saveError: 'failed to deploy to server.' })
-    expect(screen.getByText('failed to deploy to server.')).toBeTruthy()
+  // The save state is the session's, shared with the passport's editors behind the dialog.
+  const shared = () => {
+    const session = fakeSession()
+    const onClose = vi.fn()
+    const dismissSaveError = vi.fn()
+    const save = vi.fn()
+    const show = (saving: boolean, saveError: string | null) => (
+      <SessionProvider value={{ ...session, profile: fakeProfileState({ data: UNCLAIMED, saving, saveError, save, dismissSaveError }) }}>
+        <NameEditModal onClose={onClose} />
+      </SessionProvider>
+    )
+    return { onClose, dismissSaveError, save, show }
+  }
+  const typeName = async (name: string): Promise<void> => {
+    await userEvent.clear(screen.getByLabelText('Username'))
+    await userEvent.type(screen.getByLabelText('Username'), name)
+  }
+
+  it('shows why its save failed instead of closing, and closes once one lands', async () => {
+    const { onClose, show } = shared()
+    const { rerender } = render(show(false, null))
+    await typeName('mojito2')
+    await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
+    rerender(show(true, null))
+    rerender(show(false, 'failed to deploy to server.'))
+    expect(screen.getByText('failed to deploy to server.')).toBeVisible()
+    expect(onClose).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
+    rerender(show(true, null))
+    rerender(show(false, null))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("stays open through a save it did not make (an editor's, behind it)", async () => {
+    const { onClose, show } = shared()
+    const { rerender } = render(show(true, null))
+    await typeName('mojito2')
+    rerender(show(false, null))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Username')).toHaveValue('mojito2')
+  })
+
+  it("leaves an editor's refused save alone: it is neither shown here nor dismissed by typing", async () => {
+    const { dismissSaveError, show } = shared()
+    render(show(false, 'Could not save your profile.'))
+    expect(screen.queryByText('Could not save your profile.')).toBeNull()
+    await typeName('mojito2')
+    expect(dismissSaveError).not.toHaveBeenCalled()
+  })
+
+  it('takes its own refused save down as the name is changed', async () => {
+    const { dismissSaveError, show } = shared()
+    const { rerender } = render(show(false, null))
+    await typeName('mojito2')
+    await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
+    rerender(show(true, null))
+    rerender(show(false, 'name taken'))
+    await userEvent.type(screen.getByLabelText('Username'), '3')
+    expect(dismissSaveError).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a discarded draft for the same wallet and hides it from another account', async () => {
@@ -152,6 +209,7 @@ describe('claiming, saving and failing', () => {
     const { rerender } = render(renderEditor(UNCLAIMED, false, null))
     await userEvent.clear(screen.getByLabelText('Username'))
     await userEvent.type(screen.getByLabelText('Username'), 'PrivateDraft')
+    await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
     rerender(renderEditor(UNCLAIMED, true, null))
     rerender(renderEditor(null, false, error))
     expect(screen.queryByDisplayValue('PrivateDraft')).toBeNull()

@@ -17,6 +17,18 @@ describe('TextArea', () => {
     expect(screen.getByText('5/10')).toBeTruthy()
   })
 
+  it("takes the type and corners of a dropdown's control", () => {
+    render(<TextArea aria-label="About me" variant="light" size="control" />)
+    expect(screen.getByRole('textbox', { name: 'About me' }).className).toMatch(/hudAreaControl/)
+  })
+
+  it('can be a box that does not resize', () => {
+    const { rerender } = render(<TextArea aria-label="About me" resize="none" />)
+    expect(screen.getByRole('textbox', { name: 'About me' }).className).toMatch(/hudAreaFixed/)
+    rerender(<TextArea aria-label="About me" />)
+    expect(screen.getByRole('textbox', { name: 'About me' }).className).not.toMatch(/hudAreaFixed/)
+  })
+
   it('shows no counter without a maximum, or when it is not asked for', () => {
     const { rerender } = render(<TextArea aria-label="About me" defaultValue="hi" counter />)
     expect(screen.queryByText(/\d+\/\d+/)).toBeNull()

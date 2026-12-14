@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlaceCard, type PlaceCardLinkProps } from './PlaceCard'
 
 const place = {
@@ -200,6 +200,89 @@ describe('PlaceCard', () => {
     })
   })
 
+  describe('when the host opens and travels without links', () => {
+    let onSelect: ReturnType<typeof vi.fn<() => void>>
+    let onTravel: ReturnType<typeof vi.fn<() => void>>
+    let onShare: ReturnType<typeof vi.fn<() => void>>
+
+    beforeEach(() => {
+      onSelect = vi.fn()
+      onTravel = vi.fn()
+      onShare = vi.fn()
+      setup({
+        product: 'explorer',
+        href: undefined,
+        jumpHref: undefined,
+        openAction: onSelect,
+        jumpAction: onTravel,
+        jumpAccessibleLabel: 'Jump in to Genesis Plaza',
+        rating: 0,
+        friends: <span>Friends here</span>,
+        actions: <button onClick={onShare}>Share place</button>
+      })
+    })
+
+    it('should run the host actions independently', () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Genesis Plaza' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Jump in to Genesis Plaza' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Share place' }))
+      expect(onSelect).toHaveBeenCalledOnce()
+      expect(onTravel).toHaveBeenCalledOnce()
+      expect(onShare).toHaveBeenCalledOnce()
+    })
+
+    it('should show a known zero rating and the supplied friends', () => {
+      expect(screen.getByText('0%')).toBeVisible()
+      expect(screen.getByText('Friends here')).toBeVisible()
+    })
+  })
+
+  describe('when travel is blocked', () => {
+    let onTravel: ReturnType<typeof vi.fn<() => void>>
+
+    beforeEach(() => {
+      onTravel = vi.fn()
+      setup({ jumpHref: undefined, jumpAction: onTravel, jumpDisabled: true })
+    })
+
+    it('should keep the travel control disabled', () => {
+      const button = screen.getByRole('button', { name: 'Jump in' })
+      expect(button).toBeDisabled()
+      fireEvent.click(button)
+      expect(onTravel).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('when a place is invite-only', () => {
+    beforeEach(() => {
+      setup({ access: 'no-access', accessLabel: 'Invited only' })
+    })
+
+    it('should show the restriction and withhold the travel link', () => {
+      expect(screen.getByText('Invited only')).toBeVisible()
+      expect(screen.queryByRole('link', { name: 'Jump in' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('when the host provides a password action', () => {
+    let openPassword: ReturnType<typeof vi.fn<() => void>>
+
+    beforeEach(() => {
+      openPassword = vi.fn()
+      setup({
+        access: 'password',
+        accessLabel: 'Password protected',
+        accessAction: <button onClick={openPassword}>Enter password</button>
+      })
+    })
+
+    it('should call the password action without exposing direct travel', () => {
+      expect(screen.queryByRole('link', { name: 'Jump in' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Enter password' }))
+      expect(openPassword).toHaveBeenCalledOnce()
+    })
+  })
+
   describe('when it is the page\'s first card', () => {
     it('preloads the cover at high priority', () => {
       setup({ variant: 'live', priority: true })
@@ -248,7 +331,16 @@ describe('PlaceCard live motion', () => {
     expect(touch).toMatch(/\.liveBy,[^{]*\{[^}]*position: static;[^}]*opacity: 1/)
   })
 
-  it('drops the slide under reduced motion', () => {
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.liveJump \{\s*transform: none;/)
+  it('leaves the By row tappable on a touch screen, where a tap leaves the card hovered', () => {
+    const touch = mediaOf('(max-width: 990.98px), (hover: none)')
+    expect(touch).toMatch(/\.liveBy,[^{]*\.liveCard:hover \.liveBy[^{]*\{[^}]*pointer-events: auto/)
+  })
+
+  it('still hands the By row to JUMP IN on a hovering desktop', () => {
+    expect(css).toMatch(/\.liveCard:hover \.liveBy:has\(\+ \.liveJump\),\s*\.liveCard:focus-within \.liveBy:has\(\+ \.liveJump\) \{\s*opacity: 0;\s*pointer-events: none;/)
+  })
+
+  it('reveals the live rail controls immediately under reduced motion', () => {
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.liveBy,\s*\.liveJump \{\s*transition: none;\s*\}\s*\.liveJump \{\s*transform: none;/)
   })
 })

@@ -11,7 +11,7 @@ import { useRestorePersistedMode } from '../../hooks/useRestorePersistedMode';
 import { useWindowSize } from '../../hooks/useWindowSize';
 import { getConfig } from '../../lib/logic/config';
 import { useAppSelector } from '../../redux/hooks';
-import { selectDataLayerError, selectSceneInfo } from '../../redux/data-layer';
+import { isConnectionError, selectDataLayerError, selectSceneInfo } from '../../redux/data-layer';
 import { selectEngines } from '../../redux/sdk';
 import { getHiddenPanels } from '../../redux/ui';
 import { PanelName } from '../../redux/ui/types';
@@ -24,6 +24,7 @@ import { Renderer } from '../Renderer';
 import { Box } from '../Box';
 import { Toolbar } from '../Toolbar';
 import Assets from '../Assets';
+import ImportAsset from '../ImportAsset';
 import { SceneInfoPanel } from '../SceneInfoPanel';
 import UIDesigner from '../UIDesigner/UIDesigner';
 import { SdkUpgradeNotice } from '../UIDesigner/SdkUpgradeNotice';
@@ -41,7 +42,7 @@ const App = () => {
   const sdkInitialized = useAppSelector(selectEngines).inspector;
   const hiddenPanels = useAppSelector(getHiddenPanels);
   const sceneInfoContent = useAppSelector(selectSceneInfo).content;
-  const disconnected = useAppSelector(selectDataLayerError);
+  const disconnected = isConnectionError(useAppSelector(selectDataLayerError));
   const [uiState] = useInspectorUIState();
   const isUIDesigner = !hiddenPanels[PanelName.UI_DESIGNER];
   const uiEditorSupported = useMemo(() => getConfig().uiEditorSupported, []);
@@ -182,6 +183,8 @@ const App = () => {
                 {isUIDesigner ? (
                   <div className="ui-designer-bottom-bar">
                     <Palette />
+                    {/* The Assets panel, which imports dropped files in 3D, is not shown here. */}
+                    <ImportAsset />
                   </div>
                 ) : (
                   <Assets

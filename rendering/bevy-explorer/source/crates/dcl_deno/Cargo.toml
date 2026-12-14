@@ -15,7 +15,7 @@ inspect = ["fastwebsockets", "hyper"]
 [dependencies]
 common = { workspace = true }
 dcl_component = { workspace = true }
-dcl_js = { workspace = true, features = ["span_scene_loop"] }
+dcl_js = { workspace = true, features = ["span_scene_loop", "deno"] }
 dcl_types = { workspace = true }
 system_bridge = { workspace = true }
 platform = { workspace = true }

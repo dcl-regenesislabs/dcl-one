@@ -1,9 +1,9 @@
-//! Economy: the meta-transaction relay, the Landiler broker/escrow/NAME
-//! custody (the old `catalyrst-economy`) over the ONE pool
-//! (`schemas/31_economy.sql`), the ONE client (`crate::http::Outbound` for
-//! the OZ relayer, the upstream forward, the JSON-RPC endpoints and the
-//! contract-addresses JSON, every call through the SSRF guard) and
-//! `jobs::spawn_periodic` for the broker reconciler. The MANA spot archive
+//! Economy: the meta-transaction relay and NAME custody (the old
+//! `catalyrst-economy`) over the ONE pool (`schemas/31_economy.sql`), the
+//! ONE client (`crate::http::Outbound` for the OZ relayer, the upstream
+//! forward, the JSON-RPC endpoints and the contract-addresses JSON, every
+//! call through the SSRF guard) and `jobs::spawn_periodic` for the broker
+//! reconciler. The MANA spot archive
 //! (`economy.price_snapshots`, the old `catalyrst-price`) shares the schema
 //! but is not part of this module yet.
 //!
@@ -37,12 +37,12 @@
 //!   commit with `ops.admin_audit`. The economy bearer is required even while
 //!   DATA/OPS writes are disabled. This emergency exemption affects every
 //!   replica sharing the database.
-//! - `/v1/broker/*`, `/v1/escrow/*`, other `/v1/admin/*`: local ledgers
-//!   (`broker_purchases`, `escrow_actions`, `name_transfers`, claimed by
-//!   idempotency key before any broadcast) + chain, behind the admin bearer
+//! - `/v1/broker/names/*`, other `/v1/admin/*`: local ledgers
+//!   (`broker_purchases`, `name_transfers`, claimed by idempotency key
+//!   before any broadcast) + chain, behind the admin bearer
 //!   (`CATALYRST_ECONOMY_ADMIN_TOKEN`; the old loopback exemption is gone
 //!   with the per-service listener) and the write gate.
-//! - `broker-reconcile` job: the three ledgers' unsettled rows -> receipts.
+//! - `broker-reconcile` job: the two NAME ledgers' unsettled rows -> receipts.
 //! - `relayer-accounts` job (every process): the OZ relayer's account list,
 //!   which `POST /v1/transactions` refuses as the user.
 //!
@@ -56,17 +56,23 @@ pub mod admin;
 pub mod chain;
 pub mod contracts;
 pub mod contracts_addrs;
+mod creator_gas;
 pub mod eip712;
 pub mod errors;
 pub mod handlers;
 pub mod meta_tx;
+pub mod metrics;
 pub mod oracle;
 pub mod relayer;
+mod request_limit;
 pub mod rpc;
 pub mod signer;
 pub mod transaction;
 pub mod transfer_shortfall;
 pub mod upstream;
+
+#[cfg(test)]
+pub(crate) mod fake_chain;
 
 #[allow(
     clippy::cast_possible_truncation,
@@ -106,6 +112,10 @@ pub const SCHEMA: &str = "economy";
 /// The relay's per-user quota window, as the old transactions-server counted it.
 pub const QUOTA_WINDOW_SECS: i64 = 24 * 60 * 60;
 
+/// `RATE_LIMIT_MAX_REQUESTS`'s default: relay requests per client in one window.
+const DEFAULT_RATE_LIMIT_MAX_REQUESTS: std::num::NonZeroU32 =
+    std::num::NonZeroU32::new(30).unwrap();
+
 /// The request clock every statement binds (UTC, `timestamp without time zone`).
 pub fn now() -> NaiveDateTime {
     let now = chrono::Utc::now().naive_utc();
@@ -122,6 +132,10 @@ thread_local! {
     pub(crate) static REPLICA_CLOCK_SKEW_SECS: std::cell::Cell<i64> =
         const { std::cell::Cell::new(0) };
 }
+
+/// [`Settings::relay_send_ceiling`]'s room for the reads and the quota reservation around a
+/// send (the relayer-list wait, the nonce and signature checks, the RPC's own timeouts).
+pub const RELAY_SEND_MARGIN: Duration = Duration::from_secs(60);
 
 /// The old crate's env table, filled by `main.rs` from `Config` (the secrets
 /// through `<NAME>_FILE`). No `Debug`: three fields are credentials.
@@ -144,8 +158,14 @@ pub struct Settings {
     pub collections_fetch_interval: Duration,
     /// `RPC_ENDPOINT_POLYGON`: the collections chain's JSON-RPC (the old `RPC_URL`).
     pub polygon_rpc_url: Option<String>,
-    /// `MAX_GAS_PRICE_ALLOWED_IN_WEI`: the gas-price ceiling of the relay.
+    /// `MAX_GAS_PRICE_ALLOWED_IN_WEI`: the gas-price ceiling when the live flag is absent or disabled.
     pub max_gas_price_allowed_in_wei: Option<u128>,
+    /// `HTTP_TRUSTED_PROXY_CIDRS`: proxies allowed to supply the client address for the relay's burst limit.
+    pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
+    /// `RATE_LIMIT_MAX_REQUESTS` (30): relay requests per client in one window.
+    pub rate_limit_max_requests: std::num::NonZeroU32,
+    /// `RATE_LIMIT_WINDOW_MS` (60000): the relay's fixed per-client window.
+    pub rate_limit_window: Duration,
     /// `MAX_GAS_LIMIT` (1500000): the direct signer's gas cap; 0 disables it.
     pub max_gas_limit: u64,
     /// `RELAYER_MAX_FEE_PER_GAS_WEI`: the highest fee per gas the relay's collections-chain
@@ -186,8 +206,6 @@ pub struct Settings {
     pub transactions_upstream_timeout: Duration,
     /// `CATALYRST_ECONOMY_ADMIN_TOKEN` (`_FILE`): the bearer of the money routes; unset refuses them.
     pub admin_token: Option<String>,
-    /// `LANDILER_ESCROW_ADDRESS`: the one escrow broker buys may deliver to.
-    pub landiler_escrow_address: Option<String>,
     /// `NAMES_CHAIN_ID` (1), `ETH_RPC_URL` (`Config::eth_rpc_url()`), `NAMES_MAX_PRICE_WEI`.
     pub names_chain_id: u64,
     pub eth_rpc_url: Option<String>,
@@ -223,6 +241,9 @@ impl Settings {
             collections_fetch_interval: Duration::from_millis(3_600_000),
             polygon_rpc_url: None,
             max_gas_price_allowed_in_wei: None,
+            trusted_proxy_cidrs: Vec::new(),
+            rate_limit_max_requests: DEFAULT_RATE_LIMIT_MAX_REQUESTS,
+            rate_limit_window: Duration::from_secs(60),
             max_gas_limit: 1_500_000,
             relayer_max_fee_per_gas_wei: None,
             trial_mode: false,
@@ -240,7 +261,6 @@ impl Settings {
             transactions_upstream_url: None,
             transactions_upstream_timeout: upstream::DEFAULT_UPSTREAM_TIMEOUT,
             admin_token: None,
-            landiler_escrow_address: None,
             names_chain_id: 1,
             eth_rpc_url: None,
             names_signer_enabled: true,
@@ -354,6 +374,20 @@ impl Settings {
             .filter(|_| !self.trial_relay_all_wallets)
     }
 
+    /// The longest a relay can be sending one call: the OZ relayer's status checks
+    /// (`sleep × checks`) or the upstream forward's timeout, whichever is longer, after the
+    /// first read of the relayer accounts, with [`RELAY_SEND_MARGIN`] for the reads and the
+    /// reservation around the send. A direct signer answers once its transaction is sent,
+    /// well within it. An approval request's claim still in flight past it is read as
+    /// unknown: the session that took it is no longer sending.
+    pub fn relay_send_ceiling(&self) -> Duration {
+        self.oz_sleep_between_checks
+            .saturating_mul(self.oz_max_status_checks)
+            .max(self.transactions_upstream_timeout)
+            .saturating_add(self.oz_accounts_first_wait)
+            .saturating_add(RELAY_SEND_MARGIN)
+    }
+
     pub fn has_direct_broadcast(&self) -> bool {
         self.meta_tx_broadcast_enabled && Self::has(&self.relayer_private_key) && self.has_rpc()
     }
@@ -417,11 +451,6 @@ impl Settings {
                 "META_TX_BROADCAST_ENABLED=true and RELAYER_PRIVATE_KEY set, but RPC_ENDPOINT_POLYGON is empty"
             );
         }
-        if let Some(raw) = self.landiler_escrow_address.as_deref()
-            && raw.trim().parse::<Address>().is_err()
-        {
-            anyhow::bail!("LANDILER_ESCROW_ADDRESS is not a valid address");
-        }
         if oracle::exceeds_onchain_stale_tolerance(self.usd_pegged_oracle_max_age_secs) {
             tracing::warn!(
                 max_age_secs = self.usd_pegged_oracle_max_age_secs,
@@ -443,6 +472,9 @@ pub struct State {
     /// The NAMEs chain signer (Ethereum), when the key and `ETH_RPC_URL` are set.
     pub eth_signer: Option<Arc<DirectSigner>>,
     pub relayer_control: Arc<RelayerControl>,
+    /// Shared by every relay mount: [`Settings::rate_limit_max_requests`] per
+    /// fixed [`Settings::rate_limit_window`].
+    request_limit: request_limit::RequestLimiter,
 }
 
 pub type SharedState = Arc<State>;
@@ -618,6 +650,10 @@ impl State {
             chain,
             relayer_control.clone(),
         );
+        let request_limit = request_limit::RequestLimiter::new(
+            settings.rate_limit_max_requests,
+            settings.rate_limit_window,
+        );
         Ok(Self {
             pool,
             http,
@@ -626,7 +662,13 @@ impl State {
             contracts,
             eth_signer,
             relayer_control,
+            request_limit,
         })
+    }
+
+    pub fn with_flags(mut self, flags: Arc<crate::market::features::DappsFlags>) -> Self {
+        self.transaction = self.transaction.with_flags(flags);
+        self
     }
 }
 
@@ -634,7 +676,7 @@ impl State {
 /// the root and nests it under `/transactions-api`, beside the Shop's
 /// checkout and treasury routers over the same state
 /// (`shop::checkout::router`, `shop::treasury::router`), which hold the
-/// broker, escrow, NAME custody and payments routes.
+/// NAME custody and payments routes.
 ///
 /// The gate is `DATA_WRITES_ENABLED`, except under `CREDITS_TRIAL_MODE`. A
 /// trial's relay broadcasts only the trial buyers' meta-transactions (every

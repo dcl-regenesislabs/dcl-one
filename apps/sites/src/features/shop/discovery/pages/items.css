@@ -17,17 +17,6 @@
     padding: 16px var(--shop-gutter, 16px) 56px;
   }
 }
-.shop-items .shop-grid {
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 16px;
-}
-@media (max-width: 720px) {
-  .shop-items .shop-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
-}
-
 .shop-items__empty {
   display: flex;
   flex-direction: column;

@@ -286,9 +286,6 @@ fn parse_body(body: &Bytes, scope: Scope<'_>) -> Result<Value, Box<Response>> {
     if matches!(scope, Scope::Env) && !value.is_string() {
         return Err(message(StatusCode::BAD_REQUEST, "Environment variables are strings").into());
     }
-    if let Err(why) = storage::check_value(scope, value) {
-        return Err(message(StatusCode::BAD_REQUEST, why).into());
-    }
     Ok(value.clone())
 }
 
@@ -307,14 +304,12 @@ fn put_value(
         Ok(v) => v,
         Err(r) => return *r,
     };
-    match ctx.db.check_fits(scope, key, storage::value_size(&value)) {
-        Ok(Ok(())) => {}
-        Ok(Err(why)) => return message(StatusCode::BAD_REQUEST, why),
-        Err(e) => return failed(e),
-    }
     match ctx.db.set(scope, key, &value, &source_of(headers)) {
         Ok(()) if env => StatusCode::NO_CONTENT.into_response(),
         Ok(()) => json_ok(StatusCode::OK, json!({ "value": value })),
+        Err(e) if e.is::<storage::InvalidValue>() => {
+            message(StatusCode::BAD_REQUEST, e.to_string())
+        }
         Err(e) => failed(e),
     }
 }

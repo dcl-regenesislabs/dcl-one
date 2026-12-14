@@ -1,4 +1,5 @@
 //! Real database replay authority checks with independent connection pools.
+use crate::lost_commit;
 use crate::{db, gate};
 use axum::{
     Router,
@@ -390,9 +391,6 @@ async fn additive_migration_and_reapplication_preserve_consumed_requests() {
     );
     db.teardown().await;
 }
-
-#[path = "support/lost_commit.rs"]
-mod lost_commit;
 
 #[tokio::test]
 async fn lost_commit_acknowledgment_refuses_work_but_preserves_exclusion() {

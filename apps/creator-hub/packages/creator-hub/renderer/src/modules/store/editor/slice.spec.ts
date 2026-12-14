@@ -122,6 +122,62 @@ describe('editor slice SDK capability flags', () => {
     });
   });
 
+  describe('Bevy renderer support', () => {
+    const fetched = (version: string | null, path = TEST_PATH) =>
+      workspaceActions.fetchSdkCommandsVersion.fulfilled({ version }, 'request-id', path);
+
+    beforeEach(() => {
+      store.dispatch(workspaceActions.runProject.pending('request-id', PROJECT));
+    });
+
+    it('should be unknown while the scene SDK version is being read', () => {
+      expect(store.getState().editor.supportsBevyRenderer).toBeNull();
+    });
+
+    it('should be supported from SDK 7.24.0', () => {
+      store.dispatch(fetched('7.24.0'));
+
+      expect(store.getState().editor.supportsBevyRenderer).toBe(true);
+    });
+
+    it('should not be supported by an older SDK', () => {
+      store.dispatch(fetched('7.23.0'));
+
+      expect(store.getState().editor.supportsBevyRenderer).toBe(false);
+    });
+
+    it('should not be supported when the scene has no SDK', () => {
+      store.dispatch(fetched(null));
+
+      expect(store.getState().editor.supportsBevyRenderer).toBe(false);
+    });
+
+    it('should not be supported when the version cannot be read', () => {
+      store.dispatch(
+        workspaceActions.fetchSdkCommandsVersion.rejected(
+          new Error('EACCES'),
+          'request-id',
+          TEST_PATH,
+        ),
+      );
+
+      expect(store.getState().editor.supportsBevyRenderer).toBe(false);
+    });
+
+    it('should ignore a version read for a different scene', () => {
+      store.dispatch(fetched('7.23.0', '/some/other/scene'));
+
+      expect(store.getState().editor.supportsBevyRenderer).toBeNull();
+    });
+
+    it('should be unknown again when another scene starts opening', () => {
+      store.dispatch(fetched('7.30.0'));
+      store.dispatch(workspaceActions.runProject.pending('request-id', PROJECT));
+
+      expect(store.getState().editor.supportsBevyRenderer).toBeNull();
+    });
+  });
+
   describe('when a project is opened', () => {
     it('should enable the flags from a version fetch for that project', () => {
       store.dispatch(workspaceActions.runProject.pending('request-id', PROJECT));

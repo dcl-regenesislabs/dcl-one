@@ -2,3 +2,8 @@
 export function reloadPage(): void {
   window.location.reload()
 }
+
+/** Leave this page for `url`. */
+export function openPage(url: string): void {
+  window.location.assign(url)
+}

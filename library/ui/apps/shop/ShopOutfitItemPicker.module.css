@@ -9,6 +9,7 @@
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
+  /* The picker's catalogue cards keep the design system's shop-card minimum, 220px (a narrower panel holds one). */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: var(--dcl-space-12);
 }

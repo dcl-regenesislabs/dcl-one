@@ -6,7 +6,7 @@ mod tween_debug;
 use std::ops::Deref;
 
 use bevy::prelude::*;
-use common::sets::SceneSets;
+use common::sets::{PostUpdateSets, SceneSets};
 use dcl_component::{
     proto_components::{
         common::{texture_union::Tex, Texture},
@@ -301,10 +301,7 @@ impl Plugin for TweenPlugin {
                 .chain()
                 .in_set(SceneSets::PostLoop),
         );
-        app.add_systems(
-            PostUpdate,
-            update_system_tween.before(TransformSystem::TransformPropagate),
-        );
+        add_system_tween(app);
         app.add_observer(clean_scene_tween_state);
 
         #[cfg(feature = "tween_debug")]
@@ -597,6 +594,20 @@ fn set_perspective_fov(projection: &mut Option<Mut<Projection>>, fov: Option<f32
     }
 }
 
+/// Adds [`update_system_tween`] after the camera's pose for the frame is decided and before the
+/// sets that read the camera. `PostUpdateSets::CameraUpdate` writes a scene camera's pose to
+/// `SystemTween::target` every frame; copied before that write, the camera would show the last
+/// frame's pose and trail whatever it follows by a frame.
+fn add_system_tween(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        update_system_tween
+            .after(PostUpdateSets::CameraUpdate)
+            .before(PostUpdateSets::InverseKinematics)
+            .before(TransformSystem::TransformPropagate),
+    );
+}
+
 pub fn update_system_tween(
     mut commands: Commands,
     mut q: Query<(
@@ -654,6 +665,96 @@ pub fn update_system_tween(
                     );
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod system_tween_tests {
+    use super::*;
+
+    /// The pose the stand-in for the camera systems asks for in the current frame.
+    #[derive(Resource, Default)]
+    struct Wanted(Transform);
+
+    /// What `PostUpdateSets::CameraUpdate` does for a scene camera with an instant transition:
+    /// it moves the target of the tween the camera keeps, without marking it changed.
+    fn follow(mut wanted: ResMut<Wanted>, mut tweens: Query<&mut SystemTween>) {
+        wanted.0.translation.x += 0.25;
+        for mut tween in &mut tweens {
+            tween.bypass_change_detection().target = wanted.0;
+        }
+    }
+
+    fn camera_keeps_up(follow_first: bool, time: f32) -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<Wanted>();
+        let follow = follow.in_set(PostUpdateSets::CameraUpdate);
+        if follow_first {
+            app.add_systems(PostUpdate, follow);
+            add_system_tween(&mut app);
+        } else {
+            add_system_tween(&mut app);
+            app.add_systems(PostUpdate, follow);
+        }
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                SystemTween {
+                    target: Transform::default(),
+                    time,
+                    fov: None,
+                },
+            ))
+            .id();
+        (app, camera)
+    }
+
+    #[test]
+    fn an_instant_cut_shows_the_pose_of_the_frame() {
+        // in whichever order the two systems are added
+        for follow_first in [true, false] {
+            let (mut app, camera) = camera_keeps_up(follow_first, 0.0);
+            for frame in 0..4 {
+                app.update();
+                let wanted = app.world().resource::<Wanted>().0;
+                assert_eq!(
+                    *app.world().get::<Transform>(camera).unwrap(),
+                    wanted,
+                    "frame {frame}, camera systems added first: {follow_first}"
+                );
+            }
+            // the cut stays on the camera, so every later frame takes this path too
+            assert!(app.world().get::<SystemTween>(camera).is_some());
+        }
+    }
+
+    #[test]
+    fn a_blend_ends_on_the_pose_of_the_frame() {
+        for follow_first in [true, false] {
+            let (mut app, camera) = camera_keeps_up(follow_first, 0.5);
+            app.update();
+            // mid-blend the camera is between where it started and where it is wanted
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(250));
+            app.update();
+            let wanted = app.world().resource::<Wanted>().0;
+            let mid = app.world().get::<Transform>(camera).unwrap().translation.x;
+            assert!(
+                mid > 0.0 && mid < wanted.translation.x,
+                "mid-blend at {mid}, wanted {}",
+                wanted.translation.x
+            );
+            // the frame the blend ends, the camera is where that frame wants it
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(300));
+            app.update();
+            let wanted = app.world().resource::<Wanted>().0;
+            assert_eq!(*app.world().get::<Transform>(camera).unwrap(), wanted);
+            assert!(app.world().get::<SystemTween>(camera).is_none());
         }
     }
 }

@@ -12,7 +12,7 @@ import AvatarStage from "../../detail/components/AvatarStage";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
+import { fetchCatalogRowsByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";
 import PriceTag, { formatCreditsFull } from "../components/PriceTag";
 import { useSeo } from "../catalogue-document";
@@ -33,10 +33,12 @@ import {
   outfitGradient,
   outfitItemKey,
   outfitRadialGradient,
+  outfitRefKey,
   OUTFIT_ERRORS,
   parseOutfitImport,
   saveOutfit,
   thumbnailUrl,
+  resolveOutfitItem,
   toggleOutfitItem,
   uploadThumbnail,
   type Outfit,
@@ -44,6 +46,7 @@ import {
   type OutfitDraft,
 } from "./outfits";
 import signInIllustration from "./outfit-assets/signin-empty.svg";
+import { outfitRefOf } from "@shop/discovery/lib/outfitRef";
 import "./outfitstudio.css";
 import { shopReads } from "@/data/lib/shop/reads";
 
@@ -290,10 +293,30 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
   );
 
   const keys = useMemo(() => [...new Set((draft?.items ?? []).map(outfitItemKey))].sort(), [draft]);
-  const itemsQ = useShopQuery(keys.length ? ["outfit-items", ...keys] : null, (signal) => fetchCatalogByIds(keys, shopReads(signal)), { staleMs: 60_000 });
-  const byKey = useMemo(() => new Map((itemsQ.data ?? []).map((item) => [item.id.toLowerCase(), item])), [itemsQ.data]);
+  const itemsQ = useShopQuery(keys.length ? ["outfit-item-rows", ...keys] : null, (signal) => fetchCatalogRowsByIds(keys, shopReads(signal)), { staleMs: 60_000 });
+  // Each reference's own item (resolveOutfitItem): one saved without its network, at an address with an item on both
+  // networks, has none.
+  // Keyed by each reference's identity (outfitRefKey): the two networks' items at a shared address are two references.
+  const byKey = useMemo(() => {
+    const m = new Map<string, CatalogItem>();
+    for (const ref of draft?.items ?? []) {
+      const item = resolveOutfitItem(ref, itemsQ.data ?? []);
+      if (item && item !== "ambiguous") m.set(outfitRefKey(ref), item);
+    }
+    return m;
+  }, [draft, itemsQ.data]);
   const resolving = keys.length > 0 && itemsQ.isLoading && !itemsQ.data;
-  const selectedKeys = useMemo(() => new Set(keys), [keys]);
+  // The picker's rows named by the outfit: a named reference's own, and the item a reference without a network resolves to.
+  const selectedKeys = useMemo(() => {
+    const selected = new Set<string>();
+    for (const ref of draft?.items ?? []) {
+      if (ref.network) selected.add(outfitRefKey(ref));
+      const item = byKey.get(outfitRefKey(ref));
+      const named = item ? outfitRefOf(item) : null;
+      if (named) selected.add(outfitRefKey(named));
+    }
+    return selected;
+  }, [draft, byKey]);
 
   const nextItems = (item: CatalogItem) => toggleOutfitItem(draft?.items ?? [], item, byKey);
   const canPick = (item: CatalogItem) => !!item.itemId && nextItems(item).length <= MAX_OUTFIT_ITEMS;
@@ -358,7 +381,7 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
   const hasWearable =
     !!draft &&
     draft.items.some((ref) => {
-      const item = byKey.get(outfitItemKey(ref));
+      const item = byKey.get(outfitRefKey(ref));
       return !item || isWearable(item);
     });
   const canPublish = !!draft && nameValid && !!draft.thumbnailHash && gradientValid && hasWearable && draft.items.length >= MIN_OUTFIT_ITEMS && draft.items.length <= MAX_OUTFIT_ITEMS;
@@ -388,10 +411,9 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
     }
   }
 
-  const resolved = useMemo(() => (draft?.items ?? []).map((ref) => byKey.get(outfitItemKey(ref))).filter((i): i is CatalogItem => !!i), [draft, byKey]);
+  const resolved = useMemo(() => (draft?.items ?? []).map((ref) => byKey.get(outfitRefKey(ref))).filter((i): i is CatalogItem => !!i), [draft, byKey]);
   const urns = useMemo(() => resolved.filter(isWearable).map((i) => i.urn ?? itemUrn(i)).filter((u): u is NonNullable<typeof u> => !!u), [resolved]);
   const playing = playingEmote(resolved);
-  const playingKey = playing?.itemId ? outfitItemKey({ contractAddress: playing.contractAddress, itemId: playing.itemId }) : null;
   const body = draft?.bodyShape === "female" ? BASE_FEMALE : BASE_MALE;
 
   if (!draft) {
@@ -603,19 +625,19 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
             ) : (
               <ul className="shop-studio__selected">
                 {draft.items.map((ref) => {
-                  const key = outfitItemKey(ref);
+                  const key = outfitRefKey(ref);
                   const item = byKey.get(key);
                   return (
                     <li key={key} className="shop-studio__selrow" data-testid="outfit-studio-selected" data-missing={!item || undefined}>
                       {item ? <img className="shop-studio__selthumb" src={item.thumbnail} alt="" /> : <span className="shop-studio__selthumb" aria-hidden />}
                       <span className="shop-studio__selname">{item ? item.name : resolving ? " " : COPY.unavailable}</span>
-                      {key === playingKey ? (
+                      {item != null && item === playing ? (
                         <span className="shop-studio__selhint" data-testid="outfit-studio-plays-in-preview">
                           {COPY.playsInPreview}
                         </span>
                       ) : null}
-                      {item ? <PriceTag price={cardPrice(item, wallet.session)} compactView /> : null}
-                      <button type="button" className="shop-studio__iconbtn" aria-label={COPY.remove} title={COPY.remove} onClick={() => update({ items: draft.items.filter((r) => outfitItemKey(r) !== key) })}>
+                      {item ? <PriceTag price={cardPrice(item, wallet.session)} /> : null}
+                      <button type="button" className="shop-studio__iconbtn" aria-label={COPY.remove} title={COPY.remove} onClick={() => update({ items: draft.items.filter((r) => outfitRefKey(r) !== key) })}>
                         <TrashIcon size={16} />
                       </button>
                     </li>
@@ -691,24 +713,26 @@ function OutfitItemPicker({ selectedKeys, onPick, canPick }: { selectedKeys: Rea
 
   const first = PICKER_PAGE * pages;
   const q = useShopQuery(["outfit-picker", category, debounced, first], (signal) => fetchShopItems({ search: debounced || undefined, category, onSale: true, listingType: "primary", first, sortBy: "cheapest" }, shopReads(signal)), { staleMs: 60_000, keepPrevious: true });
+  // One choice per item, its network included: the two networks' items at a shared address are two choices.
   const seen = new Set<string>();
-  const items = (q.data?.items ?? []).filter((item) => {
-    if (!item.itemId) return false;
-    const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
-    if (seen.has(key)) return false;
+  const choices = (q.data?.items ?? []).flatMap((item) => {
+    const ref = outfitRefOf(item);
+    if (!ref) return [];
+    const key = outfitRefKey(ref);
+    if (seen.has(key)) return [];
     seen.add(key);
-    return true;
+    return [{ item, key }];
   });
+  const items = choices.map((c) => c.item);
   const total = q.data?.total ?? 0;
   return (
     <ShopOutfitItemPicker
       category={category} query={query} onQuery={setQuery}
       onCategory={(key) => { setCategory(key); setQuery(""); }}
-      choices={items.map((item) => {
-        const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
+      choices={choices.map(({ item, key }) => {
         const selected = selectedKeys.has(key);
         return { key, name: item.name, image: item.thumbnail, selected, disabled: !selected && !canPick(item),
-          onSelect: () => onPick(item), price: <PriceTag price={cardPrice(item, session)} compactView /> };
+          onSelect: () => onPick(item), price: <PriceTag price={cardPrice(item, session)} /> };
       })}
       error={q.error && !q.data ? OUTFIT_ERRORS.generic : undefined}
       loading={q.isLoading && !q.data} loadingMore={q.isLoading}

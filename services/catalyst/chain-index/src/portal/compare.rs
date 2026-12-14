@@ -499,6 +499,16 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
         Ok(f) => f,
         Err(_) => return Outcome::skipped(read, coverage, "unsupported_filter"),
     };
+    compare_with_filters(read, fetched, coverage, &filters)
+}
+
+/// Compare using the filters already prepared for this read's fetch.
+pub(super) fn compare_with_filters(
+    read: &AcceptedRead,
+    fetched: &Fetched,
+    coverage: Coverage,
+    filters: &[Filter],
+) -> Outcome {
     let mut out = Outcome::skipped(read, coverage, "");
     out.stopped = fetched.stopped.clone();
     let Some(common) = fetched.common_upper else {
@@ -577,7 +587,7 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
         .collect();
     let mut portal: BTreeMap<(u64, u32), &PortalLog> = BTreeMap::new();
     for (at, log) in fetched.logs.range((read.from, 0)..=(anchor, u32::MAX)) {
-        match kept(&filters, log) {
+        match kept(filters, log) {
             Kept::Match => {
                 portal.insert(*at, log);
             }

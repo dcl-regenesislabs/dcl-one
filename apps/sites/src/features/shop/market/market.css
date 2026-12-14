@@ -125,15 +125,6 @@
   color: var(--dcl-transparencies-white-60);
 }
 
-.mk-tile__actions {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: var(--dcl-font-size-body-xs);
-}
-
 .mk-badge {
   padding: 2px 8px;
   border-radius: 999px;

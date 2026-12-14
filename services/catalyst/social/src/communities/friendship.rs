@@ -86,16 +86,18 @@ pub(crate) async fn try_friendship_actions(
 ) -> sqlx::Result<HashMap<String, FriendshipAction>> {
     let mut out = HashMap::new();
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT DISTINCT ON (f.id) \
-           CASE WHEN f.address_requester = $1 THEN f.address_requested \
-                ELSE f.address_requester END AS other_user, \
-           fa.action, \
-           fa.acting_user \
-         FROM social.friendships f \
-         INNER JOIN social.friendship_actions fa ON f.id = fa.friendship_id \
-         WHERE (f.address_requester = $1 AND f.address_requested = ANY($2)) \
-            OR (f.address_requested = $1 AND f.address_requester = ANY($2)) \
-         ORDER BY f.id, fa.timestamp DESC, fa.id DESC",
+        "SELECT p.addr AS other_user, fa.action, fa.acting_user \
+         FROM (SELECT DISTINCT lower(addr) AS addr FROM unnest($2::text[]) AS u(addr)) p \
+         INNER JOIN social.friendships f \
+           ON LEAST(f.address_requester, f.address_requested) = LEAST($1, p.addr) \
+          AND GREATEST(f.address_requester, f.address_requested) = GREATEST($1, p.addr) \
+         INNER JOIN LATERAL ( \
+           SELECT fa.action, fa.acting_user \
+           FROM social.friendship_actions fa \
+           WHERE fa.friendship_id = f.id \
+           ORDER BY fa.timestamp DESC, fa.id DESC \
+           LIMIT 1 \
+         ) fa ON TRUE",
     )
     .bind(viewer)
     .bind(addresses)
@@ -103,7 +105,7 @@ pub(crate) async fn try_friendship_actions(
     .await?;
     for (other_user, action, acting_user) in rows {
         out.insert(
-            other_user.to_lowercase(),
+            other_user,
             FriendshipAction {
                 action,
                 acting_user,

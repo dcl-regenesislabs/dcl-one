@@ -76,7 +76,7 @@ describe('when an icon-only Button is round or sets its icon size', () => {
       })
       await ready()
       const measured = await measure('[data-round-case]')
-      expect(measured).toHaveLength(3 * 3 * 4 + 1)
+      expect(measured).toHaveLength(4 * 4 * 4 + 1)
       const wrong = measured.filter(
         (m) =>
           m.width !== m.round ||

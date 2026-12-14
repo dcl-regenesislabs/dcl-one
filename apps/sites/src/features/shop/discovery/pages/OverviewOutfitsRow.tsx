@@ -5,19 +5,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 
-import { Button, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
+import { Button, NavArrow, PaginationDots, ShopGlyph as Icon, shopCreditsCoinUrl, useShopQuery } from "@dcl/one-ui";
 import { isShopApiError } from "@shop/api/client";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { fetchCatalogByIds } from "@shop/discovery/api";
+import { fetchCatalogRowsByIds } from "@shop/discovery/api";
+import { outfitItemKey, parseOutfitItemRef, resolveOutfitItem, resolveOutfitItems, type OutfitItemRef } from "@shop/discovery/lib/outfitRef";
 import { cartInputFor } from "../components/AssetCard";
 import { formatCredits, formatCreditsFull } from "@shop/checkout/lib/currency";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
-import navChevronLeft from "../icons/nav-chevron-left.svg?url";
-import navChevronRight from "../icons/nav-chevron-right.svg?url";
-import creditsCoin from "../components/assets/credits-coin.svg?url";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "../components/rail.css";
 import "./overviewoutfits.css";
@@ -32,7 +30,7 @@ type OutfitSummary = {
   id: string;
   name: string;
   thumbnailHash: string;
-  items: { contractAddress: string; itemId: string }[];
+  items: OutfitItemRef[];
   gradientFrom: string;
   gradientTo: string;
   createdAt: number;
@@ -53,7 +51,7 @@ function parseOutfits(body: unknown): OutfitSummary[] {
       id: raw.id,
       name: raw.name,
       thumbnailHash: raw.thumbnailHash ?? "",
-      items: raw.items.filter((i) => i && typeof i.contractAddress === "string" && typeof i.itemId === "string"),
+      items: raw.items.map(parseOutfitItemRef).filter((i): i is OutfitItemRef => !!i),
       gradientFrom: raw.gradientFrom ?? "",
       gradientTo: raw.gradientTo ?? "",
       createdAt: typeof raw.createdAt === "number" ? raw.createdAt : 0,
@@ -70,8 +68,6 @@ async function fetchOutfits(signal: AbortSignal): Promise<OutfitSummary[]> {
     throw e;
   }
 }
-
-const itemKey = (ref: { contractAddress: string; itemId: string }) => `${ref.contractAddress.toLowerCase()}-${ref.itemId}`;
 
 function stops(o: OutfitSummary) {
   return { from: HEX.test(o.gradientFrom) ? o.gradientFrom : DEFAULT_GRADIENT.from, to: HEX.test(o.gradientTo) ? o.gradientTo : DEFAULT_GRADIENT.to };
@@ -109,11 +105,11 @@ export function orderOutfitsByRecency<T extends { createdAt: number }>(outfits: 
   return shuffle(outfits).sort((a, b) => bucket(a) - bucket(b));
 }
 
-function OutfitCard({ outfit, byKey, resolving }: { outfit: OutfitSummary; byKey: Map<string, CatalogItem>; resolving: boolean }) {
+/** `items` is each reference's item, once (resolveOutfitItems): fewer than the outfit's references leaves it unpriced. */
+function OutfitCard({ outfit, items, resolving }: { outfit: OutfitSummary; items: CatalogItem[]; resolving: boolean }) {
   const [added, setAdded] = useState(false);
   const { from, to } = stops(outfit);
   const thumb = outfit.thumbnailHash ? shopClient().outfits.thumbnailUrl(outfit.thumbnailHash) : null;
-  const items = outfit.items.map((ref) => byKey.get(itemKey(ref))).filter((i): i is CatalogItem => !!i);
   const credits = items.reduce((sum, i) => sum + (i.priceCredits > 0 ? i.priceCredits : 0), 0);
   const priced = items.length === outfit.items.length && items.every((i) => i.priceCredits > 0);
 
@@ -147,7 +143,7 @@ function OutfitCard({ outfit, byKey, resolving }: { outfit: OutfitSummary; byKey
             </span>
           ) : priced ? (
             <span className="shop-outfit-card__price">
-              <img className="shop-outfit-card__coin" src={creditsCoin} alt="" width={16} height={16} />
+              <img className="shop-outfit-card__coin" src={shopCreditsCoinUrl} alt="" width={16} height={16} />
               <span title={formatCreditsFull(credits)} aria-hidden>{formatCredits(credits)}</span>
               <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: credits })}</span>
             </span>
@@ -173,22 +169,26 @@ export default function OverviewOutfitsRow() {
   const outfitsQ = useShopQuery(["overview-outfits"], (signal) => fetchOutfits(signal), { staleMs: 60_000 });
   const outfits = useMemo(() => orderOutfitsByRecency(outfitsQ.data ?? []), [outfitsQ.data]);
   // From the feed's order, not the shuffled one, so the lookup's cache key is the same on every visit.
-  const ids = useMemo(() => Array.from(new Set((outfitsQ.data ?? []).flatMap((o) => o.items.map(itemKey)))).sort(), [outfitsQ.data]);
-  const itemsQ = useShopQuery(ids.length ? ["overview-outfit-items", ...ids] : null, (signal) => fetchCatalogByIds(ids, shopReads(signal)), { staleMs: 60_000 });
-  const byKey = useMemo(() => {
-    const m = new Map<string, CatalogItem>();
-    for (const item of itemsQ.data ?? []) if (item.itemId != null) m.set(itemKey({ contractAddress: item.contractAddress, itemId: item.itemId }), item);
-    return m;
-  }, [itemsQ.data]);
+  const ids = useMemo(() => Array.from(new Set((outfitsQ.data ?? []).flatMap((o) => o.items.map(outfitItemKey)))).sort(), [outfitsQ.data]);
+  // Every network's row: a reference names its own, or, saved without a network, the only one; one with rows on both
+  // networks names none (resolveOutfitItem), so its outfit isn't offered.
+  const itemsQ = useShopQuery(ids.length ? ["overview-outfit-item-rows", ...ids] : null, (signal) => fetchCatalogRowsByIds(ids, shopReads(signal)), { staleMs: 60_000 });
+  const itemFor = useCallback(
+    (ref: OutfitItemRef): CatalogItem | null => {
+      const item = resolveOutfitItem(ref, itemsQ.data ?? []);
+      return item === "ambiguous" ? null : item;
+    },
+    [itemsQ.data],
+  );
   const resolving = ids.length > 0 && itemsQ.isLoading;
 
   const visible = useMemo(() => {
     if (resolving || itemsQ.error) return outfits;
     return outfits.filter((o) => o.items.length > 0 && o.items.every((ref) => {
-      const item = byKey.get(itemKey(ref));
+      const item = itemFor(ref);
       return !!item && isBuyableFromCreator(item);
     }));
-  }, [outfits, byKey, resolving, itemsQ.error]);
+  }, [outfits, itemFor, resolving, itemsQ.error]);
 
   const trackRef = useRef<HTMLDivElement>(null);
   const [pageCount, setPageCount] = useState(1);
@@ -247,35 +247,27 @@ export default function OverviewOutfitsRow() {
       </header>
       <div className="shop-rail__viewport shop-outfits-row__viewport">
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={navChevronLeft} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" direction="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")} />
         ) : null}
         <div className="shop-outfits-row__track" ref={trackRef} data-testid="outfits-row-track">
           {visible.map((o) => (
-            <OutfitCard key={o.id} outfit={o} byKey={byKey} resolving={resolving} />
+            <OutfitCard key={o.id} outfit={o} items={resolveOutfitItems(o.items, itemsQ.data ?? [])} resolving={resolving} />
           ))}
         </div>
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={navChevronRight} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" direction="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")} />
         ) : null}
       </div>
       {showControls ? (
-        <div className="shop-rail__dots" role="group" data-testid="outfits-row-dots" aria-label={t("overview.carouselPages", { title })}>
-          {Array.from({ length: dotCount }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              className="shop-rail__dot"
-              data-active={i === activeDot || undefined}
-              onClick={() => scrollToPage(dotPage(i))}
-              aria-label={t("overview.goToPage", { page: dotPage(i) + 1 })}
-              aria-current={i === activeDot ? "true" : undefined}
-            />
-          ))}
-        </div>
+        <PaginationDots
+          className="shop-rail__dots"
+          data-testid="outfits-row-dots"
+          count={dotCount}
+          current={activeDot}
+          onSelect={(dot) => scrollToPage(dotPage(dot))}
+          label={t("overview.carouselPages", { title })}
+          pageLabel={(n) => t("overview.goToPage", { page: dotPage(n - 1) + 1 })}
+        />
       ) : (
         <div className="shop-rail__dots" aria-hidden data-testid="rail-dots-reserved" />
       )}

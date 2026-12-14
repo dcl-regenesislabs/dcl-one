@@ -9,9 +9,9 @@ import {
   useFocusNewRows,
   type CategoryOption,
   type CollectiblesState,
-  EmptyMessage,
+  EmptyState,
   PhotoViewer,
-  PhotoTile,
+  Photo,
   PrivatePhotosNotice,
   GeneralGallery,
   GeneralImage,
@@ -199,11 +199,14 @@ export function ProfilePhotosScreen({ profile, own, tabs, onTab }: ProfilePhotos
           kind: "empty",
           label: "No photos yet",
           children: (
-            <EmptyMessage
-              icon={<GeneralImage size={56} />}
+            <EmptyState
+              size="lg"
+              iconWash
+              icon={<GeneralImage size={48} />}
               title="No photos yet"
+              titleAnnouncedSeparately
               subtitle="Jump in and start collecting memories! Press 'C' to open the Camera and 'Space bar' to snap a photo."
-              action={<JumpInCTA href={playUrl()} size="md" />}
+              actions={<JumpInCTA href={playUrl()} size="lg" />}
             />
           ),
         }
@@ -222,10 +225,11 @@ export function ProfilePhotosScreen({ profile, own, tabs, onTab }: ProfilePhotos
       count: filtered ? photoCount(shown.length) : countLabel(shown.length, catalogueTotal(data)),
       children: shown.map((photo) => (
         <CollectiblesItem key={photo.id}>
-          <PhotoTile
-            image={photo.thumbnailUrl}
+          <Photo
+            src={photo.thumbnailUrl}
             label={photoLabel(photo)}
-            isPrivate={signed && !photo.isPublic}
+            loading="lazy"
+            privateLabel={signed && !photo.isPublic ? "private" : undefined}
             onOpen={() => setOpen(photo.id, { push: true })}
           />
         </CollectiblesItem>

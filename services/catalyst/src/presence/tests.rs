@@ -697,13 +697,194 @@ async fn the_collector_override_is_the_switch_a_refusal_names() {
     );
 }
 
+async fn snapshots_at(pool: &sqlx::PgPool, at: DateTime<Utc>) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM presence.snapshots WHERE taken_at = $1")
+        .bind(at.naive_utc())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn the_retention_sweep_is_bounded_and_keeps_recent_snapshots() {
+async fn a_cancelled_pass_records_no_snapshot() {
     let _lock = DB_LOCK.lock().await;
-    let Some(state) = state(FakeSources::default(), true).await else {
+    let sources = FakeSources {
+        peers: vec![peer("0xaa", Some((1, -2)))],
+        ..Default::default()
+    };
+    let Some(state) = state(sources, true).await else {
+        return;
+    };
+    let at = now() + Duration::days(4000);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let refused = collector::run_leased_pass(&state, at, &cancel, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), collector::CANCELLED);
+    assert_eq!(snapshots_at(&state.pool, at).await, 0);
+}
+
+#[tokio::test]
+async fn a_pass_that_lost_its_lease_records_no_snapshot() {
+    let _lock = DB_LOCK.lock().await;
+    let sources = FakeSources {
+        peers: vec![peer("0xaa", Some((1, -2)))],
+        ..Default::default()
+    };
+    let Some(state) = state(sources, true).await else {
         return;
     };
     let pool = &state.pool;
+    // The lease as a pass holds it once another process has claimed past it.
+    let namespace = format!("test-{}", Uuid::new_v4().simple());
+    let leases = Arc::new(crate::jobs::Leases::new(
+        pool.clone(),
+        crate::jobs::LeaseSettings {
+            namespace: namespace.clone(),
+            ..Default::default()
+        },
+    ));
+    let held = leases.try_acquire(SOURCE_NAME).await.unwrap().unwrap();
+    let fence = held.fence().clone();
+    let at = now() + Duration::days(4001);
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    let current = collector::run_leased_pass(&state, at, &cancel, Some(&fence))
+        .await
+        .unwrap();
+    assert_eq!(snapshots_at(pool, at).await, 1, "the holder records");
+
+    sqlx::query("UPDATE ops.job_lease_fence SET generation = generation + 1 WHERE namespace = $1")
+        .bind(&namespace)
+        .execute(pool)
+        .await
+        .unwrap();
+    let stale_at = at + Duration::seconds(1);
+    let refused = collector::run_leased_pass(&state, stale_at, &cancel, Some(&fence))
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .downcast_ref::<crate::jobs::FenceError>()
+            .is_some_and(crate::jobs::FenceError::is_fenced),
+        "{refused:#}"
+    );
+    assert_eq!(snapshots_at(pool, stale_at).await, 0);
+    held.release().await;
+    delete_snapshots(pool, &[current.snapshot_id]).await;
+}
+
+#[tokio::test]
+async fn maintenance_failures_reach_the_job_report_while_snapshots_continue() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let old = now() - Duration::days(7);
+    let old_id = store_snapshot(&pool, &sample(old)).await.unwrap();
+    // Fail aggregation first. Once repaired, let the new rollup commit but
+    // fail the retention watermark update, rolling its deletion back.
+    sqlx::query("ALTER TABLE presence.daily_stats RENAME TO unavailable_stats")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE presence.retention_progress ADD CONSTRAINT test_stop_retention CHECK (false) NOT VALID")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut settings = Settings::new(true);
+    settings.retention_days = Some(1);
+    settings.snapshot_interval = std::time::Duration::from_millis(50);
+    let state = Arc::new(PresenceState::new(
+        pool.clone(),
+        settings,
+        Arc::new(FakeSources::default()),
+    ));
+    let jobs = Jobs::new().with_first_pass_now(true);
+    state.spawn_jobs(&jobs);
+
+    async fn progress(jobs: &Jobs, phase: &str) -> crate::jobs::JobReport {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let report = jobs.report().remove(0);
+                if report.passes > 0
+                    && report
+                        .progress
+                        .as_deref()
+                        .is_some_and(|p| p.contains(" ok in ") && p.contains(phase))
+                {
+                    return report;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing {phase} in {:?}", jobs.report()))
+    }
+    let aggregation = progress(&jobs, "daily aggregation through").await;
+    assert!(
+        aggregation
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("daily_stats")
+    );
+    assert!(state.last_aggregated.lock().is_none());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM presence.snapshots")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(count >= 2, "snapshot committed before aggregation");
+    sqlx::query("ALTER TABLE presence.unavailable_stats RENAME TO daily_stats")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let retention = progress(&jobs, "retention sweep before").await;
+    assert!(
+        retention
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("test_stop_retention")
+    );
+    let rolled_up: i32 =
+        sqlx::query_scalar("SELECT snapshots_taken FROM presence.daily_stats WHERE date=$1")
+            .bind(old.date_naive())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rolled_up, 1);
+    let retained: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM presence.snapshots WHERE id=$1)")
+            .bind(old_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(retained);
+    sqlx::query("ALTER TABLE presence.retention_progress DROP CONSTRAINT test_stop_retention")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let recovered = progress(&jobs, "archive maintenance complete").await;
+    assert!(recovered.passes > retention.passes && retention.passes > aggregation.passes);
+    assert!(
+        recovered
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("test_stop_retention"),
+        "last_error retains the most recent historical failure"
+    );
+    assert_eq!(snapshots_at(&pool, old).await, 0);
+    jobs.shutdown(std::time::Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn the_retention_sweep_is_bounded_and_keeps_recent_snapshots() {
+    let Some(ref pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
     let at = now();
     let mut ids = Vec::new();
     for days_ago in [30, 20, 10, 8, 1] {
@@ -800,6 +981,103 @@ async fn daily_stats_rolls_a_day_up_and_rebuilds_on_rerun() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn rollup_retains_the_deletion_boundary_after_retention_is_disabled() {
+    let Some(ref pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let day = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+    let next = day.succ_opt().unwrap();
+    for at in [
+        day.and_hms_opt(1, 0, 0).unwrap(),
+        day.and_hms_opt(20, 0, 0).unwrap(),
+        next.and_hms_opt(1, 0, 0).unwrap(),
+    ] {
+        store_snapshot(pool, &sample(at.and_utc())).await.unwrap();
+    }
+    let cutoff = day.and_hms_opt(12, 0, 0).unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(
+        collector::sweep_retention(&mut *tx, cutoff, 5)
+            .await
+            .unwrap(),
+        1
+    );
+    tx.rollback().await.unwrap();
+    let initial: Option<NaiveDate> =
+        sqlx::query_scalar("SELECT incomplete_through FROM presence.retention_progress")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(initial, None);
+    assert_eq!(
+        collector::sweep_retention(pool, cutoff, 5).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        collector::sweep_retention(pool, cutoff, 5).await.unwrap(),
+        0
+    );
+    let boundary: NaiveDate =
+        sqlx::query_scalar("SELECT incomplete_through FROM presence.retention_progress")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(boundary, day);
+    assert!(collector::backfill_days(pool, next, None).await.unwrap());
+    let rows: Vec<(NaiveDate, i32)> =
+        sqlx::query_as("SELECT date, snapshots_taken FROM presence.daily_stats ORDER BY date")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, vec![(next, 1)]);
+}
+
+#[tokio::test]
+async fn rollup_recovers_missing_days_in_batches_and_keeps_completed_summaries() {
+    let Some(ref pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let first = NaiveDate::from_ymd_opt(1972, 2, 1).unwrap();
+    let yesterday = first + Duration::days(6);
+    let mut ids = Vec::new();
+    for n in 0..6 {
+        let at = (first + Duration::days(n)).and_hms_opt(12, 0, 0).unwrap();
+        ids.push(store_snapshot(pool, &sample(at.and_utc())).await.unwrap());
+    }
+    // The later summary survives input retention while the earlier gap is filled.
+    collector::aggregate_day(pool, first + Duration::days(5))
+        .await
+        .unwrap();
+    delete_snapshots(pool, &ids[5..]).await;
+    assert!(
+        !collector::backfill_days(pool, yesterday, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        collector::backfill_days(pool, yesterday, None)
+            .await
+            .unwrap()
+    );
+    let counts: Vec<i32> = sqlx::query_scalar(
+        "SELECT snapshots_taken FROM presence.daily_stats WHERE date BETWEEN $1 AND $2 ORDER BY date",
+    )
+    .bind(first)
+    .bind(yesterday)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, vec![1, 1, 1, 1, 1, 1, 0]);
+    delete_snapshots(pool, &ids).await;
+    sqlx::query("DELETE FROM presence.daily_stats WHERE date BETWEEN $1 AND $2")
+        .bind(first)
+        .bind(yesterday)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 mod module_sources {
     use crate::comms::{
         gatekeeper::bus::InProcessBus,
@@ -849,7 +1127,6 @@ mod module_sources {
             {"type":"ECDSA_SIGNED_ENTITY","payload":id,"signature":key.sign_message(id.as_bytes()).await.unwrap().to_string()}
         ])).unwrap();
         let sources = crate::content::validator::Sources::new(
-            pool.clone(),
             storage.clone(),
             crate::http::Outbound::for_tests(),
             None,
@@ -1190,6 +1467,7 @@ mod module_sources {
                 ..Default::default()
             }
             .encode_to_vec(),
+            ..Default::default()
         }
     }
 

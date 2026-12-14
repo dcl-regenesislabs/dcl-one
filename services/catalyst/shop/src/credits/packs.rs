@@ -95,6 +95,23 @@ pub enum ReversalOutcome {
     NoPaidPurchase,
 }
 
+/// What a won dispute's closure did ([`Credits::record_dispute_won_in_tx`]).
+#[derive(Debug, Clone)]
+pub enum DisputeWonOutcome {
+    /// The purchase is `paid` again and the wallet got `restored` back (zero
+    /// when the dispute removed nothing); `refund` is a refund recorded while
+    /// it was disputed, applied after.
+    Restored {
+        address: String,
+        restored: String,
+        refund: Option<ReversalOutcome>,
+    },
+    /// No unrestored dispute revocation: the purchase was never revoked by a
+    /// dispute here (an inquiry, a purchase not credited yet, an imported
+    /// one), or an earlier closure already restored it.
+    NothingToRestore,
+}
+
 enum ReversalTarget {
     /// Stripe `charge.refunded` carries the CUMULATIVE refunded minor units.
     Cumulative(i64),
@@ -690,8 +707,8 @@ impl Credits {
         event_id: &str,
     ) -> Result<ReversalOutcome, ApiError> {
         let target = ReversalTarget::Cumulative(cumulative_refunded_cents);
-        Self::persist_reversal_in_tx(tx, payment_intent_id, &target).await?;
-        self.apply_reversal(tx, payment_intent_id, target, None, event_id)
+        Self::persist_reversal_in_tx(tx, payment_intent_id, &target, None).await?;
+        self.apply_reversal(tx, payment_intent_id, target, None, event_id, None)
             .await
     }
 
@@ -704,26 +721,44 @@ impl Credits {
     ) -> Result<ReversalOutcome, ApiError> {
         let mut tx = self.pool.begin().await?;
         let outcome = self
-            .record_full_reversal_in_tx(&mut tx, payment_intent_id, status_label, event_id)
+            .record_full_reversal_in_tx(&mut tx, payment_intent_id, None, status_label, event_id)
             .await?;
         tx.commit().await?;
         Ok(outcome)
     }
 
+    /// `dispute_id` is the Stripe dispute the event reports: one Stripe
+    /// already closed as won ([`Self::record_dispute_won_in_tx`]) reverses
+    /// nothing, so a late `created` / `funds_withdrawn` never takes back
+    /// what the win restored.
     pub(crate) async fn record_full_reversal_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         payment_intent_id: &str,
+        dispute_id: Option<&str>,
         status_label: &str,
         event_id: &str,
     ) -> Result<ReversalOutcome, ApiError> {
-        Self::persist_reversal_in_tx(tx, payment_intent_id, &ReversalTarget::Full).await?;
+        Self::lock_payment_in_tx(tx, payment_intent_id).await?;
+        let won: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM credits.dispute_wins WHERE payment_intent = $1 AND dispute_id = $2)",
+        )
+        .bind(payment_intent_id)
+        .bind(dispute_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if won {
+            return Ok(ReversalOutcome::NothingToReverse);
+        }
+        Self::persist_reversal_in_tx(tx, payment_intent_id, &ReversalTarget::Full, dispute_id)
+            .await?;
         self.apply_reversal(
             tx,
             payment_intent_id,
             ReversalTarget::Full,
             Some(status_label),
             event_id,
+            dispute_id,
         )
         .await
     }
@@ -750,6 +785,7 @@ impl Credits {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         payment_intent: &str,
         target: &ReversalTarget,
+        dispute_id: Option<&str>,
     ) -> Result<(), ApiError> {
         Self::lock_payment_in_tx(tx, payment_intent).await?;
         let cumulative = match target {
@@ -757,15 +793,17 @@ impl Credits {
             ReversalTarget::Full => None,
         };
         sqlx::query(
-            "INSERT INTO credits.payment_reversals (payment_intent, refunded_cents, disputed) \
-             VALUES ($1, GREATEST(COALESCE($2::bigint, 0), 0), $2::bigint IS NULL) \
+            "INSERT INTO credits.payment_reversals (payment_intent, refunded_cents, disputed, dispute_id) \
+             VALUES ($1, GREATEST(COALESCE($2::bigint, 0), 0), $2::bigint IS NULL, $3) \
              ON CONFLICT (payment_intent) DO UPDATE \
                  SET refunded_cents = GREATEST(credits.payment_reversals.refunded_cents, EXCLUDED.refunded_cents), \
                      disputed = credits.payment_reversals.disputed OR EXCLUDED.disputed, \
+                     dispute_id = CASE WHEN EXCLUDED.disputed THEN EXCLUDED.dispute_id ELSE credits.payment_reversals.dispute_id END, \
                      updated_at = timezone('UTC', now())",
         )
         .bind(payment_intent)
         .bind(cumulative)
+        .bind(dispute_id)
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -774,30 +812,42 @@ impl Credits {
     /// Right after a grant, in its transaction: the reversals recorded for
     /// this PaymentIntent before it was credited, applied to the purchase
     /// just flipped, so returned money never becomes spendable Credits. A
-    /// dispute reverses the whole purchase; otherwise the highest cumulative
-    /// refund does, bounded by the purchase like any reversal.
+    /// dispute reverses the whole purchase unless Stripe has since closed it
+    /// as won; otherwise the highest cumulative refund does, bounded by the
+    /// purchase like any reversal. A won dispute's restoration applies it
+    /// too, for a refund recorded while the purchase was disputed.
     pub(crate) async fn apply_recorded_reversals_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         payment_intent: &str,
         event_id: &str,
     ) -> Result<Option<ReversalOutcome>, ApiError> {
-        let recorded: Option<(i64, bool)> = sqlx::query_as(
-            "SELECT refunded_cents, disputed FROM credits.payment_reversals WHERE payment_intent = $1",
+        let recorded: Option<(i64, bool, Option<String>)> = sqlx::query_as(
+            "SELECT r.refunded_cents, \
+                    r.disputed AND (r.dispute_id IS NULL OR NOT EXISTS ( \
+                        SELECT 1 FROM credits.dispute_wins w WHERE w.payment_intent = r.payment_intent AND w.dispute_id = r.dispute_id)), r.dispute_id \
+             FROM credits.payment_reversals r WHERE r.payment_intent = $1",
         )
         .bind(payment_intent)
         .fetch_optional(&mut **tx)
         .await?;
-        let (target, status_label) = match recorded {
-            Some((_, true)) => (ReversalTarget::Full, Some("disputed")),
-            Some((refunded_cents, false)) if refunded_cents > 0 => {
-                (ReversalTarget::Cumulative(refunded_cents), None)
+        let (target, status_label, dispute_id) = match recorded {
+            Some((_, true, id)) => (ReversalTarget::Full, Some("disputed"), id),
+            Some((refunded_cents, false, _)) if refunded_cents > 0 => {
+                (ReversalTarget::Cumulative(refunded_cents), None, None)
             }
             _ => return Ok(None),
         };
-        self.apply_reversal(tx, payment_intent, target, status_label, event_id)
-            .await
-            .map(Some)
+        self.apply_reversal(
+            tx,
+            payment_intent,
+            target,
+            status_label,
+            event_id,
+            dispute_id.as_deref(),
+        )
+        .await
+        .map(Some)
     }
 
     /// The lock, the clamp and the conditional UPDATE are one statement:
@@ -815,6 +865,7 @@ impl Credits {
         target: ReversalTarget,
         status_label: Option<&str>,
         event_id: &str,
+        dispute_id: Option<&str>,
     ) -> Result<ReversalOutcome, ApiError> {
         let cumulative: Option<i64> = match target {
             ReversalTarget::Cumulative(c) => Some(c),
@@ -843,10 +894,12 @@ impl Credits {
                  FROM cur c \
                  WHERE p.id = c.id AND c.status = 'paid' AND c.new_refunded > c.refunded_cents \
                  RETURNING (p.revoked_credits - c.revoked_credits)::text AS charged_back, \
-                           (p.revoked_credits > c.revoked_credits) AS has_charge \
+                           (p.revoked_credits > c.revoked_credits) AS has_charge, \
+                           c.refunded_cents AS refunded_before, \
+                           c.revoked_credits::text AS revoked_before \
              ) \
-             SELECT c.address, c.amount_cents, c.status, c.new_refunded, \
-                    u.charged_back, u.has_charge \
+             SELECT c.id, c.address, c.amount_cents, c.status, c.new_refunded, \
+                    u.charged_back, u.has_charge, u.refunded_before, u.revoked_before \
              FROM cur c LEFT JOIN upd u ON true",
         )
         .bind(payment_intent_id)
@@ -862,39 +915,186 @@ impl Credits {
         if status != "paid" {
             return Ok(ReversalOutcome::NoPaidPurchase);
         }
+        let purchase_id: i64 = row.get("id");
         let address: String = row.get("address");
         let amount_cents: i64 = row.get("amount_cents");
         let new_refunded: i64 = row.get("new_refunded");
         let charged_back: Option<String> = row.get("charged_back");
         let has_charge: Option<bool> = row.get("has_charge");
-        let (Some(charged_back), Some(true)) = (charged_back, has_charge) else {
+        let refunded_before: Option<i64> = row.get("refunded_before");
+        let revoked_before: Option<String> = row.get("revoked_before");
+        let dispute = status_label == Some("disputed");
+
+        let revoked = match (charged_back, has_charge) {
+            (Some(charged_back), Some(true)) => {
+                let detail = serde_json::json!({
+                    "source": "stripe",
+                    "eventId": event_id,
+                    "paymentIntent": payment_intent_id,
+                    "refundedCents": new_refunded,
+                    "amountCents": amount_cents,
+                });
+                let outcome = self
+                    .revoke_in_tx(
+                        tx,
+                        &address,
+                        &charged_back,
+                        &format!("stripe:{}", event_id),
+                        "stripe payment reversed (refund/dispute)",
+                        &detail,
+                    )
+                    .await?;
+                Some((charged_back, outcome))
+            }
+            _ => None,
+        };
+        // A dispute that moved the purchase records what it took, for a won
+        // closure to put back; one that revoked nothing still records the
+        // refund state the purchase had before it.
+        if dispute
+            && let (Some(refunded_before), Some(revoked_before)) = (refunded_before, revoked_before)
+        {
+            let (paid, earned) = revoked.as_ref().map_or(("0", "0"), |(_, o)| {
+                (o.paid_removed.as_str(), o.earned_removed.as_str())
+            });
+            sqlx::query(
+                "INSERT INTO credits.dispute_revocations \
+                     (purchase_id, refunded_cents_before, revoked_credits_before, \
+                      removed_paid, removed_earned, revoke_event_id, dispute_id) \
+                 VALUES ($1, $2, $3::numeric, $4::numeric, $5::numeric, $6, $7) \
+                 ON CONFLICT (purchase_id) DO UPDATE \
+                     SET refunded_cents_before = EXCLUDED.refunded_cents_before, \
+                         revoked_credits_before = EXCLUDED.revoked_credits_before, \
+                         removed_paid = EXCLUDED.removed_paid, \
+                         removed_earned = EXCLUDED.removed_earned, \
+                         revoke_event_id = EXCLUDED.revoke_event_id, \
+                         dispute_id = EXCLUDED.dispute_id, \
+                         restore_event_id = NULL, restored_at = NULL, \
+                         created_at = timezone('UTC', now()) \
+                     WHERE credits.dispute_revocations.restore_event_id IS NOT NULL",
+            )
+            .bind(purchase_id)
+            .bind(refunded_before)
+            .bind(&revoked_before)
+            .bind(paid)
+            .bind(earned)
+            .bind(event_id)
+            .bind(dispute_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        let Some((charged_back, outcome)) = revoked else {
             return Ok(ReversalOutcome::NothingToReverse);
         };
-
-        let detail = serde_json::json!({
-            "source": "stripe",
-            "eventId": event_id,
-            "paymentIntent": payment_intent_id,
-            "refundedCents": new_refunded,
-            "amountCents": amount_cents,
-        });
-        let outcome = self
-            .revoke_in_tx(
-                tx,
-                &address,
-                &charged_back,
-                &format!("stripe:{}", event_id),
-                "stripe payment reversed (refund/dispute)",
-                &detail,
-            )
-            .await?;
         Ok(ReversalOutcome::Reversed {
             address,
             charged_back,
             removed: outcome.removed,
             shortfall: outcome.shortfall,
             has_shortfall: outcome.has_shortfall,
-            dispute: status_label == Some("disputed"),
+            dispute,
+        })
+    }
+
+    /// Stripe `charge.dispute.closed` with status `won`: the money came back,
+    /// so the purchase's Credits do too. Under the PaymentIntent's lock it
+    /// records the win (`credits.dispute_wins`), which stops a late reversal
+    /// of the same dispute and a later grant from applying it, then, in one
+    /// statement, returns a purchase the dispute moved to `disputed` to
+    /// `paid` with the refund state it had before the dispute and stamps the
+    /// revocation restored, so a redelivered or second closure restores
+    /// nothing. The wallet gets back exactly what the dispute removed, per
+    /// bucket ([`Self::restore_in_tx`]); a refund recorded while the purchase
+    /// was disputed is then applied like any recorded reversal.
+    pub(crate) async fn record_dispute_won_in_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        payment_intent: &str,
+        dispute_id: &str,
+        event_id: &str,
+    ) -> Result<DisputeWonOutcome, ApiError> {
+        Self::lock_payment_in_tx(tx, payment_intent).await?;
+        sqlx::query(
+            "INSERT INTO credits.dispute_wins (payment_intent, dispute_id, event_id) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (payment_intent, dispute_id) DO NOTHING",
+        )
+        .bind(payment_intent)
+        .bind(dispute_id)
+        .bind(event_id)
+        .execute(&mut **tx)
+        .await?;
+
+        let row = sqlx::query(
+            "WITH cur AS ( \
+                 SELECT p.id, p.address, p.status, r.refunded_cents_before, r.revoked_credits_before, \
+                        r.removed_paid, r.removed_earned \
+                 FROM credits.purchases p \
+                 JOIN credits.dispute_revocations r ON r.purchase_id = p.id \
+                 WHERE p.stripe_payment_intent = $1 AND r.restore_event_id IS NULL AND r.dispute_id = $3 \
+                 FOR UPDATE OF p, r \
+             ), upd AS ( \
+                 UPDATE credits.purchases p \
+                 SET status = 'paid', refunded_cents = c.refunded_cents_before, \
+                     revoked_credits = c.revoked_credits_before, updated_at = timezone('UTC', now()) \
+                 FROM cur c WHERE p.id = c.id AND c.status = 'disputed' \
+                 RETURNING p.id \
+             ), mark AS ( \
+                 UPDATE credits.dispute_revocations r \
+                 SET restore_event_id = $2, restored_at = timezone('UTC', now()) \
+                 FROM upd WHERE r.purchase_id = upd.id \
+                 RETURNING r.purchase_id \
+             ) \
+             SELECT c.address, c.status, c.refunded_cents_before, \
+                    c.removed_paid::text AS paid, c.removed_earned::text AS earned, \
+                    (c.removed_paid + c.removed_earned)::text AS restored, \
+                    (c.removed_paid + c.removed_earned > 0) AS has_restore, \
+                    EXISTS (SELECT 1 FROM mark) AS restored_now \
+             FROM cur c",
+        )
+        .bind(payment_intent)
+        .bind(event_id)
+        .bind(dispute_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(DisputeWonOutcome::NothingToRestore);
+        };
+        if !row.get::<bool, _>("restored_now") {
+            let status: String = row.get("status");
+            tracing::error!(event_id = %event_id, payment_intent = %payment_intent, purchase_status = %status, "won dispute's revocation found its purchase no longer disputed; nothing restored: verify the purchase");
+            return Ok(DisputeWonOutcome::NothingToRestore);
+        }
+        let address: String = row.get("address");
+        let paid: String = row.get("paid");
+        let earned: String = row.get("earned");
+        let restored: String = row.get("restored");
+        let refunded_before: i64 = row.get("refunded_cents_before");
+        if row.get::<bool, _>("has_restore") {
+            let detail = serde_json::json!({
+                "source": "stripe",
+                "eventId": event_id,
+                "paymentIntent": payment_intent,
+                "disputeId": dispute_id,
+                "refundedCents": refunded_before,
+            });
+            self.restore_in_tx(
+                tx,
+                &address,
+                &paid,
+                &earned,
+                &format!("stripe:{}", event_id),
+                &detail,
+            )
+            .await?;
+        }
+        let refund = self
+            .apply_recorded_reversals_in_tx(tx, payment_intent, event_id)
+            .await?;
+        Ok(DisputeWonOutcome::Restored {
+            address,
+            restored,
+            refund,
         })
     }
 
@@ -926,7 +1126,7 @@ impl Credits {
 
 /// The statuses a payment may still move: a settled one flips them to
 /// `paid`, a processing one back to `pending`. `abandoned` is one because
-/// the stale-order sweep (`orders::ABANDON_AFTER`) or a cancel can retire
+/// older nodes or a confirmed cancellation can retire
 /// an order before Stripe's events for it arrive; a verified settled
 /// payment means the money arrived, so the order is credited. `failed`,
 /// `refunded` and `disputed` never come back.
@@ -952,7 +1152,7 @@ macro_rules! mark_paid_sql {
              ), upd AS ( \
                  UPDATE credits.purchases p \
                  SET status = 'paid', stripe_event_id = $2, stripe_payment_intent = COALESCE(p.stripe_payment_intent, $4::text), \
-                     failure_reason = NULL, updated_at = timezone('UTC', now()) \
+                     failure_reason = NULL, paid_at = COALESCE(p.paid_at, timezone('UTC', now())), updated_at = timezone('UTC', now()) \
                  FROM cur WHERE p.id = cur.id AND cur.status = ANY($6::text[]) \
                      AND cur.amount_cents = $3 AND lower(cur.currency) = lower($5::text) \
                  RETURNING p.id \

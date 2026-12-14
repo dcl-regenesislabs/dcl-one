@@ -38,8 +38,9 @@ impl ChainId {
         self == Self::POLYGON || self == Self::AMOY
     }
 
-    /// Ethereum purchases pay native gas from the buyer's wallet; Polygon
-    /// purchases go through the meta-transaction relay.
+    /// Whether a purchase on this chain pays native gas even through the relay:
+    /// Ethereum's do; on Polygon a relayed purchase does not (a route the relay
+    /// doesn't take, the buyer's own transaction, still does).
     pub fn native_gas_required(self) -> bool {
         !self.is_polygon()
     }
@@ -684,6 +685,20 @@ pub enum Session {
 impl Session {
     pub fn has_wallet(self) -> bool {
         matches!(self, Self::Web3 { .. })
+    }
+
+    /// Whether this session may pay MANA settling on `chain`: a web3 wallet
+    /// anywhere; a web2 (managed) account only where the payment is a relayed
+    /// meta-transaction (no native gas), since its in-app signer signs EIP-712
+    /// data and holds no gas. For a MANA-only line the route must also be one
+    /// the relay takes (`policy`'s `relayed`). The chain refuses a payment
+    /// without the MANA; clients offer it only while the account holds some.
+    pub fn pays_mana_on(self, chain: ChainId) -> bool {
+        match self {
+            Self::Web3 { .. } => true,
+            Self::Web2 { .. } => !chain.native_gas_required(),
+            Self::SignedOut => false,
+        }
     }
 }
 

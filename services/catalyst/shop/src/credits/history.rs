@@ -97,13 +97,14 @@ impl Credits {
             &["consumed"]
         };
         let statuses: Vec<String> = statuses.iter().map(|s| s.to_string()).collect();
+        let mut tx = self.read_snapshot().await?;
         let total: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM credits.authorization_lines l JOIN credits.authorizations a ON a.id = l.authorization_id \
              WHERE a.address = $1 AND a.status = ANY($2)",
         )
         .bind(address)
         .bind(&statuses)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
         let rows = sqlx::query(
             "SELECT a.id, a.status, a.created_at, a.submitted_tx_hash, l.position, l.charged_cents, l.trade_id, l.contract_address, l.item_id, l.registered_name, \
@@ -120,8 +121,9 @@ impl Credits {
         .bind(&statuses)
         .bind(limit)
         .bind(offset)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         let purchases = rows
             .into_iter()
             .map(|r| {
@@ -159,11 +161,12 @@ impl Credits {
         gifts_limit: i64,
         gifts_offset: i64,
     ) -> Result<CreditOrdersOut, ApiError> {
+        let mut tx = self.read_snapshot().await?;
         let total: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM credits.purchases WHERE address = $1 AND method = 'card'",
         )
         .bind(address)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
         let rows = sqlx::query(
             "SELECT id, order_id, stripe_payment_intent, sku, floor(credits)::bigint AS credits, amount_cents, refunded_cents, status, created_at \
@@ -172,8 +175,9 @@ impl Credits {
         .bind(address)
         .bind(limit)
         .bind(offset)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         let orders = rows
             .into_iter()
             .map(|r| {

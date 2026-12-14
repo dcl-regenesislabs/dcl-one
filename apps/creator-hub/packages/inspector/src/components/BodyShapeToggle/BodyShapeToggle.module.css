@@ -1,0 +1,44 @@
+/* Figma `toggle-tabs`: joined tabs with a 1px Onix edge; the chosen tab fills with Blue Dark 2. */
+.root {
+  display: flex;
+  height: 26px;
+  overflow: hidden;
+  border: 1px solid var(--palette-neutral-onyx);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+
+.tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--palette-neutral-gray3);
+  font: inherit;
+  font-size: 12px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tab + .tab {
+  border-left: 1px solid var(--palette-neutral-onyx);
+}
+
+.tab:hover {
+  background: var(--white-10);
+}
+
+.tab[aria-pressed="true"] {
+  background: var(--system-blue-dark-2);
+  color: var(--palette-neutral-softWhite);
+}
+
+.tab[aria-pressed="true"]:hover {
+  background: var(--system-blue-dark-3);
+}
+
+.tab:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}

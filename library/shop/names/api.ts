@@ -25,10 +25,11 @@ export type ListsTransport = (
  * The banned-names list at `base` (the node, normalized by the host), lowercased. A non-2xx answer is an error. Upstream
  * treats a failed read as "none banned" and lets the server decide.
  */
-export async function fetchBannedNames(opts: { base: string; transport: ListsTransport; signal?: AbortSignal }): Promise<string[]> {
+export async function fetchBannedNames(opts: { base: string; transport: ListsTransport; signal?: AbortSignal; strict?: boolean }): Promise<string[]> {
   const res = await opts.transport(`${opts.base}/dcl-lists/banned-names`, { method: "POST", headers: { accept: "application/json" }, signal: opts.signal });
   if (res.status < 200 || res.status >= 300) throw new Error(`The banned-names list answered ${res.status}`);
   const body = JSON.parse(res.body) as { data?: unknown };
+  if (opts.strict && (!Array.isArray(body?.data) || !body.data.every(n => typeof n === "string"))) throw new Error("The banned-names list returned invalid data");
   return Array.isArray(body.data) ? body.data.filter((n): n is string => typeof n === "string").map((n) => n.toLowerCase()) : [];
 }
 

@@ -23,8 +23,7 @@ const PASSPORT_LAYOUT: ReelGridLayout = {
   paddingTop: 2,
   paddingBottom: 12,
   paddingLeft: 0,
-  monthSpacing: 20,
-  optionButtonHeight: 40
+  monthSpacing: 20
 }
 
 export interface PassportPhotoActions {

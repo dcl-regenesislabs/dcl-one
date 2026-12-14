@@ -9,7 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, FakeOracle, OWNER_KEY, address, committee_index, contents_of, save_collection,
+    FakeOracle, OWNER_KEY, address, contents_of, index_without_subgraphs, save_collection,
     saved_item, scratch_pool, unique, upload,
 };
 use crate::collections::contract::{self, InitializeItem, initializeCall};
@@ -30,16 +30,15 @@ struct Node {
 
 async fn node() -> Option<Node> {
     let pool = scratch_pool(8).await?;
-    let subgraph = FakeCommittee::with(&[]);
-    subgraph.set_rarities(Some(&[
+    let oracle = FakeOracle::with(&[("common", "4000000000000000000"), ("rare", "5")]);
+    oracle.list(Some(&[
         ("common", TEN_USD, "100000"),
         ("rare", HALF_CENT_OVER_TWO_USD, "10"),
     ]));
-    let oracle = FakeOracle::with(&[("common", "4000000000000000000"), ("rare", "5")]);
     let super::support::Node { pool, state, .. } = super::support::node_over(
         pool,
         super::support::temp_storage().await,
-        Some(committee_index(&subgraph).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             polygon_rpc_url: Some(oracle.url().await),
             ..crate::Settings::default()
@@ -390,14 +389,13 @@ async fn a_rarity_the_chain_does_not_list_or_prices_it_cannot_read_are_refused()
 /// two overflows.
 async fn node_with_boundless_prices() -> Option<Node> {
     let pool = scratch_pool(8).await?;
-    let subgraph = FakeCommittee::with(&[]);
     let boundless = U256::MAX.to_string();
-    subgraph.set_rarities(Some(&[("common", boundless.as_str(), "100000")]));
     let oracle = FakeOracle::with(&[("common", "4000000000000000000")]);
+    oracle.list(Some(&[("common", boundless.as_str(), "100000")]));
     let super::support::Node { pool, state, .. } = super::support::node_over(
         pool,
         super::support::temp_storage().await,
-        Some(committee_index(&subgraph).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             polygon_rpc_url: Some(oracle.url().await),
             ..crate::Settings::default()

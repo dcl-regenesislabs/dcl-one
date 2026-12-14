@@ -1,14 +1,16 @@
-/* Not from Figma's Scrollbar (Scrollbar): the Explorer HUD's scroll handle. These rules sit outside the cascade layer with the specificity
-   they had: each caller places the track with its own class, and keeps the precedence it had. A caller sets
-   `--scroll-thumb-w` to narrow the `solid` handle. The 10px corners and the 68 % black of the `dark` handle have
-   no token. */
+/* The hosts position the track by class, so these rules stay outside the cascade layer. The 10px corners of the
+   `outline` and `solid` handles have no token. */
 .root {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 14px;
+  width: var(--scroll-thumb-w, 14px);
   pointer-events: none;
   touch-action: none;
+}
+/* The default inset has no specificity: a bundle can carry this stylesheet again after the host's, and the host's
+   class must still win. */
+:where(.root) {
+  top: 0;
+  bottom: 0;
 }
 /* Only while there is something to scroll: a track with a hidden pill takes no press. */
 .root[data-scrolls] {
@@ -18,7 +20,8 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 14px;
+  box-sizing: border-box; /* the rim stays inside the track in a host without a border-box reset */
+  width: var(--scroll-thumb-w, 14px);
   border: 1px solid var(--dcl-neutrals-snow);
   border-radius: 10px; /* = HUD --r-control */
   background: var(--dcl-transparencies-black-40);
@@ -39,15 +42,85 @@
   width: auto;
   height: 14px;
 }
-.dark .thumb {
-  background: rgba(0, 0, 0, 0.68);
+.dark:not(.x),
+.dark:not(.x) .thumb {
+  width: var(--dcl-space-16);
 }
-/* A caller may narrow it with --scroll-thumb-w (default 14px). */
+.dark.x,
+.dark.x .thumb {
+  height: var(--dcl-space-16);
+}
+.dark .thumb {
+  border-color: var(--dcl-transparencies-white-40);
+  border-radius: var(--dcl-radius-full);
+}
 .solid,
 .solid .thumb {
   width: var(--scroll-thumb-w, 14px);
 }
+
 .solid .thumb {
   border: none;
   background: var(--dcl-neutrals-snow);
+}
+
+.web,
+.nativeWeb {
+  /* Figma's web Scrollbar uses a 6px thumb. */
+  --scrollbar-web-size: 6px;
+  --scrollbar-web-fill: var(--dcl-transparencies-white-20);
+}
+.web:not(.x),
+.web:not(.x) .thumb {
+  width: var(--scrollbar-web-size);
+}
+
+.web.x,
+.web.x .thumb {
+  height: var(--scrollbar-web-size);
+}
+
+.web .thumb {
+  border: none;
+  border-radius: var(--dcl-radius-full);
+  background: var(--scrollbar-web-fill);
+}
+
+/* `nativeWeb` gives a scroller that keeps its own scrollbar the same 6px web look, where a ScrollThumb cannot sit
+   beside it (a modal dialog scrolls itself in the top layer). Chrome ignores the pseudo-elements while
+   `scrollbar-color` is set, so it is reset where they apply. */
+.nativeWeb {
+  scrollbar-color: var(--scrollbar-web-fill) transparent;
+  scrollbar-width: thin;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .nativeWeb {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+  .nativeWeb::-webkit-scrollbar {
+    width: var(--scrollbar-web-size);
+  }
+  .nativeWeb::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .nativeWeb::-webkit-scrollbar-thumb {
+    border-radius: var(--dcl-radius-full);
+    background: var(--scrollbar-web-fill);
+  }
+}
+
+@media (forced-colors: active) {
+  .nativeWeb {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+  .nativeWeb::-webkit-scrollbar-thumb {
+    background: ButtonText;
+  }
+  .root[data-scrolls] .thumb {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
 }

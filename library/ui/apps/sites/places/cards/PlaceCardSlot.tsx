@@ -1,53 +1,77 @@
-import { GeneralMapPin } from '../../../../foundations/icons'
-import { Badges, ByLine, Cover, JumpIn, TitleLink } from './ProvisionalParts'
+import { useEffect, useRef, useState } from 'react'
+import { PlaceCard } from '../../../../components/PlaceCard/PlaceCard'
+import dclLogo from '../../assets/dcl-logo.svg'
 import type { PlaceCardSlotProps } from './types'
-import styles from './PlaceCardSlot.module.css'
 
-/**
- * The Explore grid card. TODO(shared-card): render the design system's PlaceCard here once the UI
- * Components migration ships it; until then a provisional card matching source's PlaceCard: cover
- * with badges, title, then the by-line and location, traded for Jump In on hover or focus.
- */
 function PlaceCardSlot(props: PlaceCardSlotProps) {
+  const item = useRef<HTMLLIElement>(null)
+  const [reached, setReached] = useState(false)
+  const hasActions = !props.skeleton && Boolean(props.renderActions)
+  useEffect(() => {
+    if (
+      reached ||
+      !hasActions ||
+      !item.current ||
+      typeof IntersectionObserver === 'undefined' ||
+      !window.matchMedia?.('(hover: none)').matches
+    )
+      return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setReached(true)
+    })
+    observer.observe(item.current)
+    return () => observer.disconnect()
+  }, [hasActions, reached])
+
   if (props.skeleton) {
     return (
-      <li className={styles.cell} aria-hidden="true">
-        <div className={`${styles.card} ${styles.skeleton}`}>
-          <div className={styles.media} />
-          <div className={styles.body}>
-            <span className={styles.skeletonLine} />
-            <span className={styles.skeletonLine} />
-          </div>
-        </div>
+      <li className={props.listItemClassName} aria-hidden="true">
+        <PlaceCard loading={props.skeleton} />
       </li>
     )
   }
+
   const { card, labels, onOpen, onJumpIn } = props
+  const creator = card.creator
   return (
-    <li className={styles.cell}>
-      <div className={styles.card}>
-        <div className={styles.media}>
-          <Cover card={card} />
-          <Badges card={card} labels={labels} />
-        </div>
-        <div className={styles.body}>
-          <h3 className={styles.title}>
-            <TitleLink card={card} className={styles.titleLink} onOpen={onOpen} />
-          </h3>
-          <div className={styles.swap}>
-            <div className={styles.meta}>
-              <ByLine card={card} labels={labels} />
-              {card.coords ? (
-                <span className={styles.location}>
-                  <GeneralMapPin size={15} aria-hidden="true" />
-                  {card.coords}
-                </span>
-              ) : null}
-            </div>
-            <JumpIn card={card} labels={labels} className={styles.jumpIn} onJumpIn={onJumpIn} />
-          </div>
-        </div>
-      </div>
+    <li
+      ref={item}
+      className={props.listItemClassName}
+      onPointerEnter={() => setReached(true)}
+      onFocusCapture={() => setReached(true)}
+      onTouchStart={() => setReached(true)}
+    >
+      <PlaceCard
+        title={card.title}
+        titleHeading="h3"
+        href={card.href}
+        jumpHref={card.jumpHref}
+        jumpLabel={labels.jumpIn}
+        jumpAccessibleLabel={`${labels.jumpIn}: ${card.title}`}
+        onOpen={onOpen && ((event) => onOpen(card, event))}
+        onJumpIn={onJumpIn && ((event) => onJumpIn(card, event))}
+        image={card.image ?? undefined}
+        players={card.users}
+        playersLabel={card.usersLabel}
+        live={card.live}
+        liveEventName={card.liveEventName}
+        liveLabel={labels.live}
+        featured={card.featured}
+        featuredLabel={labels.featured}
+        coords={card.coords}
+        byLabel={labels.by}
+        rating={card.rating}
+        actions={props.renderActions?.(card, reached)}
+        creator={
+          creator && {
+            name: creator.name,
+            profileHref: creator.href,
+            avatar: creator.foundation ? dclLogo : creator.avatarUrl,
+            avatarBackground: creator.avatarBackground,
+            fallbackInitial: true
+          }
+        }
+      />
     </li>
   )
 }

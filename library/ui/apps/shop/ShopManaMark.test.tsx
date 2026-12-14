@@ -30,6 +30,12 @@ describe('ShopManaMark', () => {
       view.rerender(<ShopManaMark network="matic" />)
       expect(view.container.innerHTML).toBe(polygon)
     })
+    it('should name the network it draws, so a caller can tint one', () => {
+      const view = render(<ShopManaMark network="ethereum" />)
+      expect(view.container.querySelector('svg')).toHaveAttribute('data-network', 'ethereum')
+      view.rerender(<ShopManaMark network="matic" />)
+      expect(view.container.querySelector('svg')).toHaveAttribute('data-network', 'polygon')
+    })
   })
 
   describe('when a runtime caller supplies an unknown network', () => {

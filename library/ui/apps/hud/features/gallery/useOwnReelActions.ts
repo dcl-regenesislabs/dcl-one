@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react'
 import type { GalleryPhoto } from '@explorer-core/engine/protocol'
 import type { ReelWrite } from '../session/useEngineSession'
 import type { ReelList } from './useReelList'
+import { track } from '@explorer-core/lib/analytics'
 import { REEL_MESSAGES, confirmReelDelete, reelToast } from './reelActions'
 
 export interface ReelWrites {
@@ -64,6 +65,7 @@ export function useOwnReelActions(
         return false
       }
       drop(photo.id)
+      track('delete_photo')
       if (!publicOnly && r.current != null && r.max != null) setStorage(r.current, r.max)
       reelToast(REEL_MESSAGES.deleted)
       return true

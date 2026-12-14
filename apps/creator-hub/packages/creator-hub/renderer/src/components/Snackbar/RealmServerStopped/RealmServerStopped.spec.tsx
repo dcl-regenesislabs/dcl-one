@@ -16,10 +16,17 @@ vi.mock('/@/modules/store/translation/utils', () => ({
   t: (id: string) => lookup(en, id) ?? id,
 }));
 
-const state = vi.hoisted(() => ({ projectPath: '/scenes/demo', renderer: 'bevy' }));
+const state = vi.hoisted(() => ({
+  projectPath: '/scenes/demo',
+  renderer: 'bevy',
+  supportsBevyRenderer: true as boolean | null,
+}));
 
 vi.mock('/@/hooks/useEditor', () => ({
-  useEditor: () => ({ project: { path: state.projectPath } }),
+  useEditor: () => ({
+    project: { path: state.projectPath },
+    supportsBevyRenderer: state.supportsBevyRenderer,
+  }),
 }));
 vi.mock('/@/hooks/useSettings', () => ({
   useSettings: () => ({ settings: { renderer: state.renderer } }),
@@ -31,6 +38,7 @@ describe('RealmServerStopped', () => {
   beforeEach(() => {
     state.projectPath = '/scenes/demo';
     state.renderer = RENDERER.BEVY;
+    state.supportsBevyRenderer = true;
     onClose = vi.fn<() => void>();
     vi.mocked(editor.ensureBevyRealm).mockResolvedValue({
       url: 'http://localhost:8005',
@@ -86,6 +94,25 @@ describe('RealmServerStopped', () => {
     });
 
     it('should close the notice without starting a realm nobody owns', () => {
+      expect(onClose).toHaveBeenCalled();
+      expect(editor.ensureBevyRealm).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when Retry is clicked on a scene that opened in Babylon for its old SDK', () => {
+    beforeEach(() => {
+      cleanup();
+      state.supportsBevyRenderer = false;
+      render(
+        <RealmServerStopped
+          path="/scenes/demo"
+          onClose={onClose}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+
+    it('should close the notice without starting a realm', () => {
       expect(onClose).toHaveBeenCalled();
       expect(editor.ensureBevyRealm).not.toHaveBeenCalled();
     });

@@ -631,17 +631,19 @@ pub async fn state_without_db(
     state_over_with(lazy_pool(), market, crate::Settings::default()).await
 }
 
-/// A loopback Polygon collections subgraph ([`committee_index`]): to a
-/// query of `accounts` it answers the committee as The Graph pages it
-/// (`first`, `skip`, ordered by id; `with` lists its members, `down` answers
-/// a GraphQL error), to a query of `rarities` the rarities it holds (`None`
-/// answers a GraphQL error), and counts the reads of each.
+/// The curation committee a test holds, published into the shop's committee
+/// index: [`FakeCommittee::published`] writes what it holds into
+/// `shop.committee_event` and its cursor before each request, and `down`
+/// publishes nothing so the index can't tell.
+///
+/// A publication rewrites the index's tables, so a test that holds one needs
+/// a database of its own ([`own_pool`]).
 #[derive(Clone, Default)]
 pub struct FakeCommittee {
     members: Arc<std::sync::Mutex<Option<Vec<String>>>>,
-    rarities: Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>,
-    rarity_hits: Arc<std::sync::atomic::AtomicUsize>,
-    committee_hits: Arc<std::sync::atomic::AtomicUsize>,
+    chain: Arc<std::sync::Mutex<Option<i64>>>,
+    unpublished: Arc<std::sync::atomic::AtomicBool>,
+    publishing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl FakeCommittee {
@@ -652,97 +654,162 @@ impl FakeCommittee {
     }
 
     pub fn down() -> Self {
-        Self::default()
+        let fake = Self::default();
+        fake.changed();
+        fake
     }
 
-    /// Changes the committee the subgraph answers.
+    fn changed(&self) {
+        self.unpublished
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Changes the committee the index publishes; `None` publishes none.
     pub fn set(&self, members: Option<&[&str]>) {
+        self.changed();
         *self.members.lock().unwrap() = members.map(|m| m.iter().map(|a| a.to_string()).collect());
     }
 
-    /// Drops `member` from the committee the subgraph answers.
+    /// Publishes on `chain_id` instead of the Polygon mainnet chain: for a
+    /// node whose network is another one.
+    pub fn on_chain(&self, chain_id: i64) {
+        self.changed();
+        *self.chain.lock().unwrap() = Some(chain_id);
+    }
+
+    /// Drops `member` from the committee the index publishes.
     pub fn remove(&self, member: &str) {
+        self.changed();
         if let Some(members) = self.members.lock().unwrap().as_mut() {
             members.retain(|m| m != member);
         }
     }
 
-    /// The `rarities` the subgraph answers, each `(name, usd price, max
-    /// supply)`; `None` answers a GraphQL error.
-    pub fn set_rarities(&self, rarities: Option<&[(&str, &str, &str)]>) {
-        *self.rarities.lock().unwrap() = rarities.map(|r| {
-            r.iter()
-                .map(|(name, price, max_supply)| {
-                    serde_json::json!({ "id": name, "name": name, "price": price, "maxSupply": max_supply })
-                })
-                .collect()
-        });
-    }
-
-    pub fn rarity_hits(&self) -> usize {
-        self.rarity_hits.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    pub fn committee_hits(&self) -> usize {
-        self.committee_hits
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    async fn answer(
-        axum::extract::State(fake): axum::extract::State<Self>,
-        axum::Json(body): axum::Json<serde_json::Value>,
-    ) -> axum::Json<serde_json::Value> {
-        if body["query"]
-            .as_str()
-            .is_some_and(|q| q.contains("accounts"))
+    /// Writes what it holds into the committee index of `pool`'s database,
+    /// if it changed since the last call and the database can be reached.
+    pub async fn publish(&self, pool: &sqlx::PgPool) {
+        let _one = self.publishing.lock().await;
+        if !self
+            .unpublished
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            fake.committee_hits
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let Some(mut members) = fake.members.lock().unwrap().clone() else {
-                return axum::Json(
-                    serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
-                );
-            };
-            members.sort();
-            let skip = body["variables"]["skip"].as_u64().unwrap_or(0) as usize;
-            let first = body["variables"]["first"].as_u64().unwrap_or(100) as usize;
-            let page: Vec<_> = members
-                .into_iter()
-                .skip(skip)
-                .take(first)
-                .map(|m| serde_json::json!({ "id": m, "address": m }))
-                .collect();
-            return axum::Json(serde_json::json!({ "data": { "accounts": page } }));
+            return;
         }
-        fake.rarity_hits
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        axum::Json(match fake.rarities.lock().unwrap().clone() {
-            Some(rarities) => serde_json::json!({ "data": { "rarities": rarities } }),
-            None => serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
-        })
+        let members = self.members.lock().unwrap().clone();
+        let chain = self
+            .chain
+            .lock()
+            .unwrap()
+            .unwrap_or(crate::network::POLYGON.chain_id);
+        let Ok(mut tx) = pool.begin().await else {
+            return;
+        };
+        publish_committee_index_on(&mut tx, members.as_deref(), chain).await;
+        tx.commit().await.unwrap();
+    }
+
+    /// `app` with the committee published into `pool`'s index before each
+    /// request.
+    pub fn published(&self, pool: &sqlx::PgPool, app: axum::Router) -> axum::Router {
+        let (committee, pool) = (self.clone(), pool.clone());
+        app.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let (committee, pool) = (committee.clone(), pool.clone());
+                async move {
+                    committee.publish(&pool).await;
+                    next.run(request).await
+                }
+            },
+        ))
     }
 }
 
-/// A chain index whose Polygon collections subgraph is `fake` and whose
-/// third-party registry lists no provider, so a third-party collection's
-/// managers are its virtual third party's.
-pub async fn committee_index(fake: &FakeCommittee) -> Arc<crate::chain_index::ChainIndex> {
-    registry_index(fake, &FakeRegistry::up()).await
+/// The curation committee contract a test's `MemberSet` logs come from: the
+/// first of Polygon mainnet's, which is the chain the default publication
+/// names and the only one the fold accepts there.
+pub const COMMITTEE_CONTRACT: &str = crate::chain_index::committee_index::POLYGON_CONTRACTS[0];
+
+/// A publication of the shop's committee index in `conn`'s database on the
+/// Polygon mainnet chain ([`publish_committee_index_on`]).
+pub async fn publish_committee_index(conn: &mut sqlx::PgConnection, members: Option<&[String]>) {
+    publish_committee_index_on(conn, members, crate::network::POLYGON.chain_id).await;
 }
 
-/// The third-party registry a test holds, served both ways the node reads
-/// it. As a loopback registry subgraph (Amoy) it answers the providers it
-/// holds as The Graph does for the node's walk (`id_gt`, `first`, ordered by
-/// id), `down` answers a GraphQL error, and it counts its reads. As the
-/// shop's published index (Polygon) [`FakeRegistry::published`] writes what
-/// it holds into `shop.third_party_registry_event` before each request, and
-/// `down` leaves a publication older than the index's bound.
+/// A publication of the shop's committee index in `conn`'s database: the
+/// `committee` cursor folded a second ago at block 5 on `chain_id`, with
+/// `members` set on the committee at block 1; `None` leaves no publication
+/// at all. It rewrites the index's tables, so `conn`'s database is the
+/// test's own.
+pub async fn publish_committee_index_on(
+    conn: &mut sqlx::PgConnection,
+    members: Option<&[String]>,
+    chain_id: i64,
+) {
+    sqlx::query("DELETE FROM shop.committee_event")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM shop.chain_cursor WHERE indexer = $1")
+        .bind(crate::chain_index::committee_index::INDEXER)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let Some(members) = members else {
+        return;
+    };
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor \
+           (indexer, network, start_block, last_block, full_history, folded_block, folded_at, chain_id) \
+         VALUES ($1, 'matic', 0, 5, true, 5, timezone('UTC', now()) - interval '1 second', $2)",
+    )
+    .bind(crate::chain_index::committee_index::INDEXER)
+    .bind(chain_id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let contract = crate::chain_index::committee_index::contracts(chain_id)
+        .first()
+        .copied()
+        .unwrap_or(COMMITTEE_CONTRACT);
+    for member in members {
+        member_set(conn, 1, contract, member, true).await;
+    }
+}
+
+/// One `MemberSet` log of `contract` at `block` in the shop's committee
+/// index: `member` put on the committee or taken off it.
+pub async fn member_set(
+    conn: &mut sqlx::PgConnection,
+    block: i64,
+    contract: &str,
+    member: &str,
+    is_member: bool,
+) {
+    sqlx::query(
+        "INSERT INTO shop.committee_event \
+           (network, block_number, log_index, block_time, contract_address, member, is_member) \
+         VALUES ('matic', $1, \
+           (SELECT coalesce(max(log_index) + 1, 0) FROM shop.committee_event WHERE block_number = $1), \
+           0, $2, $3, $4)",
+    )
+    .bind(block)
+    .bind(contract.to_ascii_lowercase())
+    .bind(member.to_ascii_lowercase())
+    .bind(is_member)
+    .execute(conn)
+    .await
+    .unwrap();
+}
+
+/// The third-party registry a test holds, as the shop's published index:
+/// [`FakeRegistry::published`] writes what it holds into
+/// `shop.third_party_registry_event` before each request, and `down` leaves
+/// a publication older than the index's bound.
 #[derive(Clone, Default)]
 pub struct FakeRegistry {
     providers: Arc<std::sync::Mutex<Option<BTreeMap<String, serde_json::Value>>>>,
     receipts: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
-    receipts_down: Arc<std::sync::atomic::AtomicBool>,
-    hits: Arc<std::sync::atomic::AtomicUsize>,
+    chain: Arc<std::sync::Mutex<Option<i64>>>,
     held: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     unpublished: Arc<std::sync::atomic::AtomicBool>,
     publishing: Arc<tokio::sync::Mutex<()>>,
@@ -750,19 +817,27 @@ pub struct FakeRegistry {
 
 static INDEX_POSITION: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-/// A publication of the shop's third-party registry index in `pool`'s
-/// database: a current one, dated a second back, or one older than the
-/// index's bound when `stale`.
+/// A publication of the shop's third-party registry index in `conn`'s
+/// database on the Polygon mainnet chain ([`publish_registry_index_on`]).
 pub async fn publish_registry_index(conn: &mut sqlx::PgConnection, stale: bool) {
+    publish_registry_index_on(conn, stale, crate::network::POLYGON.chain_id).await;
+}
+
+/// A publication of the shop's third-party registry index in `conn`'s
+/// database on `chain_id`: a current one, dated a second back, or one older
+/// than the index's bound when `stale`.
+pub async fn publish_registry_index_on(conn: &mut sqlx::PgConnection, stale: bool, chain_id: i64) {
     sqlx::query(
         "INSERT INTO shop.chain_cursor \
            (indexer, network, start_block, last_block, full_history, folded_block, folded_at, chain_id) \
          VALUES ($1, 'matic', 0, 1, true, 1, \
-           timezone('UTC', now()) - CASE WHEN $2 THEN interval '31 minutes' ELSE interval '1 second' END, 137) \
-         ON CONFLICT (indexer, network) DO UPDATE SET folded_at = EXCLUDED.folded_at",
+           timezone('UTC', now()) - CASE WHEN $2 THEN interval '31 minutes' ELSE interval '1 second' END, $3) \
+         ON CONFLICT (indexer, network) \
+           DO UPDATE SET folded_at = EXCLUDED.folded_at, chain_id = EXCLUDED.chain_id",
     )
     .bind(crate::chain_index::third_party_index::INDEXER)
     .bind(stale)
+    .bind(chain_id)
     .execute(conn)
     .await
     .unwrap();
@@ -849,10 +924,15 @@ impl FakeRegistry {
         let providers = self.providers.lock().unwrap().clone();
         let receipts = self.receipts.lock().unwrap().clone();
         let held: Vec<String> = self.held.lock().unwrap().iter().cloned().collect();
+        let chain = self
+            .chain
+            .lock()
+            .unwrap()
+            .unwrap_or(crate::network::POLYGON.chain_id);
         let Ok(mut tx) = pool.begin().await else {
             return;
         };
-        publish_registry_index(&mut tx, providers.is_none()).await;
+        publish_registry_index_on(&mut tx, providers.is_none(), chain).await;
         if let Some(providers) = providers {
             sqlx::query("DELETE FROM shop.third_party_registry_event WHERE provider_id = ANY($1)")
                 .bind(&held)
@@ -912,6 +992,13 @@ impl FakeRegistry {
             );
     }
 
+    /// Publishes on `chain_id` instead of the Polygon mainnet chain: for a
+    /// node whose network is another one.
+    pub fn on_chain(&self, chain_id: i64) {
+        self.changed();
+        *self.chain.lock().unwrap() = Some(chain_id);
+    }
+
     /// Drops provider `id`.
     pub fn remove(&self, id: &str) {
         self.changed();
@@ -934,7 +1021,8 @@ impl FakeRegistry {
         }
     }
 
-    /// Answers a GraphQL error (`true`) or the providers it holds.
+    /// Leaves a publication older than the index's bound (`true`), or
+    /// publishes the providers it holds.
     pub fn fail(&self, down: bool) {
         self.changed();
         let mut providers = self.providers.lock().unwrap();
@@ -943,10 +1031,6 @@ impl FakeRegistry {
             (false, false) => *providers = Some(BTreeMap::new()),
             _ => {}
         }
-    }
-
-    pub fn hits(&self) -> usize {
-        self.hits.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Holds the receipt `id` of `provider`: the registry consumed that
@@ -958,100 +1042,11 @@ impl FakeRegistry {
             .unwrap()
             .insert(id.to_string(), provider.to_string());
     }
-
-    /// Answers a query of receipts with a GraphQL error (`true`) while the
-    /// providers still answer.
-    pub fn fail_receipts(&self, down: bool) {
-        self.receipts_down
-            .store(down, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    async fn answer(
-        axum::extract::State(fake): axum::extract::State<Self>,
-        axum::Json(body): axum::Json<serde_json::Value>,
-    ) -> axum::Json<serde_json::Value> {
-        fake.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let Some(providers) = fake.providers.lock().unwrap().clone() else {
-            return axum::Json(serde_json::json!({ "errors": [{ "message": "indexing error" }] }));
-        };
-        if body["query"]
-            .as_str()
-            .is_some_and(|q| q.contains("receipts"))
-        {
-            if fake.receipts_down.load(std::sync::atomic::Ordering::SeqCst) {
-                return axum::Json(
-                    serde_json::json!({ "errors": [{ "message": "indexing error" }] }),
-                );
-            }
-            let id = body["variables"]["id"].as_str().unwrap_or_default();
-            let held: Vec<serde_json::Value> = fake
-                .receipts
-                .lock()
-                .unwrap()
-                .keys()
-                .filter(|r| *r == id)
-                .map(|r| serde_json::json!({ "id": r }))
-                .collect();
-            return axum::Json(serde_json::json!({ "data": { "receipts": held } }));
-        }
-        let from = body["variables"]["idFrom"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        let first = body["variables"]["first"].as_u64().unwrap_or(100) as usize;
-        let page: Vec<_> = providers
-            .into_iter()
-            .filter(|(id, _)| *id > from)
-            .take(first)
-            .map(|(_, p)| p)
-            .collect();
-        axum::Json(serde_json::json!({ "data": { "thirdParties": page } }))
-    }
 }
 
-/// A chain index whose Polygon collections subgraph is `committee` and whose
-/// third-party registry is `registry`.
-pub async fn registry_index(
-    committee: &FakeCommittee,
-    registry: &FakeRegistry,
-) -> Arc<crate::chain_index::ChainIndex> {
-    let app = axum::Router::new()
-        .route(
-            "/subgraph",
-            axum::routing::post(FakeCommittee::answer).with_state(committee.clone()),
-        )
-        .route(
-            "/registry",
-            axum::routing::post(FakeRegistry::answer).with_state(registry.clone()),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let index = market_without_db(crate::chain_index::IndexSettings {
-        matic_collections_subgraph_url: Some(format!("http://{addr}/subgraph")),
-        third_party_registry_subgraph_url: Some(format!("http://{addr}/registry")),
-        ..crate::chain_index::IndexSettings::for_tests()
-    });
-    index.allow_loopback_for_tests();
-    index
-}
-
-/// A chain index whose only source is a third-party registry that lists
-/// no provider: a third-party collection's managers are its virtual third
-/// party's.
-pub async fn registry_only_index() -> Arc<crate::chain_index::ChainIndex> {
-    let app = axum::Router::new()
-        .route("/registry", axum::routing::post(FakeRegistry::answer))
-        .with_state(FakeRegistry::up());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let index = market_without_db(crate::chain_index::IndexSettings {
-        third_party_registry_subgraph_url: Some(format!("http://{addr}/registry")),
-        ..crate::chain_index::IndexSettings::for_tests()
-    });
-    index.allow_loopback_for_tests();
-    index
+/// A chain index with no subgraph at all.
+pub async fn index_without_subgraphs() -> Arc<crate::chain_index::ChainIndex> {
+    market_without_db(crate::chain_index::IndexSettings::for_tests())
 }
 
 /// A chain index with `settings` (no subgraph configured by default).
@@ -1066,17 +1061,25 @@ pub fn market_without_db(
 
 alloy_sol_types::sol! {
     struct OracleRarity { string name; uint256 maxSupply; uint256 price; }
+    function raritiesCount() external view returns (uint256);
+    function rarities(uint256 index) external view returns (string name, uint256 maxSupply, uint256 price);
     function getRarityByName(string rarity) external view returns (OracleRarity);
 }
 
+/// One rarity the fake's contract holds: name, USD price, max supply.
+type ContractRarity = (String, String, String);
+
 /// A loopback JSON-RPC of a Polygon chain (mainnet unless [`FakeOracle::on`])
-/// that answers its chain id and `eth_call`s of `getRarityByName` on that
-/// chain's rarities-with-oracle contract with the MANA price it holds for
-/// the name (an unknown name reverts, `None` answers HTTP 502),
-/// and records the names it was asked.
+/// that answers its chain id and, on that chain's rarities-with-oracle
+/// contract, `raritiesCount()` and `rarities(i)` with the list it holds
+/// ([`FakeOracle::list`], `None` reverts) and `getRarityByName` with the MANA
+/// price it holds for the name (an unknown name reverts, `None` answers HTTP
+/// 502); it counts its list reads and records the names it was asked.
 #[derive(Clone, Default)]
 pub struct FakeOracle {
     prices: Arc<std::sync::Mutex<Option<BTreeMap<String, String>>>>,
+    listed: Arc<std::sync::Mutex<Option<Vec<ContractRarity>>>>,
+    list_reads: Arc<std::sync::atomic::AtomicUsize>,
     asked: Arc<std::sync::Mutex<Vec<String>>>,
     deployed: Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
     code_reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -1125,6 +1128,27 @@ impl FakeOracle {
         });
     }
 
+    /// The contract's `rarities` array, each `(name, USD price, max
+    /// supply)`; `None` reverts `raritiesCount()`.
+    pub fn list(&self, rarities: Option<&[(&str, &str, &str)]>) {
+        *self.listed.lock().unwrap() = rarities.map(|r| {
+            r.iter()
+                .map(|(name, price, max_supply)| {
+                    (
+                        (*name).to_string(),
+                        (*price).to_string(),
+                        (*max_supply).to_string(),
+                    )
+                })
+                .collect()
+        });
+    }
+
+    /// How many `raritiesCount()` reads the fake answered.
+    pub fn list_reads(&self) -> usize {
+        self.list_reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
@@ -1170,6 +1194,45 @@ impl FakeOracle {
     /// How many `eth_getCode` reads the fake answered.
     pub fn code_reads(&self) -> usize {
         self.code_reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The answer to `raritiesCount()` or `rarities(i)`; `None` when the
+    /// calldata is neither.
+    fn list_call(&self, id: &serde_json::Value, data: &str) -> Option<serde_json::Value> {
+        use alloy_sol_types::SolCall;
+        let bytes = alloy_primitives::hex::decode(data).ok()?;
+        let hex = |value: Vec<u8>| {
+            serde_json::json!({ "jsonrpc": "2.0", "id": id,
+                "result": alloy_primitives::hex::encode_prefixed(value) })
+        };
+        let reverted = serde_json::json!({ "jsonrpc": "2.0", "id": id,
+            "error": { "code": 3, "message": "execution reverted" } });
+        if raritiesCountCall::abi_decode(&bytes).is_ok() {
+            self.list_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Some(match self.listed.lock().unwrap().as_ref() {
+                Some(listed) => hex(raritiesCountCall::abi_encode_returns(
+                    &alloy_primitives::U256::from(listed.len()),
+                )),
+                None => reverted,
+            });
+        }
+        let index: usize = raritiesCall::abi_decode(&bytes)
+            .ok()?
+            .index
+            .try_into()
+            .ok()?;
+        let row = self.listed.lock().unwrap().clone()?.get(index).cloned();
+        Some(match row {
+            Some((name, price, max_supply)) => {
+                hex(raritiesCall::abi_encode_returns(&raritiesReturn {
+                    name,
+                    maxSupply: max_supply.parse().unwrap(),
+                    price: price.parse().unwrap(),
+                }))
+            }
+            None => reverted,
+        })
     }
 
     async fn answer(
@@ -1231,10 +1294,16 @@ impl FakeOracle {
             }
             _ => {}
         }
+        let data = call["data"].as_str().unwrap_or_default();
+        if body["method"] == "eth_call"
+            && target.as_deref() == Some(fake.network.rarities_with_oracle)
+            && let Some(answer) = fake.list_call(&id, data)
+        {
+            return axum::Json(answer).into_response();
+        }
         let Some(prices) = fake.prices.lock().unwrap().clone() else {
             return axum::http::StatusCode::BAD_GATEWAY.into_response();
         };
-        let data = call["data"].as_str().unwrap_or_default();
         let decoded = alloy_primitives::hex::decode(data)
             .ok()
             .and_then(|bytes| getRarityByNameCall::abi_decode(&bytes).ok());

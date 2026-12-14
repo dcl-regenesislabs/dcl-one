@@ -669,6 +669,7 @@ async fn baseline_listener_negotiation_is_independent() {
                 parcel_rects: vec![ParcelRect::default()],
             }],
             protocol_features: offered,
+            grant: None,
         };
         let bytes = client_msg(client_message::Message::SceneListenerHandshake(listener));
         match server.dispatch(1, channel::RELIABLE, &bytes, now, 0) {

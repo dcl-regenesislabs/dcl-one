@@ -1,5 +1,7 @@
-/* The HUD minimap: a 272px panel beside the navigation bar. A header row, the player's parcel,
-   then a square map; collapsed, the map is left out.
+/* The HUD minimap: a 270px panel beside the navigation bar, laid out as unity-explorer's
+   minimap: a header row 16.5px from the top, the parcel row 13px under it, the 240x238 map 22.5px
+   under that, then a rule and the Night/Day footer 12px apart, 12px from the bottom. Collapsed,
+   the map is left out.
 
    Everything that moves is driven by the custom properties --map-scale / --map-tx / --map-ty
    / --map-yaw / --map-arrow / --compass-x / --compass-y, written once per frame by Minimap.tsx.
@@ -9,23 +11,29 @@
 .root {
   /* The panel's measures. The rows over the map keep fixed heights, so the Camera style's
      backdrop knows where the map sits (see .cutoutRoot). */
-  --minimap-pad: 16px;
+  --minimap-pad: 15px;
+  --minimap-top: 16.5px;
   --minimap-gap: 12px;
   --minimap-header: 20px;
+  --minimap-header-gap: 13px;
   --minimap-stats: 17px;
+  --minimap-stats-gap: 22.5px;
   --minimap-map: 240px;
+  --minimap-map-h: 238px;
+  /* Unity's 92% black, blended in linear space, lets about a quarter of a bright scene through */
+  --minimap-surface: rgba(0, 0, 0, 0.74);
 
   position: fixed;
   /* Offsets are reference px too: the transform scales the box, not its place. */
-  top: calc(8px * var(--ui-scale));
+  top: calc(13px * var(--ui-scale));
   left: calc(64px * var(--ui-scale));
   z-index: var(--z-hud);
   display: flex;
   flex-direction: column;
   gap: var(--minimap-gap);
   box-sizing: border-box;
-  width: 272px;
-  padding: var(--minimap-pad);
+  width: 270px;
+  padding: var(--minimap-top) var(--minimap-pad) 12px;
   color: var(--text);
   font-family: var(--font-family);
   transform: scale(var(--ui-scale)) translateZ(0);
@@ -43,18 +51,16 @@
   inset: 0;
   z-index: -1;
   border-radius: var(--r-md);
-  background: var(--black-70);
+  background: var(--minimap-surface);
 }
 
 /* Camera style — the engine renders the map behind the page, in the square inside the map's
-   border, so the surface has a hole of that square. The hole's corners are sharp; the border's
-   rounded corners cover them. */
+   so the surface has a hole of that rectangle. */
 .cutoutRoot::before {
-  --hole: calc(var(--minimap-map) - 2px);
-  --hole-left: calc(var(--minimap-pad) + 1px);
-  --hole-top: calc(var(--minimap-pad) + var(--minimap-header) + var(--minimap-stats) + 2 * var(--minimap-gap) + 1px);
-  --hole-right: calc(var(--hole-left) + var(--hole));
-  --hole-bottom: calc(var(--hole-top) + var(--hole));
+  --hole-left: var(--minimap-pad);
+  --hole-top: calc(var(--minimap-top) + var(--minimap-header) + var(--minimap-header-gap) + var(--minimap-stats) + var(--minimap-stats-gap));
+  --hole-right: calc(var(--hole-left) + var(--minimap-map));
+  --hole-bottom: calc(var(--hole-top) + var(--minimap-map-h));
   clip-path: polygon(
     evenodd,
     0 0,
@@ -70,13 +76,26 @@
   );
 }
 
+/* The hole is square-cornered and the map's corners are rounded: the surface's colour fills the
+   hole's corners outside the map, a ring of shadow around the map clipped to the hole. */
+.cutoutRoot .surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-minimap);
+  box-shadow: 0 0 0 var(--r-minimap) var(--minimap-surface);
+  clip-path: inset(0);
+  pointer-events: none;
+}
+
 /* ---- header row: collapse, place name, actions ---- */
 
 .header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   height: var(--minimap-header);
+  margin: 0 1px calc(var(--minimap-header-gap) - var(--minimap-gap));
 }
 
 /* A bare glyph button. Its plate and its hit area stand 4px past the glyph box. */
@@ -102,14 +121,21 @@
   border-radius: var(--r-xs);
 }
 
-.iconButton:hover::before,
-/* The menu's button is lit while its menu is open. */
-.settings > .iconButton[aria-expanded='true']::before {
+.iconButton:hover::before {
   background: var(--fill-5);
 }
 
+/* Right of the place name, 4px apart: the tip and the favourite 18px wide, the menu's button 16px. */
+.favourite {
+  width: 18px;
+}
+
+.menuButton {
+  width: 16px;
+}
+
 .collapse {
-  width: 15px;
+  width: 16px;
   height: 19px;
 }
 
@@ -133,7 +159,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
 }
 
 /* The tip icon (a hand under a coin), drawn as is: two colours, so not a mask. */
@@ -154,8 +180,10 @@
 .stats {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7.3px;
   height: var(--minimap-stats);
+  margin: 0 1px calc(var(--minimap-stats-gap) - var(--minimap-gap));
+  padding-left: 4.3px;
   color: var(--silver);
   font-size: var(--type-14);
   font-weight: var(--fw-semibold);
@@ -177,7 +205,40 @@
   position: relative;
   flex: none;
   width: var(--minimap-map);
-  height: var(--minimap-map);
+  height: var(--minimap-map-h);
+}
+
+/* the parcel, then at the row's right the players online: a green dot, the people icon, the count */
+.coords {
+  flex: 1;
+}
+.online {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.onlineDot {
+  width: 6px;
+  height: 6px;
+  margin-right: 2.5px;
+  border-radius: var(--r-pill);
+  background: #67ff15;
+}
+.people {
+  width: 17px;
+  height: 17px;
+  opacity: 0.63;
+}
+.online > span:last-child {
+  min-width: 20.4px;
+  text-align: center;
+}
+
+/* the 2px rule over the Night/Day footer */
+.divider {
+  flex: none;
+  height: 2px;
+  background: var(--rail-rule);
 }
 
 .map {
@@ -185,7 +246,7 @@
   inset: 0;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--white);
+  border: 0;
   border-radius: var(--r-minimap);
   background: var(--panel);
   cursor: pointer;
@@ -282,7 +343,7 @@
    South and West are that turned by a quarter each, so the four slide along the frame as the
    map turns and the letters stay upright. */
 .compass {
-  --reach: calc(var(--minimap-map) / 2 - 14px);
+  --reach: calc(var(--minimap-map) / 2 - 13px);
 
   position: absolute;
   left: 50%;

@@ -270,7 +270,7 @@ describe("when opening the Pending Events page", () => {
     const pending = await screen.findByRole("region", { name: "Pending Events" });
     expect(await within(pending).findByRole("link", { name: "Moon concert" })).toBeTruthy();
     expect(within(pending).getByText("Pending")).toBeTruthy();
-    expect(within(pending).getByText("Luna")).toBeTruthy();
+    expect(within(pending).getByText(/^by Luna$/i)).toBeTruthy();
     const recent = screen.getByRole("region", { name: "Recently Approved (Last 24hs)" });
     expect(within(recent).getByRole("link", { name: "Sun party" })).toBeTruthy();
     expect(within(recent).getByText("Approved")).toBeTruthy();

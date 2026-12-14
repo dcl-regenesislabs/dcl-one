@@ -37,123 +37,33 @@
   display: flex;
 }
 
-.tile {
+/* Selection mode: the shared Photo inside the checkbox's label. The box sits where the options button
+   does, on the other side, on a dark plate so it reads on a bright photo; a picked tile keeps the
+   outline that hover gives. */
+.pickTile {
   position: relative;
+  display: block;
   flex: none;
-}
-.open {
-  position: absolute;
-  inset: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  overflow: hidden;
   cursor: pointer;
 }
-.open:disabled {
-  cursor: default;
-}
-.image {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.pickTile::after {
+  position: absolute;
+  inset: 0;
+  border: var(--dcl-space-4) solid transparent;
+  border-image: var(--dcl-gradient-cerise) 1;
   opacity: 0;
-  transition: opacity var(--dur-mid) linear, filter var(--dur-tap) linear;
+  pointer-events: none;
+  content: '';
 }
-.ready .image {
+.picked::after {
   opacity: 1;
 }
-.ready:hover .image,
-.active .image {
-  filter: brightness(0.96);
-}
-.ready .open:active .image {
-  filter: brightness(0.78);
-}
-
-.loading {
+.pick {
   position: absolute;
-  inset: 0;
-  overflow: hidden;
-  background: var(--fill-1);
-}
-.loading::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(50% - 136px);
-  width: 272px;
-  background: linear-gradient(90deg, transparent, var(--fill-2), transparent);
-  animation: sweep var(--dur-shimmer) linear infinite;
-}
-@keyframes sweep {
-  from {
-    transform: translateX(-100cqw);
-  }
-  to {
-    transform: translateX(100cqw);
-  }
-}
-.tile {
-  container-type: inline-size;
-}
-
-.outline {
-  position: absolute;
-  inset: 0;
-  border: 4px solid var(--accent);
-  pointer-events: none;
-  visibility: hidden;
-}
-.ready:hover .outline,
-.ready:focus-within .outline,
-.active .outline {
-  visibility: visible;
-}
-
-.options {
-  position: absolute;
-  right: 12px;
-  width: 16px;
-  /* Transparent, not gone, until the tile is hovered or holds the focus: the keyboard reaches it, and
-     the focus goes back to it as its menu closes. */
-  display: flex;
-  opacity: 0;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
+  top: calc(var(--dcl-space-8) + 10px);
+  left: calc(var(--dcl-space-8) + 10px);
+  box-sizing: content-box;
+  padding: 4px;
   border-radius: var(--r-xs);
   background: var(--black-60);
-  cursor: pointer;
-  transition: background-color var(--dur-tap) linear;
-}
-.options:hover {
-  background: var(--black-80);
-}
-.options:active {
-  background: var(--black-70);
-}
-.options:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.ready:hover .options,
-.ready:focus-within .options,
-.active .options {
-  opacity: 1;
-}
-.optionsIcon {
-  color: var(--pearl);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loading::after {
-    animation: none;
-  }
-  .image {
-    transition: none;
-  }
 }

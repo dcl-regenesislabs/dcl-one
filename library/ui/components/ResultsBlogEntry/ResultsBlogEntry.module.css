@@ -1,0 +1,93 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Figma "results-blog-entry" (Search Bar page): 80px picture, one-line title, two-line summary. */
+@layer dcl.components {
+  .root {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--dcl-space-16);
+    min-width: 0;
+    padding: var(--dcl-space-8);
+    border-radius: var(--dcl-radius-sm);
+  }
+
+  /* Figma product=white. The words the term starts are one step darker and strong; there is no primary-dark text token. */
+  .root[data-product='explorer'] {
+    --results-blog-entry-title: var(--dcl-neutrals-graffito);
+    --results-blog-entry-title-match: var(--dcl-neutrals-shadow);
+    --results-blog-entry-summary: var(--dcl-neutrals-cloudy-sky);
+    --results-blog-entry-summary-match: var(--dcl-neutrals-graffito);
+    --results-blog-entry-hover: var(--dcl-neutrals-pearl);
+  }
+
+  /* Figma product=semi-transparent. The words the term starts are one step brighter and strong. The dimmer
+     rest is the named exception `resultsblogentry-text-contrast` in docs/ui-standards.md. */
+  .root[data-product='web'] {
+    --results-blog-entry-title: var(--dcl-text-secondary);
+    --results-blog-entry-title-match: var(--dcl-text-primary);
+    --results-blog-entry-summary: var(--dcl-neutrals-cloudy-sky);
+    --results-blog-entry-summary-match: var(--dcl-text-secondary);
+    --results-blog-entry-hover: var(--dcl-transparencies-white-10);
+  }
+
+  .root:hover,
+  .root[data-active] {
+    background: var(--results-blog-entry-hover);
+  }
+
+  .thumbnail {
+    display: block;
+    flex: none;
+    width: 80px;
+    height: 80px;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-sm);
+    /* The Figma placeholder, painted under the picture and alone when there is none. */
+    background: var(--dcl-gradient-radial-background);
+  }
+
+  .thumbnail img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .text {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .title {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    display: block;
+    overflow: hidden;
+    color: var(--results-blog-entry-title);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .summary {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--results-blog-entry-summary);
+    min-height: calc(2 * 1.5 * var(--dcl-font-size-body-sm));
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .title > strong {
+    color: var(--results-blog-entry-title-match);
+  }
+
+  .summary > strong {
+    color: var(--results-blog-entry-summary-match);
+  }
+}

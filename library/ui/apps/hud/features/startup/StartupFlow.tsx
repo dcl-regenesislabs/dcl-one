@@ -11,6 +11,7 @@ import { NewAccountName } from './NewAccountName'
 import { PRESETS } from './presets'
 import { Verifying } from './Verifying'
 import type { LoginMethod } from '@explorer-core/features/auth/sso'
+import { track } from '@explorer-core/lib/analytics'
 import { VERIFY_TIMED_OUT, type LoginFlow } from '../session/useEngineSession'
 import { GuestOrSignUp } from './GuestOrSignUp'
 import { LoginSelection } from './LoginSelection'
@@ -100,7 +101,10 @@ export function StartupFlow({
           <NewAccountLook
             initial={look}
             onShow={wear}
-            onContinue={() => setStep('name')}
+            onContinue={() => {
+              track('avatar_complete', { body_type: look.body === 'a' ? 'male' : 'female', preset_slot: look.slot })
+              setStep('name')
+            }}
             onBack={session.logout}
           />
         ) : (

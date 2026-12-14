@@ -63,6 +63,22 @@ pub fn etag_for(last_modified_ms: i64, key: &str) -> String {
     format!("W/\"{last_modified_ms:x}-{h:x}\"")
 }
 
+/// `If-None-Match` names `etag`: `*`, or any entry of its list compared
+/// weakly (RFC 9110 13.1.2), so a CDN that weakened the tag on the fly
+/// still gets its 304.
+pub fn if_none_match(req_headers: &HeaderMap, etag: &str) -> bool {
+    let etag = etag.trim_start_matches("W/");
+    req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|inm| {
+            inm.split(',').any(|t| {
+                let t = t.trim();
+                t == "*" || t.trim_start_matches("W/") == etag
+            })
+        })
+}
+
 pub fn not_modified_etag(
     req_headers: &HeaderMap,
     last_modified_ms: i64,
@@ -70,14 +86,7 @@ pub fn not_modified_etag(
     max_age: u32,
     swr: u32,
 ) -> Option<Response> {
-    if let Some(inm) = req_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        && inm.split(',').any(|t| {
-            let t = t.trim();
-            t == "*" || t == etag || t.trim_start_matches("W/") == etag.trim_start_matches("W/")
-        })
-    {
+    if if_none_match(req_headers, etag) {
         let mut resp = Response::new(axum::body::Body::empty());
         *resp.status_mut() = StatusCode::NOT_MODIFIED;
         apply_etag(&mut resp, last_modified_ms, etag, max_age, swr);

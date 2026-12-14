@@ -55,4 +55,12 @@ describe("where sign-in returns the reader", () => {
   it("builds the sign-in link with the return path encoded once", () => {
     expect(loginPath("/shop/items?a=1&b=2")).toBe("/auth/login?redirectTo=%2Fshop%2Fitems%3Fa%3D1%26b%3D2");
   });
+
+  it("carries a validated referrer on the sign-in link when supplied", () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+    expect(loginPath("/download", { referrer: inviter })).toBe(
+      `/auth/login?redirectTo=%2Fdownload&referrer=${inviter}`,
+    );
+    expect(loginPath("/download", { referrer: null })).toBe("/auth/login?redirectTo=%2Fdownload");
+  });
 });

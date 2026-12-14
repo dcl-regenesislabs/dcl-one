@@ -32,14 +32,14 @@ export type PreviewOptions = {
 };
 
 export enum RENDERER {
-  // The built-in Babylon.js renderer (default).
+  // The built-in Babylon.js renderer.
   BABYLON = 'babylon',
-  // The Bevy engine renderer. Editing runs against a headless sdk-commands realm
+  // The Bevy engine renderer (default). Editing runs against a headless sdk-commands realm
   // + the super-user editor-agent portable experience.
   BEVY = 'bevy',
 }
 
-export const DEFAULT_RENDERER = RENDERER.BABYLON;
+export const DEFAULT_RENDERER = RENDERER.BEVY;
 
 export type AppSettings = {
   scenesPath: string;
@@ -49,13 +49,11 @@ export type AppSettings = {
   // Console" checkbox was removed, so this is now the only way an existing install gets it
   // turned on) — see `promoteDebugConsoleSetting`.
   debugConsolePromoted?: boolean;
-  // Opt-in to experimental features. Gates the renderer picker in settings — off
-  // means the stable default renderer (Babylon), no picker shown. Kept as its own
-  // persisted flag (not derived from `renderer`) so the picker stays visible when
-  // the user selects the default renderer from within experimental mode.
-  experimental: boolean;
   // Which engine the inspector uses to render the scene in the editor viewport.
   renderer: RENDERER;
+  // Marker for the one-time switch of existing installs to the Bevy renderer — see
+  // `promoteBevyRenderer`.
+  bevyRendererPromoted?: boolean;
   aiAssistant: boolean;
   aiAssistantPromoted?: boolean;
   // Marker for the one-time move of `scenesPath` off the hidden app data folder — see
@@ -84,6 +82,10 @@ export type AppSettings = {
   // `/upload-assets` can be tested before merge. The toggle is shown and honored ONLY in
   // non-production builds (`!import.meta.env.PROD`); a production release ignores it entirely.
   useDevAssetCatalog?: boolean;
+  // Run the app against dcl.dev (the `dcl-one` environment) instead of production, as
+  // `--env=dcl-one` does. Read once at startup (`applyEnvSetting`), so a change needs a restart;
+  // an `--env` launch argument wins over it. Not in DEFAULT_CONFIG: absent reads as off.
+  useDclOneEnv?: boolean;
   // Opt-in sharing of AI assistant conversations, per wallet. Deliberately NOT in
   // DEFAULT_CONFIG: a wallet with no entry was never asked, which is what shows the consent card.
   aiDataSharing?: AiSharingConsentByWallet;

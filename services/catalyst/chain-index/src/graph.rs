@@ -25,11 +25,11 @@ pub const THE_GRAPH_PAGE_SIZE: i64 = 1000;
 const MAX_PAGES: usize = 10;
 /// Pages walked for the lambdas `/names` and `/lands` lists, which lamb2
 /// walks to the end (`fetchAllNFTs`): a guard against a subgraph that never
-/// answers a short page (1,000,000 rows), not a cut-off. Each page is one
-/// sequential GraphQL request of 1000 rows per uncached owner, so only those
-/// routes walk this far; admission, ownership checks and profiles keep
-/// [`MAX_PAGES`].
-pub(crate) const FULL_WALK_PAGES: usize = 1000;
+/// answers a short page, not a cut-off: its 100,000 rows are more than the
+/// 90,601 parcels LAND has. Each page is one sequential GraphQL request of
+/// 1000 rows per uncached owner, so only those routes walk this far;
+/// admission, ownership checks and profiles keep [`MAX_PAGES`].
+pub(crate) const FULL_WALK_PAGES: usize = 100;
 const BODY_CAP: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const RETRY_ATTEMPTS: u32 = 3;
@@ -199,14 +199,11 @@ pub async fn graph_query_classified(
     let outcome = retry_with_backoff("subgraph", RETRY_ATTEMPTS, RETRY_BASE_MS, || {
         let body = body.clone();
         async move {
-            let timer = AttemptTimer {
-                url: label,
-                started: std::time::Instant::now(),
-            };
-            let (attempt, timed_out) = graph_attempt(client, url, &body).await;
+            let timer = AttemptTimer::start(label);
+            let (attempt, kind) = graph_attempt(client, url, &body).await;
             drop(timer);
             if !matches!(attempt, Ok(RetryDecision::Done(_))) {
-                subgraph_error(label, if timed_out { "timeout" } else { "unknown" });
+                subgraph_error(label, kind);
             }
             attempt
         }
@@ -252,8 +249,9 @@ pub async fn graph_query_classified(
 /// (`@dcl/thegraph-component` 0.1.2), labelled by the configured subgraph URL
 /// without any key it may carry ([`url_label`]):
 /// every attempt's duration, each valid answer, and each failed attempt or
-/// invalid answer by `kind` (`timeout`, `invalid_block`, `syntax_error`,
-/// `unknown`).
+/// invalid answer by `kind` (`timeout`, `rate_limited` for an HTTP 429,
+/// `invalid_block`, `syntax_error`, `unknown`). The in-flight gauge counts
+/// the attempts awaiting their answer, under the same label.
 const SUBGRAPH_OK: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
     "subgraph_ok_total",
     "Subgraph request counter",
@@ -273,10 +271,17 @@ const SUBGRAPH_DURATION: dcl_metrics::HistogramFamily<1> = dcl_metrics::Histogra
     &["url"],
     &[0.1, 0.3, 0.5, 1., 2., 5., 10., 20., 30., 60.],
 );
+const SUBGRAPH_IN_FLIGHT: dcl_metrics::GaugeFamily<1> = dcl_metrics::GaugeFamily::new(
+    "dcl_subgraph_requests_in_flight",
+    "Subgraph requests awaiting their answer.",
+    None,
+    &["url"],
+);
 pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
     SUBGRAPH_OK.descriptor,
     SUBGRAPH_ERRORS.descriptor,
     SUBGRAPH_DURATION.descriptor,
+    SUBGRAPH_IN_FLIGHT.descriptor,
 ];
 
 /// Whether `data` holds an answer, as 0.1.2 judged it (`!data ||
@@ -320,15 +325,31 @@ fn url_label(url: &str) -> String {
     }
 }
 
-/// Records an attempt's duration when dropped, so an attempt whose caller
-/// stops waiting is timed too, as 0.1.2 timed every attempt in a `finally`.
+/// Counts an attempt in flight while it lives and records its duration when
+/// dropped, so an attempt whose caller stops waiting is timed and released
+/// too, as 0.1.2 timed every attempt in a `finally`.
 struct AttemptTimer<'a> {
     url: &'a str,
     started: std::time::Instant,
 }
 
+impl<'a> AttemptTimer<'a> {
+    fn start(url: &'a str) -> Self {
+        SUBGRAPH_IN_FLIGHT
+            .handle_owned([url.to_owned().into()])
+            .increment(1.0);
+        Self {
+            url,
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
 impl Drop for AttemptTimer<'_> {
     fn drop(&mut self) {
+        SUBGRAPH_IN_FLIGHT
+            .handle_owned([self.url.to_owned().into()])
+            .decrement(1.0);
         SUBGRAPH_DURATION
             .handle_owned([self.url.to_owned().into()])
             .record(self.started.elapsed().as_secs_f64());
@@ -341,12 +362,14 @@ fn subgraph_error(url: &str, kind: &'static str) {
         .increment(1);
 }
 
-/// One subgraph request; `true` with a request that timed out.
+/// One subgraph request, and the `subgraph_errors_total` kind of one that
+/// brought no answer: `timeout`, `rate_limited` (HTTP 429) or `unknown`.
 async fn graph_attempt(
     client: &crate::http::Outbound,
     url: &str,
     body: &Value,
-) -> (anyhow::Result<RetryDecision<Value>>, bool) {
+) -> (anyhow::Result<RetryDecision<Value>>, &'static str) {
+    let kind = |timed_out| if timed_out { "timeout" } else { "unknown" };
     let resp = match client
         .post(url)
         .timeout(REQUEST_TIMEOUT)
@@ -361,10 +384,13 @@ async fn graph_attempt(
                 after: None,
                 rate_limited: false,
             };
-            return (Ok(retry), e.is_timeout());
+            return (Ok(retry), kind(e.is_timeout()));
         }
         Err(e) => {
-            return (Err(anyhow::anyhow!("subgraph request failed: {e}")), false);
+            return (
+                Err(anyhow::anyhow!("subgraph request failed: {e}")),
+                "unknown",
+            );
         }
     };
     let status = resp.status();
@@ -374,16 +400,24 @@ async fn graph_attempt(
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(parse_retry_after);
+        let rate_limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS;
         let retry = RetryDecision::Retry {
             after,
-            rate_limited: status == reqwest::StatusCode::TOO_MANY_REQUESTS,
+            rate_limited,
         };
-        return (Ok(retry), false);
+        return (
+            Ok(retry),
+            if rate_limited {
+                "rate_limited"
+            } else {
+                "unknown"
+            },
+        );
     }
     if !status.is_success() {
         return (
             Err(anyhow::anyhow!("subgraph returned HTTP {status}")),
-            false,
+            "unknown",
         );
     }
     let parsed = async {
@@ -392,12 +426,12 @@ async fn graph_attempt(
             .map_err(|e| anyhow::anyhow!("failed to parse subgraph response: {e}"))
     };
     match parsed.await {
-        Ok(parsed) => (Ok(RetryDecision::Done(parsed)), false),
+        Ok(parsed) => (Ok(RetryDecision::Done(parsed)), "unknown"),
         Err(e) => {
             let timed_out = e
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(reqwest::Error::is_timeout);
-            (Err(e), timed_out)
+            (Err(e), kind(timed_out))
         }
     }
 }
@@ -437,8 +471,8 @@ fn next_nft_cursor(data: &Value, previous: &str) -> Result<Option<String>, Strin
     }
 }
 
-/// Whether a collections subgraph is configured: the builder's on-chain
-/// catalogue and the lambdas catalogue fallback read it (never ownership).
+/// Whether a collections subgraph is configured: the lambdas catalogue
+/// falls back to it (never ownership).
 pub fn any_collections_reader(state: &ChainIndex) -> bool {
     state.settings.eth_collections_subgraph_url.is_some()
         || state.settings.matic_collections_subgraph_url.is_some()
@@ -989,7 +1023,8 @@ mod tests {
     }
 
     /// A subgraph whose paths answer each failure the series classify:
-    /// `/flaky` a 503 on its first call then data, `/stall` never.
+    /// `/flaky` a 503 on its first call then data, `/limited` a 429 to retry
+    /// at once, `/stall` never.
     async fn failing_subgraph() -> String {
         use axum::response::IntoResponse;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1020,6 +1055,15 @@ mod tests {
                     } else {
                         axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
                     }
+                }),
+            )
+            .route(
+                "/limited",
+                axum::routing::post(|| async {
+                    (
+                        axum::http::StatusCode::TOO_MANY_REQUESTS,
+                        [(axum::http::header::RETRY_AFTER, "0")],
+                    )
                 }),
             )
             .route(
@@ -1119,8 +1163,33 @@ mod tests {
         );
     }
 
+    /// Every attempt the subgraph answers 429 counts `kind="rate_limited"`,
+    /// through the longer ladder a rate limit gets.
+    #[tokio::test(flavor = "current_thread")]
+    async fn rate_limited_attempts_count_as_rate_limited() {
+        let recorder = subgraph_recorder();
+        let handle = recorder.handle();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+        let (index, _) = test_support::index_with_names().await;
+        let limited = format!("{}/limited", failing_subgraph().await);
+        graph_query(&index, &limited, "{ nfts { id } }", json!({}))
+            .await
+            .unwrap_err();
+        let rendered = handle.render();
+        assert_rendered(
+            &rendered,
+            &[
+                format!("subgraph_errors_total{{url=\"{limited}\",kind=\"rate_limited\"}} 5"),
+                format!("subgraph_query_duration_seconds_count{{url=\"{limited}\"}} 5"),
+                format!("dcl_subgraph_requests_in_flight{{url=\"{limited}\"}} 0"),
+            ],
+        );
+        assert!(!rendered.contains("kind=\"unknown\""), "{rendered}");
+    }
+
     /// A query its caller stops waiting for still records the attempt's
-    /// duration, and no error: the attempt has no outcome.
+    /// duration, and no error: the attempt has no outcome. The gauge counts
+    /// it while it waits and releases it with the caller.
     #[tokio::test(flavor = "current_thread")]
     async fn an_abandoned_attempt_records_its_duration() {
         let recorder = subgraph_recorder();
@@ -1128,18 +1197,72 @@ mod tests {
         let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let (index, _) = test_support::index_with_names().await;
         let stall = format!("{}/stall", failing_subgraph().await);
-        let query = graph_query(&index, &stall, "{ nfts { id } }", json!({}));
-        tokio::time::timeout(Duration::from_millis(200), query)
+        let in_flight = |n| format!("dcl_subgraph_requests_in_flight{{url=\"{stall}\"}} {n}");
+        let mut query = Box::pin(graph_query(&index, &stall, "{ nfts { id } }", json!({})));
+        tokio::time::timeout(Duration::from_millis(200), &mut query)
             .await
             .unwrap_err();
+        assert_rendered(&handle.render(), &[in_flight(1)]);
+        drop(query);
         let rendered = handle.render();
         assert_rendered(
             &rendered,
-            &[format!(
-                "subgraph_query_duration_seconds_count{{url=\"{stall}\"}} 1"
-            )],
+            &[
+                format!("subgraph_query_duration_seconds_count{{url=\"{stall}\"}} 1"),
+                in_flight(0),
+            ],
         );
         assert!(!rendered.contains("subgraph_errors_total{"), "{rendered}");
+    }
+
+    /// A subgraph that never answers a short page costs the lambdas `/names`
+    /// and `/lands` walks [`FULL_WALK_PAGES`] requests each, then they fail;
+    /// an owner whose rows end is read in one request per page.
+    #[tokio::test]
+    async fn the_full_walks_stop_at_their_page_cap() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        async fn walks(full_pages: usize) -> (ChainIndex, Arc<AtomicUsize>) {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let counted = requests.clone();
+            let app = axum::Router::new().route(
+                "/subgraph",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let from = body["variables"]["idFrom"].as_str().unwrap_or("");
+                    let page: usize = from.get(..4).map_or(0, |p| p.parse().unwrap());
+                    let rows = if page < full_pages { 1000 } else { 3 };
+                    let nfts: Vec<Value> = (0..rows)
+                        .map(
+                            |row| json!({ "id": format!("{:04}-{row:04}", page + 1), "name": "n" }),
+                        )
+                        .collect();
+                    axum::Json(json!({ "data": { "nfts": nfts } }))
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/subgraph", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let index = ChainIndex::new(
+                crate::http::Outbound::for_tests(),
+                super::super::IndexSettings {
+                    marketplace_subgraph_url: Some(url),
+                    ..super::super::IndexSettings::for_tests()
+                },
+            );
+            index.allow_loopback_for_tests();
+            (index, requests)
+        }
+        let owner = "0x00000000000000000000000000000000000000aa";
+        let (index, requests) = walks(12).await;
+        assert_eq!(all_owned_names(&index, owner).await.unwrap().len(), 12_003);
+        assert_eq!(requests.swap(0, Ordering::SeqCst), 13);
+        assert_eq!(owned_lands(&index, owner).await.unwrap().len(), 12_003);
+        assert_eq!(requests.swap(0, Ordering::SeqCst), 13);
+        let (index, requests) = walks(usize::MAX).await;
+        all_owned_names(&index, owner).await.unwrap_err();
+        assert_eq!(requests.swap(0, Ordering::SeqCst), FULL_WALK_PAGES);
+        owned_lands(&index, owner).await.unwrap_err();
+        assert_eq!(requests.swap(0, Ordering::SeqCst), FULL_WALK_PAGES);
     }
 
     #[test]

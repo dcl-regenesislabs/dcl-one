@@ -4,14 +4,7 @@
 // (./purchase's DialogSlot), and on BUY NAME runs it. Its operation moves as the item purchases' do
 // (`bevy-shell:shop` events, shop.status), as the NAME variant: the NAME, no items, and its mode.
 //
-// Only the simulation is built (`namesMode: 'simulation'`). It rehearses the flow on a testnet build with
-// the real reads, and buys nothing: it never authorizes a credit, relays, asks the wallet for an allowance
-// or a signature, or writes the payments ledger, so no Credits are spent and the NAME is neither
-// registered nor reserved. Every dialog it shows says so, and its success offers a preview of the NAME
-// over the avatar in the HUD, never a profile save. It runs only on a build that turns it on explicitly
-// (VITE_SHOP_NAME_SIMULATION) for Amoy (VITE_SHOP_CHAIN_ID=80002), while the chains the page settles on
-// are still Amoy and Sepolia (namesModeFor). Registering a NAME for real (`live`) needs a guarded rail of
-// its own, and durable operations, and isn't here.
+// Testnet Credits purchases here are simulations. The separate live MANA purchase owns its mainnet wallet handoffs and journal.
 
 import type { ShopClient } from '@shop/api/shop'
 import type { UsdBalance } from '@shop/credits/credits'
@@ -91,6 +84,7 @@ export interface NameSession {
 }
 
 export interface NamePurchaseContext {
+  live(req: ShopBuyNameRequest): Promise<ShopNameOperation>
   /** The same answer as capabilities' `namesMode`, with the login it is for; null where NAMEs aren't bought. */
   session(): NameSession | null
   /** Requests signed by that one login (`NameSession.login`), and by no later one. */
@@ -262,6 +256,7 @@ export function createNamePurchase(ctx: NamePurchaseContext): NamePurchase {
   return {
     async buy(params) {
       const req = parseBuyNameRequest(params)
+      if (req.mode === 'live') return ctx.live(req)
       const session = ctx.session()
       // Refused where capabilities says nothing of NAMEs, or something else than the HUD was told.
       if (!session) throw new Error('NAMEs are not bought here')

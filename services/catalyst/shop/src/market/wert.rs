@@ -52,7 +52,8 @@ use super::wire::ApiError;
 use super::{SharedState, Source, check_upstream, listings, unavailable};
 use crate::credits::batch::collection_store;
 use crate::evm::contracts_addrs::{DclContracts, NameContracts};
-use crate::shared::limits::{RateLimitDenial, RateLimiter};
+use crate::shared::fleet_limit::FleetLimiter;
+use crate::shared::limits::RateLimitDenial;
 use crate::types::{ChainId, EvmAddress};
 
 /// The route, as `DataWrites` sees it: it writes nothing here.
@@ -176,7 +177,7 @@ pub struct WertSettings {
     api_url: String,
     api_key: String,
     policy: Arc<WertPolicy>,
-    signer_budget: Arc<RateLimiter>,
+    signer_budget: Arc<FleetLimiter>,
 }
 
 impl std::fmt::Debug for WertSettings {
@@ -237,7 +238,7 @@ impl WertSettings {
             api_url: api_url.to_string(),
             api_key: api_key.to_string(),
             policy: Arc::new(policy()?),
-            signer_budget: Arc::new(RateLimiter::new(requests_per_minute.get(), SIGN_WINDOW)),
+            signer_budget: Arc::new(signer_budget(requests_per_minute)),
         }))
     }
 
@@ -337,6 +338,16 @@ struct SignRequest {
     target: Option<Value>,
 }
 
+/// The scope of the signing budget in the shared store.
+const SIGN_SCOPE: &str = "shop.wert_signatures";
+
+/// One wallet's signing budget for the node: every `serve` process spends
+/// the same bucket, so more processes do not raise what a wallet may ask of
+/// the partner.
+fn signer_budget(requests_per_minute: NonZeroU32) -> FleetLimiter {
+    FleetLimiter::new(SIGN_SCOPE, requests_per_minute.get(), SIGN_WINDOW)
+}
+
 /// The signature Wert checks: Ed25519 over the text, as uppercase hex.
 fn sign_text(key: &SigningKey, text: &str) -> String {
     hex::encode_upper(key.sign(text.as_bytes()).to_bytes())
@@ -390,7 +401,7 @@ pub async fn sign(State(state): State<SharedState>, headers: HeaderMap, body: By
             return ApiError::bad_request("Invalid contract").into_response();
         }
     };
-    if let Err(denial) = wert.signer_budget.reserve(&signer, 1) {
+    if let Err(denial) = wert.signer_budget.reserve(&state.pool, &signer, 1).await {
         let delay = match denial {
             RateLimitDenial::RetryAfter(delay) => delay,
             RateLimitDenial::CostExceedsCapacity => SIGN_WINDOW,

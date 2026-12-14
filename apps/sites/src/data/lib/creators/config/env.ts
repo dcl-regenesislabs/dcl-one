@@ -40,7 +40,7 @@ const PRIVATE_IPV4 = /^(?:10|127)\.|^192\.168\.|^169\.254\.|^172\.(?:1[6-9]|2\d|
 const PRIVATE_IPV6 = /^\[(?:fe[89ab]|f[cd])/
 
 /** Whether `host`, port and trailing dot already off, is a name only this machine or its network answers. */
-function isLocalName(name: string): boolean {
+export function isLocalName(name: string): boolean {
   if (!name || LOCAL_HOSTS.includes(name) || name.endsWith('.localhost') || name.endsWith('.local')) return true
   if (name.startsWith('[')) return PRIVATE_IPV6.test(name)
   return !name.includes('.') || PRIVATE_IPV4.test(name)

@@ -8,6 +8,7 @@ const labels: ExploreBandLabels = {
   sectionsGroup: 'Places sections',
   search: 'Search places',
   searchPlaceholder: 'Search places',
+  clearSearch: 'Clear search',
   category: 'Category',
   filters: 'Filters',
   closeFilters: 'Close',
@@ -24,13 +25,14 @@ describe('ExploreBand', () => {
 
   const mount = ({
     section = 'all',
-    category = 'all'
-  }: { section?: ExploreSection; category?: string } = {}) =>
+    category = 'all',
+    search = ''
+  }: { section?: ExploreSection; category?: string; search?: string } = {}) =>
     render(
       <ExploreBand
         section={section}
         onSection={vi.fn()}
-        search=""
+        search={search}
         onSearch={onSearch}
         category={category}
         categories={categories}
@@ -61,6 +63,28 @@ describe('ExploreBand', () => {
 
     it('should hand the text to the host', () => {
       expect(onSearch).toHaveBeenCalledWith('plaza')
+    })
+
+    it("should draw the search at Figma's lg on a desktop and md/mobile on a phone", () => {
+      const box = screen
+        .getByRole('searchbox', { name: 'Search places' })
+        .closest('label')!.parentElement!
+      expect(box).toHaveAttribute('data-size', 'lg')
+      expect(box).toHaveAttribute('data-viewport', 'responsive')
+    })
+  })
+
+  describe('when the visitor presses Escape in a search with text', () => {
+    beforeEach(() => {
+      mount({ search: 'plaza' })
+      fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search places' }), {
+        key: 'Escape',
+        code: 'Escape'
+      })
+    })
+
+    it('should empty the search, as the native search field did', () => {
+      expect(onSearch).toHaveBeenCalledWith('')
     })
   })
 

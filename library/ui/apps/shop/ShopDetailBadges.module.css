@@ -15,11 +15,21 @@
 .root:hover .name {
   text-decoration: underline;
 }
+/* Figma pdp-info's creator and collection lines: a 32px picture 8px before body/md-strong, the name or collection in
+   System/Blue Light 1. The cart's and the cards' sizes below keep their own gap. */
+.root:not([data-size='sm'], [data-size='card']) {
+  gap: var(--dcl-space-8);
+}
+/* Figma's profile-pic 32: the 2px White 60 ring inside the 32px. */
+.root:not([data-size='sm'], [data-size='card']) .ava {
+  box-sizing: border-box;
+  border-color: var(--dcl-transparencies-white-60);
+}
 
 .ava {
   flex: none;
-  width: 48px;
-  height: 48px;
+  width: var(--dcl-space-32);
+  height: var(--dcl-space-32);
   border: 2px solid rgba(255, 255, 255, 0.5);
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.1);
@@ -31,7 +41,7 @@
   align-items: center;
   justify-content: center;
   color: var(--dcl-neutrals-white);
-  font-size: 18px;
+  font-size: var(--dcl-font-size-body-sm);
   font-weight: 700;
   line-height: 1;
   text-transform: uppercase;
@@ -39,38 +49,18 @@
 
 .name {
   overflow: hidden;
-  color: var(--dcl-neutrals-snow);
-  font-size: 16px;
+  color: var(--dcl-text-primary);
+  font-size: var(--dcl-font-size-body-md-strong);
   font-weight: 600;
+  line-height: 1.5;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .display {
-  color: #a0abff;
+  color: var(--dcl-system-blue-light-1);
 }
-
-/* A 2×2 collage of the collection's thumbnails in the avatar's circle; the avatar's fill shows through the 1px gaps. */
-.collage {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.row {
-  display: flex;
-  flex: 1 1 50%;
-  min-height: 0;
-  gap: 1px;
-}
-.row[data-full] {
-  flex-basis: 100%;
-}
-.row img {
-  display: block;
-  flex: 1 1 0;
-  min-width: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.thumb {
+  flex: none;
 }
 
 /* The cart line's creator: a small ringed avatar and the bare name in the line's ink. */

@@ -8,8 +8,10 @@
 import { Button } from "@dcl/one-ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { readStoredReferrer } from "@/core/lib/referrer";
 import { postIdentityHandoff } from "@/data/lib/auth/deeplink-identity";
 import type { AuthIdentity } from "@/data/lib/auth/types";
+import { attributeInvitedSignIn } from "@/data/lib/catalyst/social/referrals";
 import { t } from "@/features/auth/login/copy";
 import type { MobileSignIn } from "@/features/auth/mobile/mobile-flow";
 
@@ -77,6 +79,9 @@ export function MobileHandoff({ identity, signIn, authApiUrl, onStartOver, onHan
       const { identityId } = await handoffWithDeadline((opts) =>
         postIdentityHandoff(identity, authApiUrl, { ...opts, isMobile: true, authRequestId: signIn.authRequestId ?? undefined }),
       );
+      const referrer = readStoredReferrer();
+      // Not awaited: it never throws, and the app opens after a countdown.
+      if (referrer) void attributeInvitedSignIn(identity, referrer);
       setStep({ kind: "opening", identityId });
       if (!handedOff.current) {
         handedOff.current = true;

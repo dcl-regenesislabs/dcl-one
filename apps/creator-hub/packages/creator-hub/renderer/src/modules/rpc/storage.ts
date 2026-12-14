@@ -7,6 +7,7 @@ import { type Callbacks, getPath, getWritablePath, type RPCInfo } from './';
 
 export enum Method {
   READ_FILE = 'read_file',
+  READ_FILE_RANGE = 'read_file_range',
   WRITE_FILE = 'write_file',
   EXISTS = 'exists',
   DELETE = 'delete',
@@ -18,6 +19,11 @@ export enum Method {
 export type Params = {
   [Method.READ_FILE]: {
     path: string;
+  };
+  [Method.READ_FILE_RANGE]: {
+    path: string;
+    offset: number;
+    length: number;
   };
   [Method.WRITE_FILE]: {
     path: string;
@@ -42,6 +48,7 @@ export type Params = {
 
 export type Result = {
   [Method.READ_FILE]: Buffer;
+  [Method.READ_FILE_RANGE]: Buffer;
   [Method.WRITE_FILE]: void;
   [Method.DELETE]: void;
   [Method.RMDIR]: void;
@@ -83,6 +90,10 @@ export class StorageRPC extends RPC<Method, Params, Result> {
     this.handle('read_file', async ({ path }) => {
       const file = await fs.readFile(await getPath(path, params.project));
       return file;
+    });
+
+    this.handle('read_file_range', async ({ path, offset, length }) => {
+      return fs.readFileRange(await getPath(path, params.project), offset, length);
     });
 
     this.handle('exists', async ({ path }) => {

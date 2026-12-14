@@ -1009,7 +1009,7 @@ async fn initial_metadata_unrelated_start_completes_without_provider_or_cache_an
     .execute(&state.pool)
     .await
     .unwrap();
-    durable::compact(&state.pool).await.unwrap();
+    durable::compact(&state.pool, None).await.unwrap();
     let after: (i64, i64) = sqlx::query_as(
         "SELECT events,payload_bytes FROM social.livekit_webhook_budget WHERE singleton",
     )

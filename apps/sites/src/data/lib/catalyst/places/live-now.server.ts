@@ -9,6 +9,7 @@ import { getJSON, postPublicJSON, type GetOptions } from "../client";
 import { eventsApiPath, placesApiPath } from "../typed";
 import { HOT_SCENES_PATH, HotScene, hotSceneRows } from "./hot-scenes";
 import { readCopy, type CopyStamp } from "@web-core/freshness/copyAsOf";
+import { postProfileFaces } from "@web-core/catalyst/memberProfiles";
 
 // The Live Now cards, read the way the reference reads them, on the server: hot scenes with people, each joined to the live event on one of its parcels.
 
@@ -251,11 +252,11 @@ export async function withDeployers(cards: LiveNowCard[], opts: GetOptions): Pro
   return cards.map((c) => (c.place && !c.creatorAddress && deployer.has(c.coordinates) ? { ...c, creatorAddress: deployer.get(c.coordinates) } : c));
 }
 
-/** The profiles of `addresses`, one `POST /lambdas/profiles`, keyed by lowercase address; faces at the node's own origin. */
+/** The profiles of `addresses`, one `POST` of the node's profile faces, keyed by lowercase address; faces at the node's own origin. */
 export async function loadProfiles(addresses: string[], opts: GetOptions): Promise<Record<string, Profile>> {
   const ids = [...new Set(addresses.map((a) => a.toLowerCase()))];
   if (ids.length === 0) return {};
-  const rows = Profiles.parse(await postPublicJSON("/lambdas/profiles", { ids }, opts));
+  const rows = Profiles.parse(await postProfileFaces((path) => postPublicJSON(path, { ids }, opts)));
   const out: Record<string, Profile> = {};
   for (const row of rows) {
     const a = row.avatars[0];

@@ -85,7 +85,7 @@ describe('community chat panel', () => {
   it("the title's menu closes on Escape, giving the focus back, and on a press outside", async () => {
     render(<Chat chat={chatWith({ channel: 'community:c1', communities: [community()] })} />)
     const title = screen.getByRole('button', { name: 'Decentraland Foundation options' })
-    title.focus()
+    act(() => title.focus())
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: 'View Community' })).toHaveFocus()
     act(() => {
@@ -163,7 +163,7 @@ describe('community chat panel', () => {
     expect(screen.getByText('hello all')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'React' }))
     await userEvent.click(screen.getByRole('button', { name: String.fromCodePoint(0x2665, 0xfe0f) }))
-    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(`${MOJITO}:1`, String.fromCodePoint(0x2665, 0xfe0f), false)
+    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(`${MOJITO}:1`, String.fromCodePoint(0x2665, 0xfe0f), false, false)
   })
 
   it('a menu opened with the pointer leaves no focus on its button or its rows, as its page turns too', async () => {
@@ -201,7 +201,7 @@ describe('community chat panel', () => {
   it('a menu opened from the keyboard takes the focus to its first row, keeps it in the menu as its page turns and gives it back', async () => {
     render(<Chat chat={chatWith({})} />)
     const options = screen.getByRole('button', { name: 'Conversation options' })
-    options.focus()
+    act(() => options.focus())
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: PING_LABEL })).toHaveFocus()
     await userEvent.keyboard('{Enter}')

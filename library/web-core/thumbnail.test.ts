@@ -244,3 +244,18 @@ test("LAND and estate map images come from the serving node's /api mirror", () =
   expect(nodeMapImage("https://elsewhere.example/v1/estates/1/map.png")).toBe("https://elsewhere.example/v1/estates/1/map.png");
   expect(nodeMapImage(undefined)).toBeUndefined();
 });
+test("a map image without a build base: the page's own node, or the site the embedded player stands in for", () => {
+  vi.stubEnv("VITE_CATALYST_URL", "");
+  const w = window as Window & { __DCL_PLAY_EMBEDDED__?: boolean; __SITE_BASE__?: string };
+  const source = "https://api.decentraland.org/v2/parcels/23/-14/map.png";
+  try {
+    // /play on a node's own site (the in-world Shop's Lands): the node serving the page has the mirror.
+    expect(nodeMapImage(source)).toBe("/api/v2/parcels/23/-14/map.png");
+    w.__DCL_PLAY_EMBEDDED__ = true;
+    w.__SITE_BASE__ = "https://example.org/";
+    expect(nodeMapImage(source)).toBe("https://example.org/api/v2/parcels/23/-14/map.png");
+  } finally {
+    delete w.__DCL_PLAY_EMBEDDED__;
+    delete w.__SITE_BASE__;
+  }
+});

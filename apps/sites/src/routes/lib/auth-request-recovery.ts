@@ -10,6 +10,12 @@ import {
 } from "./auth-request-params";
 import { ContractLookupUnavailable, RefusedDecentralandCall, type TransactionRoute } from "./auth-request-route";
 
+/**
+ * A request's relayed call, as the node shows it once its transactions relay took one for the request (from any
+ * device): being sent, sent with its hash, or of unknown fate. Its outcome is the node's to give the app.
+ */
+export type RelayView = { state: "in_flight" } | { state: "sent"; txHash: string } | { state: "unknown" };
+
 export type RecoverResponse = {
   expiration: string;
   code: number;
@@ -17,12 +23,28 @@ export type RecoverResponse = {
   params?: unknown[];
   sender?: string;
   challenge?: string;
+  relay?: RelayView;
 };
 
 export type ReadyRequest = Omit<RecoverResponse, "method" | "params"> & {
   method: AllowedMethod;
   params: unknown[];
 };
+
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+
+/**
+ * The node's `relay`, when there is one. One this page can't read still says a call was relayed for the request: it
+ * reads as unknown, never as no relay, so nothing is offered to sign again.
+ */
+export function parseRelayView(value: unknown): RelayView | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) return { state: "unknown" };
+  const { state, txHash } = value;
+  if (state === "in_flight") return { state };
+  if (state === "sent" && typeof txHash === "string" && TX_HASH_RE.test(txHash)) return { state, txHash };
+  return { state: "unknown" };
+}
 
 export function parseRecoverResponse(value: unknown): RecoverResponse | null {
   if (!isRecord(value)) return null;
@@ -32,7 +54,8 @@ export function parseRecoverResponse(value: unknown): RecoverResponse | null {
   if (params !== undefined && !Array.isArray(params)) return null;
   if (sender !== undefined && typeof sender !== "string") return null;
   if (challenge !== undefined && typeof challenge !== "string") return null;
-  return { expiration, code, method, params, sender, challenge };
+  const relay = parseRelayView(value.relay);
+  return { expiration, code, method, params, sender, challenge, ...(relay ? { relay } : {}) };
 }
 
 export function isRequestExpired(expiration: string, now: number = Date.now()): boolean {
@@ -44,7 +67,11 @@ export type LoadResult =
   | { kind: "ok"; request: RecoverResponse }
   | { kind: "not_found" }
   | { kind: "expired" }
-  | { kind: "fulfilled" }
+  /**
+   * The app already read the request's outcome (410). A relayed call's state stays on it (`relay`): its hash can be the
+   * only record of what was sent, when the app read the node's indeterminate outcome first.
+   */
+  | { kind: "fulfilled"; relay?: RelayView }
   | { kind: "error"; message: string };
 
 type RecoveryOutcome =
@@ -61,7 +88,9 @@ type RecoveryOutcome =
   | { kind: "expired" }
   | { kind: "fulfilled" }
   | { kind: "error"; message: string }
-  | { kind: "rejected"; rejection: RequestRejection; reported: boolean };
+  | { kind: "rejected"; rejection: RequestRejection; reported: boolean }
+  /** The node's relay already took a call for the request: it is shown, and nothing is offered to sign. */
+  | { kind: "relayed"; relay: RelayView; sender: string };
 
 export type OutcomeError = { code: number; message: string };
 
@@ -88,14 +117,22 @@ export async function recoverAuthRequest(
     deps.load(id),
     deps.requiresValidation(id),
   ]);
+  // The app already read the request's outcome, and the node still shows its relayed call: that call is shown (its
+  // hash, when sent), and nothing is told the app again.
+  if (result.kind === "fulfilled" && result.relay) return { kind: "relayed", relay: result.relay, sender: "" };
+  if (result.kind === "fulfilled") return { kind: "fulfilled" };
   if (result.kind !== "ok") return result;
 
   const req = result.request;
+  // Another device's call, or an earlier one from this account, went to the node's relay: whatever this page signed
+  // now could only be refused, or be a second call. What became of that call is shown instead, even if the request
+  // has expired since.
+  if (req.relay) return { kind: "relayed", relay: req.relay, sender: namedSender(req.sender) ?? "" };
   if (isRequestExpired(req.expiration, (deps.now ?? Date.now)())) {
     return { kind: "expired" };
   }
 
-  const reject = async (rejection: RequestRejection): Promise<RecoveryOutcome> => {
+  const reject =async (rejection: RequestRejection): Promise<RecoveryOutcome> => {
     const sender = (await deps.connectedAddress().catch(() => null)) ?? namedSender(req.sender) ?? "";
     const reported = sender
       ? await deps

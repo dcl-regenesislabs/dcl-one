@@ -1,7 +1,8 @@
 // Where the editor package comes from and which services it talks to (react-web/AGENTS.md, "The
 // scene editor host"). Read by the Create page's chunk only; config.ts holds what the HUD itself needs.
 
-import { isLoopback, PINNED_EDITOR, RELEASED_EDITOR } from './config'
+import { isLoopback } from '../../lib/loopback'
+import { PINNED_EDITOR, RELEASED_EDITOR } from './config'
 
 /** An editor package the page runs from one directory. */
 export interface EditorPin {

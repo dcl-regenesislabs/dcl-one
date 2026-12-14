@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroU64, sync::Arc};
 
 use bevy::{platform::collections::HashSet, prelude::*};
 
@@ -6,6 +6,7 @@ use common::{
     structs::{PortableExperiencesToggle, SpawnPoint},
     util::{dcl_assert, RingBuffer},
 };
+use console::log_ring;
 use dcl_component::{
     DclReader, DclWriter, SceneComponentId, SceneCrdtTimestamp, SceneEntityId, ToDclWriter,
 };
@@ -32,8 +33,9 @@ use crate::{
 // Bevy entities are only created on a PUT of a component we care about in the renderer,
 // or if they are required for hierarchy parenting
 // TODO - consider Vec<Option<page>>
-// one slot per u16 id, so indexing with an id is always in bounds
-type LiveEntityTable = Box<[(u16, Option<Entity>); SceneEntityId::LIVE_TABLE_LEN]>;
+// one slot per u16 id, so indexing with an id is always in bounds. The bevy entity is kept as its
+// bits, never zero, so the table is allocated zeroed and only the pages a scene uses are mapped
+type LiveEntityTable = Box<[(u16, Option<NonZeroU64>); SceneEntityId::LIVE_TABLE_LEN]>;
 
 // scene worker lifecycle. `Broken` consumes the thread handle, so marking a scene broken
 // structurally drops the renderer channel, which signals the scene host to terminate the
@@ -122,7 +124,7 @@ pub struct RendererSceneContext {
     pub last_update_dt: f64,
 
     // message buffer
-    pub logs: RingBuffer<SceneLogMessage>,
+    pub logs: RingBuffer<SceneLogLine>,
     log_to_stdout: bool,
 
     // last time a pointer event occurred
@@ -143,6 +145,13 @@ pub struct RendererSceneContext {
     pub resource_counters: Option<SceneResourceCounters>,
     pub(crate) counter_sample_time: Option<web_time::Instant>,
     pub(crate) crdt_bytes_per_second: Option<f64>,
+}
+
+/// A scene's log line, with the seq `/scene_logs` reads it by.
+#[derive(Clone, Debug)]
+pub struct SceneLogLine {
+    pub seq: u64,
+    pub log: SceneLogMessage,
 }
 
 /// Block reason used by /freeze_scene and /tick_scene.
@@ -297,17 +306,24 @@ impl RendererSceneContext {
             crdt_bytes_per_second: None,
         };
 
-        new_context.live_entities[SceneEntityId::ROOT.id as usize] =
-            (SceneEntityId::ROOT.generation, Some(root));
+        new_context.set_entity_entry(
+            SceneEntityId::ROOT.id,
+            SceneEntityId::ROOT.generation,
+            Some(root),
+        );
         new_context
     }
 
-    fn entity_entry(&self, id: u16) -> &(u16, Option<Entity>) {
-        &self.live_entities[id as usize]
+    fn entity_entry(&self, id: u16) -> (u16, Option<Entity>) {
+        let (generation, bits) = self.live_entities[id as usize];
+        (generation, bits.map(|bits| Entity::from_bits(bits.get())))
     }
 
-    fn entity_entry_mut(&mut self, id: u16) -> &mut (u16, Option<Entity>) {
-        &mut self.live_entities[id as usize]
+    fn set_entity_entry(&mut self, id: u16, generation: u16, bevy_entity: Option<Entity>) {
+        self.live_entities[id as usize] = (
+            generation,
+            bevy_entity.and_then(|entity| NonZeroU64::new(entity.to_bits())),
+        );
     }
 
     pub fn associate_bevy_entity(&mut self, scene_entity: SceneEntityId, bevy_entity: Entity) {
@@ -317,21 +333,19 @@ impl RendererSceneContext {
         );
         dcl_assert!(self.entity_entry(scene_entity.id).0 <= scene_entity.generation);
         dcl_assert!(self.entity_entry(scene_entity.id).1.is_none());
-        *self.entity_entry_mut(scene_entity.id) = (scene_entity.generation, Some(bevy_entity));
+        self.set_entity_entry(scene_entity.id, scene_entity.generation, Some(bevy_entity));
     }
 
     pub fn bevy_entity(&self, scene_entity: SceneEntityId) -> Option<Entity> {
         match self.entity_entry(scene_entity.id) {
-            (gen, Some(bevy_entity)) if *gen == scene_entity.generation => Some(*bevy_entity),
+            (gen, Some(bevy_entity)) if gen == scene_entity.generation => Some(bevy_entity),
             _ => None,
         }
     }
 
     pub fn set_dead(&mut self, entity: SceneEntityId) {
-        let entry = self.entity_entry_mut(entity.id);
-        if entry.0 == entity.generation {
-            entry.0 += 1;
-            entry.1 = None;
+        if self.entity_entry(entity.id).0 == entity.generation {
+            self.set_entity_entry(entity.id, entity.generation + 1, None);
         }
     }
 
@@ -463,17 +477,38 @@ impl RendererSceneContext {
             };
             match log.level {
                 dcl_types::SceneLogLevel::Log => {
-                    info!("[{} {:.2}] {}", base, log.timestamp, log.message)
+                    info!(
+                        target: log_ring::SCENE_ECHO_TARGET,
+                        "[{} {:.2}] {}",
+                        base,
+                        log.timestamp,
+                        log.message
+                    )
                 }
                 dcl_types::SceneLogLevel::SceneError => {
-                    warn!("[{} {:.2}] {}", base, log.timestamp, log.message)
+                    warn!(
+                        target: log_ring::SCENE_ECHO_TARGET,
+                        "[{} {:.2}] {}",
+                        base,
+                        log.timestamp,
+                        log.message
+                    )
                 }
                 dcl_types::SceneLogLevel::SystemError => {
-                    error!("[{} {:.2}] {}", base, log.timestamp, log.message)
+                    error!(
+                        target: log_ring::SCENE_ECHO_TARGET,
+                        "[{} {:.2}] {}",
+                        base,
+                        log.timestamp,
+                        log.message
+                    )
                 }
             }
         }
 
-        self.logs.send(log);
+        self.logs.send(SceneLogLine {
+            seq: log_ring::next_seq(),
+            log,
+        });
     }
 }

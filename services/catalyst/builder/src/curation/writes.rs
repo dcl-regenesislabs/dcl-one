@@ -212,6 +212,7 @@ fn settled_in_the_transaction(refusal: TransitionRefusal) -> bool {
 }
 
 async fn admitted(
+    conn: &mut PgConnection,
     state: &SharedState,
     curator: Curator,
     curation: Curation,
@@ -220,7 +221,7 @@ async fn admitted(
 ) -> Result<Curator, ApiError> {
     match transitions::decide(curation, from, request, actor(&curator)) {
         Err(TransitionRefusal::StatusIsCommittees | TransitionRefusal::AssigneeIsCommittees) => {
-            let curator = access::as_committee(state, curator).await?;
+            let curator = access::as_committee(conn, state, curator).await?;
             Ok(curator)
         }
         _ => Ok(curator),
@@ -252,16 +253,31 @@ async fn newest_status(state: &SharedState, curator: &Curator) -> Result<Option<
     .and_then(Status::parse))
 }
 
-/// 400 when the committee doesn't list the `assignee` the body names. It is
-/// the body that is refused, not the signer, who is a committee member
-/// already; the same read decides again after the decision.
+/// [`unassignable_on`] on a connection of its own: before the write's
+/// transaction, where none is held.
 async fn unassignable(
     state: &crate::State,
     assignee: Option<&str>,
     id: Uuid,
 ) -> Result<(), ApiError> {
+    let Some(assignee) = assignee else {
+        return Ok(());
+    };
+    let mut conn = state.items.pool().acquire().await?;
+    unassignable_on(&mut conn, state, Some(assignee), id).await
+}
+
+/// 400 when the committee doesn't list the `assignee` the body names. It is
+/// the body that is refused, not the signer, who is a committee member
+/// already; the index decides again inside the transaction.
+async fn unassignable_on(
+    conn: &mut PgConnection,
+    state: &crate::State,
+    assignee: Option<&str>,
+    id: Uuid,
+) -> Result<(), ApiError> {
     if let Some(assignee) = assignee
-        && !access::assignable(state, assignee).await?
+        && !access::assignable(conn, state, assignee).await?
     {
         return Err(
             ApiError::bad_request("The assignee must be a committee member")
@@ -421,9 +437,9 @@ pub async fn update_collection(
             .await?;
     let previous = rows::newest_of_collection(&mut tx, id).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
-    let curator = admitted(state, curator, Curation::Collection, from, request).await?;
+    let curator = admitted(&mut tx, state, curator, Curation::Collection, from, request).await?;
     let curated = access::confirm_curator(&mut tx, &view, state, &curator).await?;
-    unassignable(state, assignee_of, id).await?;
+    unassignable_on(&mut tx, state, assignee_of, id).await?;
     transitions::decide(Curation::Collection, from, request, actor(&curator))
         .map_err(|r| refused(r, id))?;
     let previous = previous.ok_or_else(|| refused(TransitionRefusal::NoCuration, id))?;
@@ -577,9 +593,9 @@ pub async fn open_collection(
             .await?;
     let previous = rows::newest_of_collection(&mut tx, id).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
-    let curator = admitted(state, curator, Curation::Collection, from, request).await?;
+    let curator = admitted(&mut tx, state, curator, Curation::Collection, from, request).await?;
     let curated = access::confirm_curator(&mut tx, &view, state, &curator).await?;
-    unassignable(state, assignee_of, id).await?;
+    unassignable_on(&mut tx, state, assignee_of, id).await?;
     transitions::decide(Curation::Collection, from, request, actor(&curator))
         .map_err(|r| refused(r, id))?;
     let notice = match &open.assignee {
@@ -731,7 +747,7 @@ pub async fn update_item(
             .await?;
     let previous = rows::newest_of_item(&mut tx, item).await?;
     let from = previous.as_ref().and_then(|k| Status::parse(&k.status));
-    let curator = admitted(state, curator, Curation::Item, from, request).await?;
+    let curator = admitted(&mut tx, state, curator, Curation::Item, from, request).await?;
     access::confirm_curator(&mut tx, &view, state, &curator).await?;
     let Change::Update { status, .. } =
         transitions::decide(Curation::Item, from, request, actor(&curator))

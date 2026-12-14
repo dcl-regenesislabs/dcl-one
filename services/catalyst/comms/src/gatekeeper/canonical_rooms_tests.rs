@@ -194,9 +194,17 @@ fn canonical_state() -> CommsState {
     state
 }
 
-// Mints order their signed authorization stamp against the durable world row.
 async fn canonical_stored_state(worlds: &[&str]) -> Option<CommsState> {
-    let pool = scratch().await?;
+    Some(canonical_worlds(scratch().await?, worlds).await)
+}
+
+// Boundary cases share world names and signers; each independent mint starts
+// with its own grant inventory.
+async fn isolated_mint_state(world: &str) -> Option<CommsState> {
+    Some(canonical_worlds(crate::db::scratch::isolated_pool(4).await?, &[world]).await)
+}
+
+async fn canonical_worlds(pool: PgPool, worlds: &[&str]) -> CommsState {
     for world in worlds {
         sqlx::query("INSERT INTO worlds.worlds (name) VALUES ($1) ON CONFLICT DO NOTHING")
             .bind(WorldName::parse(world).unwrap().key())
@@ -206,7 +214,295 @@ async fn canonical_stored_state(worlds: &[&str]) -> Option<CommsState> {
     }
     let mut state = canonical_state();
     state.pool = pool;
-    Some(state)
+    state
+}
+
+async fn signed_mint_request(key: &str, path: &str, metadata: &str) -> Request<Body> {
+    let mut req = Request::post(path).body(Body::empty()).unwrap();
+    req.headers_mut()
+        .extend(signed(key, "post", path, metadata).await);
+    req
+}
+
+#[tokio::test]
+async fn world_scene_mints_share_the_last_slot_across_replicas() {
+    use super::super::admission::world_mint;
+
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    sqlx::query("INSERT INTO worlds.worlds (name) VALUES ('mixed.dcl.eth')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Both replicas read the same empty provider inventory, including after a token is issued.
+    let fixture = axum::Router::new().route(
+        "/twirp/livekit.RoomService/ListRooms",
+        axum::routing::post(|| async { Json(serde_json::json!({"rooms": []})) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = Settings::for_tests();
+    settings.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    let replica = || async {
+        let independent_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(pool.connect_options().as_ref().clone())
+            .await
+            .unwrap();
+        let mut state = comms_state(independent_pool, settings.clone()).with_max_users_per_world(1);
+        state.scenes = Arc::new(Catalogue);
+        let state = Arc::new(state);
+        assert_eq!(
+            state
+                .presence
+                .admission_occupancy(&state, "mixed.dcl.eth", true)
+                .await
+                .unwrap(),
+            0
+        );
+        super::super::router(state.clone()).merge(world_mint::router(state))
+    };
+    let (first, second) = tokio::join!(replica(), replica());
+
+    let a = signed_mint_request(KEY, "/worlds/mixed.dcl.eth/scenes/SceneA/comms", "{}").await;
+    let b = signed_mint_request(
+        OUTSIDER_KEY,
+        "/get-scene-adapter",
+        &meta("mixed.dcl.eth", "SceneB", None),
+    )
+    .await;
+    let (a, b) = tokio::join!(first.oneshot(a), second.oneshot(b));
+    let a = a.unwrap();
+    let b = b.unwrap();
+    let wcs_won = a.status() == StatusCode::OK;
+    let (winner, field, loser, scene, key) = if wcs_won {
+        (a, "fixedAdapter", b, "SceneA", KEY)
+    } else {
+        (b, "adapter", a, "SceneB", OUTSIDER_KEY)
+    };
+    let (status, body) = body_json(winner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let claims = jwt_claims(body[field].as_str().unwrap());
+    assert_eq!(
+        claims["video"]["room"],
+        format!("w1:d:mixed.dcl.eth{scene}")
+    );
+    assert_eq!(claims["sub"], address_of(key));
+    assert_eq!(loser.headers().get("retry-after").unwrap(), "1");
+    let (status, body) = body_json(loser).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let full = r#"World "mixed.dcl.eth" has reached its maximum capacity."#;
+    let wcs_full = serde_json::json!({"error": full, "message": full});
+    let explorer_full = serde_json::json!({"error": full});
+    assert_eq!(&body, if wcs_won { &explorer_full } else { &wcs_full });
+
+    // A new process reads the reservation even if the winner has never reached LiveKit.
+    let restarted = replica().await;
+    let reissue = signed_mint_request(
+        key,
+        "/get-scene-adapter",
+        &meta("mixed.dcl.eth", scene, None),
+    )
+    .await;
+    let (status, body) = body_json(restarted.clone().oneshot(reissue).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let replacement = jwt_claims(body["adapter"].as_str().unwrap());
+    assert_eq!(replacement["sub"], claims["sub"]);
+    assert_eq!(replacement["video"]["room"], claims["video"]["room"]);
+
+    let scene_request = signed_mint_request(
+        AUTHORITATIVE_KEY,
+        "/get-scene-adapter",
+        &meta("mixed.dcl.eth", "SceneA", None),
+    )
+    .await;
+    let (status, body) = body_json(restarted.clone().oneshot(scene_request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body, explorer_full);
+    let world_request = signed_mint_request(
+        AUTHORITATIVE_KEY,
+        "/worlds/mixed.dcl.eth/scenes/SceneB/comms",
+        "{}",
+    )
+    .await;
+    let response = restarted.clone().oneshot(world_request).await.unwrap();
+    assert_eq!(response.headers().get("retry-after").unwrap(), "1");
+    let (status, body) = body_json(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, wcs_full);
+
+    let lobby = signed_mint_request(AUTHORITATIVE_KEY, "/worlds/mixed.dcl.eth/comms", "{}").await;
+    let (status, body) = body_json(restarted.oneshot(lobby).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        jwt_claims(body["fixedAdapter"].as_str().unwrap())["video"]["room"],
+        "world-mixed.dcl.eth"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_world_mint_refreshes_occupancy_invalidated_while_waiting_for_the_world_lock() {
+    use super::super::admission::world_mint;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let world = "mixed.dcl.eth";
+    sqlx::query("INSERT INTO worlds.worlds(name) VALUES ($1)")
+        .bind(world)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let occupied = Arc::new(AtomicBool::new(false));
+    let visible = occupied.clone();
+    let fixture = axum::Router::new().route(
+        "/twirp/livekit.RoomService/ListRooms",
+        axum::routing::post(move || {
+            let rooms = if visible.load(Ordering::SeqCst) {
+                serde_json::json!([{"name":"world-mixed.dcl.eth","sid":"RM_lobby"}])
+            } else { serde_json::json!([]) };
+            async move { Json(serde_json::json!({"rooms":rooms})) }
+        })
+    ).route(
+        "/twirp/livekit.RoomService/ListParticipants",
+        axum::routing::post(|| async { Json(serde_json::json!({"participants":[{"identity":"player-in-lobby","sid":"PA_player","state":"ACTIVE"}]})) })
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = Settings::for_tests();
+    settings.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    let mut state = comms_state(pool.clone(), settings).with_max_users_per_world(1);
+    state.scenes = Arc::new(Catalogue);
+    let state = Arc::new(state);
+    assert_eq!(
+        state
+            .presence
+            .admission_occupancy(&state, world, false)
+            .await
+            .unwrap(),
+        0
+    );
+    let req = signed_mint_request(KEY, "/worlds/mixed.dcl.eth/comms", "{}").await;
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('world-admission:' || $1, 0))")
+        .bind(world)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    let mut pending = tokio::spawn(world_mint::router(state.clone()).oneshot(req));
+    tokio::select! {
+        result = &mut pending => panic!("mint finished before invalidation: {result:?}"),
+        () = async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))").bind(pid).fetch_one(&pool).await.unwrap();
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    occupied.store(true, Ordering::SeqCst);
+    state.presence.invalidate_room("world-mixed.dcl.eth");
+    blocker.commit().await.unwrap();
+    let (status, body) = body_json(pending.await.unwrap().unwrap()).await;
+    let full = r#"World "mixed.dcl.eth" has reached its maximum capacity."#;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, serde_json::json!({"error": full, "message": full}));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_complete_provider_read_redeems_a_world_grant_before_a_scene_change() {
+    use super::super::admission::world_mint;
+    use crate::shared::livekit::WORLD_ADMISSION_GRANT;
+    const ROOM: &str = "w1:d:mixed.dcl.ethSceneA";
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    sqlx::query("INSERT INTO worlds.worlds(name) VALUES ('mixed.dcl.eth')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let players = Arc::new(parking_lot::Mutex::new(Vec::<serde_json::Value>::new()));
+    let source = players.clone();
+    let fixture = axum::Router::new()
+        .route(
+            "/twirp/livekit.RoomService/ListRooms",
+            axum::routing::post(|| async {
+                Json(serde_json::json!({"rooms":[{"name":ROOM, "sid":"RM_A"}]}))
+            }),
+        )
+        .route(
+            "/twirp/livekit.RoomService/ListParticipants",
+            axum::routing::post(move || {
+                let participants = source.lock().clone();
+                async move { Json(serde_json::json!({"participants":participants})) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = Settings::for_tests();
+    settings.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
+    settings.livekit_live_participants_api_url = Some(settings.livekit.api_url.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    let mut state = comms_state(pool.clone(), settings).with_max_users_per_world(1);
+    state.scenes = Arc::new(Catalogue);
+    let state = Arc::new(state);
+    let app = world_mint::router(state.clone());
+    let first = signed_mint_request(KEY, "/worlds/mixed.dcl.eth/scenes/SceneA/comms", "{}").await;
+    let (status, body) = body_json(app.clone().oneshot(first).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = jwt_claims(body["fixedAdapter"].as_str().unwrap());
+    let id = Uuid::parse_str(token["attributes"][WORLD_ADMISSION_GRANT].as_str().unwrap()).unwrap();
+    let joined: i64 =
+        sqlx::query_scalar("SELECT ceil(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let redeemed = || {
+        sqlx::query_scalar::<_, bool>("SELECT redeemed_at IS NOT NULL FROM social.world_admission_reservations WHERE grant_id=$1").bind(id).fetch_one(&pool)
+    };
+
+    players.lock().push(
+        serde_json::json!({"identity":address_of(KEY), "sid":"PA_player", "state":"JOINING",
+        "attributes":token["attributes"], "joinedAtMs":joined.to_string()}),
+    );
+    state.presence.recover_complete(&state).await.unwrap();
+    assert!(!redeemed().await.unwrap());
+    players.lock()[0]["state"] = serde_json::json!("ACTIVE");
+    state.presence.recover_complete(&state).await.unwrap();
+    assert!(redeemed().await.unwrap());
+    // A redeemed seat still charges while the sample the admission reads might
+    // predate its redemption. The admission dates that sample from the
+    // database clock minus its age, a bound that trails by one query's round
+    // trip, and the empty read below comes milliseconds after the redemption.
+    // Move the redemption a minute back, so that read follows it on any runner.
+    let moved = sqlx::query("UPDATE social.world_admission_reservations SET redeemed_at = redeemed_at - interval '1 minute' WHERE grant_id=$1 AND redeemed_at IS NOT NULL")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+
+    players.lock().clear();
+    state.presence.recover_complete(&state).await.unwrap();
+    let next = signed_mint_request(KEY, "/worlds/mixed.dcl.eth/scenes/SceneB/comms", "{}").await;
+    let (status, body) = body_json(app.oneshot(next).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let next_token = jwt_claims(body["fixedAdapter"].as_str().unwrap());
+    assert_eq!(next_token["sub"], address_of(KEY));
+    assert_eq!(next_token["video"]["room"], "w1:d:mixed.dcl.ethSceneB");
+    assert_ne!(
+        next_token["attributes"][WORLD_ADMISSION_GRANT],
+        token["attributes"][WORLD_ADMISSION_GRANT]
+    );
+    server.abort();
 }
 
 fn jwt_claims(adapter: &str) -> serde_json::Value {
@@ -270,7 +566,7 @@ impl SceneIdentity for BoundaryCatalogue {
 }
 
 async fn mint_boundary_token(world: &str, scene: &str) -> Option<(Arc<CommsState>, String)> {
-    let mut state = canonical_stored_state(&[world]).await?;
+    let mut state = isolated_mint_state(world).await?;
     state.livekit.configured = true;
     state.livekit.api_secret = "s".repeat(32);
     state.scenes = Arc::new(BoundaryCatalogue {
@@ -485,16 +781,16 @@ async fn canonical_escape_rooms_reach_twirp_metadata_kicks_and_ingress_verbatim(
 
 #[tokio::test]
 async fn canonical_world_client_and_authoritative_tokens_are_byte_identical() {
-    let Some(state) = canonical_stored_state(&["mixed.dcl.eth", "single.eth"]).await else {
-        return;
-    };
-    let state = Arc::new(state);
     for (realm, scene, expected) in [
         ("MiXeD.dcl.eth", "SceneA", "w1:d:mixed.dcl.ethSceneA"),
         ("MIXED.DCL.ETH", "SceneB", "w1:d:mixed.dcl.ethSceneB"),
         ("Single.eth", "SingleHash", "w1:a:single.ethSingleHash"),
         ("MiXeD.dcl.eth", "MiXeD.dcl.eth", "w1:d:mixed.dcl.ethSceneA"),
     ] {
+        let Some(state) = isolated_mint_state(realm).await else {
+            return;
+        };
+        let state = Arc::new(state);
         let metadata = serde_json::json!({"realmName":realm,"sceneId":scene});
         let Json(host) = handlers::get_server_scene_adapter(
             State(state.clone()),
@@ -642,6 +938,76 @@ async fn canonical_webhook_projects_world_scene_lobby_and_shared_identity_once()
                 projected.scene_id.is_empty(),
                 "a lobby supplies no scene to start"
             );
+        }
+    }
+}
+
+/// A verified join and leave in a Genesis scene room and in a world scene room
+/// reach `comms.room_events.v1` once each, with the scene the scheduler starts.
+#[tokio::test]
+async fn canonical_scene_and_world_scene_join_and_leave_reach_the_bus() {
+    use crate::protocol::bus::room_events::{RoomEvent, RoomEventKind, RoomType, SUBJECT};
+    let bus = Arc::new(super::super::bus::InProcessBus::new());
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let mut state = canonical_state().with_bus(bus.clone());
+    state.pool = pool;
+    state.livekit.configured = true;
+    state.scenes = Arc::new(RetryCatalogue(std::sync::atomic::AtomicBool::new(false)));
+    let (key, secret) = (
+        state.livekit.api_key.clone(),
+        state.livekit.api_secret.clone(),
+    );
+    let app = super::super::router(Arc::new(state));
+    let rooms = [
+        ("scene:main:GenesisA", RoomType::Scene, "main", "GenesisA"),
+        (
+            "w1:d:mixed.dcl.ethSceneA",
+            RoomType::World,
+            "mixed.dcl.eth",
+            "SceneA",
+        ),
+    ];
+    let mut at = 1718900000u64;
+    let mut posted = Vec::new();
+    for (room, ..) in rooms {
+        for kind in ["participant_joined", "participant_left"] {
+            at += 1;
+            let id = format!("{room}-{kind}");
+            let raw = serde_json::to_vec(&serde_json::json!({"id":id,"createdAt":at,"event":kind,"room":{"name":room},"participant":{"identity":"0xAaAa","sid":format!("PA_{room}")}})).unwrap();
+            posted.push((id, at));
+            let jwt = super::super::webhook::test_support::webhook_jwt(&raw, &key, &secret);
+            assert_eq!(post_webhook(&app, Some(&jwt), &raw).await, StatusCode::OK);
+            // A redelivery is not published again.
+            assert_eq!(post_webhook(&app, Some(&jwt), &raw).await, StatusCode::OK);
+        }
+    }
+    let published: Vec<_> = bus
+        .published()
+        .into_iter()
+        .filter(|(subject, _)| subject == SUBJECT)
+        .map(|(_, payload)| RoomEvent::decode(&payload).unwrap())
+        .collect();
+    assert_eq!(published.len(), 4);
+    assert_eq!(posted.len(), 4);
+    for ((pair, posts), (room, room_type, realm, scene)) in
+        published.chunks(2).zip(posted.chunks(2)).zip(rooms)
+    {
+        for ((event, (id, at)), kind) in pair
+            .iter()
+            .zip(posts)
+            .zip([RoomEventKind::Joined, RoomEventKind::Left])
+        {
+            assert_eq!(event.kind(), kind);
+            assert_eq!(event.room, room);
+            assert_eq!(event.room_type(), room_type);
+            assert_eq!(event.realm_name, realm);
+            assert_eq!(event.scene_id, scene);
+            assert_eq!(event.identity, "0xAaAa");
+            assert_eq!(event.participant_sid, format!("PA_{room}"));
+            assert_eq!(event.event_id, *id);
+            assert_eq!(event.event_time_ms, at * 1000);
         }
     }
 }
@@ -959,6 +1325,51 @@ async fn canonical_adapter_rejects_malformed_signed_keys_and_cross_world_deploym
         .await
         .unwrap_err();
         assert_eq!(err.code, status, "{realm:?}/{scene:?}: {}", err.message);
+    }
+}
+
+/// The host's minted room is the room the strict roster reads, for Genesis City on a node whose
+/// REALM_NAME is not `main` and for a world scene; a drift would read a full room as missing.
+#[tokio::test]
+async fn the_minted_host_room_is_the_strict_roster_room() {
+    use super::super::admission::scene_rooms::{canonical_scene_room, scene_room};
+    let mut settings = with_authoritative(AUTHORITATIVE_KEY);
+    settings.realm_name = "dcl-one-node".into();
+    let mut state = comms_state(lazy_pool(), settings);
+    state.scenes = Arc::new(Catalogue);
+    let state = Arc::new(state);
+    for (signed_realm, route_realm, scene) in [
+        ("dcl-one-node", "main", "bafkreigenesis"),
+        ("mixed.dcl.eth", "mixed.dcl.eth", "SceneA"),
+    ] {
+        let metadata = serde_json::json!({ "realmName": signed_realm, "sceneId": scene });
+        let Json(host) = handlers::get_server_scene_adapter(
+            State(state.clone()),
+            at("/get-server-scene-adapter"),
+            signed(
+                AUTHORITATIVE_KEY,
+                "post",
+                "/get-server-scene-adapter",
+                &metadata.to_string(),
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+        let minted = jwt_claims(&host.adapter)["video"]["room"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            scene_room(route_realm, scene, &state.settings.realm_name).as_deref(),
+            Some(minted.as_str()),
+            "{signed_realm}/{scene}"
+        );
+        assert_eq!(
+            canonical_scene_room(&minted, &state.settings.realm_name),
+            Some((route_realm.to_owned(), scene.to_owned())),
+            "{minted}"
+        );
     }
 }
 

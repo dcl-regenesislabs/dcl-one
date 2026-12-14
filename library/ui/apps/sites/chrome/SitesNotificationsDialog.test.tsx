@@ -260,6 +260,14 @@ describe('SitesNotificationsDialog', () => {
           expect(screen.getByRole('heading', { name: 'No Notifications Yet' })).toBeVisible()
         })
 
+        it('should place the empty state in the panel region under the header, with no list', () => {
+          const region = screen.getByRole('region', { name: 'Notifications' })
+          expect(region).toContainElement(
+            screen.getByRole('heading', { name: 'No Notifications Yet' })
+          )
+          expect(region.querySelector('ul')).toBeNull()
+        })
+
         it('should link to the Decentraland Foundation Community', () => {
           expect(
             screen.getByRole('link', { name: 'Decentraland Foundation Community' })
@@ -304,6 +312,43 @@ describe('SitesNotificationsDialog', () => {
           })
         })
       })
+    })
+  })
+
+  describe('when an event notification is listed', () => {
+    const event = { ...row, id: 'event', type: 'events_started', title: 'Event title' }
+
+    it('should draw it as an event entry that links to the event and closes the dialog', () => {
+      const onClose = vi.fn()
+      render(
+        <SitesNotificationsDialog
+          {...props}
+          onClose={onClose}
+          state="ready"
+          rows={[{ ...event, href: '/events?id=1', eventImage: 'https://example.com/e.png' }]}
+        />
+      )
+      const item = screen.getByRole('listitem')
+      expect(item.querySelector('[data-event-entry]')).toHaveAttribute('data-event-entry', 'web')
+      expect(item).toHaveAttribute('data-unread', 'true')
+      expect(item.querySelector('img')).toHaveAttribute('src', 'https://example.com/e.png')
+      const link = screen.getByRole('link', { name: /Event title/ })
+      expect(link).toHaveAttribute('href', '/events?id=1')
+      fireEvent.click(link)
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+
+    it('should draw no link when the event has no destination', () => {
+      render(
+        <SitesNotificationsDialog
+          {...props}
+          state="ready"
+          rows={[{ ...event, href: undefined, unread: false }]}
+        />
+      )
+      expect(screen.getByRole('listitem').querySelector('[data-event-entry]')).not.toBeNull()
+      expect(screen.queryByRole('link', { name: /Event title/ })).toBeNull()
+      expect(screen.getByRole('listitem')).not.toHaveAttribute('data-unread')
     })
   })
 

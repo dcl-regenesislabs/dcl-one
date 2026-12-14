@@ -3,6 +3,12 @@ use dcl_metrics::{Descriptor, Unit};
 
 pub const FAMILIES: &[Descriptor] = &[
     Descriptor::counter(
+        super::AVATAR_ADMISSIONS,
+        "Avatar admission checks and lease expirations by outcome.",
+        Some(Unit::Count),
+        &["outcome"],
+    ),
+    Descriptor::counter(
         super::HANDSHAKES,
         "Connection handshakes by protocol and outcome.",
         Some(Unit::Count),
@@ -81,6 +87,32 @@ pub const FAMILIES: &[Descriptor] = &[
         "Outgoing connector generations retained for statistics.",
         None,
         &[],
+    ),
+    Descriptor::gauge(
+        super::STATISTICS_MEMBERS,
+        "Native members the latest member pass listed: wallets with a live native session.",
+        None,
+        &[],
+    ),
+    Descriptor::histogram(
+        super::STATISTICS_MEMBERS_CHANGE_BYTES,
+        "Encoded size of each members change published on the statistics stream.",
+        Some(Unit::Bytes),
+        &[],
+        &super::STATISTICS_BYTES_BUCKETS,
+    ),
+    Descriptor::histogram(
+        super::STATISTICS_CHECKPOINT_BYTES,
+        "Encoded size of each statistics snapshot published: checkpoints and recoveries.",
+        Some(Unit::Bytes),
+        &[],
+        &super::STATISTICS_BYTES_BUCKETS,
+    ),
+    Descriptor::counter(
+        super::STATISTICS_FORCED_RECOVERIES,
+        "Statistics snapshots forced out of turn, by reason: backlog or transfer.",
+        Some(Unit::Count),
+        &["reason"],
     ),
     Descriptor::histogram(
         super::CLUSTER_SIZE,
@@ -176,6 +208,12 @@ pub const FAMILIES: &[Descriptor] = &[
     Descriptor::counter(
         super::FORBIDDEN_DROPPED,
         "Messages dropped because a scene listener lacked access.",
+        Some(Unit::Count),
+        &[],
+    ),
+    Descriptor::counter(
+        super::AOI_CLIPPED,
+        "Scene-listener AoI updates clipped to the listener's grant.",
         Some(Unit::Count),
         &[],
     ),

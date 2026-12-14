@@ -275,6 +275,16 @@ export function getStatusRegistry(): string {
 }
 
 /**
+ * The status URL of `sceneId` below `registry`, path included: dcl.dev serves the registry under
+ * `/asset-bundle-registry`, and an absolute `/entities/...` would drop that prefix. The request
+ * is signed for this URL's path, which the registry checks as it received it, prefix and all.
+ */
+export function getStatusUrl(registry: string, sceneId: string): URL {
+  const base = registry.endsWith('/') ? registry : `${registry}/`;
+  return new URL(`entities/status/${encodeURIComponent(sceneId)}`, base);
+}
+
+/**
  * Fetches the deployment status for a given scene.
  *
  * LOD generation is deliberately not a deployment component: it keeps running on the registry
@@ -290,7 +300,7 @@ export async function fetchDeploymentStatus(
   identity: AuthIdentity,
 ): Promise<DeploymentComponentsStatus> {
   const { rootCID: sceneId } = info;
-  const url = new URL(`/entities/status/${sceneId}`, getStatusRegistry());
+  const url = getStatusUrl(getStatusRegistry(), sceneId);
   const headers = await signedHeaders(identity, 'get', url.pathname);
 
   const status = await fetchEntityStatus(url, Object.fromEntries(headers.entries()));

@@ -189,12 +189,6 @@ impl Admin {
     pub fn actor(&self) -> &str {
         &self.0
     }
-
-    /// An admitted admin, for the handler tests that call a route directly.
-    #[cfg(test)]
-    pub(crate) fn for_tests() -> Self {
-        Self("0x00000000000000000000000000000000000000ad".into())
-    }
 }
 
 impl FromRequestParts<SharedState> for Admin {

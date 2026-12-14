@@ -28,8 +28,9 @@
   transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: none;
 }
-.card:hover::after,
-.card:has(:focus-visible)::after {
+.card:not([data-disabled]):hover::after,
+.card:has(:focus-visible)::after,
+.card[data-selected]::after {
   opacity: 1;
 }
 .hit {
@@ -44,6 +45,9 @@
 }
 .hit:focus-visible {
   outline: none;
+}
+.hit:disabled {
+  cursor: default;
 }
 
 .art {

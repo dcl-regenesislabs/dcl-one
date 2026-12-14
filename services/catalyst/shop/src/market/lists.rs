@@ -65,36 +65,45 @@ pub fn is_uuid(s: &str) -> bool {
     })
 }
 
-/// Binds: $1 list ids, $2 caller, $3 default-list owner, $4 grantee wildcard.
-const NON_EDITABLE_LISTS_SQL: &str = "SELECT l.id::text AS id FROM shop.lists l \
-     WHERE l.id = ANY($1::uuid[]) AND l.user_address != $2 AND l.user_address != $3 \
-     AND NOT EXISTS (SELECT 1 FROM shop.list_acl a WHERE a.list_id = l.id AND a.permission = 'edit' AND a.grantee IN ($2, $4))";
+/// Lock each editable target in UUID order. A missing or inaccessible target
+/// suppresses all three writes. Every requested pick in `touched` is either
+/// inserted or already present under the unique key (including conflict waits).
+const PICK_AND_UNPICK_IN_BULK_SQL: &str = "WITH requested AS (
+       SELECT DISTINCT id FROM unnest($3::uuid[] || $6::uuid[]) AS requests(id)
+     ), editable AS MATERIALIZED (
+       SELECT l.id FROM shop.lists l JOIN requested r USING (id)
+       WHERE l.user_address IN ($2, $4) OR EXISTS (
+         SELECT 1 FROM shop.list_acl a WHERE a.list_id = l.id AND a.permission = 'edit' AND a.grantee IN ($2, $5))
+       ORDER BY l.id FOR UPDATE OF l
+     ), missing AS (
+       SELECT r.id FROM requested r WHERE NOT EXISTS (SELECT 1 FROM editable e WHERE e.id = r.id)
+     ), touched AS (
+       UPDATE shop.lists l SET updated_at = timezone('UTC', now())
+       FROM editable e WHERE l.id = e.id AND NOT EXISTS (SELECT 1 FROM missing) RETURNING l.id
+     ), picked AS (
+       INSERT INTO shop.picks (item_id, user_address, list_id)
+       SELECT $1, $2, id FROM touched WHERE id = ANY($3::uuid[])
+       ON CONFLICT (item_id, user_address, list_id) DO NOTHING
+     ), unpicked AS (
+       DELETE FROM shop.picks p USING touched t
+       WHERE p.item_id = $1 AND p.user_address = $2 AND p.list_id = t.id AND t.id = ANY($6::uuid[])
+     )
+     SELECT ARRAY(SELECT id::text FROM missing ORDER BY id) AS missing_ids,
+            EXISTS (SELECT 1 FROM touched WHERE id = ANY($3::uuid[]))
+            OR EXISTS (SELECT 1 FROM shop.picks WHERE item_id = $1 AND user_address = $2
+                       AND NOT (list_id = ANY($6::uuid[]))) AS picked_by_user";
 
-/// Binds: $1 item id, $2 caller, $3 pick list ids, $4 default-list owner,
-/// $5 grantee wildcard, $6 unpick list ids. One statement: the INSERT and
-/// the DELETE share a snapshot, so the remaining-pick check excludes the
-/// unpicked lists itself.
-const PICK_AND_UNPICK_IN_BULK_SQL: &str = "WITH picked AS (\
-       INSERT INTO shop.picks (item_id, user_address, list_id) \
-       SELECT $1, $2, l.id FROM shop.lists l \
-       WHERE l.id = ANY($3::uuid[]) AND (l.user_address = $2 OR l.user_address = $4 \
-         OR EXISTS (SELECT 1 FROM shop.list_acl a WHERE a.list_id = l.id AND a.permission = 'edit' AND a.grantee IN ($2, $5))) \
-       ON CONFLICT (item_id, user_address, list_id) DO NOTHING\
-     ), unpicked AS (\
-       DELETE FROM shop.picks WHERE item_id = $1 AND user_address = $2 AND list_id = ANY($6::uuid[])\
-     ), touched AS (\
-       UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id = ANY($3::uuid[]) OR id = ANY($6::uuid[])\
-     ) \
-     SELECT (cardinality($3::uuid[]) > 0 \
-             OR EXISTS (SELECT 1 FROM shop.picks WHERE item_id = $1 AND user_address = $2 AND NOT (list_id = ANY($6::uuid[])))) AS picked_by_user";
-
-/// Upstream's row-level DISTINCT: two users' picks of one item in a shared
-/// list are two rows; the window carries the pre-DISTINCT total.
-const PICKS_BY_LIST_SQL: &str = "SELECT DISTINCT p.item_id, p.user_address, p.list_id, \
-       (EXTRACT(EPOCH FROM p.created_at) * 1000)::int8 AS created_at, COUNT(*) OVER() AS picks_count \
-     FROM shop.picks p LEFT JOIN shop.list_acl a ON p.list_id = a.list_id \
-     WHERE p.list_id = $1::uuid AND (p.user_address = $2 OR a.grantee = $2 OR a.grantee = $3) \
-     ORDER BY created_at DESC LIMIT $4 OFFSET $5";
+/// Each pick is unique by item, user and list. Preserve the legacy joined
+/// count: own picks count every grant (once on a private list without grants),
+/// other picks count matching grants. Only visible picks enter the page.
+const PICKS_BY_LIST_SQL: &str = "WITH acl AS (
+       SELECT count(*) AS all_grants, count(*) FILTER (WHERE grantee IN ($2, $3)) AS matching
+       FROM shop.list_acl WHERE list_id = $1::uuid
+     )
+     SELECT p.item_id, (EXTRACT(EPOCH FROM p.created_at) * 1000)::int8 AS created_at,
+            (sum(CASE WHEN p.user_address = $2 THEN greatest(all_grants, 1) ELSE matching END) OVER ())::bigint AS picks_count
+     FROM shop.picks p CROSS JOIN acl WHERE p.list_id = $1::uuid AND (p.user_address = $2 OR matching > 0)
+     ORDER BY created_at DESC, p.item_id, p.user_address LIMIT $4 OFFSET $5";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListSortBy {
@@ -183,19 +192,22 @@ pub(crate) fn build_get_lists_sql(opts: &GetListsOptions<'_>) -> (String, String
         ListSortBy::Name => format!("l.name {dir}"),
     };
     let sql = format!(
-        "SELECT l.id::text AS id, l.name, l.description, l.user_address, \
-  (EXTRACT(EPOCH FROM l.created_at) * 1000)::int8 AS created_at, \
-  (EXTRACT(EPOCH FROM l.updated_at) * 1000)::int8 AS updated_at, \
-  (SELECT COUNT(1) FROM shop.list_acl a WHERE a.list_id = l.id AND (a.grantee = $1 OR a.grantee = '{GRANTED_TO_ALL}')) = 0 AS is_private, \
-  l.permission, (l.user_address = '{DEFAULT_LIST_USER_ADDRESS}') AS is_default_list, \
-  COALESCE(pc.cnt, 0)::int8 AS items_count, COALESCE(pp.preview, ARRAY[]::text[]) AS preview, \
-  COUNT(*) OVER()::int8 AS total{item_select} \
-FROM shop.lists l \
-LEFT JOIN (SELECT list_id, COUNT(*) AS cnt FROM shop.picks WHERE user_address = $1 GROUP BY list_id) pc ON pc.list_id = l.id \
-LEFT JOIN (SELECT list_id, (ARRAY_AGG(item_id ORDER BY created_at ASC))[:4] AS preview FROM shop.picks WHERE user_address = $1 GROUP BY list_id) pp ON pp.list_id = l.id \
-WHERE (l.user_address = $1 OR l.user_address = '{DEFAULT_LIST_USER_ADDRESS}') {q_clause} \
-ORDER BY is_default_list DESC, {order}, l.id ASC \
-LIMIT ${limit_idx} OFFSET ${offset_idx}"
+        "WITH page AS (
+             SELECT l.*, (l.user_address = '{DEFAULT_LIST_USER_ADDRESS}') AS is_default_list, COUNT(*) OVER () AS total
+             FROM shop.lists l
+             WHERE (l.user_address = $1 OR l.user_address = '{DEFAULT_LIST_USER_ADDRESS}') {q_clause}
+             ORDER BY is_default_list DESC, {order}, l.id ASC LIMIT ${limit_idx} OFFSET ${offset_idx}
+         )
+         SELECT l.id::text AS id, l.name, l.description, l.user_address,
+                (EXTRACT(EPOCH FROM l.created_at) * 1000)::int8 AS created_at,
+                (EXTRACT(EPOCH FROM l.updated_at) * 1000)::int8 AS updated_at,
+                NOT EXISTS (SELECT 1 FROM shop.list_acl a WHERE a.list_id = l.id AND a.grantee IN ($1, '{GRANTED_TO_ALL}')) AS is_private,
+                l.permission, l.is_default_list, pick.items_count, COALESCE(pick.preview, ARRAY[]::text[]) AS preview,
+                l.total{item_select}
+         FROM page l CROSS JOIN LATERAL (
+             SELECT count(*) AS items_count, (ARRAY_AGG(item_id ORDER BY created_at ASC, item_id ASC))[:4] AS preview
+             FROM shop.picks WHERE list_id = l.id AND user_address = $1
+         ) pick ORDER BY l.is_default_list DESC, {order}, l.id ASC"
     );
     let count_sql = format!(
         "SELECT COUNT(*)::int8 AS total FROM shop.lists l WHERE (l.user_address = $1 OR l.user_address = '{DEFAULT_LIST_USER_ADDRESS}') {q_clause}"
@@ -327,24 +339,6 @@ pub async fn picks_stats(
         .collect())
 }
 
-pub async fn check_non_editable_lists(
-    pool: &PgPool,
-    list_ids: &[String],
-    user_address: &str,
-) -> Result<Vec<String>, ApiError> {
-    if list_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows = sqlx::query(NON_EDITABLE_LISTS_SQL)
-        .bind(list_ids)
-        .bind(user_address.to_lowercase())
-        .bind(DEFAULT_LIST_USER_ADDRESS)
-        .bind(GRANTED_TO_ALL)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.iter().map(|r| r.get::<String, _>("id")).collect())
-}
-
 /// The old `squid.item` probe over the `items` mirror.
 pub async fn item_exists(state: &MarketplaceState, item_id: &str) -> Result<bool, ApiError> {
     let Some((contract, id)) = super::wire::split_item_wire_id(item_id) else {
@@ -391,9 +385,9 @@ pub async fn pick_and_unpick_in_bulk(
     user_address: &str,
     pick_ids: &[String],
     unpick_ids: &[String],
-) -> Result<bool, ApiError> {
+) -> Result<bool, PicksError> {
     if pick_ids.is_empty() && unpick_ids.is_empty() {
-        return is_picked_by_user(pool, item_id, user_address).await;
+        return Ok(is_picked_by_user(pool, item_id, user_address).await?);
     }
     let row = sqlx::query(PICK_AND_UNPICK_IN_BULK_SQL)
         .bind(item_id)
@@ -403,7 +397,12 @@ pub async fn pick_and_unpick_in_bulk(
         .bind(GRANTED_TO_ALL)
         .bind(unpick_ids)
         .fetch_one(pool)
-        .await?;
+        .await
+        .map_err(ApiError::from)?;
+    let missing: Vec<String> = row.get("missing_ids");
+    if !missing.is_empty() {
+        return Err(PicksError::ListsNotFound(missing));
+    }
     Ok(row.get("picked_by_user"))
 }
 
@@ -413,7 +412,10 @@ pub async fn unpick_everywhere_rows(
     user_address: &str,
 ) -> Result<u64, ApiError> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "WITH gone AS (DELETE FROM shop.picks WHERE item_id = $1 AND user_address = $2 RETURNING list_id), \
+        "WITH locked AS MATERIALIZED (SELECT l.id FROM shop.lists l
+                JOIN shop.picks p ON p.list_id=l.id WHERE p.item_id=$1 AND p.user_address=$2
+                ORDER BY l.id FOR UPDATE OF l),
+              gone AS (DELETE FROM shop.picks p USING locked WHERE p.list_id=locked.id AND p.item_id=$1 AND p.user_address=$2 RETURNING p.list_id), \
               touched AS (UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id IN (SELECT list_id FROM gone)) \
          SELECT list_id::text FROM gone",
     )
@@ -727,14 +729,21 @@ async fn pick_inner(
     let body = body.unwrap_or_default();
     let picked_for = body.picked_for.unwrap_or_default();
     let unpicked_from = body.unpicked_from.unwrap_or_default();
-    if picked_for.iter().any(|id| unpicked_from.contains(id)) {
+    validate_list_ids(&picked_for)?;
+    validate_list_ids(&unpicked_from)?;
+    let unpick_set: std::collections::HashSet<_> = unpicked_from
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    if picked_for
+        .iter()
+        .any(|id| unpick_set.contains(&id.to_ascii_lowercase()))
+    {
         return Err(ApiError::bad_request(
             "The item cannot be be picked and unpicked from a list at the same time.",
         )
         .into());
     }
-    validate_list_ids(&picked_for)?;
-    validate_list_ids(&unpicked_from)?;
     // A named list is the Marketplace's; the plain favorite stays the Shop's, by the shared default id or by the
     // caller's own Favorites row's real id.
     let named: Vec<&String> = picked_for
@@ -751,29 +760,15 @@ async fn pick_inner(
             state.require_marketplace()?;
         }
     }
+    if !item_exists(state, item_id).await? {
+        return Err(PicksError::ItemNotFound(item_id.to_string()));
+    }
     let (pick_ids, unpick_ids) = if picked_for.is_empty() && unpicked_from.is_empty() {
-        if !item_exists(state, item_id).await? {
-            return Err(PicksError::ItemNotFound(item_id.to_string()));
-        }
         (
             vec![get_or_create_default_list(&state.pool, &user).await?],
             Vec::new(),
         )
     } else {
-        let mut all = picked_for.clone();
-        all.extend(unpicked_from.iter().cloned());
-        all.sort();
-        all.dedup();
-        let (found, non_editable) = tokio::try_join!(
-            item_exists(state, item_id),
-            check_non_editable_lists(&state.pool, &all, &user)
-        )?;
-        if !found {
-            return Err(PicksError::ItemNotFound(item_id.to_string()));
-        }
-        if !non_editable.is_empty() {
-            return Err(PicksError::ListsNotFound(non_editable));
-        }
         (picked_for, unpicked_from)
     };
     let picked_by_user =
@@ -1066,7 +1061,7 @@ pub async fn update_list(
     let user = user.to_lowercase();
     let mut tx = pool.begin().await.map_err(ApiError::from)?;
     let owned: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM shop.lists WHERE id = $1::uuid AND user_address = $2)",
+        "SELECT EXISTS (SELECT 1 FROM shop.lists WHERE id = $1::uuid AND user_address = $2 FOR UPDATE)",
     )
     .bind(list_id)
     .bind(&user)
@@ -1168,7 +1163,8 @@ pub async fn add_pick_to_list(
         return Err(ListsError::ItemNotFound(item_id.to_string()));
     }
     let row = sqlx::query(
-        "WITH p AS (INSERT INTO shop.picks (item_id, user_address, list_id) VALUES ($1, $2, $3::uuid) ON CONFLICT DO NOTHING RETURNING *), \
+        "WITH locked AS MATERIALIZED (SELECT id FROM shop.lists WHERE id=$3::uuid FOR UPDATE),
+              p AS (INSERT INTO shop.picks (item_id, user_address, list_id) SELECT $1,$2,id FROM locked ON CONFLICT DO NOTHING RETURNING *), \
               touched AS (UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id = $3::uuid AND EXISTS (SELECT 1 FROM p)) \
          SELECT p.item_id, p.user_address, p.list_id::text AS list_id, (EXTRACT(EPOCH FROM p.created_at) * 1000)::int8 AS created_at FROM p",
     )
@@ -1205,7 +1201,8 @@ pub async fn delete_pick_in_list(
         });
     }
     let rows: Vec<(String,)> = sqlx::query_as(
-        "WITH gone AS (DELETE FROM shop.picks WHERE list_id = $1::uuid AND item_id = $2 AND user_address = $3 RETURNING list_id), \
+        "WITH locked AS MATERIALIZED (SELECT id FROM shop.lists WHERE id=$1::uuid FOR UPDATE),
+              gone AS (DELETE FROM shop.picks p USING locked WHERE p.list_id=locked.id AND p.item_id=$2 AND p.user_address=$3 RETURNING p.list_id), \
               touched AS (UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id IN (SELECT list_id FROM gone)) \
          SELECT list_id::text FROM gone",
     )
@@ -1234,23 +1231,31 @@ pub async fn create_access(
     grantee: &str,
     owner: &str,
 ) -> Result<(), ListsError> {
-    let owner = owner.to_lowercase();
-    if get_list(pool, list_id, Some(&owner), None, false)
-        .await?
-        .is_none()
-    {
+    if !is_uuid(list_id) || is_default_list(list_id) {
         return Err(ListsError::ListNotFound(list_id.to_string()));
     }
-    sqlx::query(
-        "WITH granted AS (INSERT INTO shop.list_acl (list_id, permission, grantee) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING RETURNING list_id) \
-         UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id IN (SELECT list_id FROM granted)",
+    // Validate ownership on the row that serializes grant changes. A missing
+    // locked row means the target disappeared; an existing grant is a success.
+    let owned: bool = sqlx::query_scalar(
+        "WITH locked AS MATERIALIZED (
+             SELECT id FROM shop.lists WHERE id=$1::uuid AND user_address=$4 FOR UPDATE
+         ), granted AS (
+             INSERT INTO shop.list_acl (list_id, permission, grantee)
+             SELECT id,$2,$3 FROM locked ON CONFLICT DO NOTHING RETURNING list_id
+         ), touched AS (
+             UPDATE shop.lists SET updated_at=timezone('UTC',now()) WHERE id IN (SELECT list_id FROM granted)
+         ) SELECT EXISTS (SELECT FROM locked)",
     )
     .bind(list_id)
     .bind(permission.as_str())
     .bind(grantee.to_lowercase())
-    .execute(pool)
+    .bind(owner.to_lowercase())
+    .fetch_one(pool)
     .await
     .map_err(ApiError::from)?;
+    if !owned {
+        return Err(ListsError::ListNotFound(list_id.to_string()));
+    }
     Ok(())
 }
 
@@ -1270,8 +1275,9 @@ pub async fn delete_access(
         return Err(not_found());
     }
     let rows: Vec<(String,)> = sqlx::query_as(
-        "WITH gone AS (DELETE FROM shop.list_acl a USING shop.lists l \
-              WHERE a.list_id = l.id AND a.list_id = $1::uuid AND l.user_address = $4 AND a.permission = $2 AND a.grantee = $3 RETURNING a.list_id), \
+        "WITH locked AS MATERIALIZED (SELECT id FROM shop.lists WHERE id=$1::uuid AND user_address=$4 FOR UPDATE),
+              gone AS (DELETE FROM shop.list_acl a USING locked l \
+              WHERE a.list_id = l.id AND a.permission = $2 AND a.grantee = $3 RETURNING a.list_id), \
               touched AS (UPDATE shop.lists SET updated_at = timezone('UTC', now()) WHERE id IN (SELECT list_id FROM gone)) \
          SELECT list_id::text FROM gone",
     )
@@ -1684,9 +1690,6 @@ async fn access_inner(
     let body = body.ok_or_else(|| ApiError::bad_request("permission and grantee are required"))?;
     let (permission, grantee) = parse_access(&body)?;
     if grant {
-        if is_default_list(id) {
-            return Err(ListsError::ListNotFound(id.to_string()));
-        }
         create_access(&state.pool, id, permission, &grantee, &owner).await?;
         Ok((StatusCode::CREATED, Json(serde_json::json!({ "ok": true }))).into_response())
     } else {
@@ -1836,6 +1839,122 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[tokio::test]
+    async fn create_access_validates_the_locked_owner_and_rejects_a_concurrent_deletion() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let owner = "0x00000000000000000000000000000000000000aa";
+        let grantee = "0x00000000000000000000000000000000000000bb";
+        let list: String = sqlx::query_scalar(
+            "INSERT INTO shop.lists(name,user_address) VALUES('Grant race',$1) RETURNING id::text",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(
+            create_access(&pool, &list, Permission::View, owner, grantee).await,
+            Err(ListsError::ListNotFound(_))
+        ));
+        for _ in 0..2 {
+            create_access(
+                &pool,
+                &list,
+                Permission::View,
+                grantee,
+                &owner.to_uppercase(),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM shop.list_acl WHERE list_id=$1::uuid"
+            )
+            .bind(&list)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            1
+        );
+        let mut deleting = pool.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar(
+            "DELETE FROM shop.lists WHERE id=$1::uuid RETURNING pg_backend_pid()",
+        )
+        .bind(&list)
+        .fetch_one(&mut *deleting)
+        .await
+        .unwrap();
+        let (other, id) = (pool.clone(), list.clone());
+        let grant = tokio::spawn(async move {
+            create_access(&other, &id, Permission::Edit, grantee, owner).await
+        });
+        assert!(crate::shared::test_wait::until(async || {
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))").bind(pid).fetch_one(&pool).await.unwrap()
+        }).await);
+        deleting.commit().await.unwrap();
+        assert!(matches!(grant.await.unwrap(),Err(ListsError::ListNotFound(id)) if id==list));
+    }
+
+    #[tokio::test]
+    async fn favorite_deletes_wait_for_list_before_locking_pick() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let user = "0x0000000000000000000000000000000000000001";
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO shop.lists(name,user_address) VALUES('Lock order',$1) RETURNING id::text",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        for everywhere in [true, false] {
+            sqlx::query(
+                "INSERT INTO shop.picks(item_id,user_address,list_id) VALUES ('item',$1,$2::uuid)",
+            )
+            .bind(user)
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let mut holder = pool.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar(
+                "SELECT pg_backend_pid() FROM shop.lists WHERE id=$1::uuid FOR UPDATE",
+            )
+            .bind(&id)
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+            let (other, list) = (pool.clone(), id.clone());
+            let writer = tokio::spawn(async move {
+                if everywhere {
+                    assert_eq!(
+                        unpick_everywhere_rows(&other, "item", user).await.unwrap(),
+                        1
+                    );
+                } else {
+                    delete_pick_in_list(&other, &list, "item", user)
+                        .await
+                        .unwrap();
+                }
+            });
+            assert!(crate::shared::test_wait::until(async || {
+                sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                    .bind(pid).fetch_one(&pool).await.unwrap()
+            }).await);
+            // A bulk edit already holding the list must still be able to take the pick.
+            sqlx::query("SELECT 1 FROM shop.picks WHERE list_id=$1::uuid FOR UPDATE NOWAIT")
+                .bind(&id)
+                .fetch_one(&mut *holder)
+                .await
+                .unwrap();
+            holder.commit().await.unwrap();
+            writer.await.unwrap();
+        }
+    }
+
     fn opts<'a>(item_id: Option<&'a str>, q: Option<&'a str>) -> GetListsOptions<'a> {
         GetListsOptions {
             limit: 24,
@@ -1861,9 +1980,13 @@ mod tests {
         );
         assert!(sql.contains(&arm) && count_sql.contains(&arm));
         assert!(sql.contains("ORDER BY is_default_list DESC, l.created_at DESC, l.id ASC"));
-        assert!(sql.contains("(ARRAY_AGG(item_id ORDER BY created_at ASC))[:4] AS preview"));
         assert!(
-            sql.contains("(SELECT COUNT(1) FROM shop.list_acl a"),
+            sql.contains(
+                "(ARRAY_AGG(item_id ORDER BY created_at ASC, item_id ASC))[:4] AS preview"
+            )
+        );
+        assert!(
+            sql.contains("NOT EXISTS (SELECT 1 FROM shop.list_acl a"),
             "is_private derives from the ACL"
         );
         assert!(!sql.contains("l.is_private"));
@@ -1875,16 +1998,10 @@ mod tests {
         );
         assert!(count_sql.contains("$2"));
         assert!(
-            NON_EDITABLE_LISTS_SQL.contains("NOT EXISTS")
-                && !NON_EDITABLE_LISTS_SQL.contains("LEFT JOIN")
-        );
-        assert!(
             PICK_AND_UNPICK_IN_BULK_SQL
                 .contains("ON CONFLICT (item_id, user_address, list_id) DO NOTHING")
         );
-        assert!(
-            PICKS_BY_LIST_SQL.contains("SELECT DISTINCT p.item_id, p.user_address, p.list_id,")
-        );
+        assert!(PICKS_BY_LIST_SQL.contains("FROM shop.picks p CROSS JOIN acl"));
     }
 
     #[test]

@@ -42,7 +42,8 @@ function Home({ entry, close }: { entry: EditorEntry; close: () => void }): Reac
 
   return (
     <div className={styles.body}>
-      <div ref={ref} id="dcl-editor-home" className={styles.home} />
+      {/* the editor's own controls are not the HUD's: they do not sound as the HUD's do */}
+      <div ref={ref} id="dcl-editor-home" className={styles.home} data-ui-sound="off" />
       {entry.loading && (
         <div className={styles.opening} role="status">
           <Spinner variant="thin" size={20} />

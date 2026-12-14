@@ -120,6 +120,15 @@ export const SERVICES: ServiceDef[] = [
     "gatewayDirect": "api"
   },
   {
+    "name": "satelliteMaps",
+    "value": "http",
+    "scheme": "https",
+    "sub": "satellite-maps",
+    "path": "",
+    "gatewayVirtualHost": "satellite-maps",
+    "gatewayDirect": "satellite-maps"
+  },
+  {
     "name": "cameraReel",
     "value": "http",
     "scheme": "https",

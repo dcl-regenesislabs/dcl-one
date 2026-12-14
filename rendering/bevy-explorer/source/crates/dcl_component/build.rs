@@ -6,7 +6,7 @@ mod build_schema;
 
 /// The one `.proto` source in the tree: `library/protocol/proto` at the repository root
 /// (`DCL_ONE_ROOT`, exported by the root `.cargo/config.toml`). `DCL_PROTOCOL_PROTO` names
-/// another checkout of it for builds outside the repository.
+/// a different proto directory for component generation.
 fn protocol_proto_root() -> PathBuf {
     println!("cargo:rerun-if-env-changed=DCL_PROTOCOL_PROTO");
     println!("cargo:rerun-if-env-changed=DCL_ONE_ROOT");
@@ -16,8 +16,8 @@ fn protocol_proto_root() -> PathBuf {
     match std::env::var("DCL_ONE_ROOT") {
         Ok(root) => PathBuf::from(root).join("library/protocol/proto"),
         Err(_) => panic!(
-            "DCL_ONE_ROOT is not set: build from inside the dcl-one repository, or set \
-             DCL_PROTOCOL_PROTO to a checkout of library/protocol/proto"
+            "set DCL_ONE_ROOT to the dcl-one repository root to build Explorer; \
+             for component generation alone, DCL_PROTOCOL_PROTO can point to library/protocol/proto"
         ),
     }
 }
@@ -74,6 +74,7 @@ fn gen_sdk_components() -> Result<()> {
         "tween_state",
         "light_source",
         "global_light",
+        "post_processing",
         "texture_camera",
         "camera_layer",
         "camera_layers",
@@ -145,7 +146,29 @@ fn gen_sdk_components() -> Result<()> {
     sources.push(shared(
         "decentraland/sdk/development/local_development.proto",
     ));
-    sources.push(shared("decentraland/kernel/apis/comms_api.proto"));
+    // the scene API: what a scene reaches through `~system/*`, and a wasm guest through
+    // `dcl.call` (`dcl_js::guest_api`)
+    for api in [
+        "adaptation_layer_helper",
+        "comms_api",
+        "communications_controller",
+        "engine_api",
+        "environment_api",
+        "ethereum_controller",
+        "players",
+        "portable_experiences",
+        "restricted_actions",
+        "runtime",
+        "scene",
+        "scene_credits",
+        "scene_storage",
+        "signed_fetch",
+        "testing",
+        "user_action_module",
+        "user_identity",
+    ] {
+        sources.push(shared(&format!("decentraland/kernel/apis/{api}.proto")));
+    }
     sources.push(shared("decentraland/kernel/comms/rfc5/ws_comms.proto"));
     sources.push(shared("decentraland/kernel/comms/rfc4/comms.proto"));
     sources.push(shared("decentraland/kernel/comms/v3/archipelago.proto"));
@@ -187,6 +210,8 @@ fn gen_sdk_components() -> Result<()> {
         "UpdateModelType",
         "VideoTracksActiveStreamsResponse",
         "VideoTracksActiveStreamsData",
+        // the Pulse scene-listener grant, as the orchestrator's control channel carries it
+        "SceneListenerGrant",
     ];
 
     for component in serde_components {

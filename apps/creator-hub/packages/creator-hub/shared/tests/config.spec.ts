@@ -3,13 +3,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_CONFIG,
   dropCompressAssetsSettings,
+  dropExperimentalSetting,
   dropGuiEditorSetting,
   mergeConfig,
   promoteAiAssistantSetting,
+  promoteBevyRenderer,
   promoteScenesPath,
 } from '../types/config';
 import type { Config } from '../types/config';
-import type { AppSettings } from '../types/settings';
+import { RENDERER, type AppSettings } from '../types/settings';
 
 type LegacySettings = Partial<AppSettings> & { guiEditor?: boolean };
 type StoredSettings = Partial<AppSettings>;
@@ -31,13 +33,11 @@ describe('dropGuiEditorSetting', () => {
     it('should leave every other setting untouched', () => {
       const settings: LegacySettings = {
         guiEditor: true,
-        experimental: true,
         aiAssistant: false,
         exposeMcpServer: true,
       };
       dropGuiEditorSetting(settings);
       expect(settings).toEqual({
-        experimental: true,
         aiAssistant: false,
         exposeMcpServer: true,
       });
@@ -46,10 +46,10 @@ describe('dropGuiEditorSetting', () => {
 
   describe('when the settings never had the key', () => {
     it('should leave them unchanged', () => {
-      const settings: LegacySettings = { experimental: false };
+      const settings: LegacySettings = { exposeMcpServer: false };
       dropGuiEditorSetting(settings);
       expect('guiEditor' in settings).toBe(false);
-      expect(settings).toEqual({ experimental: false });
+      expect(settings).toEqual({ exposeMcpServer: false });
     });
   });
 
@@ -64,14 +64,14 @@ describe('dropCompressAssetsSettings', () => {
   describe('when the settings carry the retired Compress Assets keys', () => {
     it('should remove them and leave every other setting untouched', () => {
       const settings = {
-        experimental: true,
+        exposeMcpServer: true,
         optimizedAssetsByPath: { '/tmp/scene': true },
         previewOptions: { debugger: true, optimizedAssets: true },
       } as unknown as StoredSettings;
 
       dropCompressAssetsSettings(settings);
 
-      expect(settings).toEqual({ experimental: true, previewOptions: { debugger: true } });
+      expect(settings).toEqual({ exposeMcpServer: true, previewOptions: { debugger: true } });
     });
   });
 
@@ -111,7 +111,7 @@ describe('promoteAiAssistantSetting', () => {
     });
 
     it('should turn the assistant on when the key is absent entirely', () => {
-      const settings: StoredSettings = { experimental: false };
+      const settings: StoredSettings = { exposeMcpServer: false };
 
       promoteAiAssistantSetting(settings);
 
@@ -122,7 +122,6 @@ describe('promoteAiAssistantSetting', () => {
     it('should leave every other setting untouched', () => {
       const settings: StoredSettings = {
         aiAssistant: false,
-        experimental: true,
         exposeMcpServer: true,
         useApiKeyFromEnv: true,
       };
@@ -132,7 +131,6 @@ describe('promoteAiAssistantSetting', () => {
       expect(settings).toEqual({
         aiAssistant: true,
         aiAssistantPromoted: true,
-        experimental: true,
         exposeMcpServer: true,
         useApiKeyFromEnv: true,
       });
@@ -164,9 +162,74 @@ describe('promoteAiAssistantSetting', () => {
   });
 });
 
+describe('dropExperimentalSetting', () => {
+  describe('when the settings carry the retired experimental key', () => {
+    it('should remove it and leave every other setting untouched', () => {
+      const settings = {
+        experimental: true,
+        renderer: RENDERER.BEVY,
+      } as unknown as StoredSettings;
+
+      dropExperimentalSetting(settings);
+
+      expect(settings).toEqual({ renderer: RENDERER.BEVY });
+    });
+  });
+
+  describe('when the settings are undefined', () => {
+    it('should not throw', () => {
+      expect(() => dropExperimentalSetting(undefined)).not.toThrow();
+    });
+  });
+});
+
+describe('promoteBevyRenderer', () => {
+  describe('when the stored settings predate the promotion', () => {
+    it('should switch a Babylon install to Bevy and record that it has run', () => {
+      const settings: StoredSettings = { renderer: RENDERER.BABYLON };
+
+      promoteBevyRenderer(settings);
+
+      expect(settings).toEqual({ renderer: RENDERER.BEVY, bevyRendererPromoted: true });
+    });
+
+    it('should record that it has run when the install already uses Bevy', () => {
+      const settings: StoredSettings = { renderer: RENDERER.BEVY };
+
+      promoteBevyRenderer(settings);
+
+      expect(settings).toEqual({ renderer: RENDERER.BEVY, bevyRendererPromoted: true });
+    });
+  });
+
+  describe('when the promotion has already run', () => {
+    it('should respect a creator who went back to Babylon', () => {
+      const settings: StoredSettings = { renderer: RENDERER.BABYLON, bevyRendererPromoted: true };
+
+      promoteBevyRenderer(settings);
+
+      expect(settings.renderer).toBe(RENDERER.BABYLON);
+    });
+  });
+
+  describe('when there are no settings at all', () => {
+    it('should not throw', () => {
+      expect(() => promoteBevyRenderer(undefined)).not.toThrow();
+    });
+  });
+});
+
 describe('DEFAULT_CONFIG', () => {
   it('should keep AI agents outside Creator Hub opt-in', () => {
     expect(DEFAULT_CONFIG.settings.exposeMcpServer).toBe(false);
+  });
+
+  it('should render scenes with Bevy', () => {
+    expect(DEFAULT_CONFIG.settings.renderer).toBe(RENDERER.BEVY);
+  });
+
+  it('should leave the one-time renderer marker out, so the promotion runs on existing installs', () => {
+    expect('bevyRendererPromoted' in DEFAULT_CONFIG.settings).toBe(false);
   });
 });
 

@@ -314,29 +314,29 @@ fn a_reservation_holds_its_pointers_until_released() {
     let rl = DeployRateLimiter::with_reference_defaults();
     let ptrs = vec!["0,0".to_string(), "0,1".to_string(), "0,0".to_string()];
 
-    let held = rl.reserve("scene", &ptrs, false).unwrap();
+    let held = rl.reserve_local("scene", &ptrs, false).unwrap();
     assert_eq!(
-        rl.reserve("scene", &ptrs[1..2], false).err(),
+        rl.reserve_local("scene", &ptrs[1..2], false).err(),
         Some("ttl"),
         "a held pointer refuses a second reservation"
     );
-    held.release();
+    held.release_local();
     assert!(
         !rl.is_rate_limited("scene", &ptrs),
         "a released reservation frees its pointers"
     );
 
-    drop(rl.reserve("scene", &ptrs, false).unwrap());
+    drop(rl.reserve_local("scene", &ptrs, false).unwrap());
     assert!(
         rl.is_rate_limited("scene", &ptrs),
         "a reservation that is not released keeps its pointers"
     );
 
     let profile = vec!["0xabc".to_string()];
-    drop(rl.reserve("profile", &profile, true).unwrap());
+    drop(rl.reserve_local("profile", &profile, true).unwrap());
     assert!(rl.is_unchanged_limited(&profile));
     rl.clear();
-    drop(rl.reserve("profile", &profile, true).unwrap());
+    drop(rl.reserve_local("profile", &profile, true).unwrap());
     rl.buckets
         .lock()
         .get_mut("profile")
@@ -344,7 +344,7 @@ fn a_reservation_holds_its_pointers_until_released() {
         .entries
         .clear();
     assert_eq!(
-        rl.reserve("profile", &profile, true).err(),
+        rl.reserve_local("profile", &profile, true).err(),
         Some("unchanged_ttl"),
         "the unchanged bucket refuses on its own"
     );
@@ -646,6 +646,133 @@ async fn a_rate_limited_deploy_is_counted_by_its_window() {
         Some(1.0)
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Two processes of one node: a pointer the first deployed is refused by the second inside
+/// its window, which then answers from its own memory.
+#[tokio::test]
+async fn a_pointer_one_process_deployed_is_limited_in_another() {
+    let Some(pool) = test_pool(4).await else {
+        return;
+    };
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
+    let (storage, tmp) = temp_storage("fleet-rate-limited").await;
+    let process = || {
+        let mut deployer = WriteDeployer::with_partial_validation_for_tests(
+            pool.clone(),
+            storage.clone(),
+            Some(Arc::new(NoEip1654)),
+        );
+        deployer.rate_limiter.store_deadline = Duration::from_secs(30);
+        deployer
+    };
+    let (first, second) = (process(), process());
+    let pointers = Scope::new().pointers(&["9,9", "9,10"]);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let (bytes, id, chain) = signed_scene(&pointers, now_ms).await;
+    first
+        .deploy_entity(vec![bytes], &id, chain, "LOCAL")
+        .await
+        .unwrap();
+
+    assert!(!second.is_rate_limited("scene", &pointers[1]));
+    let (bytes, id, chain) = signed_scene(&pointers[1..], now_ms + 1).await;
+    let err = second
+        .deploy_entity(vec![bytes], &id, chain, "LOCAL")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, DeployFailure::Rejected(RejectionKind::RateLimited, _)),
+        "{err:?}"
+    );
+    assert_eq!(
+        crate::series::test_support::sample(
+            &recorder.handle().render(),
+            crate::series::RATE_LIMITED.descriptor.name,
+            &[("entity_type", "scene"), ("reason", "ttl")]
+        ),
+        Some(1.0)
+    );
+    assert!(
+        second.is_rate_limited("scene", &pointers[1]),
+        "the second process remembers the pointer the first holds"
+    );
+    let wait = second
+        .rate_limit_retry_after("scene", &pointers[1..])
+        .unwrap();
+    assert!((1..=20).contains(&wait), "{wait}");
+    assert!(
+        !second.is_rate_limited("scene", &pointers[0]),
+        "and only that pointer"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A released reservation frees its pointers for the other processes, and the unchanged
+/// profile window is shared apart from the type's.
+#[tokio::test]
+async fn a_release_and_the_unchanged_window_reach_the_other_process() {
+    let Some(pool) = test_pool(4).await else {
+        return;
+    };
+    let process = || {
+        let mut rl = DeployRateLimiter::with_reference_defaults();
+        rl.store_deadline = Duration::from_secs(30);
+        rl.configure(&[("profile", Duration::from_millis(200), 500)]);
+        rl
+    };
+    let (first, second) = (process(), process());
+    let profile = Scope::new().pointers(&["0xabc"]);
+
+    let held = first
+        .reserve(&pool, "profile", &profile, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .reserve(&pool, "profile", &profile, false)
+            .await
+            .err(),
+        Some("ttl")
+    );
+    held.release(&pool);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let scope = deploy_scope("profile");
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops.rate_limit_buckets \
+         WHERE scope = $1 AND key = $2 AND full_at > timezone('UTC', clock_timestamp())",
+    )
+    .bind(&scope)
+    .bind(&profile[0])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0, "the release deleted the shared row");
+
+    drop(
+        first
+            .reserve(&pool, "profile", &profile, true)
+            .await
+            .unwrap(),
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        second.reserve(&pool, "profile", &profile, true).await.err(),
+        Some("unchanged_ttl"),
+        "the type's window passed; the unchanged one holds"
+    );
+    assert!(second.is_unchanged_limited(&profile));
+    assert!(
+        !second.is_rate_limited("profile", &profile),
+        "a refused reservation keeps no pointer of its own"
+    );
+    drop(
+        second
+            .reserve(&pool, "profile", &profile, false)
+            .await
+            .expect("a changed profile is free of the unchanged window"),
+    );
 }
 
 /// The first deploy holds its pointer from validation to its write (here a database that
@@ -1001,6 +1128,21 @@ fn rate_limiter_per_type_defaults() {
     assert!(rl.is_rate_limited("scene", &ptrs));
     assert!(!rl.is_rate_limited("profile", &ptrs));
     assert!(!rl.is_rate_limited("bogus", &ptrs));
+}
+
+#[test]
+fn a_local_scene_wearable_and_emote_record_provenance_and_no_other_type_does() {
+    for (entity_type, records) in [
+        (EntityType::Scene, true),
+        (EntityType::Wearable, true),
+        (EntityType::Emote, true),
+        (EntityType::Profile, false),
+        (EntityType::Store, false),
+        (EntityType::Outfits, false),
+    ] {
+        let name = entity_type.as_str();
+        assert_eq!(records_provenance(entity_type), records, "{name}");
+    }
 }
 
 #[test]
@@ -1716,7 +1858,6 @@ fn deployer_over_chain(
         ..Default::default()
     };
     let sources = crate::validator::Sources::new(
-        pool.clone(),
         storage.clone(),
         crate::http::Outbound::for_tests(),
         None,
@@ -1949,7 +2090,6 @@ async fn the_signature_check_asks_a_contract_wallet_at_the_entity_time_block() {
     let (storage, tmp) = crate::sync_test_support::temp_storage("deployer-eip1654").await;
     let wallet = Arc::new(SignedInThePast::default());
     let sources = crate::validator::Sources::new(
-        lazy_pool(),
         storage.clone(),
         crate::http::Outbound::for_tests(),
         Some(wallet.clone()),
@@ -1987,7 +2127,6 @@ fn deployer_with_wallet(
     l1_rpc_url: &str,
 ) -> WriteDeployer {
     let sources = crate::validator::Sources::new(
-        lazy_pool(),
         storage.clone(),
         crate::http::Outbound::for_tests(),
         Some(wallet.clone()),

@@ -1,6 +1,9 @@
 // Loading-screen tips: which ones new and returning players see, and each tip's text, art and
-// action pill.
+// action pill. The `alfa-audience-loading-screen-tips` rollout flag can choose the tips for each
+// audience; these lists are what shows when it lists none this client has.
 
+import { flagJsonPayload } from '@explorer-core/engine/featureFlags'
+import type { FeatureFlag } from '@explorer-core/engine/protocol'
 import type { IconName } from '../../design'
 import addFriends from '../../assets/loading-tips/add-friends.webp'
 import earnBadges from '../../assets/loading-tips/earn-badges.webp'
@@ -25,6 +28,39 @@ export interface LoadingTip {
 }
 
 export const TIP_ROTATE_MS = 10_000
+export const LOADING_TIPS_FLAG = 'alfa-audience-loading-screen-tips'
+const TIPS_VARIANT = 'tips'
+
+/** The tips the flag lists for each audience, by tip key. An audience it leaves out is empty. */
+export interface LoadingTipAudiences {
+  newUsers: string[]
+  returningUsers: string[]
+}
+
+/** The flag's tips, read as the engine reads a payload (`FeatureFlags::payload`): the enabled
+ *  `tips` variant with a JSON payload. Anything else, or a payload that isn't
+ *  `{ newUsers?: { displayed?: string[] }, returningUsers?: … }`, lists none. As in unity-explorer,
+ *  the payload is read whole: one malformed audience drops both. */
+export function flaggedTips(flag: FeatureFlag | undefined): LoadingTipAudiences | null {
+  const parsed = flagJsonPayload(flag, TIPS_VARIANT)
+  if (!isRecord(parsed)) return null
+  const newUsers = displayed(parsed.newUsers)
+  const returningUsers = displayed(parsed.returningUsers)
+  return newUsers == null || returningUsers == null ? null : { newUsers, returningUsers }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/** An audience's keys: [] when left out, null when malformed. */
+function displayed(audience: unknown): string[] | null {
+  if (audience == null) return []
+  if (!isRecord(audience)) return null
+  const keys = audience.displayed
+  if (keys == null) return []
+  return Array.isArray(keys) && keys.every((k) => typeof k === 'string') ? keys : null
+}
 const RETURNING_AFTER_LAUNCHES = 3
 
 // `take_shot` is left out: it points at an in-world camera we don't have.
@@ -88,8 +124,20 @@ const AUDIENCES: Audiences = {
   returningUsers: { displayed: ['take_shot', 'hang_out', 'your_people', 'earn_badges', 'live_now'] }
 }
 
-/** The tips for new or returning players. */
-export function tipsFor(launches: number): LoadingTip[] {
-  const keys = (launches >= RETURNING_AFTER_LAUNCHES ? AUDIENCES.returningUsers : AUDIENCES.newUsers)?.displayed ?? []
-  return keys.map((k) => CATALOG[k]).filter((t): t is LoadingTip => t != null)
+/** The tips a list of keys names, in its order, leaving out the keys this client has no tip for.
+ *  Keys match in any case. */
+function known(keys: string[] | undefined): LoadingTip[] {
+  return (keys ?? [])
+    .map((k) => k.toLowerCase())
+    .filter((k) => Object.hasOwn(CATALOG, k))
+    .map((k) => CATALOG[k])
+}
+
+/** The tips for new or returning players: the flag's list for that audience, else the built-in
+ *  one when the flag lists none this client has. */
+export function tipsFor(launches: number, flagged: LoadingTipAudiences | null = null): LoadingTip[] {
+  const returning = launches >= RETURNING_AFTER_LAUNCHES
+  const fromFlag = known(returning ? flagged?.returningUsers : flagged?.newUsers)
+  if (fromFlag.length > 0) return fromFlag
+  return known((returning ? AUDIENCES.returningUsers : AUDIENCES.newUsers)?.displayed)
 }

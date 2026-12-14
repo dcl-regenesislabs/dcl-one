@@ -29,6 +29,7 @@ fn item(contract: &str, id: &str) -> OutfitItemRef {
     OutfitItemRef {
         contract_address: contract.to_string(),
         item_id: id.to_string(),
+        network: None,
     }
 }
 
@@ -75,6 +76,85 @@ fn the_creator_allowlist_parses_like_the_flag_variant_and_fails_closed() {
         Some(vec![]),
         "set but unparsable: an empty override, not the flag"
     );
+}
+
+/// An item can name its network, so the two networks' items at a shared
+/// address stay apart. An outfit saved without one reads and writes as it was.
+#[test]
+fn an_outfit_item_names_its_network_when_it_knows_it() {
+    let ok = request("2f1c8d1e-9a6b-4c0d-8e2f-1a2b3c4d5e6f");
+    let contract = "0xabcdef0000000000000000000000000000000001";
+    let on = |network: &str| OutfitItemRef {
+        network: Some(network.to_string()),
+        ..item(contract, "7")
+    };
+    let mut named = ok.clone();
+    named.items = vec![on("ETHEREUM"), on("MATIC")];
+    assert!(validate_request(&named).is_ok());
+    assert!(has_unique_items(&named.items), "the twins are two items");
+    assert!(!has_unique_items(&[on("MATIC"), on("MATIC")]));
+    let mut bad = ok.clone();
+    bad.items = vec![on("POLYGON")];
+    assert!(validate_request(&bad).unwrap_err().contains("network"));
+
+    let wire = serde_json::to_value(&named.items).unwrap();
+    assert_eq!(wire[0]["network"], "ETHEREUM");
+    let legacy = serde_json::to_value(item(contract, "7")).unwrap();
+    assert!(
+        legacy.get("network").is_none(),
+        "an item without one is stored as before"
+    );
+    let read: OutfitItemRef = serde_json::from_str(&format!(
+        r#"{{"contractAddress":"{contract}","itemId":"7"}}"#
+    ))
+    .unwrap();
+    assert_eq!(read.network, None);
+}
+
+/// A reference without a network names whichever item exists at its contract
+/// and item ID, so it duplicates a named reference to the same item; two
+/// named networks stay two items. A padded item ID is the same item, and is
+/// stored as the catalogue writes it.
+#[test]
+fn a_reference_without_a_network_duplicates_a_named_one() {
+    let contract = "0xabcdef0000000000000000000000000000000001";
+    let on = |network: Option<&str>, id: &str| OutfitItemRef {
+        network: network.map(str::to_string),
+        ..item(contract, id)
+    };
+    assert!(!has_unique_items(&[on(None, "7"), on(Some("MATIC"), "7")]));
+    assert!(!has_unique_items(&[
+        on(Some("ETHEREUM"), "7"),
+        on(None, "7")
+    ]));
+    assert!(!has_unique_items(&[on(None, "7"), on(None, "7")]));
+    assert!(has_unique_items(&[
+        on(Some("ETHEREUM"), "7"),
+        on(Some("MATIC"), "7")
+    ]));
+    assert!(has_unique_items(&[on(None, "7"), on(Some("MATIC"), "8")]));
+    // Padded aliases of one item.
+    assert!(!has_unique_items(&[on(None, "07"), on(None, "7")]));
+    assert!(!has_unique_items(&[
+        on(Some("MATIC"), "007"),
+        on(None, "7")
+    ]));
+    assert!(!has_unique_items(&[
+        on(Some("MATIC"), "0"),
+        on(Some("MATIC"), "000")
+    ]));
+    let upper = OutfitItemRef {
+        contract_address: contract.to_ascii_uppercase().replace("0X", "0x"),
+        ..on(None, "7")
+    };
+    assert!(!has_unique_items(&[upper, on(None, "7")]));
+
+    let mut padded = request("2f1c8d1e-9a6b-4c0d-8e2f-1a2b3c4d5e6f");
+    padded.items = vec![on(Some("MATIC"), "07"), on(None, "000"), on(None, "10")];
+    assert!(validate_request(&padded).is_ok(), "a padded ID is accepted");
+    let stored = normalize(padded);
+    let ids: Vec<&str> = stored.items.iter().map(|i| i.item_id.as_str()).collect();
+    assert_eq!(ids, ["7", "0", "10"]);
 }
 
 #[test]

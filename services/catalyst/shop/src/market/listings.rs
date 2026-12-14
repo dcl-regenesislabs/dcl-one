@@ -41,6 +41,7 @@ use super::signed::{
 };
 use super::wire::ApiError;
 use super::{MarketplaceState, SharedState};
+use crate::shared::fleet_limit::FleetLimiter;
 use crate::shared::limits::{RateLimitDecision, RateLimiter};
 
 use crate::types::{
@@ -433,7 +434,7 @@ fn uint_word(value: &str) -> Result<[u8; 32], SignatureError> {
     })?))
 }
 
-fn to_seconds(ms: i64) -> u64 {
+pub(crate) fn to_seconds(ms: i64) -> u64 {
     u64::try_from(ms / 1000).unwrap_or(0)
 }
 
@@ -1374,17 +1375,31 @@ fn creation_error_to_api(e: TradeCreationError) -> ApiError {
     }
 }
 
-/// Trades one signer may post per minute. The larger cap keeps more signers
-/// on individual buckets before routing new signers to shared overflow.
-static TRADE_LIMITER: std::sync::LazyLock<RateLimiter> = std::sync::LazyLock::new(|| {
-    RateLimiter::new(30, std::time::Duration::from_secs(60)).with_max_buckets(200_000)
+/// Trades one signer may post per minute, one budget for the node. The larger
+/// cap keeps more signers on individual buckets of the process's own tier
+/// before routing new signers to shared overflow.
+static TRADE_LIMITER: std::sync::LazyLock<FleetLimiter> = std::sync::LazyLock::new(|| {
+    FleetLimiter::new(TRADE_SCOPE, TRADES_PER_MINUTE, TRADE_WINDOW).with_max_buckets(200_000)
 });
+const TRADE_SCOPE: &str = "shop.trades_signer";
+const TRADES_PER_MINUTE: u32 = 30;
+const TRADE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Trades one client address may post per minute, across the wallets it signs
 /// with (fresh wallets cost nothing); a request whose address is unknown or
-/// shared (a gateway) is not counted here.
-static TRADE_IP_LIMITER: std::sync::LazyLock<RateLimiter> = std::sync::LazyLock::new(|| {
-    RateLimiter::new(120, std::time::Duration::from_secs(60)).with_max_buckets(200_000)
+/// shared (a gateway) is not counted here. One budget for the node, spent
+/// once the request's signature has verified.
+static TRADE_IP_LIMITER: std::sync::LazyLock<FleetLimiter> = std::sync::LazyLock::new(|| {
+    FleetLimiter::new(TRADE_SOURCE_SCOPE, TRADES_PER_SOURCE, TRADE_WINDOW).with_max_buckets(200_000)
+});
+const TRADE_SOURCE_SCOPE: &str = "shop.trades_source";
+const TRADES_PER_SOURCE: u32 = 120;
+
+/// Trade posts one client address may attempt per minute on this process,
+/// signed or not. It is counted in memory before the signature is read, so a
+/// request that proves no signer takes no connection and writes no bucket.
+static TRADE_ATTEMPTS: std::sync::LazyLock<RateLimiter> = std::sync::LazyLock::new(|| {
+    RateLimiter::new(TRADES_PER_SOURCE, TRADE_WINDOW).with_max_buckets(200_000)
 });
 
 async fn post_trade_inner(
@@ -1393,14 +1408,17 @@ async fn post_trade_inner(
     peer: Option<std::net::SocketAddr>,
     body: &str,
 ) -> Result<Response, ApiError> {
-    if let Some(ip) = crate::shared::client_ip::distinct_client_ip(
+    let source = crate::shared::client_ip::distinct_client_ip(
         headers,
         peer,
         &state.settings.market.trusted_proxy_cidrs,
-    ) && TRADE_IP_LIMITER.check(&crate::shared::client_ip::source_key(&ip))
-        == RateLimitDecision::Deny
+    )
+    .map(|ip| crate::shared::client_ip::source_key(&ip));
+    let refused = || ApiError::http(429, "rate limit exceeded".to_string());
+    if let Some(source) = &source
+        && TRADE_ATTEMPTS.check(source) == RateLimitDecision::Deny
     {
-        return Err(ApiError::http(429, "rate limit exceeded".to_string()));
+        return Err(refused());
     }
     require_auth_metadata(headers, MARKETPLACE_AUTH_SIGNERS, Some(CREATE_TRADE_INTENT))?;
     let recovered = require_signer(
@@ -1410,8 +1428,18 @@ async fn post_trade_inner(
         "/v1/trades",
     )
     .await?;
-    if TRADE_LIMITER.check(&recovered.to_ascii_lowercase()) == RateLimitDecision::Deny {
-        return Err(ApiError::http(429, "rate limit exceeded".to_string()));
+    // The node's budgets are spent only for a verified signer: each spend
+    // takes a connection and writes a bucket row.
+    if let Some(source) = &source
+        && !TRADE_IP_LIMITER.allow(&state.pool, source).await
+    {
+        return Err(refused());
+    }
+    if !TRADE_LIMITER
+        .allow(&state.pool, &recovered.to_ascii_lowercase())
+        .await
+    {
+        return Err(refused());
     }
     let trade: TradeCreation = serde_json::from_str(body)
         .map_err(|e| ApiError::bad_request(format!("invalid trade body: {e}")))?;
@@ -1773,7 +1801,8 @@ mod tests {
     }
 
     /// The post limit is per client address: one address flooding the route
-    /// is refused, and another client is not.
+    /// is refused, and another client is not. These posts carry no signature,
+    /// so the process's own count refuses them without a database.
     #[tokio::test]
     async fn one_client_address_cannot_exhaust_trade_posts_for_others() {
         let state = crate::market::tests::support::state_without_db();
@@ -2131,5 +2160,66 @@ mod tests {
                 chain.0
             );
         }
+    }
+
+    /// Posts that prove no signer spend no shared bucket: a flood of them
+    /// from one client address is refused in memory and writes no row.
+    #[tokio::test]
+    async fn unsigned_trade_posts_write_no_bucket() {
+        let Some(state) =
+            crate::market::tests::support::state_with_db(crate::market::Settings::for_tests())
+                .await
+        else {
+            return;
+        };
+        let peer: std::net::SocketAddr = "203.0.113.93:443".parse().unwrap();
+        let mut refused = 0;
+        for _ in 0..TRADES_PER_SOURCE + 5 {
+            let status = match post_trade_inner(&state, &HeaderMap::new(), Some(peer), "{}").await {
+                Ok(r) => r.status().as_u16(),
+                Err(e) => e.into_response().status().as_u16(),
+            };
+            refused += u32::from(status == 429);
+        }
+        assert_eq!(refused, 5, "the process's own count refuses the flood");
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM ops.rate_limit_buckets WHERE scope = $1 AND key = $2",
+        )
+        .bind(TRADE_SOURCE_SCOPE)
+        .bind(crate::shared::client_ip::source_key(&peer.ip().to_string()))
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0, "no shared bucket was written");
+    }
+
+    /// Two processes over one database give a signer one budget of trade
+    /// posts between them: each limiter here stands for a process's own.
+    #[tokio::test]
+    async fn two_processes_share_one_trade_budget() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let signer = format!("0x{}", uuid::Uuid::new_v4().simple());
+        // An hour's window, so no trade refills while the loop runs and the
+        // count is exact.
+        let window = std::time::Duration::from_secs(3600);
+        let processes = [
+            FleetLimiter::new(TRADE_SCOPE, TRADES_PER_MINUTE, window),
+            FleetLimiter::new(TRADE_SCOPE, TRADES_PER_MINUTE, window),
+        ];
+        let mut admitted = 0;
+        for attempt in 0..50 {
+            if processes[attempt % 2].allow(&pool, &signer).await {
+                admitted += 1;
+            }
+        }
+        // Neither process's own bucket (25 of its 30) refuses here, so the
+        // bound is the shared one. A spend that misses the store's deadline is
+        // admitted by its process and would show as a count above the budget.
+        assert_eq!(
+            admitted, TRADES_PER_MINUTE,
+            "one budget, not one per process"
+        );
     }
 }

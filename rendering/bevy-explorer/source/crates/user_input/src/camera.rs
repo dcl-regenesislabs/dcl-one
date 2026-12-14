@@ -9,9 +9,10 @@ use avatar::animate::{is_emoting, ActiveEmote, MaskedEmote};
 use common::{
     inputs::{Action, SystemAction, CAMERA_SET, CAMERA_ZOOM, POINTER_SET},
     structs::{
-        AppConfig, AvatarDynamicState, CameraOverride, CameraShoulder, CameraView, CameraZoomLevel,
-        ClientWindowFocus, CursorLocks, HeadSync, MoveKind, PhotoMode, PrimaryCamera, PrimaryUser,
-        RequestClientWindowFocus, CAMERA_CURSOR_LOCK, PLAYER_CAMERA_FOV,
+        AppConfig, AvatarDynamicState, CameraMove, CameraOverride, CameraShoulder, CameraView,
+        CameraZoomLevel, ClientWindowFocus, CursorLocks, HeadSync, MoveKind, PhotoMode,
+        PrimaryCamera, PrimaryUser, RequestClientWindowFocus, CAMERA_CURSOR_LOCK,
+        PLAYER_CAMERA_FOV,
     },
     util::ModifyComponentExt,
 };
@@ -33,6 +34,27 @@ use crate::{
 
 /// Radians a scene's cinematic camera may pitch when the scene sets no range of its own.
 const CINEMATIC_PITCH_LIMIT: f32 = std::f32::consts::PI / 2.1;
+
+/// The longest move to or from a scene's virtual camera, in seconds, so the camera and its
+/// post-processing blend always arrive.
+const MAX_SCENE_TRANSITION_TIME: f32 = 60.0;
+
+/// Seconds a scene's `transition` takes to move the camera `distance` metres: 0, a snap, for a
+/// time or speed that is not a positive number; at most `MAX_SCENE_TRANSITION_TIME`.
+fn transition_time(transition: &TransitionMode, distance: f32) -> f32 {
+    let time = match *transition {
+        TransitionMode::Time(time) => time,
+        TransitionMode::Speed(speed) if speed > 0.0 => {
+            (distance / speed).min(MAX_SCENE_TRANSITION_TIME)
+        }
+        TransitionMode::Speed(_) => 0.0,
+    };
+    if time.is_finite() {
+        time.clamp(0.0, MAX_SCENE_TRANSITION_TIME)
+    } else {
+        0.0
+    }
+}
 
 /// The yaw and pitch, in degrees, that `HeadSync` carries for a camera looking along `rotation`.
 ///
@@ -202,7 +224,7 @@ pub(crate) fn update_camera_position(
         (
             Entity,
             &Transform,
-            &PrimaryCamera,
+            &mut PrimaryCamera,
             &mut CameraZoom,
             &mut Projection,
             Option<&mut SystemTween>,
@@ -214,7 +236,7 @@ pub(crate) fn update_camera_position(
         (
             &Transform,
             &AvatarDynamicState,
-            Has<OutOfWorld>,
+            Option<&OutOfWorld>,
             &mut HeadSync,
             Option<(&ActiveEmote, &MaskedEmote)>,
         ),
@@ -231,11 +253,11 @@ pub(crate) fn update_camera_position(
     collision: Res<CameraCollision>,
 ) {
     let (
-        Ok((player_transform, dynamic_state, is_oow, mut head_sync, emotes)),
+        Ok((player_transform, dynamic_state, out_of_world, mut head_sync, emotes)),
         Ok((
             camera_ent,
             camera_transform,
-            options,
+            mut options,
             mut zoom,
             mut projection,
             maybe_tween,
@@ -245,6 +267,7 @@ pub(crate) fn update_camera_position(
     else {
         return;
     };
+    let is_oow = out_of_world.is_some_and(OutOfWorld::shows_loading_screen);
 
     // Capture head-sync angles only when the real camera drives rotation (not OOW, not
     // a scene-driven cinematic). We additionally gate on the avatar being idle and not
@@ -418,14 +441,11 @@ pub(crate) fn update_camera_position(
         debug!("changed cam to {:?}", options.scene_override);
         *prev_override = scene_camera.cloned();
         *prev_oow = is_oow;
-        let time = match target_transition {
-            TransitionMode::Time(t) => t,
-            TransitionMode::Speed(s) => {
-                let distance =
-                    (target_transform.translation - camera_transform.translation).length();
-                distance / s.max(0.001)
-            }
-        };
+        let started = time.elapsed_secs_f64();
+        let time = transition_time(
+            &target_transition,
+            (target_transform.translation - camera_transform.translation).length(),
+        );
         debug!(
             "tween {:?} to {:?} over {time} seconds",
             camera_transform, target_transform
@@ -434,6 +454,11 @@ pub(crate) fn update_camera_position(
             target: target_transform,
             time,
             fov: Some(target_fov),
+        });
+        options.last_move = Some(CameraMove {
+            to: options.scene_override.clone(),
+            time,
+            started,
         });
     } else if let Some(mut tween) = maybe_tween {
         let tween = tween.bypass_change_detection();
@@ -533,5 +558,31 @@ mod tests {
 
         let (_, pitch) = head_angles_at(CameraZoomLevel::ThirdPerson, 0.0, 0.0);
         assert!((pitch - 9.22).abs() < 0.05, "{pitch}");
+    }
+
+    /// A scene's transition time is a snap when it is not a number, and arrives within the cap.
+    #[test]
+    fn a_scene_transition_time_snaps_when_not_finite_and_is_capped() {
+        let time = |t| transition_time(&TransitionMode::Time(t), 10.0);
+        assert_eq!(time(2.0), 2.0);
+        assert_eq!(time(-1.0), 0.0);
+        assert_eq!(time(f32::NAN), 0.0);
+        assert_eq!(time(f32::INFINITY), 0.0);
+        assert_eq!(time(f32::NEG_INFINITY), 0.0);
+        assert_eq!(time(1e30), MAX_SCENE_TRANSITION_TIME);
+    }
+
+    /// A scene's transition speed is a snap when it is not a positive number, and a slow one
+    /// arrives within the cap.
+    #[test]
+    fn a_scene_transition_speed_snaps_when_not_positive_and_is_capped() {
+        let time = |s| transition_time(&TransitionMode::Speed(s), 10.0);
+        assert_eq!(time(5.0), 2.0);
+        assert_eq!(time(0.0), 0.0);
+        assert_eq!(time(-1.0), 0.0);
+        assert_eq!(time(f32::NAN), 0.0);
+        assert_eq!(time(f32::INFINITY), 0.0);
+        assert_eq!(time(1e-3), MAX_SCENE_TRANSITION_TIME);
+        assert_eq!(time(f32::MIN_POSITIVE), MAX_SCENE_TRANSITION_TIME);
     }
 }

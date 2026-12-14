@@ -2,7 +2,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { type ActionPayload, type ActionType } from '@dcl/asset-packs';
 import { recursiveCheck } from '../../../../lib/utils/deep-equal';
 import { Dropdown, InfoTooltip } from '../../../ui';
-import { EMOTE_OPTIONS, type Props } from './types';
+import { BUILT_IN_EMOTES } from '../../../../lib/logic/emotes';
+import { type Props } from './types';
 
 import './PlayDefaultEmoteAction.css';
 
@@ -50,7 +51,7 @@ const PlayDefaultEmoteAction: React.FC<Props> = ({ value, onUpdate }: Props) => 
         <Dropdown
           label={<>Emote {renderEmoteInfo}</>}
           placeholder="Select an Emote"
-          options={EMOTE_OPTIONS}
+          options={BUILT_IN_EMOTES}
           value={payload.emote}
           onChange={(e: React.ChangeEvent<HTMLSelectElement>) => handleChangeEmote(e)}
         />

@@ -9,6 +9,7 @@ import { EditorComponentNames, type SceneSpawnPoint } from '../../sdk/components
 import { resolveActiveSceneComponent } from '../../sdk/components/scene-metadata-version';
 import { BevySceneContext } from '../../renderer/bevy/BevySceneContext';
 import { onSceneBuildEvent, type SceneBuildEvent } from '../../logic/scene-build-events';
+import { onRiggedModelsForgotten } from '../../logic/rigged-model-cache';
 import { SceneClient } from './client';
 import { SceneServer } from './server';
 import { getSceneClient } from './index';
@@ -345,6 +346,33 @@ describe('SceneServer RPC without a renderer (non-Babylon path)', () => {
 
     expect(getAssetCatalog).toHaveBeenCalled();
     expect(store.dispatch).toHaveBeenCalledWith({ type: 'data-layer/getAssetCatalog' });
+  });
+
+  describe('notify_assets_changed: what was read from the changed files', () => {
+    let forgotten: (readonly string[] | undefined)[];
+    let unsubscribe: () => void;
+
+    beforeEach(() => {
+      vi.mocked(getAssetCatalog).mockReturnValue({ type: 'data-layer/getAssetCatalog' } as never);
+      forgotten = [];
+      unsubscribe = onRiggedModelsForgotten(paths => forgotten.push(paths));
+    });
+
+    afterEach(() => {
+      unsubscribe();
+    });
+
+    it('should be dropped for the files the host names', async () => {
+      await host.request('notify_assets_changed', { paths: ['assets/Models/suit.glb'] });
+
+      expect(forgotten).toEqual([['assets/Models/suit.glb']]);
+    });
+
+    it('should be dropped for every file when the host names none', async () => {
+      await host.request('notify_assets_changed', {});
+
+      expect(forgotten).toEqual([undefined]);
+    });
   });
 
   it('get_scene_metrics: returns the scene budget, limits and out-of-bounds from the store', async () => {

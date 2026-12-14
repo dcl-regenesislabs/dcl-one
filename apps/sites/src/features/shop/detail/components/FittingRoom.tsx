@@ -12,7 +12,7 @@ import { useWearerProfile } from "../lib/useWearerProfile";
 import { useMemo, useState } from "react";
 
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornUrns } from "@shop/discovery/lib/outfit";
+import { conflictingIds, defaultWorn, isWearable, toggleWorn, wornKey, wornUrns } from "@shop/discovery/lib/outfit";
 import { avatarShape, BASE_MALE, type BodyShapeUrn, dominantShape, isCompatible, itemShapes, requiredShape, shapeLabel } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "./AvatarStage";
 
@@ -51,17 +51,18 @@ export default function FittingRoom({ items, onClose }: { items: CatalogItem[]; 
         const shape = itemShapes(item);
         const compatible = isCompatible(item, target);
         return {
-          id: item.id,
+          // Its chain too: the two networks' items at a shared address have one catalogue ID.
+          id: wornKey(item),
           name: item.name,
           thumbnail: item.thumbnail,
-          worn: worn.has(item.id),
+          worn: worn.has(wornKey(item)),
           disabled: profileLoading || !isWearable(item) || !compatible,
-          conflict: conflicts.has(item.id),
+          conflict: conflicts.has(wornKey(item)),
           shape: !compatible && shape.length === 1 && shape[0] ? shapeLabel(shape[0]) : null,
         };
       })}
       onToggle={(id) => {
-        const item = items.find((candidate) => candidate.id === id);
+        const item = items.find((candidate) => wornKey(candidate) === id);
         if (item) setWorn((previous) => toggleWorn(previous, item, items));
       }}
       renderStage={

@@ -10,6 +10,7 @@ import SitesLayout from "@/features/components/chrome/SitesLayout";
 import CreateLanding from "@/features/create-landing/CreateLanding";
 import { CREATOR_HUB_DOWNLOAD } from "@/features/create-landing/HeroDownload";
 import { SubNav } from "@/features/creators/components/SubNav";
+import { useHelpChat } from "@/features/creators/hooks/useHelpChat";
 import { useAnalyticsSid, useAnalyticsUserId } from "@/core/lib/telemetry/page-view";
 
 import { absoluteUrl, publicBase, socialMeta } from "../lib/social-meta";
@@ -72,6 +73,7 @@ export default function CreateRoute({ loaderData }: Route.ComponentProps) {
   const userId = useAnalyticsUserId();
   // A client navigation runs the clientLoader, which carries no sid: the root's session stands in.
   const rootSid = useAnalyticsSid();
+  useHelpChat();
   return (
     <HydrationBoundary state={loaderData?.dehydratedState}>
       <SitesLayout active="create" overlayNav>

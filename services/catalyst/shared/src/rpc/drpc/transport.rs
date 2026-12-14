@@ -6,7 +6,8 @@ pub type TransportMessage = Vec<u8>;
 
 #[derive(Debug)]
 pub enum TransportError {
-    /// Opaque transient eligibility/expiry outcome: end the affected stream cleanly for replay.
+    /// Eligibility was unknown or expired before handoff. Ordinary streams skip this item,
+    /// and bounded streams end cleanly for replay.
     Resync,
     Internal(Box<dyn std::error::Error + Send + Sync>),
     Closed,
@@ -46,13 +47,17 @@ pub trait Transport: Send + Sync {
     /// Explicitly unsupported unless the implementation retains the fence through its final queue.
     /// Sent confirms physical writer completion; Suppressed confirms no handoff. Preserve
     /// absolute expiry/cancellation and retire a possibly partial sink on interruption.
-    /// Resync is transient and requires a confirmed clean terminal, not a transport RemoteError.
+    /// Resync confirms no handoff. A bounded stream then needs a confirmed clean terminal.
     async fn send_guarded(
         &self,
         _message: TransportMessage,
         _delivery: GuardedDelivery,
     ) -> Result<GuardedSend, TransportError> {
         Ok(GuardedSend::Unsupported)
+    }
+    /// Resolves on physical disconnect when the transport exposes a close signal.
+    async fn wait_closed(&self) {
+        std::future::pending::<()>().await;
     }
     async fn close(&self);
 }
@@ -136,6 +141,9 @@ pub mod memory {
                 _ = delivery.cancel.cancelled() => Ok(super::GuardedSend::Suppressed),
                 result = tokio::time::timeout_at(delivery.expires_at, send) => result.unwrap_or(Err(TransportError::Resync)),
             }
+        }
+        async fn wait_closed(&self) {
+            self.sender.closed().await;
         }
         async fn close(&self) {
             self.receiver.lock().await.close();

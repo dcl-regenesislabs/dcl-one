@@ -502,8 +502,8 @@ no snapshot in either tree:
 - Upstream: `Date.now()` taken before the stream opens (`logic/snapshots/component.ts:39`).
 - dcl-one:
   - the start of the oldest open transaction, capped at `now()` (`snapshot_gen.rs`, `read_horizon_ms`);
-  - a deleter repair that superseded rows of a window sets `outdated` on its row and leaves this value
-    as it was; the next pass regenerates the window.
+  - a deleter drain chunk that superseded rows of a window sets `outdated` on its row and leaves this
+    value as it was; the next pass regenerates the window.
 
 **`hash`**:
 
@@ -911,9 +911,9 @@ catalyst list and its `/about` is healthy.
 12. **CS-12 · `/snapshots` · `generationTimestamp` 0 and empty `hash`.** Status: MATCH, no work.
     - Upstream: lists only stored snapshots, each with the real generation time
       (`decentraland/catalyst:src/logic/snapshots/component.ts:39,126-133`).
-    - dcl-one: rows without a hash are left out; the deleter repair marks a window with
+    - dcl-one: rows without a hash are left out; a deleter drain chunk marks a window with
       `content.snapshots.outdated` (step `0026_content_snapshots_outdated`) and keeps its generation time
-      (`services/catalyst/content/src/snapshot_gen.rs`, `content/src/sync/repository.rs`), pinned in
+      (`services/catalyst/content/src/snapshot_gen.rs`, `content/src/sync/deleter_drain.rs`), pinned in
       `tests/snapshot_generation.rs`.
     - Severity: none (closed).
 

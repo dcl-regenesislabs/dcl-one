@@ -17,7 +17,10 @@ describe('CommunityCard', () => {
     it('links the name to the community page', () => {
       render(<CommunityCard {...base} />)
 
-      expect(screen.getByRole('link', { name: 'Builders Guild' })).toHaveAttribute('href', base.href)
+      expect(screen.getByRole('link', { name: 'Builders Guild' })).toHaveAttribute(
+        'href',
+        base.href
+      )
     })
 
     it('shows the owner, the privacy, the member count and the description', () => {
@@ -54,7 +57,9 @@ describe('CommunityCard', () => {
 
   describe('when optional details are missing', () => {
     it('renders no owner, member count or description', () => {
-      const { container } = render(<CommunityCard name="Bare" href="/c" ownerName={null} description="   " />)
+      const { container } = render(
+        <CommunityCard name="Bare" href="/c" ownerName={null} description="   " />
+      )
 
       // Only the privacy row remains: a blank description is no description.
       const paragraphs = container.querySelectorAll('p')
@@ -87,18 +92,66 @@ describe('CommunityCard', () => {
     })
   })
 
+  describe('when the host supplies buttons and badges', () => {
+    it('renders the supplied icon inside the default action', () => {
+      render(
+        <CommunityCard {...base} viewIcon={<span data-testid="view-icon" aria-hidden="true" />} />
+      )
+
+      expect(screen.getByText('View')).toContainElement(screen.getByTestId('view-icon'))
+    })
+
+    it('keeps opening the community separate from its other actions', () => {
+      const open = vi.fn()
+      const join = vi.fn()
+      const copy = vi.fn()
+      render(
+        <CommunityCard
+          name={base.name}
+          imageFallback={<span>Cover placeholder</span>}
+          openAction={open}
+          openLabel="Open Builders Guild"
+          privacy={null}
+          coverBadge={<span>Moderator</span>}
+          ownerAdornment={<span>Friend online</span>}
+          actions={<button onClick={join}>Join</button>}
+          secondaryAction={<button onClick={copy}>Copy link</button>}
+        />
+      )
+
+      expect(screen.getByText('Cover placeholder')).toBeInTheDocument()
+      expect(screen.getByText('Moderator')).toBeInTheDocument()
+      expect(screen.getByText('Friend online')).toBeInTheDocument()
+      expect(screen.queryByText('Public')).not.toBeInTheDocument()
+      expect(screen.queryByText('View')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+      expect(join).toHaveBeenCalledOnce()
+      expect(copy).toHaveBeenCalledOnce()
+      expect(open).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open Builders Guild' }))
+      expect(open).toHaveBeenCalledOnce()
+    })
+  })
+
   describe('when a link component is given', () => {
     it('renders the name through it', () => {
       const RouterLink = (props: CommunityCardLinkProps) => <a data-router="yes" {...props} />
       render(<CommunityCard {...base} linkComponent={RouterLink} />)
 
-      expect(screen.getByRole('link', { name: 'Builders Guild' })).toHaveAttribute('data-router', 'yes')
+      expect(screen.getByRole('link', { name: 'Builders Guild' })).toHaveAttribute(
+        'data-router',
+        'yes'
+      )
     })
   })
 
   describe('when labels are given', () => {
     it('uses them for the privacy and the call to action', () => {
-      render(<CommunityCard {...base} labels={{ public: 'Pública', private: 'Privada', view: 'Ver' }} />)
+      render(
+        <CommunityCard {...base} labels={{ public: 'Pública', private: 'Privada', view: 'Ver' }} />
+      )
 
       expect(screen.getByText('Pública')).toBeInTheDocument()
       expect(screen.getByText('Ver')).toBeInTheDocument()
@@ -124,11 +177,14 @@ describe('CommunityCard', () => {
     const revealRules = (source: string, target: string) =>
       [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
         .map(([, selector = '', body = '']) => ({ selector: selector.trim(), body }))
-        .filter(({ selector }) => /:hover|:focus-visible/.test(selector) && selector.endsWith(target))
+        .filter(
+          ({ selector }) => /:hover|:focus-visible/.test(selector) && selector.endsWith(target)
+        )
         .map(({ body }) => body)
     const declaration = (body: string, property: string) =>
       new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(body)?.[1]?.trim()
-    const restRule = (target: string) => new RegExp(`\\n  \\${target} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+    const restRule = (target: string) =>
+      new RegExp(`\\n  \\${target} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
 
     it('reveals them on keyboard focus outside the hover-only query', () => {
       expect(revealRules(outsideHover, '.description')).toHaveLength(1)
@@ -139,31 +195,22 @@ describe('CommunityCard', () => {
       expect(css).not.toMatch(/:focus-within/)
     })
 
-    it('keeps the hover animation for devices that hover', () => {
+    it('animates the cover and description with the same timing', () => {
       expect(revealRules(hoverQuery, '.description')).toHaveLength(1)
       expect(revealRules(hoverQuery, '.media')).toHaveLength(1)
-      expect(declaration(restRule('.media'), 'transition')).toBe('height 200ms')
-      expect(declaration(restRule('.description'), 'transition')).toMatch(/^height 200ms,\s*opacity 200ms$/)
-    })
-
-    it('keeps the card the same height: the cover gives up exactly the room the description takes', () => {
-      expect(declaration(restRule('.card'), '--reveal')).toBe('19.286cqw')
-      expect(declaration(restRule('.description'), 'height')).toBe('0')
-      const rest = declaration(restRule('.media'), 'height') ?? ''
-      expect(rest).toBe('92.857cqw')
-      for (const body of revealRules(css, '.media')) {
-        expect(declaration(body, 'height')).toBe(`calc(${rest} - var(--reveal))`)
-      }
-      for (const body of revealRules(css, '.description')) {
-        expect(declaration(body, 'height')).toBe('var(--reveal)')
-        expect(declaration(body, 'max-height')).toBeUndefined()
-      }
+      expect(declaration(restRule('.card'), '--card-motion')).toBe('250ms ease-out')
+      expect(declaration(restRule('.media'), 'transition')).toBe('height var(--card-motion)')
+      expect(declaration(restRule('.description'), 'transition')).toMatch(
+        /^height var\(--card-motion\),\s*opacity var\(--card-motion\)$/
+      )
     })
 
     it('changes nothing else in the flow on reveal', () => {
       for (const target of ['.cta', '.body', '.name', '.owner', '.meta', '.card']) {
         for (const body of revealRules(css, target)) {
-          expect(body).not.toMatch(/(?:^|[;\s])(?:height|max-height|min-height|padding|margin|gap|font-size|line-height):/)
+          expect(body).not.toMatch(
+            /(?:^|[;\s])(?:height|max-height|min-height|padding|margin|gap|font-size|line-height):/
+          )
         }
       }
     })

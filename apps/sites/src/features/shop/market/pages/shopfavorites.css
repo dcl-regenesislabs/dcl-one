@@ -14,14 +14,16 @@
     padding-top: 16px;
   }
 }
+/* The Shop's card grid (discovery/components/browselayout.css .shop-grid). */
 .shop-fav__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
 }
-@media (max-width: 767px) {
+@media (max-width: 720px) {
   .shop-fav__grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
 }
 

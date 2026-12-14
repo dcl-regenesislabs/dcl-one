@@ -59,6 +59,14 @@
   white-space: nowrap;
 }
 
+/* Select, or the selection's count and actions, at the header's right end. */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .center {
   display: flex;
   align-items: center;

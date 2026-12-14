@@ -1,5 +1,5 @@
-/* The navigation column: 42px circles at x=10 with 8px between them, a top group and a bottom
-   group pinned to the ends, on no surface of its own. translateZ(0)/contain isolate hover paints
+/* The navigation column, as unity-explorer's sidebar: 42px circles at x=10 with 8px between them, a
+   top group 13px from the top and a bottom group 16px from the bottom, on no surface of its own. translateZ(0)/contain isolate hover paints
    from the engine's per-frame work on the shared main thread (same document). */
 .root {
   position: fixed;
@@ -18,7 +18,7 @@
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-start;
-  padding: 3px 0 10px 10px;
+  padding: 13px 0 18.5px 10px; /* the bottom group's last button 18.5px from the bottom */
   box-sizing: border-box;
   /* the world between the two groups takes the pointer */
   pointer-events: none;
@@ -44,10 +44,6 @@
   gap: 8px;
   width: 42px;
   pointer-events: auto;
-}
-/* The bell closes the top group, 3px further from System than the pitch. */
-.top > :last-child {
-  margin-top: 3px;
 }
 /* Chat closes the bottom group; its badge sits lower than the bell's (IconButton reads these). */
 .group:not(.top) > :last-child {
@@ -77,14 +73,13 @@ button.debugLauncher {
   margin: auto;
 }
 
-/* The "..." handle: a 42x26 target holding a 42x12 pill 7px down, 3px above the Me button. The
-   pill looks the same at rest, under the pointer and while its menu is open. */
+/* The "..." handle: a 36x16 pill, 8px above the Me button. It looks the same at rest, under the
+   pointer and while its menu is open. */
 .root button.handle,
 .root button.handle:hover:not(:disabled) {
-  width: 42px;
-  height: 26px;
+  width: 36px;
+  height: 16px;
   min-height: 0;
-  margin-bottom: -5px;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -93,8 +88,8 @@ button.debugLauncher {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 12px;
+  width: 36px;
+  height: 16px;
   border-radius: var(--r-xs);
   background: var(--rail-bg);
   color: var(--text);
@@ -110,88 +105,23 @@ button.debugLauncher {
   z-index: var(--z-hud);
 }
 
-/* What a button opens beside the column. useRailPopover sets top and left: 14px right of the
-   button, the top a panel's own rise above the button's top. */
+/* What a button opens beside the column. useRailPopover sets top and left: 12px right of the
+   button, the top level with the button's top, or the bottom with its bottom. */
 .panelHost {
   position: fixed;
   z-index: calc(var(--z-hud) + 1);
   transform: scale(var(--ui-scale));
   transform-origin: top left;
 }
-/* without a rise the hook hands the button's centre line */
-.centred {
-  transform: translateY(-50%) scale(var(--ui-scale));
-  transform-origin: left center;
-}
-
-/* The Volume popover: the label over its slider, 192 wide inside 16px of padding. */
-div.volume {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  box-sizing: border-box;
-  width: 224px;
-  padding: 16px;
-  border: 0;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  box-shadow: var(--shadow-rail-panel);
-  color: var(--text);
-  font-family: var(--font-family);
-}
-.volumeLabel {
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  line-height: 17px;
-}
-/* the slider's 26px pin stands 7px past its 12px track on both sides */
-.volumeSlider {
-  display: flex;
-  align-items: center;
-  height: 27px;
-  --slider-rail-track: var(--slider-track-solid);
-}
-
-/* The "..." menu: 255x40 beside the handle, one 36px row inside 2px of padding. */
-div.config {
+/* The "..." menu, the design's menu surface: its top level with the handle's and its left 44px from the
+   handle's. The surface, its rows and the divider are the shared menu's. */
+.config {
   position: fixed;
-  left: calc(64px * var(--ui-scale));
-  top: calc(10px * var(--ui-scale));
+  left: calc(57px * var(--ui-scale));
+  top: calc(13px * var(--ui-scale));
   z-index: calc(var(--z-hud) + 1);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  box-sizing: border-box;
-  width: 255px;
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  font-family: var(--font-family);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  line-height: 17px;
-  color: var(--text);
-  box-shadow: none;
   transform: scale(var(--ui-scale));
   transform-origin: top left;
-}
-/* The label starts 12px in and the switch ends 13px from the right edge, which leaves about 7px
-   between them: the gap is only the least they keep. */
-.configRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 36px;
-  padding: 0 13px 0 12px;
-  white-space: nowrap;
-  /* the 39x24 switch with a 19px knob (the shared Switch reads these) */
-  --toggle-pad: 2.5px;
-  --toggle-off: var(--switch-off-rail);
-  --toggle-knob: var(--text);
-  --toggle-knob-shadow: none;
 }
 /* Under the open menu: a press outside it closes the menu and goes no further, so the menu's rows
    never share a hit area with what they lie over. */
@@ -200,23 +130,6 @@ div.config {
   inset: 0;
   z-index: calc(var(--z-hud) + 1);
 }
-/* The debug row, a row like the switch's. */
-.configExtra {
-  height: 36px;
-  margin: 0 2px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.configExtra:hover {
-  background: var(--fill-3);
-}
-
 /* Nearby Voice while the player hears nobody: the glyph steps back. */
 .root .voiceOff > img {
   opacity: 0.5;

@@ -1,7 +1,8 @@
 //! Vocabulary every domain shares: signed-fetch verification, identities,
 //! the dRPC framework, LiveKit tokens, internal service request signatures,
 //! the message router's token contract,
-//! write gates, the descriptive-data `as_of` rule, the audit writer, caches
+//! write gates, the descriptive-data `as_of` rule, the audit writer, caches,
+//! generator write confinement
 //! and HTTP/upstream helpers. It sits below the domains and uses only the
 //! leaf crates.
 
@@ -11,6 +12,8 @@ pub(crate) use dcl_http as http;
 
 pub mod as_of;
 pub mod audit;
+pub mod auth_relays;
+pub mod authoritative_delegation;
 pub mod cache;
 pub mod casts;
 pub mod client_ip;
@@ -21,6 +24,8 @@ pub mod eip1654_budget;
 pub mod errors;
 pub mod feature_flags;
 pub mod fleet_limit;
+pub mod fleet_share;
+pub mod generator_work;
 pub mod health;
 pub mod http_util;
 pub mod identity;
@@ -35,6 +40,7 @@ pub mod notifications;
 pub mod nul_guard;
 pub mod openapi;
 pub mod parcel;
+pub mod postgres;
 pub mod query_params;
 pub mod routing;
 pub mod rpc;

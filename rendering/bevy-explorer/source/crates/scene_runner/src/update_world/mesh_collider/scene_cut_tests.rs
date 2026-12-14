@@ -461,7 +461,7 @@ fn an_avatar_that_leaves_what_it_starts_inside_is_still_stopped_at_the_edge_of_a
         Vec3::new(17.0, 2.0, -8.0),
         Vec3::new(8.0, 4.0, 8.0),
     );
-    // the sweep of a player the scene has placed inside a collider
+    // a sweep that skips what it starts inside
     let mut leaving = |feet: Vec3| {
         colliders.cast_avatar_nearest_in_scene(
             feet.as_dvec3(),

@@ -6,7 +6,10 @@ use common::{
 use ipfs::IpfsAssetServer;
 use scene_runner::{ContainingScene, SceneEntity};
 
-use crate::audio_host_wasm::{send, AudioCommand, InstanceId};
+use crate::{
+    audio_buffer_changes::{buffer_changes, BufferChange},
+    audio_host_wasm::{send, AudioCommand, InstanceId},
+};
 
 pub struct AudioSourcePluginImpl;
 
@@ -46,12 +49,10 @@ impl WebAudio {
         mut asset_events: EventReader<AssetEvent<bevy_kira_audio::AudioSource>>,
         assets: Res<Assets<bevy_kira_audio::AudioSource>>,
     ) {
-        for ev in asset_events.read() {
-            match ev {
-                AssetEvent::Added { id }
-                | AssetEvent::Modified { id }
-                | AssetEvent::LoadedWithDependencies { id } => {
-                    let Some(asset) = assets.get(*id) else {
+        for (id, change) in buffer_changes(asset_events.read()) {
+            match change {
+                BufferChange::Load => {
+                    let Some(asset) = assets.get(id) else {
                         continue;
                     };
                     let frames = asset
@@ -62,34 +63,39 @@ impl WebAudio {
                         .collect::<Vec<_>>();
                     let sample_rate = asset.sound.sample_rate as f32;
                     self.buffers
-                        .insert(*id, frames.len() as f64 / sample_rate as f64);
+                        .insert(id, frames.len() as f64 / sample_rate as f64);
                     send(AudioCommand::LoadBuffer {
-                        id: *id,
+                        id,
                         sample_rate,
                         frames,
                     });
                 }
-                AssetEvent::Removed { id } => {
-                    self.buffers.remove(id);
-                    send(AudioCommand::DropBuffer { id: *id });
+                BufferChange::Drop => {
+                    self.buffers.remove(&id);
+                    send(AudioCommand::DropBuffer { id });
                 }
-                _ => (),
             }
         }
     }
 
+    /// Starts the sound already at this frame's `volume` and `panning`.
     fn start(
         &mut self,
         id: AssetId<bevy_kira_audio::AudioSource>,
         offset: Option<f32>,
+        volume: f32,
+        panning: f32,
     ) -> Option<AudioGraph> {
         let duration = *self.buffers.get(&id)?;
         let instance = self.next_instance;
         self.next_instance += 1;
+        let gains = channel_gains(volume, panning);
         send(AudioCommand::Start {
             instance,
             buffer: id,
             offset,
+            left: gains.left,
+            right: gains.right,
         });
         Some(AudioGraph {
             instance,
@@ -97,6 +103,12 @@ impl WebAudio {
             duration,
         })
     }
+}
+
+/// The page's per-channel gains for a mono sound at `volume` and `panning`: kira's own pan law,
+/// so a web sound plays as loud and as far to one side as the native mixer plays it.
+fn channel_gains(volume: f32, panning: f32) -> kira::Frame {
+    kira::Frame::from_mono(volume).panned(panning)
 }
 
 pub struct AudioGraph {
@@ -189,23 +201,12 @@ fn manage_audio_sources(
             continue;
         }
 
-        let source_volume = match emitter.ty {
-            AudioType::Voice => settings.voice(),
-            AudioType::System => emitter.volume * settings.system(),
-            AudioType::Avatar => settings.avatar(),
-            AudioType::Scene => {
-                if maybe_scene_ent.is_some_and(|se| current_scenes.contains(&se.root)) {
-                    emitter.volume * settings.scene()
-                } else {
-                    0.0
-                }
-            }
-        };
+        let in_player_scene = maybe_scene_ent.is_some_and(|se| current_scenes.contains(&se.root));
+        let source_volume = emitter.source_volume(&settings, in_player_scene);
 
-        let (emitter_volume, panning) = match (emitter.global, maybe_gt) {
-            (false, Some(gt)) => pan.volume_and_panning(gt.translation(), maybe_layers),
-            _ => (1.0, 0.5),
-        };
+        let (emitter_volume, panning) =
+            pan.emitter_volume_and_panning(&emitter, maybe_gt, maybe_layers);
+        let volume = source_volume * emitter_volume;
 
         let instance = match existing {
             Some(existing) => {
@@ -215,7 +216,9 @@ fn manage_audio_sources(
             None => {
                 commands.entity(ent).try_insert(Playing);
 
-                let Some(new_instance) = audio.start(emitter.handle.id(), emitter.seek_time) else {
+                let Some(new_instance) =
+                    audio.start(emitter.handle.id(), emitter.seek_time, volume, panning)
+                else {
                     commands.entity(ent).try_insert(RetryEmitter);
                     continue;
                 };
@@ -237,11 +240,11 @@ fn manage_audio_sources(
             });
         }
 
-        // PannerNode is -1 to 1, vs kira range of 0 to 1
+        let gains = channel_gains(volume, panning);
         send(AudioCommand::Set {
             instance: instance.instance,
-            gain: source_volume * emitter_volume,
-            pan: panning * 2.0 - 1.0,
+            left: gains.left,
+            right: gains.right,
         });
     }
 
@@ -257,11 +260,12 @@ fn play_system_audio(
     stopped_playing: Query<Entity, (With<OneShotAudio>, Without<RetryEmitter>, Without<Playing>)>,
 ) {
     for event in events.read() {
-        let handle = ipfas.asset_server().load(&event.0);
-        debug!("play system audio {}", event.0);
+        let handle = ipfas.asset_server().load(&event.path);
+        debug!("play system audio {}", event.path);
         commands.spawn((
             AudioEmitter {
                 handle,
+                volume: event.volume,
                 global: true,
                 ty: AudioType::System,
                 ..Default::default()

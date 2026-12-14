@@ -34,14 +34,17 @@ MACOS = ('tooling/dev*', 'tooling/catalyst-test*', 'tooling/tests/test_catalyst_
 LINUX_ONLY = ('apps/sites/**', 'apps/bevy-explorer/src/play/**', 'apps/creator-hub/packages/zip-extract/**',
               'tooling/*.py', 'tooling/tests/**', 'tooling/migration/**', 'services/catalyst/**', 'library/**', 'schemas/**',
               '.github/workflows/closed-pr-cache.yml', '.github/workflows/creator-hub-ci.yml',
-              '.github/workflows/bevy-explorer-benchmark.yml')
+              '.github/workflows/bevy-explorer-benchmark-dispatch.yml')
 # What the Rust job reads besides the paths its Rust sources name: the crates it compiles, the SQL, protocol
 # and API contract they embed, the toolchain, the dev shell and stack, and the scripts and tests
 # dev-test.sh runs. A pull request runs the Rust tests only when it changes one of these or a named path.
 RUST_INPUTS = ('services/catalyst/**', 'apps/dcl-scene-cli/Cargo.toml', 'library/dcl-*/**', 'library/vendor/rusty_enet/**',
+               'library/vendor/basisu/**',
                'schemas/**', 'library/protocol/**', 'library/catalyst-api/**',
                '.cargo/**', '**/rust-toolchain*', 'flake.nix', 'flake.lock', 'Makefile',
                'infra/dev/**', 'infra/packages/**',
+               # The worker's image, which the flake evaluates beside the packages, and what it imports.
+               'infra/containers/profile-images.nix', 'infra/containers/layered.nix',
                'tooling/dev*', 'tooling/catalyst-test*', 'tooling/ci-local.py', 'tooling/ci_paths.py',
                'tooling/archipelago-fixtures.py', 'tooling/enet-provenance.py',
                'tooling/tests/test_catalyst_test_resources.py', 'tooling/tests/test_dev_regressions.py',

@@ -2,6 +2,7 @@
 // help, and the build.
 import { Icon } from '../../design'
 import { bugReportUrl } from '@explorer-core/lib/bugReport'
+import { track } from '@explorer-core/lib/analytics'
 import { BUILD_VERSION, isNativeHud } from '@hud-host'
 import { useSession } from '../session/SessionContext'
 import { exitApplication } from '../gate/exitApplication'
@@ -16,8 +17,12 @@ export function StartupFooter({ music }: { music: LoginMusic }): React.JSX.Eleme
   const session = useSession()
   const native = isNativeHud()
   const openHelp = (): void => {
-    if (native) session.nav('support')
-    else window.open(bugReportUrl(), '_blank', 'noopener')
+    const options = session.login.authenticated ? undefined : { preAuth: true } as const
+    if (native) session.nav('support', options)
+    else {
+      track('open_support', {}, options)
+      window.open(bugReportUrl(), '_blank', 'noopener')
+    }
   }
   return (
     <footer className={styles.footer}>

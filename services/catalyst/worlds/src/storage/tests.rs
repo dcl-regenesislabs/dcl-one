@@ -648,6 +648,9 @@ async fn paged_lists_carry_an_exact_total_in_one_statement() {
         ["a", "b"]
     );
     assert_eq!(total, 3);
+    let (empty, total) = store.world_list_page(&scope, 0, 0, None).await.unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(total, 3);
     let (past_end, total) = store.world_list_page(&scope, 2, 10, None).await.unwrap();
     assert!(past_end.is_empty());
     assert_eq!(

@@ -40,6 +40,7 @@
   /* Takes its content's height, shrinking to the space left above the chat banner and scrolling there. It counts as
      240px towards the page's height, so a short window grows the page instead of hiding the list under the banner.
      Its width ends at the questions, so the scrollbar sits beside them. */
+  composes: nativeWeb from '../../../components/ScrollThumb/ScrollThumb.module.css';
   max-width: 680px;
   min-height: 240px;
   max-height: max-content;
@@ -47,8 +48,6 @@
   margin-top: var(--dcl-space-16);
   padding-right: var(--dcl-space-8);
   overflow-y: auto;
-  scrollbar-color: var(--dcl-transparencies-white-20) transparent;
-  scrollbar-width: thin;
 }
 
 .footer {

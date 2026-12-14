@@ -12,7 +12,7 @@ import {
 } from '../../../ui';
 import { getInputType, getStep, getMin, getMax } from './constraints';
 import { applyTransform } from './utils';
-import { getDataSourceOptions } from './dataSources';
+import { getDataSourceDefault, getDataSourceOptions } from './dataSources';
 import { TriggerSection } from './TriggerSection';
 import { WidgetType, type WidgetProps } from './types';
 
@@ -106,6 +106,11 @@ const DynamicField: React.FC<WidgetProps> = ({
         return (
           <Dropdown
             {...commonProps}
+            value={
+              commonProps.value === undefined || commonProps.value === ''
+                ? getDataSourceDefault(dataSource?.kind)
+                : commonProps.value
+            }
             options={getDataSourceOptions(dataSource?.kind)}
           />
         );

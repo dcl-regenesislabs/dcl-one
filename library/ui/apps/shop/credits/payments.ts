@@ -19,9 +19,18 @@ export type CheckoutSession = {
   mock: boolean;
 };
 
-/** The server's order vocabulary plus 'pending': the poll gave up with money in and the grant not written. */
-/** `missing`: the node has no such order for this signer (a made-up or mistyped `?order=`, or another account's order). */
-export type OrderStatus = { status: PackOrderStatus["status"] | "initiated" | "crediting" | "abandoned" | "pending" | "missing"; creditsGranted?: number; newBalance?: number; error?: string };
+/** `pending` follows confirmed payment, `poll_timeout` has no such confirmation, and `missing` means the node has no order for this signer. */
+export type OrderStatus = { status: PackOrderStatus["status"] | "initiated" | "crediting" | "abandoned" | "pending" | "poll_timeout" | "missing"; creditsGranted?: number; newBalance?: number; error?: string };
+
+export interface CreditGrantPollOptions {
+  intervalMs?: number;
+  timeoutMs?: number;
+  missingGraceMs?: number;
+  signal?: AbortSignal;
+  now?: () => number;
+  /** Called on the first confirmed payment, even if a later read fails before the poll returns. */
+  onPaymentConfirmed?: () => void;
+}
 
 export const MOCK_ORDER_PREFIX = "mock_cs_";
 
@@ -59,7 +68,7 @@ export async function createPackCheckout(packId: string, review: ReviewToken, cl
  */
 export async function pollCreditGrant(
   orderId: string,
-  opts: { intervalMs?: number; timeoutMs?: number; missingGraceMs?: number; signal?: AbortSignal; now?: () => number; packs?: CreditPack[] } = {},
+  opts: CreditGrantPollOptions & { packs?: CreditPack[] } = {},
   client: ShopClient = shopClient(),
 ): Promise<OrderStatus> {
   if (isMockPayments() && orderId.startsWith(MOCK_ORDER_PREFIX)) {

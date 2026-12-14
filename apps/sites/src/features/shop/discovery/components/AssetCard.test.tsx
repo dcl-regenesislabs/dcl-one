@@ -31,7 +31,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input instanceof Request ? input.url : input);
-      if (url.includes("/lambdas/profiles") && profiles) return new Response(JSON.stringify([profiles()]), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/shop-api/v1/profiles/faces") && profiles) return new Response(JSON.stringify([profiles()]), { status: 200, headers: { "content-type": "application/json" } });
       return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
     }),
   );
@@ -127,7 +127,7 @@ describe("the card's creator line", () => {
     expect(screen.getByTestId("creator-display")).toHaveTextContent(`${CREATOR.slice(0, 6)}…${CREATOR.slice(-4)}`);
     expect(screen.queryByTestId("creator-ava")).toBeNull();
     await settle();
-    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/lambdas/profiles"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/shop-api/v1/profiles/faces"))).toBe(false);
   });
 
   it("paints a profile the feed carries at once and asks for none", async () => {
@@ -136,7 +136,7 @@ describe("the card's creator line", () => {
     expect(screen.getByTestId("creator-display")).toHaveTextContent("Nacho");
     expect(screen.getByTestId("creator-ava").getAttribute("src")).toBe(FACE);
     await settle();
-    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/lambdas/profiles"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/shop-api/v1/profiles/faces"))).toBe(false);
   });
 
   it("shows a name it is given at once, without waiting for the profile", () => {
@@ -153,7 +153,7 @@ describe("the card's creator line", () => {
 describe("the card's price row", () => {
   const sale = { compareAtCredits: 20, priceCredits: 14, saleEndsAt: Date.now() + 86_400_000 };
 
-  it("on sale: the new and the struck price, each read with its unit, and MANA for a web3 wallet", async () => {
+  it("on sale: the new and the struck price, each read with its unit, and no MANA, a web3 wallet's card included", async () => {
     card(item({ ...sale, manaWei: "4020000000000000000" }), "web3");
     await settle();
     const now = screen.getByTestId("card-price-now");
@@ -165,7 +165,15 @@ describe("the card's price row", () => {
     for (const unit of [within(now).getByText("14 Credits"), within(was).getByText("was 20 Credits")]) {
       expect(getComputedStyle(unit)).toMatchObject({ position: "absolute", width: "1px", height: "1px", overflow: "hidden" });
     }
-    expect(screen.getByTestId("card-price-mana")).toHaveTextContent("MANA");
+    expect(screen.queryByTestId("card-price-mana")).toBeNull();
+    expect(now.parentElement).not.toHaveTextContent("MANA");
+  });
+
+  it("on sale with few units left at the price, says nothing about them: the hint is the item page's, not the card's", async () => {
+    card(item({ ...sale, saleUnitsLeft: 3 }));
+    await settle();
+    expect(screen.getByTestId("card-price-was")).toBeTruthy();
+    expect(screen.queryByText(/left at this price/i)).toBeNull();
   });
 
   it("a resale never shows the sale: no badge over its Resale tag and no struck price", async () => {
@@ -196,10 +204,10 @@ describe("the card's price row", () => {
     await settle();
     expect(screen.getByTestId("card-nfs")).toHaveTextContent("Not for Sale");
     expect(screen.queryByTestId("card-sold-out")).toBeNull();
-    // The rarity card's host rule still reaches the shared price through its `shop-price` hook.
+    // The design's NOT FOR SALE label, drawn by the shared price as every card's (My Items' too).
     expect(screen.getByTestId("card-nfs")).toHaveClass("shop-price");
+    expect(screen.getByTestId("card-nfs")).toHaveAttribute("data-kind", "not-for-sale");
     expect(screen.getByTestId("card-nfs").closest("[data-rarity]")).not.toBeNull();
-    expect(getComputedStyle(screen.getByTestId("card-nfs")).color).toBe("rgba(255, 255, 255, 0.7)");
   });
 
   it("a view card, as a creator's unlisted item, says NOT FOR SALE and shows VIEW too, as upstream's", async () => {

@@ -1,6 +1,6 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
 
-/* Not in Figma: the Explorer HUD's empty and error state. A caller sets `--es-pad`, `--es-screen-h` or
+/* Not in Figma, but for `lg`: the Explorer HUD's empty and error state. A caller sets `--es-pad`, `--es-screen-h` or
    `--es-screen-bg` on an ancestor to change its padding, or the height and fill of the `screen` variant. Its
    translucent whites, its hover ruby and its 10px and 14px corners have no token. */
 @layer dcl.components {
@@ -108,7 +108,7 @@
     font-weight: 800;
     overflow-wrap: anywhere;
   }
-  .shop:not(.inline, .screen, .error) .title {
+  .shop:not(.inline, .screen, .error, .lg) .title {
     font-size: 17px;
   }
   .shop .sub {
@@ -173,5 +173,45 @@
   }
   .ctaGhost:hover {
     background: rgba(255, 255, 255, 0.06); /* = HUD --fill-2 */
+  }
+
+  /* `lg`, Figma empty-state: 16px apart and centred with 96px under them; the icon in a 96px Transparencies/White 10 wash,
+     the title in heading/3, the subtitle in body/md Text/Secondary up to 420px, and a 48px action. */
+  .lg {
+    box-sizing: border-box;
+    min-height: 100%;
+    gap: 16px;
+    padding: var(--es-pad, 0 20px 96px);
+  }
+  .lg .icon {
+    margin-bottom: 0;
+    color: var(--dcl-text-primary);
+  }
+  .lg .iconWash {
+    width: 96px;
+    height: 96px;
+    background: var(--dcl-transparencies-white-10);
+  }
+  .lg .title {
+    color: var(--dcl-text-primary);
+    font-size: var(--dcl-font-size-heading-3);
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .lg .sub {
+    max-width: 420px;
+    color: var(--dcl-text-secondary);
+    font-size: var(--dcl-font-size-body-md);
+    line-height: 1.5;
+  }
+  .lg .actions {
+    margin-top: var(--es-actions-gap, 0);
+  }
+  .lg .cta {
+    box-sizing: border-box;
+    height: 48px;
+    padding: 0 24px;
+    border-radius: var(--dcl-radius-md);
+    font-size: var(--dcl-font-size-button-lg);
   }
 }

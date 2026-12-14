@@ -40,6 +40,8 @@ export const RgbaColorField: React.FC<RgbaColorFieldProps> = ({ value, onChange 
   };
 
   const commitAlpha = (raw: string) => {
+    // an emptied box is on its way to a new value, not 0%
+    if (!raw.trim()) return;
     const n = Number(raw);
     if (!Number.isFinite(n)) return;
     onChange({ ...value, a: Math.max(0, Math.min(100, n)) / 100 });

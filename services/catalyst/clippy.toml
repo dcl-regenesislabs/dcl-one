@@ -2,3 +2,8 @@
 large-error-threshold = 256
 allow-unwrap-in-tests = true
 allow-print-in-tests = true
+# `Pool::try_acquire` skips the pool's `before_acquire` hook, which bounds a
+# read request's statements and resets everyone else's (db/src/read_scope.rs).
+disallowed-methods = [
+    { path = "sqlx::Pool::try_acquire", reason = "it skips the read scope's before_acquire hook; use acquire" },
+]

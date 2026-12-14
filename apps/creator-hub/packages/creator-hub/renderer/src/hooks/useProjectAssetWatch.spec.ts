@@ -41,6 +41,14 @@ describe('useProjectAssetWatch', () => {
       expect(notifyAssetsChanged).toHaveBeenCalledTimes(1);
     });
 
+    it('should pass the changed files on to the inspector', () => {
+      renderHook(() => useProjectAssetWatch(iframeRef, '/scenes/demo'));
+
+      emit({ path: '/scenes/demo', files: ['assets/models/jetpack.glb'] });
+
+      expect(notifyAssetsChanged).toHaveBeenCalledWith(['assets/models/jetpack.glb']);
+    });
+
     it('should ignore changes from another watched project', () => {
       renderHook(() => useProjectAssetWatch(iframeRef, '/scenes/demo'));
 

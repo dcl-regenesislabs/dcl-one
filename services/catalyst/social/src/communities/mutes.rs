@@ -88,7 +88,7 @@ pub async fn get_mutes(
     let rows: Vec<(String, chrono::NaiveDateTime)> = sqlx::query_as(
         "SELECT muted_address, muted_at FROM social.user_mutes \
          WHERE muter_address = $1 AND ($2::text[] IS NULL OR muted_address = ANY($2)) \
-         ORDER BY muted_at DESC LIMIT $3 OFFSET $4",
+         ORDER BY muted_at DESC, muted_address LIMIT $3 OFFSET $4",
     )
     .bind(&muter)
     .bind(&filter)

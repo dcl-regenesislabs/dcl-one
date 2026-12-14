@@ -117,6 +117,97 @@ fn authed(srv: &mut PulseServer, peer: u32, wallet: &str) {
     srv.board.set_active(peer);
 }
 
+#[tokio::test(start_paused = true)]
+async fn world_avatar_admission_excludes_guest_and_removes_expired_views() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Policy {
+        unavailable: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl AvatarAuthority for Policy {
+        async fn admit(&self, _: &str, wallet: &str, _: &str) -> AvatarAdmissionVerdict {
+            if self.unavailable.load(Ordering::SeqCst) {
+                AvatarAdmissionVerdict::Unavailable
+            } else if wallet == "guest" {
+                AvatarAdmissionVerdict::Denied
+            } else {
+                AvatarAdmissionVerdict::Allowed(Duration::from_secs(10))
+            }
+        }
+    }
+
+    let policy = Arc::new(Policy::default());
+    let mut server = PulseServer::new().with_avatar_authority(policy.clone());
+    let now = 100;
+    let teleport = client_msg(client_message::Message::Teleport(teleport_request(
+        0,
+        "invitation-only",
+    )));
+    authed(&mut server, 0, "guest");
+    server.request_avatar_placement(
+        0,
+        now,
+        Placement::Initial(PlayerInitialState {
+            state: Some(valid_state(0)),
+            realm: "invitation-only".into(),
+            ..Default::default()
+        }),
+    );
+    assert!(server.board.try_read(0).is_none());
+    for (peer, wallet) in [(1, "invited-a"), (2, "invited-b")] {
+        authed(&mut server, peer, wallet);
+        assert_eq!(
+            server.dispatch(peer, channel::RELIABLE, &teleport, 0, now),
+            Action::Applied
+        );
+        assert!(server.board.try_read(peer).is_none());
+    }
+    for _ in 0..3 {
+        if let Some(update) = server.avatar_admissions.as_mut().unwrap().completed().await {
+            server.apply_avatar_update(update, now);
+        }
+    }
+    assert_eq!(
+        server.dispatch(0, channel::RELIABLE, &teleport, 0, now),
+        Action::Applied
+    );
+    assert!(server.board.try_read(0).is_none());
+    let out = server.simulate(now + 50);
+    assert!(out.iter().all(|m| m.target != 0));
+    assert!(out.iter().any(|m| m.target == 1
+        && matches!(&m.message.message,
+        Some(server_message::Message::PlayerJoined(j)) if j.user_id == "invited-b")));
+    assert!(out.iter().all(|m| !matches!(&m.message.message,
+        Some(server_message::Message::PlayerJoined(j)) if j.user_id == "guest")));
+
+    policy.unavailable.store(true, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(9)).await;
+    let admissions = server.avatar_admissions.as_mut().unwrap();
+    let instant = tokio::time::Instant::now();
+    assert!(admissions.expire(instant).is_empty());
+    admissions.schedule(instant);
+    for _ in 0..3 {
+        assert!(admissions.completed().await.is_none());
+    }
+    tokio::time::advance(Duration::from_secs(1)).await;
+    for peer in admissions.expire(tokio::time::Instant::now()) {
+        server.suspend_avatar(peer);
+    }
+    assert!(server.board.try_read(1).is_none());
+    assert!(server.board.try_read(2).is_none());
+    assert!(server.avatar_departures.iter().any(|m| m.target == 1
+        && matches!(&m.message.message,
+        Some(server_message::Message::PlayerLeft(left)) if left.subject_id == 2)));
+    assert!(server.simulate(now + 10_200).iter().all(|m| !matches!(
+        &m.message.message,
+        Some(server_message::Message::PlayerJoined(_))
+    )));
+}
+
 #[test]
 fn gameplay_from_unauthenticated_peer_is_ignored() {
     let mut srv = PulseServer::new();
@@ -1664,12 +1755,9 @@ async fn whitelisted_source_is_not_held_to_the_replay_quota() {
     server.ip_limiter_options.whitelist =
         crate::pulse::hardening::IpWhitelist::parse("192.0.2.1").unwrap();
     assert_eq!(
-        server.replay_policy.try_admit(
-            timestamp,
-            Some("192.0.2.1"),
-            "0x1",
-            &timestamp.to_string()
-        ),
+        server
+            .replay_policy
+            .try_admit(timestamp, Some("192.0.2.1"), "0x1", &timestamp.to_string()),
         Ok(())
     );
     let mut state = PeerState::new(PeerConnectionState::PendingAuth, 0);
@@ -2207,6 +2295,8 @@ async fn run_uses_the_configured_simulation_base_tick() {
     assert!(running.await.unwrap_err().is_cancelled());
 }
 
+mod listener_grant;
+mod population;
 mod scene_listener;
 mod socket_errors;
 
@@ -2502,7 +2592,7 @@ fn baseline_input_boundaries_realms_count_utf16() {
             accepted
         );
         assert_eq!(
-            validate::realm_length(&realm, 255) && !realm.is_empty(),
+            realm_within_limit(&realm, 255) && !realm.is_empty(),
             accepted
         );
     }
@@ -3172,36 +3262,73 @@ fn assert_corruption_rejection_blocks_gameplay(srv: &mut PulseServer, peer: u32)
     let before = srv.board.try_read(peer).unwrap().clone();
     let profile = srv.profiles.get(peer);
     let packets = [
-        (1, client_message::Message::Input(PlayerStateInput { state: Some(valid_state(6)) })),
-        (0, client_message::Message::Teleport(teleport_request(9, "next-realm"))),
-        (0, client_message::Message::ProfileAnnouncement(ProfileVersionAnnouncement { version: 9 })),
-        (2, client_message::Message::EmoteStart(crate::protocol::pulse::decentraland::pulse::EmoteStart {
-            emote_id: "urn:decentraland:off-chain:base-emotes:wave".into(),
-            duration_ms: Some(2000), player_state: Some(valid_state(3)), mask: None,
-        })),
+        (
+            1,
+            client_message::Message::Input(PlayerStateInput {
+                state: Some(valid_state(6)),
+            }),
+        ),
+        (
+            0,
+            client_message::Message::Teleport(teleport_request(9, "next-realm")),
+        ),
+        (
+            0,
+            client_message::Message::ProfileAnnouncement(ProfileVersionAnnouncement { version: 9 }),
+        ),
+        (
+            2,
+            client_message::Message::EmoteStart(
+                crate::protocol::pulse::decentraland::pulse::EmoteStart {
+                    emote_id: "urn:decentraland:off-chain:base-emotes:wave".into(),
+                    duration_ms: Some(2000),
+                    player_state: Some(valid_state(3)),
+                    mask: None,
+                },
+            ),
+        ),
         (2, client_message::Message::EmoteStop(Default::default())),
     ];
     for (channel, message) in packets {
-        assert_eq!(srv.dispatch(peer, channel, &client_msg(message), 1000, 1100), Action::Ignore);
+        assert_eq!(
+            srv.dispatch(peer, channel, &client_msg(message), 1000, 1100),
+            Action::Ignore
+        );
         assert_eq!(srv.board.try_read(peer), Some(&before));
         assert_eq!(srv.board.last_seq(peer), before.seq);
         assert_eq!(srv.profiles.get(peer), profile);
     }
-    assert_eq!(srv.peers[&peer].connection_state, PeerConnectionState::PendingDisconnect);
+    assert_eq!(
+        srv.peers[&peer].connection_state,
+        PeerConnectionState::PendingDisconnect
+    );
 }
 
 #[test]
 fn decode_corruption_rejection_is_terminal_for_queued_gameplay() {
     let mut srv = PulseServer::new();
     authed(&mut srv, 7, "wallet");
-    let input = client_msg(client_message::Message::Input(PlayerStateInput { state: Some(valid_state(5)) }));
+    let input = client_msg(client_message::Message::Input(PlayerStateInput {
+        state: Some(valid_state(5)),
+    }));
     assert_eq!(srv.dispatch(7, 1, &input, 0, 100), Action::Applied);
     for _ in 0..5 {
-        assert_eq!(srv.dispatch(7, 0, &[0x0a, 0xff], 1000, 1000), Action::Ignore);
-        assert_eq!(srv.peers[&7].connection_state, PeerConnectionState::Authenticated);
+        assert_eq!(
+            srv.dispatch(7, 0, &[0x0a, 0xff], 1000, 1000),
+            Action::Ignore
+        );
+        assert_eq!(
+            srv.peers[&7].connection_state,
+            PeerConnectionState::Authenticated
+        );
     }
-    assert_eq!(srv.dispatch(7, 0, &[0x0a, 0xff], 1000, 1000),
-        Action::Reject { reply: None, reason: DisconnectReason::PacketCorrupted });
+    assert_eq!(
+        srv.dispatch(7, 0, &[0x0a, 0xff], 1000, 1000),
+        Action::Reject {
+            reply: None,
+            reason: DisconnectReason::PacketCorrupted
+        }
+    );
     assert_corruption_rejection_blocks_gameplay(&mut srv, 7);
 }
 
@@ -3209,15 +3336,33 @@ fn decode_corruption_rejection_is_terminal_for_queued_gameplay() {
 async fn native_corruption_rejection_is_terminal_before_transport_disconnect() {
     for size in [4097, 8192] {
         let (mut server, mut transports, mut client, peer) = envelope_rig().await;
-        let input = client_msg(client_message::Message::Input(PlayerStateInput { state: Some(valid_state(5)) }));
+        let input = client_msg(client_message::Message::Input(PlayerStateInput {
+            state: Some(valid_state(5)),
+        }));
         assert_eq!(server.dispatch(peer, 1, &input, 0, 100), Action::Applied);
         // Decode failures and oversize native envelopes share one corruption budget.
         for _ in 0..5 {
-            assert_eq!(server.dispatch(peer, 0, &[0x0a, 0xff], 1000, 1000), Action::Ignore);
+            assert_eq!(
+                server.dispatch(peer, 0, &[0x0a, 0xff], 1000, 1000),
+                Action::Ignore
+            );
         }
-        server.receive(&mut transports, peer, 0, &envelope_profile(size, 9), 1000, 1000).await.unwrap();
+        server
+            .receive(
+                &mut transports,
+                peer,
+                0,
+                &envelope_profile(size, 9),
+                1000,
+                1000,
+            )
+            .await
+            .unwrap();
         assert_corruption_rejection_blocks_gameplay(&mut server, peer);
-        assert!(server.ip_limiter.contains_peer(peer), "retain IP reservation until disconnect");
+        assert!(
+            server.ip_limiter.contains_peer(peer),
+            "retain IP reservation until disconnect"
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let mut wire_reason = None;
         let mut disconnected = false;

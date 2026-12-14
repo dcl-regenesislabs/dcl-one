@@ -566,7 +566,11 @@ async fn graph_leg(
         let wire = Network::from(network);
         // A walking node reads its bids from the book; this leg labels the
         // network's own chain.
-        rows.extend(got.iter().map(|b| bid_from_graph(b, wire, wire.chain_id())));
+        rows.extend(
+            got.iter()
+                .map(|b| bid_from_graph(b, wire, wire.chain_id()))
+                .filter(|bid| readers::unexpired_at(bid.expires_at, now_ms)),
+        );
     }
     Ok((rows, total))
 }
@@ -1516,13 +1520,13 @@ mod tests {
             f.network_db_filter,
             Some(vec!["MATIC".to_string(), "POLYGON".to_string()])
         );
-        let w = legacy_where(&f, 7);
+        let w = legacy_where(&f, 30_007);
         assert_eq!(w["bidder"], "0xb");
         assert_eq!(
             w["and"],
             json!([{ "or": [
-                { "expiresAt_gt": "0", "expiresAt_lt": "100000000000" },
-                { "expiresAt_gt": "7", "expiresAt_gte": "100000000000" },
+                { "expiresAt_gt": "30", "expiresAt_lt": "100000000000" },
+                { "expiresAt_gt": "30000", "expiresAt_gte": "100000000000" },
             ] }])
         );
         assert_eq!(legacy_order(f.sort_by), ("price", "desc"));

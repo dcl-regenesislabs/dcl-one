@@ -52,11 +52,14 @@ rand.workspace = true
 alloy-signer.workspace = true
 alloy-signer-local.workspace = true
 zip.workspace = true
+dcl-satellite-tiles.workspace = true
 ts-rs = { workspace = true, optional = true }
 
 [features]
 ts = ["dep:ts-rs", "catalyst-shared/ts", "catalyst-config/ts", "catalyst-storage/ts", "catalyst-content/ts", "catalyst-land-authz/ts"]
-test-support = ["catalyst-fed/test-support", "catalyst-shared/test-support", "catalyst-config/test-support", "catalyst-storage/test-support", "catalyst-content/test-support", "catalyst-land-authz/test-support"]
+# Also lets `CATALYST_TEST_LOOPBACK_UPSTREAMS=true` admit loopback upstreams
+# (`api::loopback_upstreams`). Only dev-dependencies enable it.
+test-support = ["dcl-http/test-support", "catalyst-fed/test-support", "catalyst-shared/test-support", "catalyst-config/test-support", "catalyst-storage/test-support", "catalyst-content/test-support", "catalyst-land-authz/test-support"]
 
 [dev-dependencies]
 catalyst-shared = { path = "../shared", features = ["test-support"] }

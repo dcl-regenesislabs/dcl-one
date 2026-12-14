@@ -1,9 +1,7 @@
 import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import arrowLeft from '../../assets/map/panel/arrow-left.png'
-import arrowRight from '../../assets/map/panel/arrow-right.png'
 import { DRAG_THRESHOLD, FLING_STALE_MS, RAIL_START, RailModel, WHEEL_COOLDOWN, type RailGeometry, type RailState } from './railModel'
 import styles from './LobbyRail.module.css'
-import { MaskIcon } from '@dcl/one-ui'
+import { NavArrow, PaginationDots } from '@dcl/one-ui'
 
 function measure(viewport: HTMLElement, strip: HTMLElement): RailGeometry {
   const cards = Array.from(strip.children) as HTMLElement[]
@@ -181,24 +179,16 @@ export function LobbyRail({
       <div className={styles.pager}>
         {pages > 1 && (
           <div className={styles.pill}>
-            <button type="button" className={styles.arrow} aria-label="Previous" onClick={() => setState((s) => model.previous(s))}>
-              <MaskIcon src={arrowLeft} width={9.4} height={16} />
-            </button>
-            <div className={styles.dots}>
-              {Array.from({ length: pages }, (_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className={`${styles.dot} ${i === state.page ? styles.dotSelected : ''}`.trim()}
-                  aria-label={`Page ${i + 1}`}
-                  aria-current={i === state.page ? 'true' : undefined}
-                  onClick={() => setState(model.snapTo(i))}
-                />
-              ))}
-            </div>
-            <button type="button" className={styles.arrow} aria-label="Next" onClick={() => setState((s) => model.next(s))}>
-              <MaskIcon src={arrowRight} width={9.4} height={16} />
-            </button>
+            <NavArrow direction="left" className={styles.arrow} aria-label="Previous" onClick={() => setState((s) => model.previous(s))} />
+            <PaginationDots
+              className={styles.dots}
+              appearance="lobby"
+              count={pages}
+              current={state.page}
+              pageLabel={(page) => `Page ${page}`}
+              onSelect={(page) => setState(model.snapTo(page))}
+            />
+            <NavArrow direction="right" className={styles.arrow} aria-label="Next" onClick={() => setState((s) => model.next(s))} />
           </div>
         )}
       </div>

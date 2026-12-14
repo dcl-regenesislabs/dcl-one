@@ -87,30 +87,30 @@ subdomain, including the `cdn.decentraland.org` PR previews, `decentraland.zone`
 `dev`). The desktop workflow sets `BEVY_ANALYTICS_DEV=1` for a build of any ref but `main` or a tag,
 so a QA build pointed at `decentraland.org` is `dev`. Setting the variable builds nothing by itself:
 the key ships with the next web build on `main` and the next desktop `workflow_dispatch`. It is part
-of the compiled engine's cache key, so that build recompiles the WASM.
+of the compiled engine's cache key, so that build recompiles the WASM. Eligible hosted `dcl.dev`
+events carry `deployment=dcl_dev` and retain `environment=dev`.
 
 ## Actions and outputs
 
 | Root workflow | Work | Outputs |
 | --- | --- | --- |
 | `bevy-explorer-ci.yml` | Selected engine checks and consumer build dependencies | Web app, tested Linux headless package, platform packages and APIs/Sites images, the `benchmark` runner for each *Test Suite* platform (Windows, macOS, Linux) |
-| `bevy-explorer-benchmark.yml` | A pull request's web app against main's in Chrome on the laptop fleet: after each passed CI run of a PR that built the web app, or by hand ([Benchmark](../../rendering/bevy-explorer/docs/guidelines/benchmark.md)) | The *Performance* section of the PR's [CI status comment](#bevy-explorer-ci-status); the report in the job summary |
-| `bevy-explorer-benchmark-leg.yml` | One laptop's leg, called by `bevy-explorer-benchmark.yml` | `benchmark-result-<label>` (run CSVs and logs) |
+| `bevy-explorer-benchmark-dispatch.yml` | After successful PR CI, rechecks the current head and web artifact ID, then automatically dispatches the PR-versus-main benchmark through `dcl-perf-dispatch` | Link to the private run in the hosted job summary. See the [benchmark guide](../../rendering/bevy-explorer/docs/guidelines/benchmark.md). |
 | `bevy-explorer-ci-status.yml` | After each `bevy-explorer-ci.yml` run of a PR that selected an explorer job | The *Build* and *Tests* sections of the PR's [CI status comment](#bevy-explorer-ci-status) |
 | `bevy-explorer-scenes.yml` | Graphical scene tests (main pushes, nightly 03:17 UTC, manual) | Verdict, logs, screenshots |
 | `bevy-explorer-desktop.yml` | Manual Linux/Windows AMD64 packaging | Desktop archives |
-| `bevy-explorer-headless-build.yml` | Reusable platform compilation; Windows and macOS run beside Linux smoke | Engine + sidecar archives; platform npm tarballs |
-| `bevy-explorer-headless.yml` | Publish the four validated platform packages after CI; explicit manual builds include Linux | Headless npm packages; manual prerelease |
+| `bevy-explorer-headless-build.yml` | Reusable platform compilation; Windows, macOS and Linux ARM64 run beside Linux smoke | Engine + sidecar archives; platform npm tarballs |
+| `bevy-explorer-headless.yml` | Publish the four required platform packages after CI, plus Linux ARM64 when it passed; explicit manual builds include Linux | Headless npm packages; manual prerelease |
 | `apis-sites-compile.yml` | Reusable compilation of the APIs and the Sites apps beside the web producer | Cache entries that the image builds restore |
 | `apis-sites-images.yml` | Reusable image builds after the web producer; publish after complete CI | Tested AMD64/ARM64 APIs and Sites images |
-| `bevy-explorer-images.yml` | Images from a successful main CI run | Web (Linux AMD64/ARM64), headless (Linux AMD64) |
+| `bevy-explorer-images.yml` | Images from a successful main CI run | Web and headless (Linux AMD64/ARM64) |
 | `bevy-explorer-rollout-manual.yml` | Roll out a CDN version at `decentraland.zone/play` or `decentraland.org/play` by hand | Rollout records |
 | `bevy-explorer-upstream.yml` | Daily upstream check and drift report | Run summary; drift artifact |
 
 `tooling/bevy-ci.py` selects engine and image jobs per changed input. Unknown engine inputs and
 manual Explorer dispatch select all engine checks. Image-only edits reuse a matching completed
-web producer and do not select native compilation. On main, non-Linux headless packages build
-alongside Headless Smoke; its stripped, tested Linux binaries also supply the Linux npm package.
+web producer and do not select native compilation. On main, the macOS, Windows and Linux ARM64 headless packages build
+alongside Headless Smoke; its stripped, tested Linux binaries also supply the Linux x64 npm package.
 *Relay wake in the browser* runs the `dcl_wasm` crate's wasm tests in headless Chrome: a scene
 worker's `Atomics.waitAsync` ends on the engine's send. It runs when that crate, the workspace and
 vendored crates it reaches by path, the protocol, the Bevy fork's patch series, the workspace's
@@ -144,7 +144,7 @@ per writer:
 | --- | --- | --- |
 | *Build* | `bevy-explorer-ci-status.yml` | The web app and the headless engine with their artifacts, the web app's PR preview on the zone services (a row with the publish job's time, for a PR from this repository), and the `benchmark` runner per platform |
 | *Tests* | `bevy-explorer-ci-status.yml` | *Test Suite* per platform and *Headless Smoke*, with job times |
-| *Performance* | `bevy-explorer-benchmark.yml` | After each passed CI run that built the web app: running, not run and why, cancelled, or the report with a badge from its *Overall* line |
+| *Performance* | `dcl-perf-results` from `decentraland/performance-testing` | The private benchmark updates this section of the existing comment with status and the PR-versus-main report |
 | *SDK* | `sdk.yml` | For a PR from this repository that changes the SDK: the command that installs its preview packages. Such a PR gets the comment with this section alone when no explorer job reports |
 
 `bevy-explorer-ci-status.yml` runs after each `bevy-explorer-ci.yml` run (`workflow_run`), in the
@@ -156,7 +156,11 @@ such as a backend-only change, leaves the pull request without a comment. When t
 requested, both sections go to pending; when its test jobs, or its build jobs, end while the run
 goes on (`explorer-section-ended.sh`, a wait with a limit in a job without write permission),
 that section is written from the jobs. The build section does not wait for the preview
-publication: its row says publishing until the completed run links the preview. When the run
+publication: its row says publishing until the completed run links the preview. The preview is
+served from `cdn.decentraland.org`, which has no sign-in page: there MetaMask and Coinbase sign in
+with the browser wallet on the Explorer's own page, for a day and for that tab only, since every
+package on that origin reads its `localStorage`; the social methods and WalletConnect are refused
+with a message (`library/explorer-core/shell/walletLogin.ts`). When the run
 completes, both sections are
 composed from its jobs and artifacts (`explorer-ci-sections.sh`). A completed run that ran no test
 job reads the newer runs of this workflow for the head commit of an open pull request: while one
@@ -182,12 +186,40 @@ dispatched run on main publishes nothing (no web package, rollout, headless pack
 once it passes, run `apis-sites-images.yml` on main with `publish` for the images. A pull request
 push replaces that pull request's running run. Image and headless publishers run on successful
 main CI completion. They verify the source repository, workflow, SHA, attempt, complete platform
-matrix and artifacts before publishing. The launcher takes its version from all four platform
-packages, never the callback run ID. An APIs + Sites or headless release is superseded only by a
+matrix and artifacts before publishing. The launcher takes its version from the platform packages
+it pins (the four required ones, and Linux ARM64 when it was built and published), never the
+callback run ID. The Linux ARM64 headless lane, package and image,
+is optional until it has passed on main once: when it fails, the four other packages and the
+AMD64 headless image still publish, without ARM64. Seven places declare that and must change
+together when it becomes required: `HEADLESS_OPTIONAL_JOBS` and the optional artifact name in
+`consumer_source` (`tooling/bevy-ci.py`), `OPTIONAL` in `headless-packages.py`,
+`OPTIONAL_PLATFORMS` in `tooling/image-publish.py`, `continue-on-error` in
+`bevy-explorer-headless-build.yml`, the `linux-arm64` publish in `bevy-explorer-headless.yml`, and
+the `headless-arm64` gate and the two `continue-on-error` lines in `bevy-explorer-images.yml`. The
+build steps of the two optional jobs have a limit below their job's: a step that exceeds its limit
+fails the job, while a job that exceeds its own is cancelled. An APIs + Sites or headless release is superseded only by a
 newer main run that changed that component and succeeded or was re-run (an earlier attempt may
 have published); a newer first attempt still waiting or failed does not. Any failed consumer build
 also fails the coordinated run and prevents automatic publication; graphical acceptance is still a
 separate verdict. The standalone manual build/release entrypoints remain available.
+
+### Scene-node preflight
+
+Before enabling required confinement for managed multiplayer, create and run a Kubernetes Job
+on the tainted scene node pool. Pin the Linux ARM64 candidate by its immutable image digest and
+use the same node selector, tolerations and container security profile as the production scene
+pods. Run the candidate's bundled `dcl_deno_ipc --sandbox-self-test --require`. Require exit 0
+and a report with `holds: true`, `ubuntuCaBundleReadable: true`, seccomp and `noNewPrivs` enabled,
+and Landlock enforced. A supported kernel needs Landlock filesystem ABI 3 or later and Landlock
+enabled in its LSM list.
+
+Start the same candidate with `--orchestrated --scene-host-sandbox require`. Wait for the
+`scene-host-sandbox` report, a scene tick and successful certificate verification on scene HTTPS
+and secure WebSocket requests. Record the digest, node image and kernel, runtime security
+profile, self-test report and scene results in the [scene node rollout issue](https://github.com/decentraland/dcl-one/issues/2781).
+Once the preflight passes, add `--scene-host-sandbox require` to the managed scene pod's
+`engine_args` in [pods.rs](../../services/catalyst/multiplayer/src/pods.rs). Repeat the preflight
+when the image digest, kernel, node image or runtime profile changes.
 
 For timing queries, image jobs now appear under `Bevy Explorer / CI` as `APIs + Sites / build (...)`;
 non-Linux package jobs use `Headless packages / build (...)`. Linux package compilation is the
@@ -236,11 +268,11 @@ replays can overwrite tags. Desktop/headless `publish` creates a prerelease tagg
 | Package | Published by | Contents |
 | --- | --- | --- |
 | `@dcl-regenesislabs/bevy-explorer-web` | `bevy-explorer-ci.yml`, `publish-web` job | The `deploy/web` that `package-web` stamps and rebuilds from the web job's tested artifact, addressed to `https://cdn.decentraland.org/<package>/<version>`; the movement scene goes to the CDN only (`.npmignore`) |
-| `@dcl-regenesislabs/bevy-headless-server` + `-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-win32-x64` | `bevy-explorer-headless.yml`, `publish` job | Launcher, engine and `dcl_deno_ipc` sidecar |
+| `@dcl-regenesislabs/bevy-headless-server` + `-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-x64` | `bevy-explorer-headless.yml`, `publish` job | Launcher, engine and `dcl_deno_ipc` sidecar |
 
 `decentraland/oddish-action` stamps `0.1.0-<run id>.commit-<sha>`: `next` from main, `latest` from a
 manual headless run on main, a chosen `publish-tag` from a branch. npm trusted publishing (OIDC): each
-of the six names must list `decentraland/dcl-one` and its workflow on npmjs.com. Before the npm
+of the seven names must list `decentraland/dcl-one` and its workflow on npmjs.com. Before the npm
 publish, `decentraland/actions/cdn-deploy` uploads the web package over OIDC without a rollout;
 once a main build's npm publish succeeds, the `rollout-web` job rolls that version out at
 `decentraland.zone/play`, unless the `next` dist-tag already names a newer run's version: the CDN
@@ -251,13 +283,28 @@ CDN, and a failed rollout re-runs alone. The check reads `next`, not what the zo
 manual rollout, the rollout of the run that `next` names rolls its version out again, whether it is
 re-run after a failure or was still queued behind the manual one.
 
+The headless `publish` job publishes the four required platform packages, then `-linux-arm64`,
+then the launcher, pinned to the platform packages this release has. npm accepts a trusted
+publisher only for a package that exists, so `-linux-arm64` needs one publish by hand (a
+placeholder version) before its trusted publisher can be set. Until then npm rejects its publish:
+the job warns in its log and summary, and the release has the four other platforms and a launcher
+that does not name `linux-arm64` (on that platform the launcher exits 78 and reports that the
+release has no build for it). The first headless release after the setup includes it.
+
+A published release never gains Linux ARM64: its launcher is already published without it.
+Re-running the failed ARM64 job, or the `publish` job, keeps the run ID and so the version; the
+publish then leaves the ARM64 package out with a warning. To release it, wait for the next main
+build of the headless engine, or run `bevy-explorer-headless.yml` on main with `publish` (that
+release takes `latest` and creates a prerelease).
+
 Same-repo PRs publish under the `pr-<n>` dist-tag. The CI status *Build* section links the exact
 package version for the run after checking its CDN completion marker's commit against the web
 checkout SHA. It uses the PR tag to look up the version if the run lacks a usable package artifact
 or was dispatched manually.
 A PR publish failure does not fail the build, and closing the PR removes the tag (the trusted
 publisher needs "npm dist-tag"). A `pr-<n>` version is for testing only, never for a rollout;
-while `BENCHMARK_ENABLED_RUNNERS` is `none`, a PR that compiles the engine also skips wasm-opt. The
+a PR that compiles the engine skips wasm-opt unless `BEVY_PERF_REMOTE_ENABLED` is `true` and
+the PR has the `performance-suite` label. The
 automatic rollout takes only main builds, so `publish-tag` builds need "Manual CDN rollout".
 Before archiving `decentraland/bevy-explorer`, verify one `next` of each package and re-adapt
 `apps/bevy-explorer/src/play`.
@@ -267,6 +314,83 @@ Before archiving `decentraland/bevy-explorer`, verify one `next` of each package
 Web: port 8080, UID/GID 101; serves the app at `/` (a gateway must keep engine, bridge-scene,
 movement-scene and service-worker paths same-origin). Headless: UID/GID 1000, writable `/data` and `/tmp`; supply realm,
 scene, admission and deployment settings explicitly (no Catalyst or LiveKit included).
+
+Run the headless image with a read-only root filesystem, all capabilities dropped,
+and bounded tmpfs mounts. The engine writes logs and cached content to `/data`.
+The scene hosts create their sockets in `/tmp`.
+
+```bash
+docker run -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m \
+  --tmpfs /data:rw,nosuid,nodev,noexec,size=1g,uid=1000,gid=1000 <image> \
+  --orchestrated --scene-host-sandbox require
+```
+
+Keep the container runtime's seccomp profile active. If it blocks the `landlock_*`
+or `seccomp` system calls, extend the profile to allow those calls. The engine exits with status `78`
+if the shared scene host cannot apply the required sandbox. Block cloud
+metadata endpoints and internal networks at the container's network boundary.
+See [Scene host sandbox](../../rendering/bevy-explorer/source/deploy/headless/launcher/README.md#scene-host-sandbox).
+
+For a Docker deployment, use these same container restrictions for the self-test in the
+[scene-node preflight](#scene-node-preflight). Pass `--init` so the scene host runs as a child process.
+
+```bash
+docker run --rm --init --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m \
+  --tmpfs /data:rw,nosuid,nodev,noexec,size=1g,uid=1000,gid=1000 \
+  --entrypoint /usr/local/bin/dcl_deno_ipc <image> --sandbox-self-test --require
+```
+
+## Profile picture parity
+
+`profile-image-parity.py` compares the pictures `avatar_render` writes with the ones production's profile
+image service wrote for the same profile entity. It is a check to run by hand after a change to the
+renderer's cameras, pose or sampling: it needs a GPU for the renderer and the network for production's
+pictures, so CI does not run it. It uses the Python standard library only.
+
+```sh
+python3 profile-image-parity.py --out /tmp/parity --avatar-render dist/avatar_render \
+    --address 0x... --address 0x... --max-scale-error 0.02 --max-offset 3
+```
+
+For each wallet it fetches the active profile entity from `--catalyst` (default
+`https://peer.decentraland.org`) and takes `avatars[0].avatar` of the raw content entity, as production does.
+It fetches `face.png` and `body.png` of that entity id from `--reference` (default
+`https://profile-images.decentraland.org`), writes the payload and runs the binary at 1x and at 4x per side
+(the 4x pictures are the fit's source, so scaling does not blur the silhouette; `--no-large` skips them and
+fits from the 1x pictures). Production's pictures are kept under `--out/reference` by entity id. `--profiles` takes a file
+of addresses, one per line, or a JSON list of `{"entity", "avatar"}` objects. Without `--avatar-render` it
+compares existing folders: `--prod`, `--bevy` and `--bevy-4x` hold `<label>_face.png` and `<label>_body.png`
+(`--bevy-4x` defaults to `--out/bevy-4x` only when `--bevy` is not given, so 1x pictures are never fitted
+against another run's 4x pictures). A label from a `--profiles` file is used in file names: letters, digits,
+`.`, `_` and `-`, not starting with a dot. The reader takes 8-bit PNGs; a grey or RGB picture with a
+transparent colour (`tRNS`) is refused, since both renderers write RGBA.
+The renderer takes its engine cache from `DCL_PROFILE_DIR`.
+All profiles go to one renderer process (a start costs several seconds), and the renderer stops every entry
+when one avatar fails to load, so a single broken profile leaves the whole batch without pictures. The command
+then exits 2 and prints which profile the renderer's log names; remove that profile and run again.
+
+Measured for each shot, in `result.json`, with a sheet per profile (production, renderer, silhouette overlap
+as red, cyan and white; face above body):
+
+- **fit**: the uniform scale and shift that map the renderer's silhouette (alpha above 0.5) onto production's
+  with the largest overlap, and the overlap before and after. The offset is where the picture's centre lands, in
+  picture pixels (`centre_dx`, `centre_dy`), so a centred render that is 1% small reads as scale 0.99 and no
+  offset; the raw transform, anchored at the top-left corner, is `dx`, `dy` in `result.json`. Scale 1 and offset 0
+  mean the framing is production's. The search is coarse to fine and takes a few seconds per picture. Where
+  several placements overlap almost equally (a flat maximum, common on face shots) the reported scale can vary
+  by about 0.01 and the offset by a pixel. `--close PX` closes gaps first, for wireframe avatars.
+- **edges**: pixels with 0 < alpha < 255 per edge pixel, and the colour of those pixels divided by the opaque
+  pixels beside them: about the alpha when RGB is premultiplied, 1 when straight. A picture without edge pixels
+  has no edge figure (`null` in `result.json`); with `--max-edge-delta` that counts as a failure, not a pass.
+
+Brightness and colour are not compared, because the renderer's pictures are lit as the Backpack preview, not as
+production's. Exit codes: 0 when everything was measured and no tolerance given on the command line is exceeded
+(`--max-scale-error`, `--max-offset` on the centre offset, `--min-overlap-before`, `--min-overlap-after`,
+`--max-edge-delta`, `--expect-encoding`); 1 when one is exceeded; 2 when something stopped a measurement: a
+usage error, a failed fetch or render, or a picture that is missing, malformed or the wrong size.
+`--ignore p1/face` measures a picture without gating it. Its tests run with the rest of `tooling/tests`.
 
 ## Headless scene metrics
 

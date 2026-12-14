@@ -1,0 +1,246 @@
+/* Figma `assets-flyout`: Charcoal, a White 10 edge, radius 12, padding 24, the overlay elevation. */
+.flyout {
+  position: fixed;
+  z-index: 1050;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  padding: 24px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--white-10);
+  border-radius: var(--shape-borderRadiusLarge);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12.5px);
+  color: var(--palette-neutral-softWhite);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+}
+
+.headerExtra {
+  width: 128px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* The search field of Creator Tools: White 5 on the flyout, a 1.5px White 40 edge. */
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  background: var(--palette-whiteTransparent-faint);
+  border: var(--borderWidth-strong) solid var(--palette-whiteTransparent-blurry);
+  border-radius: var(--shape-borderRadiusMedium);
+}
+
+.search:focus-within {
+  border-color: var(--palette-neutral-softWhite);
+}
+
+.searchIcon {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  color: var(--palette-neutral-softWhite);
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--palette-neutral-softWhite);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.searchInput::placeholder {
+  color: var(--palette-neutral-gray3);
+}
+
+.clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--palette-whiteTransparent-soft);
+  color: var(--palette-neutral-softWhite);
+  cursor: pointer;
+}
+
+.clear:hover {
+  background: var(--palette-whiteTransparent-blurry);
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin-right: -14px;
+  padding: 16px 14px 0 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--white-10);
+  scrollbar-width: thin;
+  scrollbar-color: var(--palette-whiteTransparent-soft) transparent;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.section + .section {
+  padding-top: 16px;
+  border-top: 1px solid var(--white-10);
+}
+
+.sectionTitle {
+  margin: 0;
+  color: var(--palette-neutral-gray3);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.note,
+.error {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.error {
+  color: var(--palette-warning-light);
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Figma `editor-item-tile`: White 5, hover bg/hover, selected System/Blue Dark 2. */
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 112px;
+  padding: 6px;
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--shape-borderRadiusMedium);
+  background: var(--palette-whiteTransparent-faint);
+  color: var(--palette-neutral-softWhite);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile:hover {
+  background: var(--palette-whiteTransparent-soft);
+}
+
+.tile[aria-pressed="true"] {
+  background: var(--system-blue-dark-2);
+}
+
+.tile:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100px;
+  height: 100px;
+  overflow: hidden;
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+  color: var(--palette-neutral-gray3);
+  font-size: 36px;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.noneIcon {
+  width: 40px;
+  height: 40px;
+}
+
+.tileName,
+.tileMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tileName {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.tileMeta {
+  margin-top: -6px;
+  color: var(--palette-neutral-gray3);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.noMatches {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 280px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.noMatchesIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border: 2px solid var(--palette-neutral-gray3);
+  border-radius: var(--shape-borderRadiusMedium);
+  color: var(--palette-neutral-gray3);
+  font-size: 32px;
+}

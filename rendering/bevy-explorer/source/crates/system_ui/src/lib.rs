@@ -3,9 +3,11 @@
 pub mod change_realm;
 pub mod chat;
 pub mod crash_report;
+mod feature_flags;
 pub mod lobby_stage;
 pub mod login;
 pub mod oow;
+pub mod referral;
 pub mod sysinfo;
 
 use std::collections::BTreeMap;
@@ -57,6 +59,7 @@ impl Plugin for SystemUiPlugin {
             ChangeRealmPlugin,
             OowUiPlugin,
             lobby_stage::LobbyStagePlugin,
+            feature_flags::FeatureFlagsApiPlugin,
         ));
 
         app.add_systems(PostUpdate, handle_scene_permissions);

@@ -31,19 +31,18 @@ impl PgMembership {
         community: Uuid,
         sender: &str,
     ) -> sqlx::Result<Option<Vec<String>>> {
-        let (member, recipients): (bool, Vec<String>) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM social.community_members \
-                            WHERE community_id = $1 AND member_address = $2), \
-                    ARRAY(SELECT lower(cm.member_address) FROM social.communities c \
+        sqlx::query_scalar(
+            "SELECT ARRAY(SELECT lower(cm.member_address) FROM social.communities c \
                           JOIN social.community_members cm ON cm.community_id = c.id \
                           WHERE c.id = $1 AND c.active AND NOT c.suspended \
-                            AND cm.member_address <> $2)",
+                            AND cm.member_address <> $2) \
+             WHERE EXISTS (SELECT 1 FROM social.community_members \
+                           WHERE community_id = $1 AND member_address = $2)",
         )
         .bind(community)
         .bind(sender.to_lowercase())
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(member.then_some(recipients))
+        .fetch_optional(&self.pool)
+        .await
     }
 }
 

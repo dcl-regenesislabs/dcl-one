@@ -19,6 +19,31 @@ pub struct AvatarMatKey {
     oob: u32,
 }
 
+/// An emote prop's scene material: the glb material it copies, and its avatar's bounds. The
+/// capsule dither and base opacity are the same for every prop, and the player's own prop skips
+/// the dither by its mesh tag, so they are not part of the key.
+///
+/// The key names the glb material by its asset id, not by its contents: the scene material copies
+/// it once, when the first prop that draws it is shown. A later change to the glb material does
+/// not reach that copy: every prop with the same key, one shown after the change included, draws
+/// the old copy until no prop holds it.
+#[derive(PartialEq, Eq, Hash, Clone)]
+pub(crate) struct PropMatKey {
+    source: AssetId<StandardMaterial>,
+    bounds: BoundsBits,
+    oob: u32,
+}
+
+impl PropMatKey {
+    pub(crate) fn new(source: AssetId<StandardMaterial>, bounds: BoundsBits, oob: f32) -> Self {
+        Self {
+            source,
+            bounds,
+            oob: oob.to_bits(),
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Hash, Clone)]
 pub struct AvatarMaskKey {
     texture: AssetId<Image>,
@@ -28,7 +53,7 @@ pub struct AvatarMaskKey {
     oob: u32,
 }
 
-fn color_bits(color: Color) -> [u32; 4] {
+pub(super) fn color_bits(color: Color) -> [u32; 4] {
     linear_bits(color.to_linear())
 }
 

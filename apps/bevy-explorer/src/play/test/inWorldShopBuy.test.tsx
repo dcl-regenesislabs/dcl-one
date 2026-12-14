@@ -26,6 +26,7 @@ import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorl
 import shopStyles from '@dcl/one-ui/apps/shop/InWorldShop.module.css'
 import { primeRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { openItemPurchase, type SceneShell } from '@dcl/one-ui/apps/shop/scenePurchase'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'
 import { PopupHost, resetPopups } from '@hud/design'
@@ -222,6 +223,39 @@ describe('buying in the in-world Shop', () => {
     }
   })
 
+  it('shows an in-app buyer the MANA a credits price comes to only while the header reads MANA it holds', async () => {
+    manaWei = '5000000000000000000000'
+    // A managed wallet the shell shows MANA while it holds some (`manaWhenHeld`), its header MANA as given.
+    const answer = (held: string | null) =>
+      shell.request.mockImplementation(async (method: string, params?: { mana?: boolean }) => {
+        if (method === 'shop.capabilities') return { v: 1, buyer: BUYER, wallet: 'managed', credits: true, marketplace: false, codedErrors: true, manaWhenHeld: true }
+        if (method === 'shop.balance') return params?.mana === true ? { v: 1, ...(held != null ? { mana: held } : {}) } : { v: 1, credits: balance }
+        if (method === 'shop.status') return []
+        throw new Error(`unexpected ${method}`)
+      })
+    const panelFor = async (held: string | null) => {
+      serveCatalogue()
+      answer(held)
+      renderShop()
+      await userEvent.click(await screen.findByRole('button', { name: 'Golden Armor' }, { timeout: 5000 }))
+      return screen.findByRole('complementary', { name: 'Golden Armor' })
+    }
+    try {
+      const holds = await panelFor('40000000000000000000')
+      await waitFor(() => expect(holds.textContent).toContain('≈ 5,000 MANA'))
+      cleanup()
+      // Holding none, or none read: Credits only, as before.
+      for (const held of ['0', null]) {
+        const plain = await panelFor(held)
+        await waitFor(() => expect(plain.textContent).toMatch(/500/))
+        expect(plain.textContent).not.toContain('MANA')
+        cleanup()
+      }
+    } finally {
+      manaWei = null
+    }
+  })
+
   it('shows the item panel’s stock as the listings read it again after a purchase', async () => {
     serveCatalogue()
     answerShell()
@@ -251,6 +285,128 @@ describe('buying in the in-world Shop', () => {
     balance = 950
     act(() => shell.handlers.get('bevy-shell:credits')?.({ type: 'bevy-shell:credits', v: 1, state: 'credited' }))
     expect(await screen.findByRole('button', { name: 'Credits balance: 950. Buy Credits' })).toBeTruthy()
+  })
+
+  it('shows the MANA the buyer holds on Ethereum, with its red mark, beside the NAMEs and the Lands, and the Polygon MANA elsewhere', async () => {
+    serveCatalogue({ 'dapps-shop-marketplace-features': true })
+    answerShell('web3')
+    const usual = shell.request.getMockImplementation()!
+    // The shell reads the MANA only when the balance asks for it, as the header's does.
+    shell.request.mockImplementation(async (method: string, params?: unknown) =>
+      method === 'shop.balance'
+        ? { v: 1, credits: balance, ...((params as { mana?: boolean } | undefined)?.mana === true ? { mana: '2000000000000000000', ethereumMana: '1234567890000000000000' } : {}) }
+        : usual(method, params)
+    )
+    renderShop()
+    // The home sells for Polygon MANA: its pill and mark, and no Ethereum one.
+    const polygon = await screen.findByRole('status', { name: /^MANA balance: 2/ })
+    expect(polygon.querySelector('[data-network]')?.getAttribute('data-network')).toBe('polygon')
+    expect(screen.queryByRole('status', { name: /^Ethereum MANA balance/ })).toBeNull()
+    // NAMEs are priced in Ethereum MANA: its pill takes the Polygon one's place, so the header keeps one MANA pill.
+    await userEvent.click(screen.getByRole('tab', { name: 'Names' }))
+    const pill = await screen.findByRole('status', { name: 'Ethereum MANA balance: 1,234.56' })
+    expect(pill.querySelector('[data-network]')?.getAttribute('data-network')).toBe('ethereum')
+    expect(screen.queryByRole('status', { name: /^MANA balance/ })).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
+    expect(await screen.findByRole('status', { name: /^MANA balance: 2/ })).toBeTruthy()
+    expect(screen.queryByRole('status', { name: /^Ethereum MANA balance/ })).toBeNull()
+    // LAND is priced in Ethereum MANA too.
+    await userEvent.click(await screen.findByRole('tab', { name: 'Lands' }, { timeout: 5000 }))
+    const lands = await screen.findByRole('status', { name: 'Ethereum MANA balance: 1,234.56' })
+    expect(lands.querySelector('[data-network]')?.getAttribute('data-network')).toBe('ethereum')
+    expect(screen.queryByRole('status', { name: /^MANA balance/ })).toBeNull()
+  })
+
+  it('keeps the Polygon MANA beside the NAMEs and the Lands while no Ethereum MANA is read (a self-custody wallet whose Ethereum read failed)', async () => {
+    serveCatalogue({ 'dapps-shop-marketplace-features': true })
+    answerShell('web3')
+    const usual = shell.request.getMockImplementation()!
+    shell.request.mockImplementation(async (method: string, params?: unknown) => (method === 'shop.balance' ? { v: 1, credits: balance, mana: '2000000000000000000' } : usual(method, params)))
+    renderShop()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Names' }))
+    expect(await screen.findByRole('status', { name: /^MANA balance: 2/ })).toBeTruthy()
+    expect(screen.queryByRole('status', { name: /^Ethereum MANA balance/ })).toBeNull()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Lands' }, { timeout: 5000 }))
+    expect(await screen.findByRole('status', { name: /^MANA balance: 2/ })).toBeTruthy()
+    expect(screen.queryByRole('status', { name: /^Ethereum MANA balance/ })).toBeNull()
+  })
+
+  it('shows the Credits without waiting for the MANA, read on its own', async () => {
+    serveCatalogue()
+    answerShell('web3')
+    const usual = shell.request.getMockImplementation()!
+    let answerMana: (answer: unknown) => void = () => {}
+    const manaRead = new Promise((resolve) => (answerMana = resolve))
+    shell.request.mockImplementation(async (method: string, params?: unknown) => {
+      if (method !== 'shop.balance') return usual(method, params)
+      // The chain is slow: the MANA read answers only later; the Credits read asks for no MANA.
+      if ((params as { mana?: boolean } | undefined)?.mana === true) return manaRead
+      expect(params).toEqual({ mana: false })
+      return { v: 1, credits: balance }
+    })
+    renderShop()
+    expect(await screen.findByLabelText(/^Credits balance: 700/)).toBeTruthy()
+    expect(screen.queryByRole('status', { name: /MANA balance/ })).toBeNull()
+    answerMana({ v: 1, mana: '2000000000000000000' })
+    expect(await screen.findByRole('status', { name: /^MANA balance: 2/ })).toBeTruthy()
+    // One read of each as the Shop opens.
+    const asked = shell.request.mock.calls.filter(([method]) => method === 'shop.balance').map(([, params]) => params)
+    expect(asked).toEqual(expect.arrayContaining([{ mana: false }, { mana: true }]))
+    expect(asked).toHaveLength(2)
+  })
+
+  it('shows the MANA when the Credits read fails', async () => {
+    serveCatalogue()
+    answerShell('web3')
+    const usual = shell.request.getMockImplementation()!
+    shell.request.mockImplementation(async (method: string, params?: unknown) => {
+      if (method !== 'shop.balance') return usual(method, params)
+      if ((params as { mana?: boolean } | undefined)?.mana === true) return { v: 1, mana: '2000000000000000000' }
+      throw new Error('credits down')
+    })
+    renderShop()
+    expect(await screen.findByRole('status', { name: /^MANA balance: 2/ })).toBeTruthy()
+  })
+
+  it.each([
+    ['nothing', '0'],
+    ['one wei under a hundredth', '9999999999999999']
+  ])('shows no MANA pill beside the NAMEs when the Ethereum MANA read is %s, not the Polygon funds', async (_, ethereumMana) => {
+    serveCatalogue()
+    answerShell()
+    const usual = shell.request.getMockImplementation()!
+    shell.request.mockImplementation(async (method: string, params?: unknown) => (method === 'shop.balance' ? { v: 1, credits: balance, mana: '200000000000000000000', ethereumMana } : usual(method, params)))
+    renderShop()
+    expect(await screen.findByRole('status', { name: 'MANA balance: 200' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Names' }))
+    await waitFor(() => expect(screen.queryByRole('status', { name: /MANA balance/ })).toBeNull())
+    // The Credits stay.
+    expect(screen.getByLabelText(/^Credits balance/)).toBeTruthy()
+  })
+
+  it('reads the balance again once a NAME is registered, and not for a rehearsal', async () => {
+    serveCatalogue()
+    answerShell()
+    const usual = shell.request.getMockImplementation()!
+    let ethereumMana = '150000000000000000000'
+    shell.request.mockImplementation(async (method: string, params?: unknown) => (method === 'shop.balance' ? { v: 1, credits: balance, ethereumMana } : usual(method, params)))
+    renderShop()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Names' }))
+    expect(await screen.findByRole('status', { name: 'Ethereum MANA balance: 150' })).toBeTruthy()
+    const manaReads = (): number => shell.request.mock.calls.filter(([method, params]) => method === 'shop.balance' && (params as { mana?: boolean } | undefined)?.mana === true).length
+    const before = manaReads()
+    ethereumMana = '50000000000000000000'
+    // A rehearsal spent nothing: once its event is handled (a tick), nothing was read again.
+    emit({ operation: 'name-sim', name: 'mojito', mode: 'simulation', state: 'succeeded', items: [] })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(manaReads() - before).toBe(0)
+    expect(screen.getByRole('status', { name: 'Ethereum MANA balance: 150' })).toBeTruthy()
+    // A live registration spent MANA: one read again, its own.
+    emit({ operation: 'name-live', name: 'mojito', mode: 'live', state: 'succeeded', items: [] })
+    expect(await screen.findByRole('status', { name: 'Ethereum MANA balance: 50' })).toBeTruthy()
+    expect(manaReads() - before).toBe(1)
   })
 
   it('shows the MANA the shell names beside the Credits, to two decimals and never rounded up, and none under a hundredth', async () => {
@@ -288,6 +444,18 @@ describe('buying in the in-world Shop', () => {
     expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
     emit({ state: 'succeeded', txHash: '0xabc', next: 'backpack' })
     expect(props.onNavigate).toHaveBeenCalledWith('backpack')
+  })
+
+  it("leaves the Go to backpack of a purchase a HUD surface opened (the passport's BUY) to that surface", async () => {
+    serveCatalogue()
+    answerShell()
+    const props = renderShop()
+    await screen.findByRole('status', { name: 'Credits balance: 700' })
+    const onBackpack = vi.fn()
+    const own: SceneShell = { request: (async () => ({ v: 1, operation: 'op-hud', buyer: BUYER, state: 'reviewing', items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }] })) as unknown as SceneShell['request'], listen: () => () => {} }
+    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, undefined, own)).toBe('opened')
+    emit({ operation: 'op-hud', state: 'succeeded', txHash: '0xabc', next: 'backpack' })
+    expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
   })
 
   it('asks the shell for its operations when it mounts, so a reloaded app follows them', async () => {

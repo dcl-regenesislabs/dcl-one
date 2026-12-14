@@ -29,7 +29,20 @@ const CONTEXT_LOST = [
 const lostContext = (error) =>
   error?.cdp?.code === -32000 && CONTEXT_LOST.some((text) => error.cdp.message?.startsWith(text))
 
-async function findBrowser(candidates) {
+/** Where the capture tools and the browser tests look for Chromium: the environment's choice, then the usual installs. */
+function browserCandidates() {
+  return [
+    process.env.BROWSER_PATH,
+    process.env.CHROME_PATH,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/run/current-system/sw/bin/chromium'
+  ]
+}
+
+async function findBrowser(candidates = browserCandidates()) {
   for (const candidate of candidates.filter(Boolean)) {
     try {
       await access(candidate, constants.X_OK)
@@ -100,7 +113,10 @@ function startupOutput(redactStartup) {
 // A loaded CI runner needs 7 to 9 seconds before Chrome writes its first log line.
 const START_TIMEOUT_MS = 30_000
 
-async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_MS } = {}) {
+async function openSession(
+  executable,
+  { signal, startTimeoutMs = START_TIMEOUT_MS, args = [] } = {}
+) {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'dcl-visual-'))
   const redactStartup = startupRedactor()
   const output = startupOutput(redactStartup)
@@ -110,7 +126,10 @@ async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_
     firstStderr ??= Math.round(performance.now() - launchedAt)
     output.write(chunk)
   }
-  const browser = spawn(executable, browserArgs(profile), { stdio: ['ignore', 'ignore', 'pipe'] })
+  // The caller's own launch flags follow the shared ones.
+  const browser = spawn(executable, [...browserArgs(profile), ...args], {
+    stdio: ['ignore', 'ignore', 'pipe']
+  })
   browser.stderr?.on('data', recordStderr)
   let phase = 'port-file'
   let portState = 'not-read'
@@ -144,6 +163,7 @@ async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_
   }
   try {
     let port
+    let browserPath
     pollingStartedAt = performance.now()
     const deadline = pollingStartedAt + startTimeoutMs
     while (performance.now() < deadline) {
@@ -154,7 +174,7 @@ async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_
       try {
         polls += 1
         const contents = await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
-        port = contents.split('\n')[0]
+        ;[port, browserPath] = contents.split('\n')
         lastFsError = null
         const complete = contents.includes('\n')
         validPortObserved =
@@ -253,6 +273,11 @@ async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_
       for (const waiter of loadWaiters) if (waiter.ready()) waiter.resolve()
     }
     const session = {
+      // The browser target's own socket, which the port record names on its second line: what reaches every tab and
+      // window the browser opens (Fetch at the browser level, new targets), as this tab's socket cannot.
+      browserSocketUrl: /^\/devtools\/browser\/[\w-]+$/.test(browserPath ?? '')
+        ? `ws://127.0.0.1:${port}${browserPath}`
+        : undefined,
       requests: [],
       requestFailures: [],
       runtimeErrors: [],
@@ -460,4 +485,4 @@ async function openSession(executable, { signal, startTimeoutMs = START_TIMEOUT_
   }
 }
 
-export { NavigationInterrupted, findBrowser, openSession }
+export { NavigationInterrupted, browserCandidates, findBrowser, openSession }

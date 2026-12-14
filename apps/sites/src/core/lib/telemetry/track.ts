@@ -93,6 +93,8 @@ const SENSITIVE_QUERY_PARAMS = new Set([
   "magic_credential",
   // The e-mail confirmation pages carry the wallet in the query: a wallet reaches Segment only as `userId`.
   "address",
+  // Invite links carry the inviter's wallet.
+  "referrer",
 ]);
 
 function withoutSensitivePairs(part: string): string {
@@ -113,11 +115,12 @@ function withoutSensitivePairs(part: string): string {
 
 /** Path segments that are credentials: a Cast stream link's streaming key (`/cast/s/{key}`) is
  * all `POST /cast/streamer-token` checks, and an e-mail confirmation link's code confirms the
- * address it was sent to. */
+ * address it was sent to. An invite link's path names the inviter, as its `referrer` parameter does. */
 const SENSITIVE_PATHS: Array<[RegExp, string]> = [
   // Routes match case-insensitively, so `/Cast/S/{key}` serves the same page.
   [/\/cast\/s\/[^/?#]+/gi, "/cast/s/:key"],
   [/\/account\/(confirm-email-challenge|confirm-email|credits-email-confirmed)\/[^/?#]+/gi, "/account/$1/:code"],
+  [/\/invite\/[^/?#]+/gi, "/invite/:referrer"],
 ];
 
 export function withoutSensitivePath(path: string): string {

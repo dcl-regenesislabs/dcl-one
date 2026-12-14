@@ -26,8 +26,17 @@ use crate::shared::limits::{RateLimitDecision, RateLimiter};
 /// `USD_CHARGE_LOOKUP_RATE_LIMIT` default).
 pub const LOOKUPS_PER_MINUTE: u32 = 120;
 
-static LOOKUPS: LazyLock<RateLimiter> =
-    LazyLock::new(|| RateLimiter::new(LOOKUPS_PER_MINUTE, Duration::from_secs(60)));
+/// This process's share of the lookups a wallet may make a minute. A read
+/// route: the limit stays in memory, divided among the node's API processes
+/// (`FLEET_API_PROCESSES`) and rounded up, so the node's total is
+/// [`LOOKUPS_PER_MINUTE`], or up to one lookup per process more when the
+/// count does not divide it.
+static LOOKUPS: LazyLock<RateLimiter> = LazyLock::new(|| {
+    RateLimiter::new(
+        crate::shared::fleet_share::share(LOOKUPS_PER_MINUTE),
+        Duration::from_secs(60),
+    )
+});
 
 /// The largest integer a JSON number carries exactly.
 const MAX_EXACT_JSON_INT: i64 = (1 << 53) - 1;

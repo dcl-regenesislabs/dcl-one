@@ -1137,7 +1137,10 @@ async fn get_incoming_private_voice_chat(
     let chat = state
         .ctx
         .db()
-        .incoming_private_voice_chat(&me)
+        .incoming_private_voice_chat(
+            &me,
+            state.ctx.voice_settings().private_voice_chat_expiration_ms,
+        )
         .await
         .map_err(failed)?
         .ok_or_else(|| CommError::not_found(ops::incoming_not_found(&me)))?;

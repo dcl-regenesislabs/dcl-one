@@ -107,6 +107,11 @@ describe('CommunityEventsList', () => {
       )
     })
 
+    it('should keep the plain small card, without the Events reminder surface', () => {
+      for (const article of document.querySelectorAll('article'))
+        expect(article.classList.contains('reminderSurface')).toBe(false)
+    })
+
     describe('and the visitor clicks a card', () => {
       beforeEach(() => {
         fireEvent.click(screen.getByRole('link', { name: 'Takeover Tuesday' }))

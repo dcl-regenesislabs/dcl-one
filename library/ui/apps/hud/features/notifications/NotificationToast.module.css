@@ -7,14 +7,22 @@
   transform: scale(var(--ui-scale, 1));
   transform-origin: top right;
 }
-/* A gift's toast: top centre, clear of the cards at the top right. */
+/* A gift's toast: top centre, clear of the cards at the top right. The host spans the screen, so the 300px pill
+   keeps its width on a narrow one, and lets clicks through around the pill. */
 .hostCentre {
   position: fixed;
   top: calc(16px * var(--ui-scale));
-  left: 50%;
+  left: 0;
+  right: 0;
   z-index: var(--z-toast);
-  transform: translateX(-50%) scale(var(--ui-scale, 1));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transform: scale(var(--ui-scale, 1));
   transform-origin: top center;
+}
+.hostCentre > * {
+  pointer-events: auto;
 }
 .toast {
   display: flex;

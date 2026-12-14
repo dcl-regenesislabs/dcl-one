@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::tests::support::{
-    FakeCommittee, FakeRegistry, address, call, registry_index, temp_storage,
-};
+use crate::tests::support::{FakeRegistry, address, call, index_without_subgraphs, temp_storage};
 
 const MANAGER_KEY: &str = "0x9101010101010101010101010101010101010101010101010101010101010101";
 const OWNER_KEY: &str = "0x9202020202020202020202020202020202020202020202020202020202020202";
@@ -25,13 +23,7 @@ struct Node {
 }
 
 async fn node() -> Option<Node> {
-    node_with(false).await
-}
-
-/// A node that is its own content authority when `own`.
-async fn node_with(own: bool) -> Option<Node> {
     let pool = crate::tests::support::own_pool(4).await?;
-    let committee = FakeCommittee::with(&[]);
     let registry = FakeRegistry::up();
     let provider = format!(
         "urn:decentraland:matic:collections-thirdparty:held{}",
@@ -45,7 +37,7 @@ async fn node_with(own: bool) -> Option<Node> {
         denylist.clone(),
         dcl_http::Outbound::for_tests(),
         dcl_http::Outbound::for_tests(),
-        Some(registry_index(&committee, &registry).await),
+        Some(index_without_subgraphs().await),
         None,
         std::sync::Arc::default(),
         crate::Settings {
@@ -54,7 +46,6 @@ async fn node_with(own: bool) -> Option<Node> {
         },
     )
     .unwrap();
-    state.content_sync.set_own_content_authority(own);
     let state = Arc::new(state);
     Some(Node {
         app: registry.published(&pool, crate::root_router(state.clone())),
@@ -324,40 +315,37 @@ async fn stored(pool: &PgPool, id: Uuid) -> bool {
         .unwrap()
 }
 
-/// Proves item coverage as the sync leader would: `holder` takes the
-/// `sync` lease and a completed pass is recorded under its session.
-async fn prove_coverage(node: &Node) -> sqlx::pool::PoolConnection<sqlx::Postgres> {
-    let mut holder = node.pool.acquire().await.unwrap();
-    let held: bool =
-        sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext('catalyst'), hashtext('sync'))")
-            .fetch_one(&mut *holder)
-            .await
-            .unwrap();
-    assert!(held);
-    sqlx::query(
-        "INSERT INTO content.item_history_coverage (algorithm, source_set, entity_types, history_floor_ms, \
-           pass_started_at, pass_completed_at, observed_frontier_ms, debt, lease_namespace, lease_pid, lease_backend_start) \
-         SELECT 1, ARRAY['https://peer.example'], ARRAY['emote', 'wearable'], 0, timezone('UTC', now()), \
-           timezone('UTC', now()), 0, 0, 'catalyst', pg_backend_pid(), \
-           (SELECT timezone('UTC', backend_start) FROM pg_stat_activity WHERE pid = pg_backend_pid())",
-    )
-    .execute(&mut *holder)
-    .await
-    .unwrap();
-    holder
+/// A node that syncs from peers never holds every deployment, and the save
+/// doesn't wait for one: a URN no item of the provider holds is free.
+#[tokio::test]
+async fn a_syncing_node_saves_an_item_under_a_urn_no_item_of_the_provider_holds() {
+    let Some(node) = node().await else { return };
+    let (collection, existing, existing_urn) = third_party_item(&node, "kept").await;
+    let collection_urn = format!("{}:c{}", node.provider, collection.simple());
+    let id = Uuid::new_v4();
+    let (status, body) = save(&node, collection, id, &format!("{collection_urn}:new")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(stored(&node.pool, id).await);
+    assert_eq!(
+        save(&node, collection, existing, &existing_urn).await.0,
+        200
+    );
 }
 
+/// The provider's own items decide a third-party URN, whatever their case,
+/// and an entity the node's content serves doesn't.
 #[tokio::test]
-async fn a_manager_cannot_create_an_item_under_a_urn_this_node_s_content_holds() {
-    let Some(node) = node_with(true).await else {
-        return;
-    };
-    let (collection, _, _) = third_party_item(&node, "kept").await;
+async fn a_manager_takes_a_urn_the_content_holds_but_never_another_items() {
+    let Some(node) = node().await else { return };
+    let (collection, _, kept) = third_party_item(&node, "kept").await;
     let collection_urn = format!("{}:c{}", node.provider, collection.simple());
     let held = format!("{collection_urn}:held");
     deploy(&node.pool, &held, "wearable", &held, &"ef".repeat(32), true).await;
     let id = Uuid::new_v4();
     let (status, body) = save(&node, collection, id, &held).await;
+    assert_eq!(status, 200, "{body}");
+    let other = Uuid::new_v4();
+    let (status, body) = save(&node, collection, other, &kept).await;
     assert_eq!(
         (status, body["error"].as_str().unwrap_or_default()),
         (
@@ -365,23 +353,12 @@ async fn a_manager_cannot_create_an_item_under_a_urn_this_node_s_content_holds()
             "The URN provided already belong to another item. The item can't be inserted."
         )
     );
-    assert_eq!(body["data"], json!({ "id": id, "urn": held }));
-    assert!(!stored(&node.pool, id).await);
-    let shouted = format!("{collection_urn}:Shouted");
-    deploy(
-        &node.pool,
-        &shouted.to_lowercase(),
-        "wearable",
-        &shouted,
-        &"ef".repeat(32),
-        true,
-    )
-    .await;
-    assert_eq!(save(&node, collection, id, &shouted).await.0, 409);
-    assert!(!stored(&node.pool, id).await);
-    let free = format!("{collection_urn}:free");
-    assert_eq!(save(&node, collection, id, &free).await.0, 200);
-    let (status, body) = save(&node, collection, id, &held).await;
+    assert_eq!(body["data"], json!({ "id": other, "urn": kept }));
+    assert!(!stored(&node.pool, other).await);
+    let shouted = format!("{collection_urn}:KEPT");
+    assert_eq!(save(&node, collection, other, &shouted).await.0, 409);
+    assert!(!stored(&node.pool, other).await);
+    let (status, body) = save(&node, collection, id, &kept).await;
     assert_eq!(
         (status, body["error"].as_str().unwrap_or_default()),
         (
@@ -389,41 +366,4 @@ async fn a_manager_cannot_create_an_item_under_a_urn_this_node_s_content_holds()
             "The URN provided already belong to another item. The item can't be inserted or updated."
         )
     );
-}
-
-#[tokio::test]
-async fn a_new_third_party_urn_waits_until_the_node_can_tell_it_is_unused() {
-    let Some(node) = node().await else { return };
-    let (collection, existing, existing_urn) = third_party_item(&node, "kept").await;
-    let collection_urn = format!("{}:c{}", node.provider, collection.simple());
-    let id = Uuid::new_v4();
-    let (status, body) = save(&node, collection, id, &format!("{collection_urn}:new")).await;
-    assert_eq!(
-        (status, body["error"].as_str().unwrap_or_default()),
-        (
-            503,
-            "The catalyst's items are not available. Try again later."
-        )
-    );
-    assert!(!stored(&node.pool, id).await);
-    assert_eq!(
-        save(&node, collection, existing, &existing_urn).await.0,
-        200
-    );
-    let holder = prove_coverage(&node).await;
-    assert_eq!(
-        save(&node, collection, id, &format!("{collection_urn}:new"))
-            .await
-            .0,
-        200
-    );
-    sqlx::Connection::close(holder.detach()).await.unwrap();
-    let other = Uuid::new_v4();
-    assert_eq!(
-        save(&node, collection, other, &format!("{collection_urn}:other"))
-            .await
-            .0,
-        503
-    );
-    assert!(!stored(&node.pool, other).await);
 }

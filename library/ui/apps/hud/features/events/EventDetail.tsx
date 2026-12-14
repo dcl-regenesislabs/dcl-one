@@ -2,7 +2,7 @@
 // repeats on, over a dark scrim. Opened from a card; reads the event from the session, so a
 // reminder set here shows on the card too.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { EventData } from '@explorer-core/engine/protocol'
 import { openPopup } from '../../design'
 import closeIcon from '../../assets/events/close-icn-thin.png'
@@ -15,7 +15,7 @@ import { EventActionButtons, EventImage } from './EventCard'
 import { eventPlaceText, eventTimeText, scheduleDates, scheduleText } from './eventFormat'
 import { useEventActions } from './useEventActions'
 import styles from './EventDetail.module.css'
-import { Button, MaskIcon } from '@dcl/one-ui'
+import { Button, MaskIcon, ScrollThumb } from '@dcl/one-ui'
 
 /** Travels to the event; false when it could not, and the detail stays open. */
 export type EventJumpIn = (event: EventData) => boolean
@@ -23,6 +23,7 @@ export type EventJumpIn = (event: EventData) => boolean
 function EventDetail({ eventId, onJumpIn, onClose }: { eventId: string; onJumpIn?: EventJumpIn; onClose: () => void }): React.JSX.Element | null {
   const { store } = useSession().events.data
   const actions = useEventActions()
+  const scroller = useRef<HTMLDivElement>(null)
   const event = store.byId[eventId]
   // the page closed under it and dropped its events
   const gone = event == null
@@ -39,7 +40,7 @@ function EventDetail({ eventId, onJumpIn, onClose }: { eventId: string; onJumpIn
   return (
     <div className={styles.panel} role="dialog" aria-modal="true" aria-label={event.name} onClick={(e) => e.stopPropagation()}>
         <span className={styles.glow} />
-        <div className={styles.scroll}>
+        <div ref={scroller} className={styles.scroll} tabIndex={0}>
           <div className={styles.hero}>
             <EventImage src={event.image} className={styles.heroImage} />
             <span className={styles.heroShade} />
@@ -81,6 +82,7 @@ function EventDetail({ eventId, onJumpIn, onClose }: { eventId: string; onJumpIn
             </div>
           </div>
         </div>
+        <ScrollThumb target={scroller} tone="dark" className={styles.detailThumb} />
         <Button appearance="hud" size="bare" radius="md" variant="shade" className={styles.close} aria-label="Close event detail" onClick={onClose}>
           <MaskIcon src={closeIcon} size={14} />
         </Button>

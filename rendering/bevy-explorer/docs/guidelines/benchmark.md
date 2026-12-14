@@ -1,179 +1,143 @@
 # Benchmark
 
-The bare-metal A/B benchmark of the web explorer. On self-hosted laptops, Chrome runs a pull
+The Bevy benchmark compares the web app of a dcl-one PR with main in Chrome on physical laptops.
+`decentraland/performance-testing` owns the laptops, the measurements and publication of the
+report to the PR's existing CI status comment. The dispatcher reaches the fleet only through the
+`dcl-perf-dispatch` GitHub App. For a comparison on your own machine, use the
+[benchmark CLI](#the-runner).
 
-request's web app against main's and the latest release's, interleaved, and the report goes into
-the *Performance* section of the pull request's CI status comment: samples, CPU and GPU frame time
-(average, 1% and 0.1% worst), exceptions per run, and the time to world and to the first ring of
-scenes ready against main, and the frame times against the latest release, with a verdict for each.
-It has three parts:
+Performance-testing also owns the Unity benchmark. For a comparison with unity-explorer,
+record the revisions, scenario and hardware alongside dated results from the authorized runs.
 
-- the explorer's unattended run (`--autopilot`, `?autopilot` on the web), which writes a CSV and a
-  log ([Launch options](#launch-options), [The run](#the-run), [Files](#files));
-- `benchmark` (`local-harness/benchmark`), which serves the web app, runs Chrome, stores what the
-  page streams back ([Browser stream](#browser-stream)) and writes the report
-  ([The report](#the-report), [The runner](#the-runner));
-- the workflow *Bevy Explorer / Benchmark*, which finds the builds in CI's artifacts, runs a leg on
-  each laptop for each scenario and posts the report ([How a run starts](#how-a-run-starts),
-  [Scenarios](#scenarios), [The workflow](#the-workflow), [The fleet](#the-fleet)).
+## Remote PR benchmarking
 
-For comparisons with unity-explorer, obtain its benchmark source and dated results through
-authorized task context; record the revisions, workload and hardware with the comparison.
+Set the dcl-one Actions repository variable `BEVY_PERF_REMOTE_ENABLED` to `true` to enable the
+[hosted dispatch workflow](../../../../.github/workflows/bevy-explorer-benchmark-dispatch.yml).
+With the variable unset or false, dcl-one sends no benchmark requests.
 
-Read this before changing `--autopilot`, the benchmark CSV, the benchmark log format, the browser
-stream, the report or the workflows: the report parses the files byte for byte, and one runner
-serves web apps built from different commits.
+While the variable is `true`, a PR is benchmarked only when it has the `performance-suite` label.
+Add the label, then push or reopen the PR: CI reads the label when a run starts, and re-running
+an earlier run does not see it. CI builds an optimized web app for a labelled PR. An unlabelled
+PR that compiles the engine skips wasm-opt, as every PR does while the variable is off. PRs
+reusing a main engine use that optimized engine. Main and manual CI builds stay optimized.
+Remove the label to stop further benchmarks of the PR.
 
-## How a run starts
+**The label is a temporary measure.** The benchmark is meant to run for every PR that changes
+the Explorer. The laptops cannot take that many builds yet: each runs one job at a time and
+their queue is shared with the Unity benchmark (see [The fleet](#the-fleet)), so dispatching
+every eligible build fills the queue. When the fleet has the capacity, remove the label
+condition from the dispatcher (`LABEL` in `tooling/benchmark-dispatch.py`) and from
+*Bevy Explorer / CI* (`BEVY_WEB_OPT` and the build manifest step), so every eligible build is
+dispatched again.
 
-Only open pull requests of this repository are measured, and only from a passed *Bevy Explorer /
-CI* run, whose artifacts hold the builds ([The workflow](#the-workflow)).
+A labelled PR's laptop runs also require a change to an input of the Bevy web build, such as the engine,
+web HUD or a shared dependency the HUD imports. Documentation, unrelated Sites or Catalyst
+changes, and headless-only changes skip the laptops. Explorer CI can also rebuild the web app
+when it cannot compare revisions. That fallback build does not trigger a benchmark.
 
-- **Every explorer change.** A pull request is measured each time a CI run of its head passes
-  with a web app built (`workflow_run`). CI builds the web app when the pull request changes a web
-  input (the engine, the HUD, the page), so a run that built none, such as a backend-only change,
-  starts nothing.
-- **The performance suite.** Adding the `performance-suite` label to a pull request
-  (`pull_request_target`) measures every [scenario](#scenarios) instead of the first, from the
-  head's passed CI run; with none yet, the performance section says the suite starts when one
-  passes. While the label stays on, every passed CI run of the head measures the suite too; remove
-  it to go back to the first scenario. Labelling takes triage access. Any other label starts
-  nothing.
-- **Main, nightly.** A `schedule` run measures main's newest web build against the
-  [latest release](#the-latest-release), so regressions that several merged pull requests add up
-  to are measured on main. It skips silently when that build is the release's.
-- **By hand, for a pull request.** *Run workflow* on *Bevy Explorer / Benchmark*
-  (`workflow_dispatch`) with `pr` (its number or its URL) and optionally `change_sha` (a commit of
-  the pull request; its head by default), `base_sha` (a commit on main; by default the newest main
-  build that has each artifact), `runs` (1 to 3) and `suite` (every scenario). Starting one
-  takes write access.
-- **By hand, for main.** The same with `pr` empty runs main against the latest release, as the
-  nightly run does. `change_sha` may name any commit with a passed CI run and a web app (only its
-  web app is taken; the runners come from main) and `base_sha` a commit on main in place of the
-  release.
-- **Optimized builds only.** CI builds every web app with wasm-opt, on pull requests as on main,
-  unless `BENCHMARK_ENABLED_RUNNERS` is `none`: then a pull request that compiles the engine skips
-  it, while one that reuses main's compiled engine stays optimized. Setup reads `engine.optimized`
-  from both web apps' `build-info.json` and refuses a run whose change or base build is
-  unoptimized, such as one built while the fleet was off. A manual *Bevy Explorer / CI* run on the
-  branch builds optimized; its completion starts no benchmark, so start one by hand after it.
-- **Nothing starts, silently,** for a CI run that failed, built no web app or belongs to no pull
-  request, a pull request that is closed or comes from a fork, and a CI run of a commit that is no
-  longer the head (the head's own run starts the benchmark). The reason is in the *Inputs* job's
-  summary.
-- **A note in the performance section instead of legs** when the builds are unfit: an unoptimized
-  change or base build, no passed main run that still has a web app, no Linux runner to write the
-  report, or no laptop enabled; by hand, also no passed CI run of the commit yet, or no web app in
-  it (CI built none, or the artifact expired).
-- **Runs of main queue.** Nightly and manual runs of main share one concurrency group: a new one
-  waits for the running one, so they never share the laptops, and GitHub keeps only the newest
-  waiting run. A nightly run that a later manual run replaces while it waits is cancelled, not
-  failed: that night is not measured and nothing reports it. A manual run of main takes `pr`
-  empty; a `pr` of spaces is refused.
-- **A run of main that cannot measure fails** with setup's notes as the error (no release rollout,
-  a release version that names no CI run, an expired release build, no runner, no enabled laptop,
-  an unoptimized build, a manual run that names the same commit on both sides), so a nightly
-  never stays green without measuring. It skips and passes when main is unchanged since the
-  release, when main's newest passed web build predates the release's CI run (a release whose run
-  failed a guard), or when `BENCHMARK_ENABLED_RUNNERS` is `none` (any letter case). A report in which nothing was
-  compared (no base leg produced data), or one without a known **Overall** line, fails the
-  regression job too. The one quiet case is the [queue watchdog](#the-fleet): a laptop that never
-  starts its leg leaves the run *cancelled*, which GitHub does not notify; the watchdog's job
-  summary names the laptop.
-- **One run per pull request.** The next run for the same pull request cancels one in progress:
-  a passed CI run of its head that a `pull_request` event started, adding the suite label, or a
-  manual run naming it by number (one naming it by URL is a group of its own). A manual CI run on
-  its branch and a CI re-run of an older commit cancel nothing, so a re-run never throws away a
-  suite's hours.
+After *Bevy Explorer / CI* succeeds for a same-repository `pull_request` event, the dispatcher
+checks that the PR is open and has the label now, its current head matches the run and the run has exactly one unexpired
+`bevy-explorer-web-<sha>` artifact. The artifact name can include the CI merge SHA. The dispatcher
+requires the build manifest that Explorer CI publishes for that exact artifact ID when a changed
+web input qualifies. The hosted dispatch job rechecks the PR head, label, CI run and artifact before minting the App
+token. If the PR head, run attempt or artifact has changed, or the label is gone, it skips dispatch and records why
+in the Actions run. A new PR head triggers another benchmark once its own eligible build succeeds.
 
-## What a leg runs
+The App dispatches `bevy-explorer-benchmark.yml` on `main` in `decentraland/performance-testing`
+with `pr`, `change_sha` and `artifact_id`. A maintainer can also start *Bevy Explorer / Benchmark* on `main` in
+the private repository, supplying the open PR number or URL, its current head SHA and
+the web artifact ID from that PR's successful CI run. In both cases the private workflow verifies
+the ID and its source run before using the build. An optional `base_sha` selects a successful CI build of that commit on dcl-one main. The default uses the latest
+eligible main web build. The private form also accepts `runs` (1 to 3 measured runs per build).
 
-Each enabled laptop of [the fleet](#the-fleet) runs one leg per measured [scenario](#scenarios),
-a job on its self-hosted runner (*Chrome*, in `bevy-explorer-benchmark-leg.yml`), named
-`<runner label>-chrome (<scenario>)` and labelled `<runner label>-chrome`, for example
-`intel-i5-chrome`. A laptop runs one job at a time, so its legs run one after another, the first
-scenario first. The scenario's realm and page parameters (`REALM`, `EXTRA_QUERY`) apply to the
-warm-ups and the measured runs alike. The job checks nothing out:
+Hosted jobs authenticate to dcl-one with `dcl-perf-results`. They check that both web apps are
+optimized and mirror the apps and native benchmark tools by artifact ID into the private run.
+The tools, including the Linux reporter, come from successful pushes to dcl-one main. Laptops
+receive these mirrored artifacts and run one warm-up per build, then alternate measured PR and
+main runs. Operators select the available laptops in performance-testing. A hosted job writes
+the resulting report to the *Performance* section of the existing dcl-one CI comment. That
+section keeps the last report across pushes. Compare the full SHA beside `change:` at the
+top of the report with the current PR head to see whether the numbers apply to this revision.
+The private run keeps the report, per-run CSVs and logs.
 
-1. It removes an earlier session's files: `runner`, `runs_on.txt`, `release_not_measured.txt`, the
-   web app folders and every run file (`change_build*`, `base_build*`, `release_build*`). A file it
-   cannot remove, one that a leftover process holds, fails the job.
-2. It downloads the `benchmark` runner for the laptop's operating system and the change, base and
-   latest release web apps from their CI runs, and puts the runner on the PATH. Without a release
-   artifact ([The latest release](#the-latest-release)) the leg measures the change and the base
-   only.
-3. It warms each build up (`benchmark warmup`): the run signs in, arrives in world and ends,
-   measuring nothing. The first warm-up on a laptop creates the guest that every later run reuses.
-4. `benchmark measure` runs change, base, release, change, base, release ..., `RUNS` times each (3
-   by default), with a 15 s settle after each run. Each run's files become
-   `change_build_<i>.csv/.log`, `base_build_<i>.csv/.log` and `release_build_<i>.csv/.log`;
-   `runs_on.txt`, holding the label, comes last.
-5. It uploads `benchmark-result-<scenario>--<label>`: `runs_on.txt`, `release_not_measured.txt`
-   when the leg could not run the release, and every run's `.csv`, `.csv.partial` and `.log`, kept
-   7 days. It does so after a failed or cut-off `measure` too, so the runs that
-   finished can be looked at in the artifact, but not when `measure` never started. The report
-   reads a leg only once `measure` wrote its `runs_on.txt`, at the end: after a failed or cut-off
-   `measure` it says the leg "produced no results" ([The report](#the-report)). A re-run of the
-   job replaces the artifact.
+### Set up and pilot
 
-Every run is the explorer's unattended session ([The run](#the-run)) of the leg's scenario: sign
-in as the local guest, wait until in world, record each frame's CPU and GPU time for 90 s, then
-quit. The builds are measured fresh in one session, interleaved, so they see the same world
-content, thermal state and background load, and a drift of the machine or the world between
-sessions cannot read as a regression.
+1. Scope the `dcl-perf-dispatch` GitHub App installation to
+   `decentraland/performance-testing` with repository **Actions: Read and write** permission.
+2. In dcl-one **Settings → Environments**, configure `performance-testing-dispatch` with a deployment
+   branch rule for `main` only. Leave **Required reviewers** unset so eligible builds dispatch automatically.
+   Store the App's **Client ID** in the environment variable `PERF_DISPATCH_APP_CLIENT_ID`
+   and its private key in the environment secret `PERF_DISPATCH_APP_PRIVATE_KEY`.
+   [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+3. Scope the `dcl-perf-results` GitHub App installation to `decentraland/dcl-one` with
+   **Actions: Read** and **Pull requests: Read and write**. In the private repository's
+   `dcl-one-results` environment, store its Client ID in the variable `DCL_ONE_RESULTS_APP_CLIENT_ID`
+   and its private key in the secret `DCL_ONE_RESULTS_APP_PRIVATE_KEY`. Only GitHub-hosted
+   jobs in the private workflow mint tokens for artifact access and PR status updates.
+   Restrict deployments to `main` in `dcl-one-results`. Verify that the laptops are registered
+   for performance-testing and that dcl-one has no repository or runner-group access to them.
+4. Choose one available laptop in the private workflow, an open same-repository PR and an
+   optimized main baseline. Record the PR's existing CI status comment URL. If its current
+   head already has an optimized web artifact from a successful *Bevy Explorer / CI*
+   `pull_request` run, a maintainer can select that SHA and artifact ID for a manual run of the private
+   benchmark on `main` while `BEVY_PERF_REMOTE_ENABLED` is off.
+5. For the first dispatch from dcl-one, merge both workflows to their default branches and
+   confirm the dispatch environment is restricted to `main`. Set `BEVY_PERF_REMOTE_ENABLED`
+   to `true` in dcl-one, add the `performance-suite` label to the pilot PR and push a web
+   change to it. When CI succeeds, open the
+   private run linked in the dispatch job summary. Verify that it started automatically for
+   the same PR head and web artifact ID. Push a second web change and match the next
+   successful build to its own benchmark run.
+6. Confirm the private workflow resolves the selected PR and main artifacts, rejects stale
+   inputs and produces a usable one-laptop report. Open the recorded comment URL and verify
+   its *Performance* section contains the report and the other CI sections are intact.
+   If the results App is denied the edit, retain the private report, roll back remote dispatch
+   and resolve publication to that same comment before re-enabling dispatch.
 
-The scenarios' worlds are live content: editing one changes the workload of every later run. The
-builds of a leg see the same content, so an edit gives no false verdict, but it shifts every
-absolute number: do not edit them casually, and never during a run.
+Remote dispatch is off by default. App installation, runner configuration and the
+first live dispatch are separate rollout steps. If a dispatch times out or returns an ambiguous
+response, check the private workflow's run list for the PR and SHA before retrying. GitHub may
+have accepted the request before the response was lost.
 
-Limits: a measured run 480 s (`RUN_TIMEOUT_SECONDS`), a warm-up 300 s (`WARMUP_TIMEOUT_SECONDS`,
-a backstop), each warm-up step 10 minutes, the `measure` step 90 minutes, the job 135 minutes.
-Closing Chrome takes up to 30 s and the settle 15 s, so `runs` × 3 builds × (480 + 45) must stay
-under 5400: setup refuses more than 3 runs. Each scenario is its own leg, with these limits each.
+### Roll back
+
+Unset `BEVY_PERF_REMOTE_ENABLED` or set it to `false` to stop new dispatches from dcl-one.
+Remove the `performance-suite` label from a PR to stop them for that PR alone.
+Cancel any in-flight dispatch jobs or private benchmark runs you intend to stop.
+
+## The fleet
+
+The private performance-testing repository owns the runner registrations and laptop selection.
+Each laptop needs Chrome, an unlocked desktop session with the display on, and a job-started
+hook that clears the job workspace. A laptop runs one job at a time, so Unity and Bevy
+measurements share the same queue. See the Windows and macOS runner setup in that repository's README.
 
 ## Scenarios
 
-[`tooling/benchmark-scenarios.json`](../../../../tooling/benchmark-scenarios.json) lists what a
-leg measures, in order. Every run measures the first scenario; the
-[performance suite](#how-a-run-starts) measures them all. Adding, changing or removing a scenario
-is an edit of that file alone: the workflow takes the list from it, the legs and the report from
-the list. Each scenario has:
+For a local comparison, pass the same realm and page parameters to both builds with
+`benchmark leg --realm <realm> --query <query>`. The [scenario presets](../../../../tooling/benchmark-scenarios.json)
+give the exact values for these examples. Choose builds that both support the selected
+[launch options](#launch-options).
 
-- `name`: lowercase letters, digits and single hyphens; it names the legs' jobs and artifacts.
-- `title`: one line, without `|`; it heads the scenario's report and its row in the suite's table.
-- `realm`: the realm the runs enter (`REALM`), with no `&`, `=` or space.
-- `query`: optional page parameters the runner appends (`EXTRA_QUERY`), for example
-  `position=-12,2&autopilotWalkTo=0,2`; no space or `#`.
-
-The autopilot's [launch options](#launch-options) set the workload: `position` where the run
-arrives, `autopilotWalkTo` a walk-in, `autopilotAvatars` a crowd of demo avatars.
-
-| Scenario | Measures |
+| Preset | Workload |
 | --- | --- |
-| `spawn` | Standing at the spawn point of `supportteam.dcl.eth`: the smallest, most repeatable workload. |
-| `genesis-walk` | Arriving on an empty parcel west of Genesis Plaza and walking in, so the plaza's scenes load during play ([walk-in](#launch-options)). |
-| `avatars-100`, `avatars-400` | 100 or 400 demo avatars spawned in front of the player as measuring starts: building them, then drawing them, with no Max Avatars cap. |
+| `spawn` | Stand at the spawn point of `supportteam.dcl.eth`. |
+| `genesis-walk` | Start west of Genesis Plaza and walk in with `position=-12,2&autopilotWalkTo=0,2`. |
+| `avatars-100`, `avatars-400` | Add 100 or 400 demo avatars in front of the player as measurement starts. |
 
-A scenario that needs a launch option newer than main's build is not a comparison until main has
-it: the base build ignores the option and measures something else. So is a manual run whose
-`base_sha` predates the option, and the comparison with the latest release until a release has it.
-
-Every scenario runs about as long as `spawn` (warm-ups, then `RUNS` measured runs of each build), so the
-suite's length grows with the list; the same per-run limits hold. The *Queue watchdog* job runs
-until each laptop has started its last leg, and stops watching after 340 minutes: keep the list
-short enough that a laptop reaches its last scenario in that time. Setup refuses the list when a
-scenario breaks a rule above, so a broken edit fails the *Inputs* job, not a leg.
+Each build sees the current world content. Keep the realm and its scenes stable through both
+warm-ups and the interleaved measurements.
 
 ## The report
 
 `benchmark report` (`local-harness/benchmark/src/report/`) turns the legs' results into one
-Markdown section. It reads files only; the workflow writes it into the pull request's CI status
-comment ([The workflow](#the-workflow)).
+Markdown section. The private workflow publishes a PR-versus-main report. A local comparison
+can also include a release build.
 
 - **Sections.** Every folder under its `DIR` that holds a `runs_on.txt` is a section, named from the
   label: a fleet leg's `<runner label>-chrome` is `<machine> (Chrome)`, for example
-  `intel-i5-chrome` is *Intel Core i5 (Chrome)* ([The fleet](#the-fleet) has the names); any other
-  label, such as the by-hand default `local-chrome`, is shown as it is. A section reads each
+  `intel-i5-chrome` is *Intel Core i5 (Chrome)*. An unrecognized label, such as the local
+  default `local-chrome`, is shown as it is. A section reads each
   `change_build_<i>.csv`, `base_build_<i>.csv` and `release_build_<i>.csv` with the `.log` of the
   same name; with no base runs its table has one column and a note says so.
 - **Against the latest release.** A section with release runs has a second table, *Against the
@@ -196,12 +160,6 @@ comment ([The workflow](#the-workflow)).
   slower`, `Peak memory 9% less`, `Exceptions per run more`), one per line; or `⚪ no significant
   change`, `⚠️ not compared` (no base run), `⚠️ no results` or `⚠️ results unreadable`. A cell is
   one laptop's own verdicts: unlike the headline, it does not wait for a second laptop.
-
-The workflow writes one report per measured scenario. A run of one scenario posts its report as
-it is, titled *Benchmark*. A suite's reports would outgrow the comment, so the comment holds the
-*Performance suite* table instead: a row per scenario with its **Overall** line and each laptop's
-cell, a column per laptop; the reports, titled *Benchmark: <scenario title>*, are in the report
-job's summary and the `benchmark-report` artifact.
 
 ### Reading the results
 
@@ -326,9 +284,8 @@ A walk-in measures content that loads during play instead of behind the loading 
 - **Where to start:** arrive with `--position` more than the load distance from the target scene,
   so it loads on the way. Walking never raises the backdrop; only a teleport or a realm change
   does.
-- **Start on an empty parcel or an SDK7 scene.** The explorer never starts an SDK6 scene (no
-  `runtimeVersion` 7 in its metadata), so a run that arrives inside one never leaves the backdrop
-  and fails at the 300 s arrive timeout.
+- **An SDK6 scene is a valid start.** A scene with no `runtimeVersion` 7 in its metadata starts
+  through the SDK6 adapter built into the Explorer, and the backdrop lifts as for an SDK7 scene.
 - **How the walk is done:** it sets the position on the ground plane each frame
   (`src/autopilot/walk.rs`), so no wall stops it and every run takes the same path; the physics
   keeps the height.
@@ -444,7 +401,7 @@ and `AutopilotPhase`.
     without one gets no row for it.
 - Both formats live once in `crates/perf_output/src/format.rs`; the desktop sinks and the page's
   stream take its bytes unchanged. The log layer first replaces every credential in a message or
-  a category with `REDACTED` (`crates/perf_output/src/scrub.rs`): `access_token=` values, string
+  a category with `REDACTED` (`crates/common/src/scrub.rs`): `access_token=` values, string
   fields named `access_token`, `accessToken`, `privateKey`, `private_key` or `signature`, and
   base64 blobs that decode to text naming a private key. The log is the run's artifact, so what
   logs it cannot leak a room token or an identity. On web a panic's block comes from the engine's
@@ -564,8 +521,8 @@ the reset page's two (`reset`, `reset-done`) under `/__perf/`:
   to scrub after a trap.
 - The bytes equal what the desktop writes to `--csv` and `--log-file`.
 - One runner serves every build of a leg, and their web apps come from different commits: a
-  change to this protocol keeps the receiver accepting the oldest sender it measures, the latest
-  release's, which can be weeks older than main ([The latest release](#the-latest-release)).
+  change to this protocol must preserve compatibility with those senders. A new PR sender must
+  work with the receiver built from main.
 - Serve with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy:
   require-corp` and `Cross-Origin-Resource-Policy: cross-origin`, as set by the benchmark
   runner in `local-harness/benchmark/src/server.rs`, in a visible Chrome window: a hidden
@@ -581,10 +538,9 @@ receiver change together. CI's *Test Suite* builds it on each platform it runs a
 and on a PR only for a [platform input](platforms.md) or `ci:macos`. A draft PR does not run the
 Test Suite, so it uploads no runner until it is marked ready for review. Other PRs that run the Test
 Suite, including one confined to `perf_stream.js` or `sso.ts` (which the runner's tests read),
-build only the Linux runner; one confined to other web files builds none. The workflow takes the
-missing runners from main. A draft that changes the sender or the runner is then measured with the
-runner of main, which is not the receiver of its sender: read its benchmark only after the PR is
-ready for review.
+build only the Linux runner. A change confined to other web files builds none. The private
+benchmark selects its native tools from successful main pushes, including when it measures a
+PR web app. Use a matching locally built runner to develop a stream format change.
 
 | Command | Does |
 | --- | --- |
@@ -626,7 +582,7 @@ cargo build -p benchmark --release
 `--base` is optional: without it the section shows the change build alone, with the "No Baseline
 run produced data" note. `--release <folder|zip|url>` adds the latest release as a third build and
 its table; a release whose download, unzip or warm-up fails is left out with a warning and
-`release_not_measured.txt`, as in the workflow, while a `--release` that is no folder, `.zip` or URL stops the leg, as a
+`release_not_measured.txt`, while a `--release` that is no folder, `.zip` or URL stops the leg, as a
 mistyped `--base` does.
 
 **The server** listens on `127.0.0.1` and `::1` only. The port is fixed (`--port`, `PERF_PORT`):
@@ -696,13 +652,13 @@ the stream, to check a leg
 without a Bevy build: `benchmark run --app <path to it>`; `--query fake=<mode>` selects a failing
 page (the modes are listed at the top of its script), and `build-info.json` beside the page sets
 the fake CPU time and error count, so two copies of the folder with different values make a fake
-A/B for `leg`. The workflow's resolver has its own tests, with the GitHub API faked
-([`tooling/tests/test_benchmark_inputs.py`](../../../../tooling/tests/test_benchmark_inputs.py)).
+A/B for `leg`. The [dispatcher tests](../../../../tooling/tests/test_benchmark_dispatch.py)
+exercise revision and artifact validation with a simulated GitHub API.
 
 ## Bevy variant coverage
 
 How much of the content abgen's Bevy variants (`crates/ipfs/src/bevy_variants`) cover, and what
-they save, measured by hand on a fleet laptop: one web app is both builds of a leg, *Change* with
+they save, measured on your own machine: one web app is both builds of a leg, *Change* with
 its variants and *Baseline* with `?bevyVariants=off`, interleaved, every run from a cold content
 cache. Each stop of the route is a leg of its own, standing at the spawn point for the 90 s:
 
@@ -714,8 +670,9 @@ cache. Each stop of the route is a leg of its own, standing at the spawn point f
 | `meta-gamimall` | Meta GamiMall | 1,95 |
 
 The three scenes after Genesis Plaza are busy SDK7 scenes of different sizes and numbers of content
-files, so each content type is read in quantity. Each stop is in the `main` realm; an SDK6 scene never leaves the loading backdrop ([Launch
-options](#launch-options)), so a replacement stop must be an SDK7 scene.
+files, so each content type is read in quantity. Each stop is in the `main` realm. An SDK6 scene
+starts too, but it runs through the adapter, so a replacement stop that is meant to compare with
+these must be an SDK7 scene.
 
 ```bash
 # macOS, from rendering/bevy-explorer/source; the same loop runs in Git Bash on Windows
@@ -745,257 +702,9 @@ refused or failed) and in the debug panel's
 warm-ups of up to 300 s and six runs of up to 480 s each, with their settles; a run usually ends
 soon after its 90 s.
 
-## The workflow
-
-[`bevy-explorer-benchmark.yml`](../../../../.github/workflows/bevy-explorer-benchmark.yml)
-(*Bevy Explorer / Benchmark*) and the leg it calls once per laptop and scenario,
-[`bevy-explorer-benchmark-leg.yml`](../../../../.github/workflows/bevy-explorer-benchmark-leg.yml).
-They use `GITHUB_TOKEN` only, with no permission at the top and each job's own:
-
-| Job | Runs on | Permissions | Does |
-| --- | --- | --- | --- |
-| *Inputs* (`setup`) | GitHub-hosted | read contents, actions, pull requests, deployments | Runs [`tooling/benchmark-inputs.py`](../../../../tooling/benchmark-inputs.py) on the event: decides whether the benchmark runs and finds the builds, the runners and the legs. |
-| *Notice* | GitHub-hosted | write pull requests | For a pull request, when nothing runs and setup left notes, writes them into the performance section (*Not run*). |
-| *Running* | GitHub-hosted | write pull requests | When a pull request's benchmark runs, sets the performance section to *Running* with the run, the builds and the legs. |
-| *Queue watchdog* | GitHub-hosted | write actions, pull requests | Cancels the run when a leg never starts, saying so in the job summary and, for a pull request, the performance section ([The fleet](#the-fleet)). |
-| `<label> (<scenario>)` / *Chrome* (`leg`) | the laptop | read actions | [What a leg runs](#what-a-leg-runs); a failed leg does not stop the others. |
-| *Report* (`gather`) | GitHub-hosted | read actions | Unless the run was cancelled: downloads every `benchmark-result-*` and the Linux runner, writes a report per scenario and the comment's text, and uploads them as `benchmark-report`. |
-| *Post* | GitHub-hosted | write pull requests | Unless the run was cancelled, after a report: downloads `benchmark-report`, puts a badge read from the reports' *Overall* lines above the comment's text and writes it into the performance section. |
-| *Regression issue* | GitHub-hosted | write issues | For main, unless the run was cancelled, after a report: opens or updates the [regression issue](#the-regression-issue); fails on a report without data. |
-
-The jobs that write to the pull request use the repository's
-[`bevy-explorer-ci-status`](../../../../.github/actions/bevy-explorer-ci-status/action.yml) action, which keeps
-the one CI status comment per pull request and replaces only the *performance* section
-([CI status comment](../../../../apps/bevy-explorer/README.md#bevy-explorer-ci-status)); they check out
-only the action, at the workflow's own commit.
-
-**The artifacts.** In each name `<sha>` is the commit the CI run built: for a pull request's run,
-its merge commit.
-
-| Artifact | Holds | Uploaded by |
-| --- | --- | --- |
-| `bevy-explorer-web-<sha>` | the web app, `apps/bevy-explorer/dist/web/`, with its `build-info.json` | CI's web job; 90 days on main, 7 otherwise |
-| `bevy-explorer-benchmark-<os>-<arch>-<sha>` | the `benchmark` binary | CI's *Test Suite* ([The runner](#the-runner)) |
-| `benchmark-result-<scenario>--<label>` | a leg's `runs_on.txt` and run files | the leg; 90 days for main, 7 for a pull request |
-| `benchmark-report` | the reports, `report.md`, and the comment's text, `comment.md` | the report job; 90 days for main, 7 for a pull request |
-
-**What setup finds**, after the checks in [How a run starts](#how-a-run-starts):
-
-- **The change:** the newest passed CI run of the change commit (a pull request's run, or a manual
-  CI run of its branch) and its web app: the run's one artifact named `bevy-explorer-web-` and a
-  40-character commit.
-- **The base:** the newest passed `push` run on main that still has a web app, among the latest
-  100; with `base_sha`, a passed main run of that commit. For main, the change is that newest main
-  build and the base the latest release's.
-- **The latest release** ([The latest release](#the-latest-release)): for main, the base; for a
-  pull request, a third build when it can be measured.
-- **The runners,** for each operating system the legs need and for Linux, which writes the report:
-  from the change run when it has one, so a pull request that changes the runner is measured with
-  its own, else from main's runs, searched as for the base (for main, main's newest push run that
-  has it, which may be the release's; a given `change_sha`'s run is never searched: the runner reads
-  both builds' files). A laptop whose operating system has no
-  runner is left out, with a note in the report; without a Linux runner nothing runs.
-- **The scenarios:** the first of [the list](#scenarios), or all of them for the suite (the label
-  on the pull request, or a manual run's `suite`).
-- **The legs:** each scenario on each of the fleet's laptops that `BENCHMARK_ENABLED_RUNNERS`
-  enables, scenario by scenario, each with its runner, the web apps and the scenario's realm and
-  page parameters; the laptops' labels, which each report expects; and the runs per build.
-
-### The latest release
-
-The latest release is the web app every player gets at decentraland.org/play. *Bevy Explorer /
-Manual CDN rollout* (`bevy-explorer-rollout-manual.yml`) records each rollout as a GitHub deployment
-to the `org` environment, whose payload names the package `@dcl-regenesislabs/bevy-explorer-web`
-(`prefix`), the path (`play`), the rollout percentage and the npm version,
-`<semver>-<CI run ID>.commit-<short commit>`. Pull requests and main resolve it the same way:
-
-1. Among the `org` deployments, newest first and read 100 a page up to 10 pages, the first of
-   that package at `play` and 100% that `github-actions[bot]` created as a `dcl/set-rollout` task
-   (the rollout workflow's token and action), and whose newest *success* status no *failure* or
-   *error* follows (a newer rollout may mark it *inactive*; it stays the release). A partial
-   rollout, a failed one, one still in progress or a record made by hand is not the release.
-2. Its version names the *Bevy Explorer / CI* run that stamped and published the package; the
-   deployment's own commit is only where the rollout was dispatched from. That run must be a
-   `push` or `workflow_dispatch` run of this repository whose commit starts with the short commit.
-   Neither its status nor its conclusion counts: a release may roll out while its run is still
-   going, and jobs cancelled or a guard failed after the publish leave the web app intact.
-3. That run's `bevy-explorer-web-<sha>` artifact is the release build, and its `build-info.json`
-   must say the engine is optimized, as for the change and the base. CI keeps a main build's web
-   app 90 days.
-
-The callers differ only in what an unusable release means:
-
-- **Main** compares with the release, so a run of main that cannot use it fails with the reason
-  ([How a run starts](#how-a-run-starts)). A newest release whose version names no CI run fails
-  too, rather than fall back to an older release.
-- **A pull request** compares with it beside the base. When a step fails (no rollout yet, a
-  version that names no run, an expired or unoptimized build, a failed GitHub API read) or the
-  release is the base build itself, the legs measure the change and the base only, and a note in
-  the report says why the release was not compared. A response of an unexpected shape fails
-  setup instead. Each leg gets the artifact and its run; the report header names the version and
-  the commit. On a laptop, a release download, unzip or warm-up that fails drops the release from
-  that leg only: `benchmark measure` gets `RELEASE_NOT_MEASURED` and writes
-  `release_not_measured.txt`, and the report says in that section that the release was not
-  measured there. Setup downloads up to three web app zips (change, base, release) and has 20
-  minutes.
-
-**The report job** moves each scenario's leg artifacts into a folder of their own and runs
-`benchmark report` on each, in the list's order, with `RUN_NAME` (the scenario's heading),
-`PR_NUMBER`, `CHANGE_DESCRIPTION` (`#<pr> at <commit>` or `main at <commit>`), `BASE_DESCRIPTION` (`main at <commit>` or `release <version> at <commit>`),
-`RELEASE_DESCRIPTION` (the optional third build for PRs), `RUN_URL`, `EXPECTED_RUNS`,
-`EXPECTED_LABELS` and `REPORT_MACHINES`. It appends setup's notes,
-copies the reports to the job summary, writes the comment's text ([The report](#the-report)) and
-uploads both, with exit code 2 as a job output when no scenario's report has data, else 0. The
-post job then puts a badge above the comment's text, read from the reports' **Overall** lines, a
-regression in any scenario first (*Regression*, *Improved*, *No change*, *Not compared*; *No data*
-on exit 2), and writes it into the performance section. The action truncates a section over
-12000 characters with a note, so the full reports stay in the report job's summary and the
-`benchmark-report` artifact; a write it cannot confirm after five attempts warns and does not fail
-the job. A run without data (exit 2) is written, then fails the post job. A cancelled run, by the watchdog or by a newer
-run of the pull request, writes no report, so the section keeps what the watchdog or the newer
-run wrote.
-
-**The label trigger.** `pull_request_target` runs the workflow file of main, as `workflow_run` and
-`workflow_dispatch` do, and the workflow checks out nothing of the pull request's branch: its legs
-take only the web apps and runners CI built, as for any other run. Setup's condition and the
-concurrency group admit only the `performance-suite` label on a pull request from this
-repository, so other labels and forks start nothing.
-
-<a id="the-regression-issue"></a>**The regression issue.** For a run of main, a report whose **Overall** line is 🔴 (the
-[verdict](#reading-the-results) threshold) opens the one open issue titled *Bevy Explorer:
-performance regression on main against the latest release* that this workflow opened (an issue of
-the same title opened by anyone else is ignored), or, when it is open, replaces its body
-with the newest report and comments with the run. A run that measures the same pair of commits
-again, a nightly while main has no new web build, replaces the report without a comment. A manual run that names `change_sha` or
-`base_sha` uses an issue titled after its own comparison instead. Close it once main is back within the threshold;
-the next regression opens a new one. A report longer than an issue holds points to the run's
-`benchmark-report` artifact instead.
-
-**Trust.** This repository is public. Benchmark legs execute the selected revision's app and may execute its runner. Before enabling self-hosted runners, verify the current workflow event filters, ref selection, token permissions and runner-group access. Keep untrusted PR code off persistent machines that hold credentials or can reach private resources. Fork filtering alone does not establish trust in a same-repository branch. Use an explicitly reviewed revision and an isolated runner environment. Jobs that consume untrusted artifacts must not gain write permissions; a comment-only job must treat the report as data. Repository settings and runner authorization require an administrator's verification, not an assumption from this guide.
-
-## The fleet
-
-| Runner label | OS | Report section |
-| --- | --- | --- |
-| `intel-i5` | Windows | Intel Core i5 (Chrome) |
-| `apple-m1` | macOS | Apple M1 (Chrome) |
-| `amd-ryzen-3` | Windows | AMD Ryzen 3 (Chrome) |
-| `intel-i3` | Windows | Intel Core i3 (Chrome) |
-| `framework-13-i7` | Windows | Framework 13 i7 (Chrome) |
-
-A laptop's leg is labelled `<runner label>-chrome`. A new laptop needs its label and operating
-system in `FLEET` (`tooling/benchmark-inputs.py`) and its name in `MACHINES`
-(`local-harness/benchmark/src/report/render.rs`).
-
-**Repository variables** (Settings → Secrets and variables → Actions → Variables):
-
-- `BENCHMARK_ENABLED_RUNNERS`: the labels of the laptops that are online, for example
-  `intel-i5,apple-m1`. Unset or empty means every laptop, so it can never silently turn the
-  benchmark off. The match is a substring check, so any separator works. Clear it when the whole
-  fleet is online. `none`, in any letter case, turns the benchmark off, and pull requests that
-  compile the engine then skip wasm-opt; any other value that names no laptop turns it off and
-  keeps them optimized.
-- `BENCHMARK_RUNS`: measured runs per build, 1 to 3; 3 when unset. A manual run's `runs` overrides
-  it.
-- `BENCHMARK_QUEUE_TIMEOUT_MINUTES`: the watchdog's limit, 150 when unset: longer than a leg's
-  135-minute job, so a leg queued behind another run's leg on the same laptop is not cancelled.
-
-**The watchdog.** A leg sent to an offline, stuck or busy laptop waits in the queue, and a job's
-timeout counts only once it starts. A laptop runs one job at a time, a suite's legs one after
-another, so the watchdog waits per laptop: the *Queue watchdog* job reads, every few minutes, the
-jobs of this run and of every other benchmark run in progress, and when a laptop with a leg of this
-run still to start has run no benchmark job, of this run or another (a suite of another pull
-request included), for `BENCHMARK_QUEUE_TIMEOUT_MINUTES` (since it was last seen running one, or
-since the watchdog first saw it waiting), it sets the performance section to *Cancelled* with a
-message naming the laptop and cancels the run. A job of the other repository that uses the fleet
-is not visible to it, so it counts against the limit. A read that fails (the token's rate limit,
-say) moves no laptop toward the limit, and before this run's own jobs are first read, the time
-counts only while none of its laptops is seen busy. The reads come at most every three minutes,
-as each costs a call per benchmark run in progress. After 340 minutes the watchdog stops watching
-with a warning instead of reaching GitHub's six-hour job limit, and the legs' own timeouts apply.
-Cancelling the run stops every leg, the healthy laptops' included, and writes no report: in a
-suite, what the other laptops measured so far is lost. The message says the laptop is
-offline, stuck or busy with another job, and suggests *Re-run
-failed jobs* once it is free, which keeps the legs that finished and their results, raising
-`BENCHMARK_QUEUE_TIMEOUT_MINUTES`, or leaving the laptop out of `BENCHMARK_ENABLED_RUNNERS`. It
-ends when every job has started. The limit is generous because a laptop busy with another job, of
-either repository that uses the fleet, also keeps a leg queued. A leg that starts and hangs is
-stopped by its own timeouts ([What a leg runs](#what-a-leg-runs)).
-
-**Admin steps**, once:
-
-1. Register one runner per laptop, under its runner label, in an organization runner group whose
-   repository access is limited to the repositories that use the fleet: this one and the one that
-   holds unity-explorer's benchmark ([Setting up a Windows laptop](#setting-up-a-windows-laptop),
-   [Setting up a macOS laptop](#setting-up-a-macos-laptop)). One runner takes one job at a time,
-   so jobs from both repositories queue behind each other and never measure at once.
-2. Verify the public repository's Actions approval policy and restrict self-hosted runner access to reviewed workflows and revisions. Do not enable untrusted fork jobs on the persistent fleet. Record the administrator's verification privately before enabling the benchmark.
-3. Set `BENCHMARK_ENABLED_RUNNERS`, and `BENCHMARK_RUNS` or `BENCHMARK_QUEUE_TIMEOUT_MINUTES` when
-   the defaults do not fit.
-
-**Laptop prerequisites:** Google Chrome; a logged-in desktop session, unlocked, with the screen
-on, since Chrome's window must stay visible; the runner's job-started hook that empties the
-workspace before each job (the leg also empties its own folders and run files); and port 18742
-free on loopback (`PERF_PORT` in the runner's environment moves it, on a Windows that reserves the
-port). The Chrome profile is the runner account's ([The runner](#the-runner)).
-
-### Setting up a Windows laptop
-
-1. **Install Windows cleanly**, with local accounts only, so no bundled or cloud-account software
-   runs during a measurement. Put the laptop on a guest network if you can, so a job cannot reach
-   other computers. Give the administrator account a strong random password: a job could try to
-   crack it.
-2. **Tune it for stable measurements:** never sleep, never turn the screen off, keep the lid open;
-   mute the microphone and speakers and set the brightness to its minimum. Make the firewall
-   block apps without asking, so no prompt opens over Chrome's window: the runner and Chrome need
-   only outgoing connections and loopback.
-3. **Create the runner account:** a separate account without administrator rights, with a strong
-   random password, that logs in automatically
-   ([Microsoft's instructions](https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon)).
-   Logged in as it, allow PowerShell scripts (Settings, in the developer settings).
-4. **Install Google Chrome.**
-5. **Install the GitHub runner** as the runner account, following GitHub's instructions for an
-   organization runner, and configure it in the fleet's runner group with
-   `config.cmd --runnergroup <group> --no-default-labels --labels <runner label>`, so it takes
-   only the jobs meant for it. One runner per laptop.
-6. **Empty the workspace before each job.** As the administrator, make a folder the runner account
-   can read and execute but not write, for example `<runner-root>/scripts`, holding
-   `job_started.ps1`:
-
-   The hook must resolve the assigned job workspace to an absolute path, verify it
-   is beneath the dedicated runner work directory and contains no shared state,
-   then remove only that job workspace's contents. Fail if validation fails;
-   never rely on the hook's current directory for a recursive cleanup.
-
-7. **Start the runner at login, with the hook:** a start script, for example on the desktop,
-
-   ```bat
-   cd /d <runner-root>
-   set ACTIONS_RUNNER_HOOK_JOB_STARTED=%CD%\scripts\job_started.ps1
-   run.cmd
-   ```
-
-   and a shortcut to it in the Start menu's Startup folder.
-
-### Setting up a macOS laptop
-
-1. **Configure macOS:** a guest network if you can; a strong random password on the administrator
-   account; never sleep, never turn the display off, keep the lid open; microphone and speakers
-   muted, brightness at its minimum.
-2. **Create the runner account:** a separate standard account with a strong random password,
-   which logs in automatically (verify it under [Validation and acceptance](#validation-and-acceptance)).
-3. **Install Google Chrome** in `/Applications`.
-4. **Install the GitHub runner** as the runner account, following GitHub's instructions for an
-   organization runner, and configure it in the fleet's runner group with
-   `./config.sh --runnergroup <group> --no-default-labels --labels apple-m1`. One runner per
-   laptop.
-5. **Empty the workspace before each job:** a job-started hook as on Windows, a shell script the
-   runner account can read and execute but not write, named in `ACTIONS_RUNNER_HOOK_JOB_STARTED`.
-6. **Start the runner at login, with the hook** (verify it under [Validation and acceptance](#validation-and-acceptance)).
-
 ## Validation and acceptance
 
-Record current run evidence and open work in the task report. Before claiming a platform
+Record the selected revisions, workload, hardware and run results in the task report. Before claiming a platform
 or fleet setup works, verify it at the selected revision:
 
 - Exercise fake-app success, shell, storage, panic and give-up paths; compare
@@ -1004,9 +713,9 @@ or fleet setup works, verify it at the selected revision:
 - Run a complete baseline/change leg and generate its report. Account for every
   measured run, warm-up, timeout, cancellation and exception.
 - Verify workflow triggers, artifact selection, runner labels and permissions,
-  shell setup, watchdog behavior, report publication and cancellation on the
-  actual configured runners.
-- Test runner login and workspace-cleanup hooks on each supported OS.
+  report publication and cancellation during the [private pilot](#set-up-and-pilot).
+- In performance-testing, verify that each laptop opens Chrome in a visible logged-in session
+  and that its workspace cleanup runs before the measurement.
 - For GPU time, verify a known workload, unavailable-query handling and heavier
   workloads on each graphics backend. Keep these results separate from CPU and
   frame-time measurements; a pass on one backend does not establish another.

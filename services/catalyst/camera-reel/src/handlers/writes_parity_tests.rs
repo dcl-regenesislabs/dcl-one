@@ -1,5 +1,6 @@
 use super::*;
 use crate::dto::{ScreenRect, User};
+use crate::storage::Storage;
 use std::sync::Arc;
 
 async fn state(pool: sqlx::PgPool) -> (SharedState, std::path::PathBuf) {

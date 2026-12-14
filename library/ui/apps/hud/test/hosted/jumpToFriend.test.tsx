@@ -1,6 +1,6 @@
 // Jump to Location: offered for a friend who is not offline — in the profile card (the friend row's
 // menu, chat names, nametags, the voice panel), on the friend row, and in the passport — and it
-// travels to where the friend is, as unity-explorer does.
+// travels to where the friend is.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -14,6 +14,8 @@ import { resetPopups } from '../../design'
 import { locateFriend, type FriendLocation } from '@explorer-core/features/friends/friendLocation'
 import type { EngineSession, FriendsState } from '../../features/session/useEngineSession'
 import type { Friend } from '@explorer-core/engine/protocol'
+import { pending, sessionId } from '@explorer-core/lib/analytics'
+import { friendJoined, lobbyOpened } from '@explorer-core/features/lobby/lobbyAnalytics'
 
 vi.mock('@explorer-core/features/friends/friendLocation', () => ({ locateFriend: vi.fn() }))
 
@@ -50,6 +52,26 @@ describe('jumpToFriend', () => {
     expect(await jumpToFriend(map, '0xf')).toBeNull()
     expect(map.teleportToPlace).not.toHaveBeenCalled()
     expect(map.changeRealm).not.toHaveBeenCalled()
+  })
+
+  it('uses the same source, startup and position fields across surfaces, with the historical lobby receiver', async () => {
+    const map = { teleportToPlace: vi.fn(), changeRealm: vi.fn() }
+    vi.mocked(locateFriend)
+      .mockResolvedValueOnce({ kind: 'parcel', x: -9, y: 4 })
+      .mockResolvedValueOnce({ kind: 'world', world: 'boedo.dcl.eth' })
+    const from = pending().length
+    lobbyOpened(true)
+    friendJoined('0xf', { x: -9, y: 4 })
+    friendJoined('0xf')
+    await jumpToFriend(map, '0xf', 'friends_panel')
+    await jumpToFriend(map, '0xf', 'passport')
+
+    expect(pending().slice(from).filter((event) => event.event === 'jump_to_friend_clicked').map((event) => event.properties)).toEqual([
+      { source: 'lobby', is_startup: true, friend_position: '(-9, 4)', receiver_id: '0xf', session_id: sessionId() },
+      { source: 'lobby', is_startup: true, receiver_id: '0xf', session_id: sessionId() },
+      { source: 'friends_panel', is_startup: false, friend_position: '(-9, 4)', session_id: sessionId() },
+      { source: 'passport', is_startup: false, session_id: sessionId() }
+    ])
   })
 
   it('a second jump drops the first one still looking up', async () => {
@@ -90,11 +112,6 @@ describe('profile card', () => {
         {card('0xstranger')}
       </>
     )
-    expect(screen.queryByRole('button', { name: 'Jump to Location' })).toBeNull()
-  })
-
-  it("is not on the community card's member menu", () => {
-    withSession(<ProfileCard userId="0xf" x={10} y={10} context="community" onClose={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Jump to Location' })).toBeNull()
   })
 })

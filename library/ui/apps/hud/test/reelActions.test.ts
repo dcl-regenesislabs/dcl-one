@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
+import { createElement, type ReactElement } from 'react'
 import { expectConsoleOutput } from '@explorer-core/test/console'
 
 const { native, showToast } = vi.hoisted(() => ({ native: { value: false }, showToast: vi.fn() }))
 vi.mock('@hud-host', async (original) => ({ ...(await original<object>()), isNativeHud: () => native.value }))
 vi.mock('../design', async (original) => ({ ...(await original<object>()), showToast }))
 
-const { REEL_MESSAGES, downloadReel, shareReelToX, shareToXUrl } = await import('../features/gallery/reelActions')
+const { REEL_MESSAGES, confirmReelDelete, downloadReel, reelZipName, shareReelToX, shareToXUrl, withImageExtension } = await import('../features/gallery/reelActions')
+const { PopupHost } = await import('../design')
 const { useOwnReelActions } = await import('../features/gallery/useOwnReelActions')
 
 type Listener = (payload: unknown) => void
@@ -115,6 +116,57 @@ describe('downloadReel', () => {
       await done
       expect(toasts()).toEqual([REEL_MESSAGES.failure])
     })
+  })
+})
+
+describe('withImageExtension', () => {
+  it.each([
+    ['800', 'image/jpeg', '800.jpg'],
+    ['800', '', '800.jpg'],
+    ['800', 'image/png', '800.png'],
+    ['800', 'image/webp; charset=binary', '800.webp'],
+    ['800', 'text/html', '800.jpg'],
+    ['abc-123.jpg', 'image/jpeg', 'abc-123.jpg'],
+    ['pic.PNG', 'image/jpeg', 'pic.PNG'],
+    ['photo', 'image/jpeg', 'photo.jpg']
+  ])('names %s (%s) %s', (name, type, expected) => {
+    expect(withImageExtension(name, type)).toBe(expected)
+  })
+})
+
+describe('reelZipName', () => {
+  it('names the zip for the local date', () => {
+    expect(reelZipName(new Date(2026, 11, 3, 23, 59))).toBe('decentraland-photos-2026-12-03.zip')
+    expect(reelZipName(new Date(2027, 0, 9, 0, 1))).toBe('decentraland-photos-2027-01-09.zip')
+  })
+})
+
+describe('confirmReelDelete', () => {
+  it('asks about the one photo, or about N photos for a batch', async () => {
+    render(createElement(PopupHost))
+    for (const [count, title] of [
+      [undefined, 'Are you sure you want to permanently delete this photo?'],
+      [1, 'Are you sure you want to permanently delete this photo?'],
+      [5, 'Are you sure you want to permanently delete 5 photos?']
+    ] as const) {
+      let answer!: ReturnType<typeof confirmReelDelete>
+      act(() => {
+        answer = confirmReelDelete(count)
+      })
+      expect(await screen.findByText(title)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'DELETE' }))
+      expect(await answer).toBe(true)
+    }
+  })
+
+  it('resolves false when the player cancels', async () => {
+    render(createElement(PopupHost))
+    let answer!: ReturnType<typeof confirmReelDelete>
+    act(() => {
+      answer = confirmReelDelete(3)
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'CANCEL' }))
+    expect(await answer).toBe(false)
   })
 })
 

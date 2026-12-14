@@ -1,0 +1,458 @@
+/* The AvatarShape panel (Figma `avatar-shape`, Creator Tools · Avatar Shape Component). */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* the design's 10px inset, inside the inspector card's 12px padding */
+  margin: 0 -2px;
+}
+
+.preview {
+  height: 250px;
+  overflow: hidden;
+  border-radius: var(--shape-borderRadiusLarge);
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: normal;
+}
+
+.callout {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--shape-borderRadiusMedium);
+  background: var(--fill-3);
+  color: var(--sub-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.warning {
+  margin: 0;
+  color: var(--palette-warning-light);
+  font-size: 12px;
+}
+
+/* Field labels: body/xs in Pearl, with the help icon beside them. */
+.fieldLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pearl);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* The panel's fields are Figma `editor/input`: Onix, 26px, radius 6. */
+:global(.Text.Field).nameTag :global(.InputContainer) {
+  background-color: var(--palette-neutral-onyx);
+  border-color: var(--palette-neutral-onyx);
+}
+
+:global(.Text.Field).nameTag :global(.InputContainer .input) {
+  color: var(--palette-neutral-gray4);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.suffix {
+  color: var(--ui-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.pair {
+  display: flex;
+  gap: 10px;
+}
+
+.pairCell {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.colorField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--palette-neutral-onyx);
+  border-radius: var(--r-control);
+  background: var(--palette-neutral-onyx);
+  color: var(--palette-neutral-gray4);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.colorField:hover {
+  border-color: var(--base-09);
+}
+
+.colorField[aria-expanded="true"] {
+  border-color: var(--palette-neutral-softWhite);
+}
+
+.colorValue {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+
+.swatch {
+  display: block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--palette-whiteTransparent-soft);
+  border-radius: 4px;
+}
+
+/* An unset colour on the Player: the profile's, struck through. */
+.swatch[data-unset] {
+  background-image: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    var(--palette-neutral-softWhite) calc(50% - 1px),
+    var(--palette-neutral-softWhite) calc(50% + 1px),
+    transparent calc(50% + 1px)
+  );
+}
+
+.swatchButton {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-control);
+  background: transparent;
+  cursor: pointer;
+}
+
+.swatchButton .swatch {
+  width: 20px;
+  height: 20px;
+}
+
+.swatchButton:hover,
+.swatchButton[aria-expanded="true"] {
+  background: var(--white-10);
+}
+
+.resetColor {
+  padding: 4px 8px;
+  border: 1px solid var(--white-10);
+  border-radius: var(--r-control);
+  background: var(--palette-neutral-onyx);
+  color: var(--palette-neutral-softWhite);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.resetColor:hover {
+  background: var(--gray-0);
+}
+
+/* Wearables and animation: one drop target for Local Assets. */
+.dropZone {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--shape-borderRadiusMedium);
+}
+
+.dropZone[data-drop] {
+  margin: -4px;
+  padding: 4px;
+  outline: 1px dashed var(--ui-designer-control-accent);
+}
+
+.dropZone[data-drop="over"] {
+  background: var(--selected-row);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+}
+
+.sectionTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--palette-neutral-softWhite);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+}
+
+/* editor/xxs-strong-caps in Silver. */
+.groupTitle {
+  color: var(--palette-neutral-gray3);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.addButton,
+.slotAction,
+.slotRemove {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  color: var(--palette-neutral-softWhite);
+  cursor: pointer;
+}
+
+.addButton {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--palette-neutral-gray3);
+  font-size: 16px;
+}
+
+.addButton:hover,
+.addButton[aria-expanded="true"] {
+  background: var(--white-10);
+}
+
+/* Figma `wearable-slot-row`: White 5, 44px, radius 6, padding 0 8, gap 10. */
+.slotRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: var(--r-control);
+  background: var(--palette-whiteTransparent-faint);
+}
+
+.slotRow:hover {
+  background: var(--white-10);
+}
+
+.slotRow[data-active] {
+  box-shadow: inset 0 0 0 1px var(--palette-neutral-softWhite);
+}
+
+.slotMain {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.slotMain:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--r-control);
+}
+
+.slotThumb {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+  color: var(--palette-neutral-gray3);
+  font-size: 18px;
+}
+
+.slotThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.slotText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.slotLabel,
+.slotName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.slotLabel {
+  color: var(--palette-neutral-gray3);
+}
+
+.slotName {
+  color: var(--palette-neutral-softWhite);
+}
+
+.slotLabel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Figma `button-icon` xxs: a 16px round hit area around the 10px System/Orange glyph. */
+.slotWarning {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--warning);
+}
+
+.slotWarningIcon {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+
+/* InfoTooltip greys and whitens its trigger's svg; this one stays System/Orange. */
+.slotWarning :global(.InfoTooltipTrigger) > svg.slotWarningIcon {
+  color: var(--warning);
+}
+
+.slotAction {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-control);
+  background: transparent;
+  font-size: 16px;
+}
+
+.slotAction:hover {
+  background: var(--white-10);
+}
+
+/* Figma `close-button`, subtle-sm: 16px, White 5 (White 20 on hover), a thin cross. */
+.slotRemove {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--palette-whiteTransparent-faint);
+  color: var(--palette-neutral-gray3);
+  font-size: 12px;
+}
+
+.slotRemove:hover {
+  background: var(--palette-whiteTransparent-soft);
+}
+
+.addButton:focus-visible,
+.slotAction:focus-visible,
+.slotRemove:focus-visible,
+.swatchButton:focus-visible,
+.colorField:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.divider {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--white-10);
+}
+
+/* The + menu of a group: icon and name per slot (Figma `regular/menu`). */
+.menu {
+  position: fixed;
+  z-index: 1060;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  border: 1px solid var(--palette-whiteTransparent-faint);
+  border-radius: var(--shape-borderRadiusLarge);
+  background: var(--palette-neutral-onyxDark1);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12.5px);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--shape-borderRadiusMedium);
+  background: transparent;
+  color: var(--palette-neutral-softWhite);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  outline: none;
+  background: var(--white-10);
+}
+
+.menuIcon {
+  color: var(--palette-neutral-gray3);
+  font-size: 20px;
+}

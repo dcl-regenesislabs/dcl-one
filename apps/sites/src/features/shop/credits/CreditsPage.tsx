@@ -7,34 +7,33 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, Tag } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { CURRENCY, formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
-import { cancelCreditOrder, creditOrderPill, fetchUserCreditOrders, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";
-import { useCreditPacks } from "./hooks";
+import {
+  CARD_CLOSED,
+  cancelCreditOrder,
+  cardPurchasesOf,
+  cardRefusal,
+  creditOrderPill,
+  fetchUserCreditOrders,
+  resumeCreditOrder,
+  type CreditOrder,
+} from "@shop/credits/credits";
+import { useBalance, useCreditPacks } from "./hooks";
 import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
-import { packBonus, type CreditPack } from "@shop/credits/packs";
+import { packBonus, recommendedPackId, type CreditPack } from "@shop/credits/packs";
 import { createPackCheckout, pollCreditGrant } from "@dcl/one-ui/apps/shop/credits/payments";
 import { clearTopUpHandoffs, keepHandoffsOf, takeTopUpReturn } from "./returns";
-import packStack1 from "./assets/pack-stack1-512.webp?url";
-import packStack2 from "./assets/pack-stack2-512.webp?url";
-import packStack3 from "./assets/pack-stack3-512.webp?url";
-import packChest from "./assets/pack-chest-512.webp?url";
+import { bundledArtFor } from "./packArt";
 import creditCoin from "./assets/credit-coin.webp?url";
 import checkCircle from "./assets/check-circle.svg?url";
 import loaderLogo from "./assets/loader-logo.svg?url";
 import "./creditspage.css";
 
-const PACK_ART_ORDER = [packStack1, packStack2, packStack3, packChest];
-const PACK_ART: Record<string, string> = { pack_5: packStack1, pack_10: packStack2, pack_25: packStack3, pack_50: packChest };
-
-function bundledArtFor(pack: CreditPack, index: number): string {
-  return PACK_ART[pack.id] ?? PACK_ART_ORDER[index % PACK_ART_ORDER.length]!;
-}
-
-type Phase = "select" | "redirecting" | "processing" | "success" | "pending" | "error";
+type Phase = "select" | "redirecting" | "processing" | "success" | "pending" | "unconfirmed" | "error";
 
 const FAQ: { q: string; a: string }[] = [
   {
@@ -63,19 +62,10 @@ const FAQ: { q: string; a: string }[] = [
 function friendly(e: unknown): string {
   const err = e as { name?: string; message?: string; status?: number } | null;
   if (err?.name === "AbortError") return "You cancelled the request.";
+  const refused = cardRefusal(e);
+  if (refused) return CARD_CLOSED[refused];
   if (err?.status === 401 || /sign in/i.test(err?.message ?? "")) return "Sign in again to get Credits.";
   return "Something went wrong. You were not charged unless you finished paying; if you did, your Credits arrive on their own.";
-}
-
-function StarIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" className="shop-credits__star">
-      <path
-        fill="currentColor"
-        d="M12 17.275L7.85 19.775C7.667 19.892 7.475 19.942 7.275 19.925C7.075 19.908 6.9 19.842 6.75 19.725C6.6 19.608 6.483 19.463 6.4 19.288C6.317 19.113 6.3 18.917 6.35 18.7L7.45 13.975L3.775 10.8C3.608 10.65 3.504 10.479 3.463 10.287C3.422 10.095 3.434 9.908 3.5 9.725C3.566 9.542 3.666 9.392 3.8 9.275C3.934 9.158 4.117 9.083 4.35 9.05L9.2 8.625L11.075 4.175C11.158 3.975 11.288 3.825 11.463 3.725C11.638 3.625 11.817 3.575 12 3.575C12.183 3.575 12.362 3.625 12.537 3.725C12.712 3.825 12.842 3.975 12.925 4.175L14.8 8.625L19.65 9.05C19.883 9.083 20.067 9.158 20.2 9.275C20.333 9.392 20.433 9.542 20.5 9.725C20.567 9.908 20.579 10.096 20.538 10.288C20.497 10.48 20.392 10.651 20.225 10.8L16.55 13.975L17.65 18.7C17.7 18.917 17.683 19.113 17.6 19.288C17.517 19.463 17.4 19.609 17.25 19.725C17.1 19.841 16.925 19.908 16.725 19.925C16.525 19.942 16.333 19.892 16.15 19.775L12 17.275Z"
-      />
-    </svg>
-  );
 }
 
 function PackGrid({ packs, loading, onSelect }: { packs: CreditPack[]; loading: boolean; onSelect(pack: CreditPack): void }) {
@@ -97,6 +87,7 @@ function PackGrid({ packs, loading, onSelect }: { packs: CreditPack[]; loading: 
       </div>
     );
   }
+  const recommended = recommendedPackId(packs);
   return (
     <div className="shop-credits__grid">
       {packs.map((pack, i) => {
@@ -107,15 +98,14 @@ function PackGrid({ packs, loading, onSelect }: { packs: CreditPack[]; loading: 
             type="button"
             className="shop-credits__pack"
             data-testid="pack"
-            data-best={pack.bestValue ? "true" : undefined}
+            data-best={pack.id === recommended ? "true" : undefined}
             onClick={() => onSelect(pack)}
             aria-label={`${formatAmount(pack.credits)} for $${pack.usd.toFixed(2)}${bonus ? `, ${bonus.bonus} more than ${bonus.baseline} at the entry rate` : ""}`}
           >
-            {pack.bestValue ? (
-              <span className="shop-credits__badge">
-                <StarIcon />
+            {pack.id === recommended ? (
+              <Tag variant="featured" className="shop-credits__badge">
                 Recommended
-              </span>
+              </Tag>
             ) : null}
             <span className="shop-credits__pack-top">
               <span className="shop-credits__pack-heading">
@@ -289,6 +279,10 @@ function CreditsScreen() {
   const account = wallet.account;
   const qc = useQueryClient();
   const { packs, isLoading } = useCreditPacks();
+  // The node's card switch (`cardPurchases` on the wallet's balance read). Signed out, the packs show and a pick
+  // asks for sign-in; a balance that can't be read leaves the node's own refusal to say so.
+  const balance = useBalance(account);
+  const card = !account || balance.isError ? "open" : cardPurchasesOf(balance.data);
   const [phase, setPhase] = useState<Phase>("select");
   const [granted, setGranted] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -330,7 +324,7 @@ function CreditsScreen() {
           const back = takeTopUpReturn(Date.now(), orderId);
           if (back) {
             // A continued order comes back without paying: the buyer confirms again what is there now.
-            navigate(back.path, { state: { ...(back.confirmAgain ? {} : { resumeCheckout: true }), topUpOrder: orderId, ...(credits > 0 ? { creditsAdded: credits } : {}) } });
+            navigate(back.path, { state: { ...(back.confirmAgain ? {} : { resumeCheckout: true }), topUpOrder: orderId, ...(credits > 0 ? { creditsAdded: credits, ...(account ? { creditsFor: account.toLowerCase() } : {}) } : {}) } });
             return;
           }
           setPhase("success");
@@ -350,7 +344,7 @@ function CreditsScreen() {
           setPhase("error");
         } else {
           clearTopUpHandoffs();
-          setPhase("pending");
+          setPhase(result.status === "pending" ? "pending" : "unconfirmed");
         }
       } catch (e) {
         clearTopUpHandoffs();
@@ -358,7 +352,7 @@ function CreditsScreen() {
         setPhase("error");
       }
     },
-    [packs, services.client, qc, navigate],
+    [packs, services.client, qc, navigate, account],
   );
 
   useEffect(() => {
@@ -466,7 +460,13 @@ function CreditsScreen() {
                   </p>
                 ) : null}
 
-                <PackGrid packs={packs} loading={isLoading} onSelect={(p) => void startCheckout(p)} />
+                {card === undefined || card === "open" ? (
+                  <PackGrid packs={packs} loading={isLoading || card === undefined} onSelect={(p) => void startCheckout(p)} />
+                ) : (
+                  <p className="shop-credits__note" role="status" data-testid="credits-card-closed" data-card={card}>
+                    {CARD_CLOSED[card]}
+                  </p>
+                )}
               </div>
 
               {phase === "redirecting" ? (
@@ -537,16 +537,17 @@ function CreditsScreen() {
         </section>
       ) : null}
 
-      {phase === "pending" ? (
+      {phase === "pending" || phase === "unconfirmed" ? (
         <section className="shop-credits__outcome">
           <div className="shop-credits__pending" role="status" aria-live="polite" data-testid="credits-pending">
             <div className="shop-credits__pending-head">
-              <img src={checkCircle} alt="" width={32} height={32} />
-              <p>Your {CURRENCY.name} are on the way!</p>
+              {phase === "pending" ? <img src={checkCircle} alt="" width={32} height={32} /> : null}
+              <p>{phase === "pending" ? `Your ${CURRENCY.name} are on the way!` : "Payment confirmation unavailable"}</p>
             </div>
             <p className="shop-credits__pending-body">
-              Your payment went through. It’s taking a little longer than usual to confirm — your balance will update automatically as soon as it lands, no
-              need to pay again.
+              {phase === "pending"
+                ? "Your payment went through. Your balance will update automatically once the Credits are added."
+                : "We couldn’t confirm your payment yet. Check your recent purchases before trying again."}
             </p>
             <div className="shop-credits__actions" data-pad="true">
               <button type="button" className="shop-credits__action" data-variant="outline" onClick={() => navigate("/shop/items")}>

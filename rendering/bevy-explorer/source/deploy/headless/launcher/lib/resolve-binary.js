@@ -9,6 +9,7 @@ const path = require('path')
 const SUPPORTED = {
   'darwin arm64': 'darwin-arm64',
   'darwin x64': 'darwin-x64',
+  'linux arm64': 'linux-arm64',
   'linux x64': 'linux-x64',
   'win32 x64': 'win32-x64'
 }
@@ -51,6 +52,10 @@ function resolveBinary() {
   try {
     binDir = resolveFromPackage(key)
   } catch (err) {
+    // a release whose optional platform was not built does not name its package
+    if (!(`@dcl-regenesislabs/bevy-headless-server-${key}` in require('../package.json').optionalDependencies)) {
+      throw new UnsupportedPlatformError(`this release has no bevy-headless build for ${key}`)
+    }
     throw new MissingBinaryError(
       `@dcl-regenesislabs/bevy-headless-server-${key} is not installed. ` +
         `If your package manager skipped optional dependencies, reinstall with them enabled ` +

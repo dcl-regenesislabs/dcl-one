@@ -4,7 +4,7 @@ bevy-explorer builds bevy from upstream bevy 0.16.1 plus our changes. The reposi
 upstream commit and one patch file per change in `rendering/bevy-explorer/patches/bevy`, and
 Cargo takes the patched source as a commit of this repository (ADRs:
 [patches](../../../../docs/adr/2026-11-14-explorer-sources-as-patches.md),
-[commits](../../../../docs/adr/2026-11-15-explorer-patched-sources-as-git-commits.md)). Eighteen
+[commits](../../../../docs/adr/2026-11-15-explorer-patched-sources-as-git-commits.md)). Sixteen
 other sources are tracked the same way; this page is only about bevy, because that is where
 behaviour differs from stock and where a reader who knows bevy will otherwise be wrong.
 
@@ -65,6 +65,10 @@ across workers:
 - The DoF gather weights each sample by the ratio of its circle of confusion to the gathering
   pixel's, so sharp neighbours don't smear into a blurred pixel. Earlier: distant-only blur and
   alpha blending in the DoF shader.
+- `DepthOfField::linear_ramp` mixes the thin-lens circle of confusion (0) with a linear ramp (1)
+  from no blur at `focal_distance` to `max_circle_of_confusion_diameter` at `max_depth`. The lens
+  reaches most of its blur within a few focal distances, so a far `max_depth` barely changes it;
+  scenes' `PBPostProcessing` focus end needs the ramp to mean where the blur is reached.
 - Per-asset write ticks in `RenderAssets` so entities respecialize when a prepared asset is
   swapped render-world-only (fallback material to real, deferred mesh re-upload).
 - `Transparent3d` sorts by euclidean distance from the camera rather than view-space z.
@@ -125,11 +129,37 @@ across workers:
 - `sectional_color_grading` fades the shadows section into the midtones over the level margin.
   Stock bevy gives that fade to the highlights, so the shadows section ends at a hard step, and a
   shadows gain darkens the pixels just above it: a dark rim along every shadow edge.
+- `ColorGradingGlobal::untonemapped_mix` blends the color before the curve into the curve's
+  output (0 is the curve alone, 1 no curve), so a camera can fade between a curve and
+  `Tonemapping::None`. With `Tonemapping::None` the tonemapping pass still runs while the color
+  grading is not the identity (`ColorGrading::is_identity`); stock bevy skips the pass, and with
+  it exposure and grading. The explorer uses both for scenes' `PBPostProcessing`.
+- A view keeps drawing with its last ready tonemapping pipeline, and that pipeline's curve's
+  lookup table, while the variant for a new key (curve, dither, or a grading flag such as
+  `HUE_ROTATE`) compiles. Stock bevy skips the pass until then, so the first hue shift or white
+  balance showed a few frames with no curve and no grading.
+- `rgb_to_hsv` gives a grey hue 0. Stock bevy divides by a chroma of 0, and the NaN reaches the
+  image wherever a GPU's `min`/`max` keep it.
+- The lit PBR shader can't give NaN from a two-component normal map (BC5, the texture variants'
+  normal maps) whose texel has x² + y² over 1, nor from the Schlick fresnel when `VdotH` rounds
+  past 1 (upstream #26473; the other sites it guards are not in 0.16). Depth of field and bloom
+  spread such a pixel into a block.
+- The vertex shader leaves a tangent with a zero direction unnormalized whatever its sign.
+  Stock bevy skips only an all-zero tangent, but mikktspace writes `(0, 0, 0, 1)` for a vertex
+  whose triangles give it no direction, and normalizing it made every triangle at that vertex
+  NaN.
 
 ## glTF and images
 
 - `GltfLoader::uri_resolver` (`GltfPlugin::with_uri_resolver`): the host resolves every URI a
   glTF references. This is how content paths are contained; see the security page.
+- `GltfLoader::image_path` (`GltfPlugin::with_image_path`): after the resolver, the host names
+  the asset path of each image a glTF references by uri, from the settings the glTF loads it
+  with (`GltfImageSettings`: colour space, sampler, asset usage). An asset path holds one asset
+  with the settings of its first load, so the explorer gives each set of settings a path of its
+  own (`ipfs::ipfs_path::gltf_image_path`): two glTFs that use one image file with different
+  samplers draw each with its own. Loading the image and naming it for a material take the path
+  from one function (`GltfUris::image`). Without the hook the resolved path is used.
 - `KHR_texture_basisu`, `EXT_texture_webp` and `MSFT_texture_dds` are supported: `gltf`'s
   `allow_empty_texture` feature lets a file that requires basisu or dds (and textures with no
   `source`) through, and the loader tolerates a required webp, the one validation error `gltf`
@@ -289,16 +319,38 @@ across workers:
 - `CameraCursorPosition` on a camera gives UI picking a per-camera cursor, for render-to-texture
   UI; cursor positions are in physical coordinates.
 - `Interaction::Pressed` is dropped when the pointer leaves the node.
+- Layout runs on taffy 0.7.7 plus the series in `rendering/bevy-explorer/patches/taffy`, a
+  backport of upstream DioxusLabs/taffy#1152: a flex container sized by its content counts a
+  non-shrinking child's negative main-axis margin as a negative length, so its width is the sum
+  of its children's outer widths. Drop the series when bevy moves to taffy >= 0.14.
 
 ## Visibility and small changes
 
 - `ComputedCameraValues` fields, `RenderMaterialInstance` fields public; `Projection` is
   `PartialEq`.
 - Web screenshots blit through the sRGB swapchain view (upstream #22090).
+- **Throwaway**: a skinned mesh marked `DynamicSkinnedMeshBounds` is culled by its joints
+  (upstream #21837). `Mesh::generate_skinned_mesh_bounds` stores one box per joint, and
+  `update_skinned_mesh_bounds` (`bevy_render::view::visibility`, after `calculate_bounds`)
+  rebuilds the entity's `Aabb` from the joints' transforms each frame. The glTF loader adds
+  neither: the explorer marks the meshes it wants (an avatar's body, wearables and ghost, an
+  emote's prop). Morph targets are not covered, and a mesh with a joint that no longer exists
+  keeps the box it had. A marked mesh's `Aabb` changes every frame, so a system that reacts
+  to `Changed<Aabb>` runs for it every frame: leave marked meshes out of one that does work
+  (`update_bias` in `scene_runner` does). Generate the boxes while the mesh still has its
+  vertices: `Mesh::attribute` panics on a mesh kept for the render world alone.
+- **Throwaway**: a `VisibilityRange` keeps its index in the GPU table of ranges for the life of
+  the app (upstream #24381). A mesh's instance data holds that index and is written again only
+  when the mesh changes, so stock 0.16, which numbers the ranges again whenever one is added or
+  removed, leaves the other meshes fading over another mesh's distances. The landscape's trees
+  and impostors carry a range per size, and come and go as the camera walks.
 - A web window with `fit_canvas_to_parent` takes its canvas's size when it is created
   (`bevy_winit` `create_windows`): winit's first resize arrives before the window is registered
   and is dropped, and an app-side resize would be written back as a fixed CSS size, so the canvas
   would stop following the page.
+- `check_dir_light_mesh_visibility` marks the shadow casters it deferred by entity. Stock bevy
+  makes a new `ViewVisibility` query in that command every frame, which matches the archetypes
+  that hold `ViewVisibility` again each time.
 - Fixes with no API surface: unicode asset paths, skin buffer growth, missing cascades panic,
   bad vertices for a frame on second mesh load, sparse index warning, `embedded_asset!` paths
   from a Windows build host (`file!()` backslashes on a non-Windows target such as wasm).

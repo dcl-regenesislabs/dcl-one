@@ -197,6 +197,23 @@ describe('useEntityComponent', () => {
       expect(mockSdk.engine.componentsIter).toHaveBeenCalledTimes(2);
     });
 
+    it('should not offer the Player-only components on another entity', () => {
+      mockSdk.engine.componentsIter.mockReturnValue([
+        ...mockComponents,
+        { componentId: 4, componentName: 'core::AvatarLocomotionSettings', has: vi.fn() },
+        { componentId: 5, componentName: 'core::InputModifier', has: vi.fn() },
+        { componentId: 6, componentName: 'core::AvatarShape', has: vi.fn() },
+      ]);
+      mockSdk.engine.getComponentOrNull.mockReturnValue(undefined);
+
+      const { result } = renderHook(() => useEntityComponent());
+      const names = result.current.getAvailableComponents(testEntity).map($ => $.name);
+
+      expect(names).toContain('AvatarShape');
+      expect(names).not.toContain('AvatarLocomotionSettings');
+      expect(names).not.toContain('InputModifier');
+    });
+
     it('should return empty array when sdk is null', () => {
       useContextMock.mockReturnValueOnce({ sdk: null });
 

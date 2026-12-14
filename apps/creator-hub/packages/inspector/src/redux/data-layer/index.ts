@@ -31,6 +31,10 @@ export enum ErrorType {
   RenameCustomAsset = 'rename-custom-asset',
 }
 
+export function isConnectionError(error: ErrorType | undefined): boolean {
+  return error === ErrorType.Disconnected || error === ErrorType.Reconnecting;
+}
+
 let dataLayerInterface: DataLayerRpcClient | undefined;
 export type IDataLayer = Readonly<DataLayerRpcClient | undefined>;
 
@@ -42,6 +46,7 @@ export function getDataLayerInterface(): IDataLayer {
 export interface DataLayerState {
   reconnectAttempts: number;
   error: ErrorType | undefined;
+  errorCount: number;
   removingAsset: Record<string, boolean>;
   reloadAssets: string[];
   assetToRename: { id: string; name: string } | undefined;
@@ -60,6 +65,7 @@ export const SCENE_INFO_FILE = 'SCENE_README.md';
 export const initialState: DataLayerState = {
   reconnectAttempts: 0,
   error: undefined,
+  errorCount: 0,
   removingAsset: {},
   reloadAssets: [],
   assetToRename: undefined,
@@ -96,7 +102,12 @@ export const dataLayer = createSlice({
     },
     error: (state, { payload }: PayloadAction<{ error: ErrorType }>) => {
       console.log('[WS] Error', payload.error);
+      if (isConnectionError(state.error) && !isConnectionError(payload.error)) return;
       state.error = payload.error;
+      state.errorCount++;
+    },
+    clearError: (state, { payload }: PayloadAction<{ error: ErrorType }>) => {
+      if (state.error === payload.error) state.error = undefined;
     },
     save: () => {},
     getInspectorPreferences: () => {},
@@ -179,6 +190,7 @@ export const {
   connect,
   connected,
   reconnect,
+  clearError,
   error,
   save,
   getInspectorPreferences,
@@ -212,6 +224,7 @@ export const {
 
 // Selectors
 export const selectDataLayerError = (state: RootState) => state.dataLayer.error;
+export const selectDataLayerErrorCount = (state: RootState) => state.dataLayer.errorCount;
 export const selectDataLayerReconnectAttempts = (state: RootState) =>
   state.dataLayer.reconnectAttempts;
 export const selectDataLayerRemovingAsset = (state: RootState) => state.dataLayer.removingAsset;

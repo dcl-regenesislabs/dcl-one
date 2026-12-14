@@ -27,8 +27,6 @@ export interface FetchPlacesArgs {
   order_by?: PlacesOrderBy
   order?: PlacesOrder
   search?: string
-  /** Only points of interest (featured). */
-  only_pois?: boolean
   categories?: string[]
   /** Filter to a creator address (My Places). */
   owner?: string
@@ -42,10 +40,7 @@ function buildParams(args: FetchPlacesArgs, withCategories: boolean): URLSearchP
   params.set('order', args.order ?? 'desc')
   if (args.search) params.set('search', args.search)
   if (args.owner) params.set('owner', args.owner) // creator filter — applies to places and worlds alike
-  if (withCategories) {
-    if (args.only_pois) params.set('only_pois', 'true')
-    for (const c of args.categories ?? []) params.append('categories', c)
-  }
+  if (withCategories) for (const c of args.categories ?? []) params.append('categories', c)
   return params
 }
 
@@ -150,13 +145,12 @@ export function placeCoords(p: DiscoverPlace): string {
   return p.world ? (p.world_name ?? '') : (p.base_position ?? p.positions?.[0] ?? '')
 }
 
-export function placeRating(p: DiscoverPlace): number {
-  const likes = p.likes
-  const dislikes = p.dislikes
-  if (likes == null || dislikes == null) return 0
-  const total = likes + dislikes
-  if (total === 0) return 0
-  return Math.round((likes / total) * 100)
+/** The catalogue's `like_rate`, as a percentage. Only voters with enough activity weigh in it, so it is
+ *  not `likes / (likes + dislikes)`: the Sites cards and Place Detail show this same share. */
+export function placeRating({ like_rate }: DiscoverPlace): number | undefined {
+  if (like_rate == null || (typeof like_rate === 'string' && !like_rate.trim())) return undefined
+  const rate = Number(like_rate)
+  return Number.isFinite(rate) && rate >= 0 && rate <= 1 ? Math.round(rate * 100) : undefined
 }
 
 export function placePlayers(p: DiscoverPlace): number {

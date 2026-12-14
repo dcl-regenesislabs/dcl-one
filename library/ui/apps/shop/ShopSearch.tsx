@@ -1,6 +1,14 @@
+// Figma searchbar-semi-transparent (DCL ONE Design System, product=web): the field at `lg` (40px `md/mobile` on a
+// phone), and under it the panel of its open states on bg/surface-overlay with elevation/menu-blur:
+// - `results-shop`: label/sm-caps section headings and results-asset-entry rows, then "See all" in action/primary;
+// - `history`: "Recent searches" with "Clear all", each 36px row a visited icon, the term and its remove cross;
+// - `not-found`: one centred line.
+// Popular searches, facets and creators are the Shop's own sections, drawn in the same type and spacing.
+
 import { useId, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { t } from '../../../shop/discovery/intl'
-import { GeneralClose, GeneralSearch } from '../../foundations/icons/general'
+import { SearchBar } from '../../components/SearchBar/SearchBar'
+import { GeneralClose, GeneralSearch, GeneralVisited } from '../../foundations/icons/general'
 import styles from './ShopSearch.module.css'
 
 export type ShopSearchRow = {
@@ -11,6 +19,11 @@ export type ShopSearchRow = {
   title?: string
   sub?: string
   thumb?: ReactNode
+  /**
+   * An item or collection row as the host draws it, a ResultsAssetEntry: shown in place of `thumb`, `label` and `sub`.
+   * The option around it gives it its hover and keyboard-active state.
+   */
+  entry?: ReactNode
   activate: (via: 'click' | 'keyboard') => void
 }
 
@@ -62,13 +75,20 @@ export function ShopSearch({
         ['facets', t('search.explore')],
         ['items', t('search.items')],
         ['collections', t('search.collections')],
-        ['creators', t('search.creators')],
-        ['see-all', '']
+        ['creators', t('search.creators')]
       ]
     : [
         ['recent', t('search.recent')],
         ['popular', t('search.popular')]
       ]
+  const option = (row: ShopSearchRow, i: number) => ({
+    id: row.id,
+    role: 'option' as const,
+    'aria-selected': i === active,
+    'data-active': i === active || undefined,
+    'data-kind': row.kind,
+    onClick: () => row.activate('click')
+  })
   return (
     <div
       className={[styles.root, className].filter(Boolean).join(' ')}
@@ -82,46 +102,35 @@ export function ShopSearch({
           onSubmit(value)
         }}
       >
-        <GeneralSearch
-          aria-hidden="true"
-          size={20}
-          className={styles.icon}
-        />
-        <input
-          ref={inputRef}
-          type="search"
+        <SearchBar
+          appearance="semiTransparent"
+          viewport="responsive"
+          inputRef={inputRef}
           role="combobox"
-          aria-label={t('search.label')}
+          label={t('search.label')}
           aria-expanded={open}
           aria-controls={listboxId}
           aria-autocomplete="list"
           aria-activedescendant={active >= 0 ? rows[active]?.id : undefined}
           placeholder={t('search.placeholder')}
-          autoComplete="off"
           spellCheck={false}
           value={value}
-          onChange={(e) => {
-            onChange(e.target.value)
+          onValueChange={(next) => {
+            onChange(next)
             onOpenChange(true)
           }}
           onFocus={() => onOpenChange(true)}
           onKeyDown={onKeyDown}
+          onClear={onClear}
+          clearLabel={t('search.clear')}
+          leading={<GeneralSearch />}
           data-testid="search-input"
         />
-        {value ? (
-          <button
-            type="button"
-            className={styles.clear}
-            onClick={onClear}
-            aria-label={t('search.clear')}
-          >
-            <GeneralClose aria-hidden="true" size={16} />
-          </button>
-        ) : null}
       </form>
       {open ? (
         <div
           className={styles.panel}
+          data-state={query ? 'results' : 'history'}
           data-testid="search-panel"
           onMouseDown={(e) => (e.target as HTMLElement).closest('button') || e.preventDefault()}
         >
@@ -144,36 +153,30 @@ export function ShopSearch({
             </p>
           ) : null}
           {!query && recent.length > 0 ? (
-            <div className={styles.head}>
+            <div className={styles.historyHead}>
               <span>{t('search.recent')}</span>
               <button type="button" className={styles.link} onClick={onClearRecent}>
                 {t('search.clearRecent')}
               </button>
             </div>
           ) : null}
-          <div className={query ? undefined : styles.recentarea}>
-            <div id={listboxId} role="listbox" aria-label={t('search.suggestions')}>
+          <div className={query ? styles.resultarea : styles.recentarea}>
+            <div id={listboxId} role="listbox" aria-label={t('search.suggestions')} className={styles.listbox}>
+              {/* The sections scroll; See all stays under them, in view. */}
+              <div className={styles.scroll}>
               {sections.map(([section, heading]) => {
                 const inSection = rows
                   .map((r, i) => [r, i] as const)
                   .filter(([r]) => r.section === section)
                 if (inSection.length === 0) return null
-                const option = (row: ShopSearchRow, i: number) => ({
-                  id: row.id,
-                  role: 'option' as const,
-                  'aria-selected': i === active,
-                  'data-active': i === active || undefined,
-                  'data-kind': row.kind,
-                  onClick: () => row.activate('click')
-                })
                 if (section === 'recent') {
                   return (
                     <div key={section} role="group" aria-label={heading}>
                       {inSection.map(([row, i]) => (
                         <div key={row.id} className={styles.recent} {...option(row, i)}>
-                          <GeneralSearch
+                          <GeneralVisited
                             aria-hidden="true"
-                            size={16}
+                            size={24}
                             className={styles.recenticon}
                           />
                           <span className={styles.recenttext}>{row.label}</span>
@@ -185,7 +188,7 @@ export function ShopSearch({
                 if (section === 'popular') {
                   return (
                     <div key={section} role="group" aria-label={heading}>
-                      <div className={styles.head} role="presentation">
+                      <div className={styles.historyHead} role="presentation">
                         <span>{heading}</span>
                       </div>
                       <div className={styles.chips} role="none">
@@ -198,32 +201,39 @@ export function ShopSearch({
                     </div>
                   )
                 }
-                if (section === 'see-all') {
-                  return inSection.map(([row, i]) => (
-                    <div key={row.id} className={styles.seeall} {...option(row, i)}>
-                      {row.label}
-                    </div>
-                  ))
-                }
                 return (
                   <div key={section} role="group" aria-label={heading}>
                     <div className={styles.head} role="presentation">
                       <span>{heading}</span>
                     </div>
-                    {inSection.map(([row, i]) => (
-                      <div key={row.id} className={styles.row} {...option(row, i)}>
-                        {row.thumb}
-                        <span className={styles.text}>
-                          <span className={styles.name} title={row.title}>
-                            {row.label}
+                    {inSection.map(([row, i]) =>
+                      row.entry ? (
+                        <div key={row.id} className={styles.entry} {...option(row, i)}>
+                          {row.entry}
+                        </div>
+                      ) : (
+                        <div key={row.id} className={styles.row} {...option(row, i)}>
+                          {row.thumb}
+                          <span className={styles.text}>
+                            <span className={styles.name} title={row.title}>
+                              {row.label}
+                            </span>
+                            {row.sub ? <span className={styles.sub}>{row.sub}</span> : null}
                           </span>
-                          {row.sub ? <span className={styles.sub}>{row.sub}</span> : null}
-                        </span>
-                      </div>
-                    ))}
+                        </div>
+                      )
+                    )}
                   </div>
                 )
               })}
+              </div>
+              {rows.map((row, i) =>
+                row.section === 'see-all' ? (
+                  <div key={row.id} className={styles.seeall} {...option(row, i)}>
+                    {row.label}
+                  </div>
+                ) : null
+              )}
             </div>
             {/* The removals are controls, not options: beside the listbox, one per recent row, in the tab order. */}
             {!query && recent.length > 0 ? (
@@ -238,7 +248,7 @@ export function ShopSearch({
                         onRemoveRecent(term)
                       }}
                     >
-                      <GeneralClose aria-hidden="true" size={14} />
+                      <GeneralClose aria-hidden="true" size={20} />
                     </button>
                   </li>
                 ))}

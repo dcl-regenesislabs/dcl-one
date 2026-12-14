@@ -758,12 +758,14 @@ async fn restart_rejects_disconnected_calls_and_restores_fresh_positions_once() 
     let bus = BrokerBus::new(Some(broker.url()), "restart-submission-test");
     let deliveries = Arc::new(AtomicUsize::new(0));
     let count = deliveries.clone();
-    let _subscription = bus.subscribe(
+    let restored = Arc::new(Notify::new());
+    let _subscription = bus.subscribe_with_restore(
         "test.restored",
         None,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
         }),
+        restored.clone(),
     );
     bus.connect();
     timeout(Duration::from_secs(12), async {
@@ -773,6 +775,14 @@ async fn restart_rejects_disconnected_calls_and_restores_fresh_positions_once() 
     })
     .await
     .unwrap();
+    let _extra = bus.subscribe("test.other", None, Arc::new(|_, _| {}));
+    let observer = async_nats::connect(broker.url()).await.unwrap();
+    settle_periodic_probe(&bus, &observer).await;
+    assert!(
+        futures::poll!(std::pin::pin!(restored.notified())).is_pending(),
+        "startup, registration changes and ordinary probes keep the same transport"
+    );
+    drop(observer);
     let old = bus.shared.link().unwrap();
     let old_revision = old.revision.load(Ordering::SeqCst);
     let old_weak = Arc::downgrade(&old);
@@ -803,6 +813,9 @@ async fn restart_rejects_disconnected_calls_and_restores_fresh_positions_once() 
     .await
     .unwrap();
     let current = bus.shared.link().unwrap();
+    timeout(Duration::from_secs(2), restored.notified())
+        .await
+        .expect("previously ready subscription restored across the broker restart");
     if let Some(old) = old_weak.upgrade()
         && Arc::ptr_eq(&old, &current)
     {

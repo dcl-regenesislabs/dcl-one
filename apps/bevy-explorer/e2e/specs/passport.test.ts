@@ -15,7 +15,9 @@
 // plain `span`, `p` and `div` in the HUD: they have no role, so `/hud_list` and `/hud_read` cannot
 // name them. What is addressable is the controls (`Edit name`, `Copy address`, `Edit profile`, the
 // tabs), the `h2` headings (`About Me`, on the own passport with or without a bio; `Equipped Items`
-// only while something is equipped) and, in edit mode, the `About me` field's value. Hence the Partials:
+// only while something is equipped) and, while the card's editor is open (`Edit profile`: the
+// About Me text and the fields become inputs in place, with CANCEL and SAVE under them, the header
+// and the tabs unchanged), the `About me` field's value. Hence the Partials:
 // - Overview: the name and the address come from `/get_user_data`, not the header; the `#` tag and
 //   the address snippet become the `Copy address` control; "About Me" and "Equipped Items" titles
 //   become the `Equipped Items` heading and the `Edit profile` card, since the bio's text and
@@ -24,7 +26,7 @@
 //   becomes "the address did not change". The name is read from `/get_user_data`, which stores it
 //   bare. The editor's rule is Unity's 1 to 15 characters and also letters and numbers only
 //   (isValidName), so a longer or punctuated original is replaced by `devauto`, as Unity does.
-// - Bio: the displayed bio is read through the edit form's `About me` value (entered and left with
+// - Bio: the displayed bio is read through the editor's `About me` value (entered and left with
 //   CANCEL), and an empty bio restores as empty, not as Unity's "No intro." text.
 // - Equipped items: the heading renders only with at least one tile, and `/avatar_state` confirms
 //   the avatar selects wearables; the tiles themselves cannot be counted.
@@ -88,7 +90,7 @@ async function enterEditMode(explorer: Explorer): Promise<void> {
   await explorer.hud.wait(BIO_FIELD, { state: 'actionable', timeoutMs: READY_TIMEOUT_MS })
 }
 
-/** The bio as the edit form holds it, entered and left (nothing is dirty, so CANCEL asks nothing). */
+/** The bio as the editor holds it, entered and left (nothing is dirty, so CANCEL asks nothing). */
 async function readBio(explorer: Explorer): Promise<string> {
   await enterEditMode(explorer)
   const bio = await explorer.hud.value(BIO_FIELD)
@@ -97,7 +99,7 @@ async function readBio(explorer: Explorer): Promise<string> {
   return bio
 }
 
-/** Replace the bio and save: the form closes once the save landed, and the profile version grows. */
+/** Replace the bio and save: the editor closes once the save landed, and the profile version grows. */
 async function saveBio(explorer: Explorer, text: string): Promise<void> {
   const { hud } = explorer
   const before = await explorer.profileVersion()

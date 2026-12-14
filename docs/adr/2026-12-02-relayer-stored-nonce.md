@@ -122,7 +122,10 @@ statement: a finalized nonce cannot be taken again, so its row is never needed.
 A backend that lags answers a lower count and prunes less. The table then holds
 the wallet's nonces from the finalized count up, plus up to 64 sent since the
 last prune. While the `finalized` read fails, nothing is pruned and the rows
-grow by one per send. `rebroadcast` allocates no nonce and writes nothing.
+grow by one per send. `rebroadcast` allocates no nonce. It writes only
+`sent_at` of the row at a recorded nonce it waits on behind a free nonce, while
+that row holds the recorded hash and `max_pending` is below the nonce, so a gap
+fill passes over that nonce while it is retried.
 
 A send signed at the `pending` count above `last_nonce` also sets
 `pending_rose_at` to the database clock, so the window runs from the last such

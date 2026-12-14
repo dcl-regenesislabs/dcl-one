@@ -18,7 +18,7 @@ import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";
 import { IssueForm } from "../components/IssueModal";
 import { PrimaryListForm } from "../components/PrimaryListModal";
-import { useStore, useStoreStats, type StorePeriod } from "../hooks";
+import { periodRange, useStore, useStoreStats, type StorePeriod } from "../hooks";
 import { ShopSignInPanel } from "./SellerSignIn";
 import StoreDashboard from "./StoreDashboard";
 import type { PublishableItem } from "@shop/market/collections";
@@ -250,11 +250,12 @@ export function MyStoreView({ address }: { address: string }) {
   const caps = useShopCapabilities();
   const [period, setPeriod] = useState<StorePeriod>("30d");
   const store = useStore(address);
-  const data = useStoreStats(address, period);
+  const range = useMemo(() => periodRange(period), [period]);
+  const data = useStoreStats(address, range);
   const names = useMemo(() => Object.fromEntries((data.catalogue ?? []).map((i) => [i.contractAddress.toLowerCase(), i.collectionName])), [data.catalogue]);
   const items = data.catalogue?.length ?? 0;
-  // A public store (the account page) is the Marketplace's (market/access.tsx).
-  const marketplace = useMarketplace();
+  // A public store (the account page) is the Marketplace's (market/access.tsx), for anyone to see.
+  const marketplace = useMarketplace("everyone");
   return (
     <div className="mk-section">
       <div className="mk-page__head">
@@ -294,7 +295,8 @@ export function MyStoreView({ address }: { address: string }) {
         <>
           <StoreTiles stats={data.stats} trend={data.trend} />
           {data.stats.unattributed > 0 ? <p className="mk-hint">{data.stats.unattributed} sales are in collections not listed below (resales of other creators' items, or unpublished collections).</p> : null}
-          <CollectionsTable stats={data.stats} catalogue={data.catalogue ?? []} />
+          {/* The rows come from the merged catalogue; writes resolve against the Builder's items alone, on its chain. */}
+          <CollectionsTable stats={data.stats} catalogue={data.builderCatalogue ?? []} />
         </>
       ) : null}
       {caps.creatorSales ? <CreatorSales address={address} saleable={data.saleable} names={names} /> : null}
@@ -311,8 +313,8 @@ function OrderFromLink({ address }: { address: string }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const orderId = params.get("order")?.trim() || null;
-  // The link opens a resale listing's cancel page, which is the Marketplace's (market/access.tsx).
-  const access = useMarketplaceAccess();
+  // The link opens a resale listing's cancel page, which is the Marketplace's (market/access.tsx) and a seller's.
+  const access = useMarketplaceAccess("web3");
   const [state, setState] = useState<"looking" | "gone" | "failed" | null>(orderId ? "looking" : null);
   useEffect(() => {
     if (!orderId || access !== "on") return;
@@ -344,15 +346,33 @@ function OrderFromLink({ address }: { address: string }) {
   );
 }
 
+/**
+ * `?mock=1` on a development build: the invented store, for looking at states no real account shows at once. There is
+ * deliberately no way to open another creator's store: the page shows who bought from them and what each spent.
+ */
+function usePreview(): boolean {
+  const [params] = useSearchParams();
+  return import.meta.env.DEV && params.get("mock") === "1";
+}
+
 export default function MyStore() {
   const { account, resolving } = useShopWallet();
+  const preview = usePreview();
   // As upstream's MyStore: only an answer of "off" sends the visitor away; while it is pending the page renders.
   if (useMyStoreAccess(account, resolving) === "off") return <Navigate to={shopPath("overview")} replace />;
+  if (preview)
+    return (
+      <EnsureQueryClient>
+        <StoreDashboard address={account} preview />
+      </EnsureQueryClient>
+    );
   if (!account) return <ShopSignInPanel page="My Store" title="Sign in to view your store" body="See how your collections are selling, what needs attention, and the discounts you have running." />;
   return (
     <EnsureQueryClient>
       <OrderFromLink address={account} />
-      <StoreDashboard address={account} />
+      {/* Keyed by the account: another wallet's store starts over (pages, open panels, forms), never on the page
+          the previous one was left on. */}
+      <StoreDashboard key={account.toLowerCase()} address={account} />
     </EnsureQueryClient>
   );
 }

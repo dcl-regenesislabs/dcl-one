@@ -20,7 +20,7 @@ use crate::shared::now_utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::jobs::JobContext;
+use crate::jobs::{Fence, FenceError, JobContext};
 
 use super::super::MarketplaceState;
 use super::super::casts::RowCount;
@@ -78,6 +78,7 @@ pub(super) async fn run_pass(
     url: &str,
 ) -> anyhow::Result<()> {
     let pool = state.pool.clone();
+    let fence = ctx.fence();
     walk(
         state,
         ctx,
@@ -101,7 +102,7 @@ pub(super) async fn run_pass(
         },
         |rows, chain_id, verified| {
             let pool = pool.clone();
-            async move { upsert(&pool, network, chain_id, verified, &rows).await }
+            async move { upsert_fenced(&pool, fence, network, chain_id, verified, &rows).await }
         },
     )
     .await
@@ -221,6 +222,40 @@ pub async fn upsert(
     verified: bool,
     rows: &[Value],
 ) -> Result<i64, sqlx::Error> {
+    match upsert_fenced(pool, None, network, chain_id, verified, rows).await {
+        Ok(n) => Ok(n),
+        Err(FenceError::Database(e)) => Err(e),
+        Err(FenceError::Fenced { .. }) => unreachable!("no fence was checked"),
+    }
+}
+
+/// [`upsert`], committed only while `fence` is the lease's latest claim: a
+/// page read before another process took the lease cannot write its older
+/// rows over the ones that process stored.
+pub async fn upsert_fenced(
+    pool: &PgPool,
+    fence: Option<&Fence>,
+    network: Network,
+    chain_id: i32,
+    verified: bool,
+    rows: &[Value],
+) -> Result<i64, FenceError> {
+    let mut tx = pool.begin().await.map_err(FenceError::Database)?;
+    let written = write_page(&mut tx, network, chain_id, verified, rows)
+        .await
+        .map_err(FenceError::Database)?;
+    super::check_fence(fence, &mut tx).await?;
+    tx.commit().await.map_err(FenceError::Database)?;
+    Ok(written)
+}
+
+async fn write_page(
+    tx: &mut sqlx::PgConnection,
+    network: Network,
+    chain_id: i32,
+    verified: bool,
+    rows: &[Value],
+) -> Result<i64, sqlx::Error> {
     let records = recordset(rows, network);
     if records.is_empty() {
         return Ok(0);
@@ -229,9 +264,8 @@ pub async fn upsert(
     // written only while it does not, under the network's catalogue lock.
     let net = super::super::chain_walk::ChainNet::parse(network.db_name())
         .expect("a mirrored network is a chain network");
-    let mut tx = pool.begin().await?;
-    super::super::collections_projection::lock(&mut tx, net, false).await?;
-    if super::super::collections_projection::owned(&mut tx, net).await? {
+    super::super::collections_projection::lock(&mut *tx, net, false).await?;
+    if super::super::collections_projection::owned(&mut *tx, net).await? {
         tracing::warn!(
             network = network.db_name(),
             "items mirror: the collections index owns this network's rows; the page is not written"
@@ -278,7 +312,6 @@ pub async fn upsert(
     .bind(verified)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(done.rows_i64())
 }
 

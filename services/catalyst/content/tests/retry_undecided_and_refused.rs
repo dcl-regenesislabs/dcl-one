@@ -44,7 +44,6 @@ async fn an_undecided_entity_outlives_the_cap_and_a_refused_one_is_never_retried
     let storage = Arc::new(catalyst_storage::Storage::from_config(&tmp).await.unwrap());
     // No L1 RPC: a scene's LAND access cannot be decided.
     let sources = Arc::new(Sources::new(
-        pool.clone(),
         storage.clone(),
         dcl_http::Outbound::for_tests(),
         None,

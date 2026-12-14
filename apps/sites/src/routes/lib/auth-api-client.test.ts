@@ -86,3 +86,64 @@ describe("isAlreadyAnswered", () => {
     for (const other of ["unavailable", "", null, undefined, 400]) expect(isAlreadyAnswered(other)).toBe(false);
   });
 });
+
+describe("a request the app already read", () => {
+  const ID = "123e4567-e89b-42d3-a456-426614174000";
+  const HASH = `0x${"cd".repeat(32)}`;
+  const gone = (body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status: 410, headers: { "content-type": "application/json" } })),
+    );
+
+  it("keeps the relayed call the node still shows on it, its hash included", async () => {
+    gone({ error: `Request with id "${ID}" has already been fulfilled`, relay: { state: "sent", txHash: HASH } });
+    expect(await authApiClient("/auth-api").loadRequest(ID)).toEqual({ kind: "fulfilled", relay: { state: "sent", txHash: HASH } });
+  });
+
+  it("is plainly fulfilled when the node shows no relayed call", async () => {
+    gone({ error: `Request with id "${ID}" has already been fulfilled` });
+    expect(await authApiClient("/auth-api").loadRequest(ID)).toEqual({ kind: "fulfilled" });
+  });
+
+  it("is stopped by its caller's signal, and then reads as an error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("stopped", "AbortError"))),
+          ),
+      ),
+    );
+    const stop = new AbortController();
+    const loading = authApiClient("/auth-api").loadRequest(ID, stop.signal);
+    stop.abort();
+    expect((await loading).kind).toBe("error");
+  });
+
+  it("keeps both its own deadline and its caller's signal where AbortSignal.any is missing", async () => {
+    for (const fire of ["deadline", "caller"] as const) {
+      const deadline = new AbortController();
+      // A browser with AbortSignal.timeout and no AbortSignal.any.
+      vi.stubGlobal("AbortSignal", { timeout: () => deadline.signal });
+      const seen: AbortSignal[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              if (init?.signal) seen.push(init.signal);
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("stopped", "AbortError")));
+            }),
+        ),
+      );
+      const caller = new AbortController();
+      const loading = authApiClient("/auth-api").loadRequest(ID, caller.signal);
+      (fire === "deadline" ? deadline : caller).abort();
+      expect((await loading).kind).toBe("error");
+      expect(seen[0]?.aborted).toBe(true);
+      vi.unstubAllGlobals();
+    }
+  });
+});

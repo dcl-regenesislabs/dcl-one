@@ -1,7 +1,12 @@
 import { useCallback } from 'react';
 import type { Entity, LastWriteWinElementSetComponentDefinition } from '@dcl/ecs';
+import { ComponentName } from '@dcl/asset-packs';
 
 import type { Component } from '../../lib/sdk/components';
+import type { SdkContextValue } from '../../lib/sdk/context';
+import { isResettable } from '../../lib/sdk/operations/reset-component';
+import { getDataLayerInterface } from '../../redux/data-layer';
+import { readScript } from '../../components/EntityInspector/ScriptInspector/utils';
 import { useSnackbar } from '../useSnackbar';
 import { useSdk } from './useSdk';
 import { getComponentValue, isLastWriteWinComponent } from './useComponentValue';
@@ -99,6 +104,24 @@ export const matchesSchemaShape = (value: unknown, defaults: unknown): boolean =
   return Object.keys(valueMap).every(key => isTypeCompatible(valueMap[key], defaultMap[key]));
 };
 
+// A script's parameter defaults live only in its source, so a reset reads every script first.
+const readScriptSources = async (
+  sdk: SdkContextValue,
+  entities: Entity[],
+): Promise<Map<string, string>> => {
+  const dataLayer = getDataLayerInterface();
+  if (!dataLayer) throw new Error('The data layer is not connected');
+  const paths = new Set(
+    entities
+      .flatMap(entity => sdk.components.Script.getOrNull(entity)?.value ?? [])
+      .map($ => $.path),
+  );
+  const entries = await Promise.all(
+    [...paths].map(async path => [path, await readScript(dataLayer, path)] as const),
+  );
+  return new Map(entries);
+};
+
 export const useComponentClipboard = <T>(
   target?: Entity | Entity[] | null,
   component?: Component<T> | null,
@@ -186,5 +209,27 @@ export const useComponentClipboard = <T>(
     }
   }, [target, component, sdk, pushNotification]);
 
-  return { onCopyValues, onPasteValues, enabled };
+  const canReset =
+    enabled && isLastWriteWinComponent(component) && isResettable(component.componentName);
+
+  const onResetValues = useCallback(async () => {
+    if (!sdk || !component || !target || !isLastWriteWinComponent(component)) return;
+    const targetName = getDisplayName(component.componentName);
+    const entities = toEntities(target);
+    try {
+      if (component.componentName === ComponentName.SCRIPT) {
+        const sources = await readScriptSources(sdk, entities);
+        sdk.operations.resetScript(entities, sources);
+      } else {
+        for (const entity of entities) sdk.operations.resetComponent(entity, component);
+      }
+      await sdk.operations.dispatch();
+      await pushNotification('success', `${targetName} values reset`);
+    } catch (error) {
+      console.error('Failed to reset component values', error);
+      await pushNotification('error', 'Failed to reset values');
+    }
+  }, [target, component, sdk, pushNotification]);
+
+  return { onCopyValues, onPasteValues, onResetValues, enabled, canReset };
 };

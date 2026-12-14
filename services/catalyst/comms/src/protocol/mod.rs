@@ -7,4 +7,5 @@
 pub mod archipelago;
 pub mod bus;
 pub mod pulse;
+pub mod realm;
 pub mod room_authority;

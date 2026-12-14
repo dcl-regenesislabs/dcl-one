@@ -4,6 +4,7 @@ import { RPC_INVALID_PARAMS, RPC_METHOD_NOT_SUPPORTED } from "./auth-request-par
 import {
   isRequestExpired,
   parseRecoverResponse,
+  parseRelayView,
   recoverAuthRequest,
   type LoadResult,
   type RecoverResponse,
@@ -249,6 +250,50 @@ describe("parseRecoverResponse", () => {
     ];
     for (const [label, value] of refused) {
       expect(parseRecoverResponse(value), label).toBeNull();
+    }
+  });
+});
+
+describe("a request whose call the node's relay holds", () => {
+  const HASH = `0x${"cd".repeat(32)}`;
+
+  it("reads the node's relay, and reads one it can't make out as unknown, never as none", () => {
+    expect(parseRelayView(undefined)).toBeUndefined();
+    expect(parseRelayView(null)).toBeUndefined();
+    expect(parseRelayView({ state: "in_flight" })).toEqual({ state: "in_flight" });
+    expect(parseRelayView({ state: "sent", txHash: HASH })).toEqual({ state: "sent", txHash: HASH });
+    expect(parseRelayView({ state: "unknown" })).toEqual({ state: "unknown" });
+    for (const odd of [{ state: "sent" }, { state: "sent", txHash: "0x12" }, { state: "queued" }, "sent", 7]) {
+      expect(parseRelayView(odd), JSON.stringify(odd)).toEqual({ state: "unknown" });
+    }
+    const body = { expiration: FUTURE, code: 42, method: "eth_sendTransaction", params: [], relay: { state: "in_flight" } };
+    expect(parseRecoverResponse(body)?.relay).toEqual({ state: "in_flight" });
+    expect(parseRecoverResponse({ ...body, relay: undefined })).not.toHaveProperty("relay");
+  });
+
+  it("is shown from a request the app already read, when the node still shows its call", async () => {
+    const read = deps({ kind: "fulfilled", relay: { state: "sent", txHash: HASH } });
+    expect(await recoverAuthRequest(ID, read)).toEqual({ kind: "relayed", relay: { state: "sent", txHash: HASH }, sender: "" });
+    expect(read.postOutcome).not.toHaveBeenCalled();
+    expect(await recoverAuthRequest(ID, deps({ kind: "fulfilled" }))).toEqual({ kind: "fulfilled" });
+  });
+
+  it("is shown instead of offered: nothing is validated, routed or reported, even past its expiry", async () => {
+    for (const expiration of [FUTURE, PAST]) {
+      const relayed = request({
+        method: "eth_sendTransaction",
+        params: [{ from: SENDER, to: "0x00000000000000000000000000000000000000aa", data: "0x" }],
+        expiration,
+        relay: { state: "sent", txHash: HASH },
+      });
+      const d = deps({ kind: "ok", request: relayed });
+      expect(await recoverAuthRequest(ID, d)).toEqual({
+        kind: "relayed",
+        relay: { state: "sent", txHash: HASH },
+        sender: SENDER,
+      });
+      expect(d.route).not.toHaveBeenCalled();
+      expect(d.postOutcome).not.toHaveBeenCalled();
     }
   });
 });

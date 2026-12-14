@@ -24,7 +24,8 @@ use uuid::Uuid;
 use alloy::signers::SignerSync;
 
 use super::support::{
-    FakeCommittee, FakeRegistry, address, registry_index, request, temp_storage, unique, wallet,
+    FakeCommittee, FakeRegistry, address, index_without_subgraphs, request, temp_storage, unique,
+    wallet,
 };
 use crate::storage::Storage;
 
@@ -156,7 +157,7 @@ async fn world() -> Option<World> {
     let super::support::Node { pool, state, .. } = super::support::node_over(
         pool,
         storage.clone(),
-        Some(registry_index(&committee, &registry).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: true,
             validator_secret: Some("example-validator-secret-0123456789abcdef".into()),
@@ -165,7 +166,11 @@ async fn world() -> Option<World> {
         |state| state.limits = crate::limits::Limits::unbounded(),
     )
     .await;
-    let app = registry.published(&pool, crate::root_router(state.clone()));
+    committee.publish(&pool).await;
+    let app = committee.published(
+        &pool,
+        registry.published(&pool, crate::root_router(state.clone())),
+    );
     Some(World {
         pool,
         app,

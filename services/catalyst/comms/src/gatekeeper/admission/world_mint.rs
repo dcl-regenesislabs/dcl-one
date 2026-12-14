@@ -9,8 +9,9 @@
 //! `w1:<base36 key length>:<key><scene id>`, resolved by `SceneIdentity`),
 //! the decision the ONE permission core's (`AccessPolicy::world_admission`:
 //! an unknown world or one blocked past its grace is 404;
-//! `AccessPolicy::is_banned`, `AccessPolicy::can_access`), the capacity the
-//! live presence's (`crate::presence`, `MAX_USERS_PER_WORLD`, 100), and a
+//! `AccessPolicy::is_banned`, `AccessPolicy::can_access`). Capacity counts
+//! observed participants and unexpired player reservations together
+//! (`MAX_USERS_PER_WORLD`, 100). A
 //! shared-secret world's wrong secrets are throttled per world and caller
 //! (`SHARED_SECRET_MAX_ATTEMPTS_PER_MINUTE`, 3) in Postgres, so every replica
 //! shares one count. The old explorer-api shim proxied the two `/worlds/...`
@@ -173,9 +174,28 @@ pub async fn sweep_secret_attempts(pool: &PgPool, now: NaiveDateTime) -> anyhow:
             .await?
             .rows_affected();
         if removed < SWEEP_BATCH as u64 || started.elapsed() >= SWEEP_BUDGET {
-            return Ok(());
+            break;
         }
     }
+    let cleanup = async {
+        loop {
+            let removed = sqlx::query("DELETE FROM social.pulse_world_password_admissions WHERE (world_name,wallet,session) IN (SELECT world_name,wallet,session FROM social.pulse_world_password_admissions WHERE expires_at <= $1 ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED)")
+                .bind(now.and_utc())
+                .bind(SWEEP_BATCH)
+                .execute(pool)
+                .await?
+                .rows_affected();
+            if removed < SWEEP_BATCH as u64 {
+                return Ok::<_, sqlx::Error>(());
+            }
+        }
+    };
+    match tokio::time::timeout(SWEEP_BUDGET, cleanup).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "expired World password admission cleanup failed"),
+        Err(_) => tracing::warn!("expired World password admission cleanup timed out"),
+    }
+    Ok(())
 }
 
 fn too_many_attempts() -> ApiError {
@@ -389,9 +409,51 @@ fn answer(result: Result<Json<CommsAdapterResponse>, ApiError>, reasons: &[u16])
     response
 }
 
+impl super::world_capacity::CapacityError {
+    fn refusal(self, world_name: &str, unavailable_message: &str) -> ApiError {
+        match self {
+            Self::Full => ApiError::service_unavailable(format!(
+                "World \"{world_name}\" has reached its maximum capacity."
+            )),
+            Self::PendingLimit => {
+                ApiError::too_many("Too many pending World admissions. Try again later.", 1)
+            }
+            Self::Unavailable(error) => {
+                tracing::error!(%error, "world capacity unavailable");
+                ApiError::service_unavailable(unavailable_message)
+            }
+            Self::Signing(error) => {
+                tracing::error!(%error, "failed to sign world admission token");
+                ApiError::http(500, "Internal Server Error")
+            }
+        }
+    }
+
+    fn world_error(self, world_name: &str) -> ApiError {
+        self.refusal(world_name, WORLD_AUTHORITY_UNAVAILABLE)
+    }
+
+    pub(super) fn scene_adapter_error(
+        self,
+        world_name: &str,
+    ) -> crate::gatekeeper::errors::ApiError {
+        use crate::gatekeeper::errors::ApiError as SceneError;
+
+        match self.refusal(world_name, "World capacity unavailable") {
+            ApiError::TooManyRequests {
+                message,
+                retry_after,
+            } => SceneError::too_many(message, retry_after),
+            error => SceneError::http(error.status(), error.public_message()),
+        }
+    }
+}
+
+const WORLD_AUTHORITY_UNAVAILABLE: &str = "World access could not be decided; retry shortly.";
+
 fn undetermined(e: impl std::fmt::Display) -> ApiError {
     tracing::error!(error = %e, "world comms mint: access could not be decided");
-    ApiError::service_unavailable("World access could not be decided; retry shortly.")
+    ApiError::service_unavailable(WORLD_AUTHORITY_UNAVAILABLE)
 }
 
 fn require_explorer_handshake(metadata: &serde_json::Value) -> Result<(), ApiError> {
@@ -639,16 +701,6 @@ async fn mint(
     .await?;
     let by_secret = refusal(access, world_name, explorer_handshake)?;
 
-    let participants = state
-        .presence
-        .admission_occupancy(state, world.display(), scene_id.is_some())
-        .await
-        .map_err(undetermined)?;
-    if participants >= state.world_mint.max_users_per_world {
-        return Err(ApiError::service_unavailable(format!(
-            "World \"{world_name}\" has reached its maximum capacity."
-        )));
-    }
     let proof = authorization_proof(
         &state.livekit.api_secret,
         world,
@@ -665,11 +717,29 @@ async fn mint(
     .with_attribute(
         AUTHORIZATION_ATTRIBUTE,
         json!({AUTHORIZATION_FIELD: proof}).to_string(),
-    )
-    .to_jwt()
-    .map_err(|e| ApiError::internal(format!("token mint failed: {e}")))?;
+    );
+    let token = super::world_capacity::mint(state, world, scene_id.is_some(), token)
+        .await
+        .map_err(|error| error.world_error(world_name))?;
     if by_secret {
         attempts.clear().await;
+        if let Some((session, expires_ms)) = auth.avatar_session
+            && let Some(expires) = chrono::DateTime::from_timestamp_millis(expires_ms)
+        {
+            let result =
+                super::functions::bounded(super::avatar_policy::record_password_admission(
+                    &state.pool,
+                    world,
+                    &identity,
+                    &session,
+                    started,
+                    expires,
+                ))
+                .await;
+            if let Err(error) = result {
+                tracing::warn!(%error, "could not record Pulse password admission");
+            }
+        }
     }
     Ok(Json(CommsAdapterResponse {
         fixed_adapter: build_adapter_url(&state.livekit.client_url, &token),
@@ -1079,6 +1149,86 @@ mod throttle_tests {
         .await
         .unwrap();
         assert_eq!(count, 0, "unban must not leave an effective legacy alias");
+    }
+
+    #[tokio::test]
+    async fn capacity_refusals_preserve_each_route_envelope_and_retry_header() {
+        use super::super::world_capacity::CapacityError;
+        use axum::http::{StatusCode, header::RETRY_AFTER};
+
+        let world = "example.dcl.eth";
+        let full = || CapacityError::Full;
+        let pending = || CapacityError::PendingLimit;
+        let unavailable = || CapacityError::Unavailable(anyhow::anyhow!("database detail"));
+        let signing = || CapacityError::Signing(anyhow::anyhow!("signing detail"));
+        for (refusal, status, message, scene_message) in [
+            (
+                full as fn() -> CapacityError,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "World \"example.dcl.eth\" has reached its maximum capacity.",
+                None,
+            ),
+            (
+                pending,
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many pending World admissions. Try again later.",
+                None,
+            ),
+            (
+                unavailable,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "World access could not be decided; retry shortly.",
+                Some("World capacity unavailable"),
+            ),
+            (
+                signing,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                None,
+            ),
+        ] {
+            let scene_body = json!({ "error": scene_message.unwrap_or(message) });
+            let world_body = if status == StatusCode::INTERNAL_SERVER_ERROR {
+                scene_body.clone()
+            } else {
+                json!({ "error": message, "message": message })
+            };
+            let alias_body = if status == StatusCode::SERVICE_UNAVAILABLE {
+                json!({ "error": "Service Unavailable", "message": message })
+            } else {
+                world_body.clone()
+            };
+            for (response, expected) in [
+                (
+                    refusal().scene_adapter_error(world).into_response(),
+                    scene_body,
+                ),
+                (
+                    answer(Err(refusal().world_error(world)), WORLD_ROUTE_REASONS),
+                    world_body,
+                ),
+                (
+                    answer(Err(refusal().world_error(world)), ADAPTER_ROUTE_REASONS),
+                    alias_body,
+                ),
+            ] {
+                assert_eq!(response.status(), status);
+                assert_eq!(
+                    response
+                        .headers()
+                        .get(RETRY_AFTER)
+                        .map(|value| value.to_str().unwrap()),
+                    (status != StatusCode::INTERNAL_SERVER_ERROR).then_some("1")
+                );
+                let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                    expected
+                );
+            }
+        }
     }
 
     #[tokio::test]

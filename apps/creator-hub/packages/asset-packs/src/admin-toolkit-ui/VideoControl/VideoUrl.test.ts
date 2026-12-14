@@ -5,22 +5,40 @@ import ReactEcs, { createReactBasedUiSystem } from '@dcl/react-ecs';
 import { createComponents, getComponents } from '../../definitions';
 import { getExplorerComponents } from '../../components';
 import { state } from '../store';
-import { selectVideoPlayer, selectVideoSubTab } from '../actions';
+import { ask, selectVideoPlayer, selectVideoSubTab } from '../actions';
+import { TabType } from '../types';
 import { COLORS } from '../theme';
 import { VideoControl } from './index';
 
-const mocks = vi.hoisted(() => ({ emitSetVideo: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  emitSetVideo: vi.fn(),
+  // What the admins put on each screen. A write to the screen's component does not change it.
+  src: new Map<unknown, string>(),
+}));
 
 // The panel publishes source changes through the admin message bus, which needs the scene's comms.
+// The bus also tells the panel what a screen plays: its own state, not the screen's component.
 vi.mock('../admin-message-bus', () => ({
-  getAdminMessageBus: () => ({ emitSetVideo: mocks.emitSetVideo }),
+  getAdminMessageBus: () => ({
+    emitSetVideo: mocks.emitSetVideo,
+    src: (screen: unknown) => mocks.src.get(screen),
+    source: (screen: unknown) => {
+      const src = mocks.src.get(screen);
+      if (!src) return undefined;
+      return src.startsWith('livekit-video://') ? 'live' : 'video-url';
+    },
+  }),
 }));
+// The Cast state needs the scene's runtime; no presentation runs in these tests.
+vi.mock('../cast', () => ({ castState: () => undefined }));
 // The DCL Cast and Stream panels call remote services; these tests only switch to them and back.
 vi.mock('./DclCast', () => ({ default: () => null }));
 vi.mock('./LiveStream', () => ({ LiveStream: () => null }));
 
 const RUNNING_URL = 'https://example.com/live/running.m3u8';
 const OTHER_URL = 'https://example.com/live/other.m3u8';
+const THIRD_URL = 'https://example.com/live/third.m3u8';
+const STREAM = 'livekit-video://current-stream';
 const PRIMARY_LABELS = ['Activate', 'Update', 'Deactivate'];
 
 type PrimaryControl = { label: string; enabled: boolean; button: Entity };
@@ -28,15 +46,19 @@ type Frame = { primary: PrimaryControl | undefined; input: string | undefined };
 
 // Renders the real VideoControl with the installed @dcl/react-ecs renderer on a fresh engine and
 // reads back what the scene would show: the primary URL button and the URL input, frame by frame.
-function createPanel(screens: { src: string }[]) {
+// `src`: what the bus keeps for the screen. `component`: what the screen's component holds when it
+// is another value, as after a visitor's write before the panel opens.
+function createPanel(screens: { src: string; component?: string }[]) {
   const engine: IEngine = Engine();
   createComponents(engine);
   const { AdminTools } = getComponents(engine);
   const { VideoPlayer, UiInput, UiInputResult, UiText, UiTransform } =
     getExplorerComponents(engine);
-  const screenEntities = screens.map(({ src }) => {
+  mocks.src.clear();
+  const screenEntities = screens.map(({ src, component }) => {
     const screen = engine.addEntity();
-    VideoPlayer.create(screen, { src, playing: true });
+    VideoPlayer.create(screen, { src: component ?? src, playing: true });
+    mocks.src.set(screen, src);
     return screen;
   });
   AdminTools.create(engine.addEntity(), {
@@ -61,11 +83,15 @@ function createPanel(screens: { src: string }[]) {
     removeOnPointerHoverEnter: () => {},
     onPointerHoverLeave: () => {},
     removeOnPointerHoverLeave: () => {},
+    onPointerDrag: () => {},
+    removeOnPointerDrag: () => {},
+    onPointerDragLocked: () => {},
+    removeOnPointerDragLocked: () => {},
+    onPointerDragEnd: () => {},
+    removeOnPointerDragEnd: () => {},
   };
   const ui = createReactBasedUiSystem(engine, pointerEvents as never);
-  ui.setUiRenderer(() =>
-    ReactEcs.createElement(VideoControl, { engine, state, playerAddress: undefined }),
-  );
+  ui.setUiRenderer(() => ReactEcs.createElement(VideoControl, { engine, state }));
 
   const readPrimary = (): PrimaryControl | undefined => {
     for (const [entity, text] of engine.getEntitiesWith(UiText)) {
@@ -110,17 +136,31 @@ function createPanel(screens: { src: string }[]) {
       UiInputResult as unknown as { __onChangeCallbacks: (e: Entity, v: unknown) => void }
     ).__onChangeCallbacks(input.entity, { value, isSubmit: false });
   }
+  // An admin's change: the bus keeps it and writes it to the screen.
   function setSource(screenIndex: number, src: string) {
+    mocks.src.set(screenEntities[screenIndex], src);
+    VideoPlayer.getMutable(screenEntities[screenIndex]).src = src;
+  }
+  // A visitor's write reaches the screen's component only.
+  function inject(screenIndex: number, src: string) {
     VideoPlayer.getMutable(screenEntities[screenIndex]).src = src;
   }
 
-  return { engine, ui, screenEntities, frame, settle, press, type, setSource };
+  return { engine, ui, screenEntities, frame, settle, press, type, setSource, inject };
 }
 
 function resetPanelState() {
   state.videoControl.selectedVideoPlayer = undefined;
-  state.videoControl.selectedStream = undefined;
   state.videoControl.selectedTab = undefined;
+  state.videoControl.ask = undefined;
+  state.videoControl.urlEdited = false;
+  state.panelOpen = false;
+  state.activeTab = TabType.NONE;
+}
+// The admin has the video section of the panel in front.
+function openVideoSection() {
+  state.panelOpen = true;
+  state.activeTab = TabType.VIDEO_CONTROL;
 }
 
 describe('when an admin returns to the URL source of a screen', () => {
@@ -253,6 +293,71 @@ describe('when an admin returns to the URL source of a screen', () => {
       const { primary } = await panel.settle();
       expect(primary).toMatchObject({ label: 'Deactivate', enabled: true });
     });
+
+    it('should keep the URL that the admin typed when another admin changes the screen', async () => {
+      openVideoSection();
+      panel.type(OTHER_URL);
+      await panel.settle();
+      panel.setSource(0, THIRD_URL);
+      const { primary } = await panel.settle();
+      expect(primary).toMatchObject({ label: 'Update', enabled: true });
+
+      panel.press(primary);
+      expect(mocks.emitSetVideo).toHaveBeenCalledWith(panel.screenEntities[0], {
+        src: OTHER_URL,
+        playing: true,
+      });
+    });
+
+    it('should show the URL that another admin puts on the screen while the admin typed nothing', async () => {
+      panel.setSource(0, OTHER_URL);
+      const { primary, input } = await panel.settle();
+      expect(input).toBe(OTHER_URL);
+      expect(primary).toMatchObject({ label: 'Deactivate', enabled: true });
+    });
+
+    it('should not take a URL that a visitor writes to the component of the screen', async () => {
+      panel.inject(0, OTHER_URL);
+      const { primary, input } = await panel.settle();
+      expect(input).toBe(RUNNING_URL);
+      expect(primary).toMatchObject({ label: 'Deactivate', enabled: true });
+
+      panel.press(primary);
+      expect(mocks.emitSetVideo).toHaveBeenCalledWith(panel.screenEntities[0], {
+        src: '',
+        playing: true,
+      });
+    });
+
+    it('should go to the section of the source that another admin activates', async () => {
+      openVideoSection();
+      panel.setSource(0, STREAM);
+      await panel.settle();
+      expect(state.videoControl.selectedTab).toBe('live');
+    });
+
+    it('should stay on the URL section when the source ends', async () => {
+      openVideoSection();
+      panel.setSource(0, '');
+      await panel.settle();
+      expect(state.videoControl.selectedTab).toBe('video-url');
+    });
+
+    it('should stay on the URL section with the typed URL when another admin activates the stream', async () => {
+      openVideoSection();
+      panel.type(OTHER_URL);
+      await panel.settle();
+      panel.setSource(0, STREAM);
+      const { primary } = await panel.settle();
+      expect(state.videoControl.selectedTab).toBe('video-url');
+      expect(primary).toMatchObject({ label: 'Activate', enabled: true });
+
+      panel.press(primary);
+      expect(mocks.emitSetVideo).toHaveBeenCalledWith(panel.screenEntities[0], {
+        src: OTHER_URL,
+        playing: true,
+      });
+    });
   });
 
   describe('and the screen has no video', () => {
@@ -260,6 +365,28 @@ describe('when an admin returns to the URL source of a screen', () => {
       panel = createPanel([{ src: '' }]);
       await panel.settle();
       selectVideoSubTab('video-url');
+    });
+
+    it('should not take a URL that a visitor writes to the component of the screen', async () => {
+      await panel.settle();
+      panel.inject(0, OTHER_URL);
+      await panel.frame();
+      // The bus puts its own source back on the screen.
+      panel.inject(0, '');
+      const { primary, input } = await panel.settle();
+      expect(input).toBe('');
+      expect(primary).toMatchObject({ label: 'Activate', enabled: false });
+    });
+
+    it('should keep an open confirmation when another admin changes the source', async () => {
+      openVideoSection();
+      selectVideoSubTab('live');
+      ask('revoke');
+      await panel.settle();
+      panel.setSource(0, RUNNING_URL);
+      await panel.settle();
+      expect(state.videoControl.selectedTab).toBe('live');
+      expect(state.videoControl.ask).toBe('revoke');
     });
 
     it('should start with an empty URL and a disabled Activate', async () => {
@@ -279,6 +406,30 @@ describe('when an admin returns to the URL source of a screen', () => {
         src: OTHER_URL,
         playing: true,
       });
+    });
+  });
+
+  describe('and the component of the screen holds another URL before the panel opens', () => {
+    it('should show the URL of the bus in each frame from the first one', async () => {
+      panel = createPanel([{ src: RUNNING_URL, component: OTHER_URL }]);
+      for (let i = 0; i < 4; i++) {
+        const { input } = await panel.frame();
+        if (input !== undefined) expect(input).toBe(RUNNING_URL);
+      }
+      const settled = await panel.settle();
+      expect(state.videoControl.selectedTab).toBe('video-url');
+      expect(settled.input).toBe(RUNNING_URL);
+      expect(settled.primary).toMatchObject({ label: 'Deactivate', enabled: true });
+    });
+
+    it('should show an empty field when the bus keeps no URL', async () => {
+      panel = createPanel([{ src: '', component: OTHER_URL }]);
+      await panel.settle();
+      selectVideoSubTab('video-url');
+      const settled = await panel.settle();
+      expect(settled.input).toBe('');
+      expect(settled.primary).toMatchObject({ label: 'Activate', enabled: false });
+      expect(mocks.emitSetVideo).not.toHaveBeenCalled();
     });
   });
 

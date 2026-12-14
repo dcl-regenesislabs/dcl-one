@@ -7,6 +7,8 @@ import { relayCopyWasm } from "./relay_copy.js";
 import { sandboxPolicyInForce } from "./sandbox_policy.js";
 import { createSceneFetch } from "./scene_fetch.js";
 import { createSceneScope, scrubSceneGlobal } from "./scene_global.js";
+import { createWasmGuest, GuestFatal } from "./scene_guest.js";
+import { rewriteScene } from "./scene_rewrite.js";
 
 // The capability the trusted super-user scene is given below. Captured before the scrub so the
 // constructor survives while the global does not.
@@ -34,6 +36,7 @@ var jsProxy = undefined;
 var jsPreamble = undefined;
 // Per-boot bridge session id from engine.js (INIT_WORKER payload); see the isSuper block below.
 var bridgeSession = undefined;
+
 function createJsContext(wasmApi, context) {
   const isSuper = wasmApi.is_super(context);
 
@@ -637,25 +640,61 @@ self.onmessage = async (event) => {
       createJsContext(sceneApi, wasmContext);
       const ops = jsContext.Deno.core.ops;
 
-      // preload modules
-      setPhase("module preload");
-      await preloadModules(wasmContext, sceneApi.builtin_module);
+      // a wasm scene is driven through the same loop as a javascript one
+      const guestModule = ops.op_guest_module();
+      // the interpreter guest javascript scenes run in, the system scene too: unset where the
+      // page asked for them to run here (`sceneJs`)
+      const interpreter = event.data.payload.interpreterModule;
+      const isSystem = sceneApi.is_super(wasmContext);
+      let module;
+      // the scene's javascript runs as it was built, and not rewritten
+      let runsAsBuilt = true;
+      if (guestModule) {
+        setPhase("scene code load");
+        module = await createWasmGuest(guestModule, ops);
+      } else if (interpreter) {
+        setPhase("scene code load");
+        let source = wasmContext.get_source();
+        // what rewrites a scene onto the guest's native core
+        const rewriter = event.data.payload.rewriter;
+        if (rewriter) {
+          try {
+            const done = rewriteScene(rewriter, source);
+            console.log(`[Sandbox Worker] scene ${sceneId}: ${done.said}`);
+            source = done.source;
+            runsAsBuilt = false;
+          } catch (e) {
+            console.error(`[Sandbox Worker] scene ${sceneId}: the rewrite failed, so it runs as it is`, e);
+          }
+        }
+        // the system scene's channel to the page is the one it has here (createJsContext)
+        module = await createWasmGuest(interpreter, ops, source, isSystem ? jsContext.BroadcastChannel : undefined);
+      } else {
+        // preload modules
+        setPhase("module preload");
+        await preloadModules(wasmContext, sceneApi.builtin_module);
 
-      setPhase("scene code load");
-      const sceneCode = wasmContext.get_source();
-      let module = await runWithScope(sceneCode);
+        setPhase("scene code load");
+        const sceneCode = wasmContext.get_source();
+        module = await runWithScope(sceneCode);
+      }
 
-      // send any initial rpc requests
-      setPhase("initial send");
-      ops.op_crdt_send_to_renderer([]);
+      // a wasm guest's host sends these itself, once the guest has run enough to have any
+      if (!module.sendsFirstMessage) {
+        // send any initial rpc requests
+        setPhase("initial send");
+        ops.op_crdt_send_to_renderer([]);
 
-      // the initial send drew on the tick's send allowance; give onStart a full one
-      ops.op_set_elapsed(0);
+        // the initial send drew on the tick's send allowance; give onStart a full one
+        ops.op_set_elapsed(0);
+      }
 
       setPhase("onStart");
       await module.onStart();
       // drop onStart's handshake round trips from the first onUpdate's dt (dcl_js::end_start)
       ops.op_end_start();
+      // a guest that notes where its script's time goes is asked to as the engine asks for it
+      if (module.profileStart) ops.op_profile_kept(runsAsBuilt);
 
       var count = 0;
       // lifetime uncaught-error count; only gates the log cap
@@ -670,6 +709,8 @@ self.onmessage = async (event) => {
         try {
           await module.onUpdate(dt);
         } catch (e) {
+          // a wasm scene's trap or contract breach ends it; only its own errors are survivable
+          if (e instanceof GuestFatal) throw e;
           err = e;
           reportedErrors += 1;
           if (reportedErrors <= 10) {
@@ -697,6 +738,11 @@ self.onmessage = async (event) => {
         if (silentTicks >= 10) {
           const msg = err !== undefined ? err : "no renderer interaction for 10 consecutive ticks";
           throw `[Sandbox worker] ${msg}: shutting down`;
+        }
+        if (module.profileStart) {
+          const step = ops.op_profile_step();
+          if (step === 1) module.profileStart(ops.op_profile_interval_ms());
+          if (step === 2) ops.op_profile_done(module.profileStop());
         }
         count += 1;
       }

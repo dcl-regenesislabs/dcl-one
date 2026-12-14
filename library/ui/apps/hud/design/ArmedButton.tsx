@@ -20,11 +20,17 @@ type ArmedButtonProps = Omit<
   children: Exclude<React.ReactNode, null | undefined | boolean>
 }
 
-export function ArmedButton({ onClick, ...props }: ArmedButtonProps): React.JSX.Element {
+/** Whether ARM_MS has passed since the caller mounted: for a confirm whose press lands on more than its button. */
+export function useArmed(): boolean {
   const [armed, setArmed] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setArmed(true), ARM_MS)
     return () => clearTimeout(timer)
   }, [])
+  return armed
+}
+
+export function ArmedButton({ onClick, ...props }: ArmedButtonProps): React.JSX.Element {
+  const armed = useArmed()
   return <Button appearance="hud" {...props} onClick={armed ? onClick : undefined} aria-disabled={armed ? props['aria-disabled'] : true} />
 }

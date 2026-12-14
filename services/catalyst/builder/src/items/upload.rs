@@ -61,6 +61,15 @@ pub(super) async fn lock_store_shared(conn: &mut sqlx::PgConnection) -> Result<(
         })
 }
 
+/// A failed store of `hash`: a stored blob that could not be kept is retried later
+/// ([`ApiError::from`]), any other failure is a 500.
+pub(super) fn stored_failed(hash: &str, error: crate::storage::StorageError) -> ApiError {
+    match error {
+        crate::storage::StorageError::NotRefreshed(_) => ApiError::from(error),
+        other => ApiError::internal(format!("storing {hash}: {other}")),
+    }
+}
+
 pub(super) fn store_collected() -> ApiError {
     ApiError::service_unavailable("The content store is being collected; retry shortly")
 }
@@ -148,7 +157,7 @@ impl ItemsComponent {
                 self.blobs
                     .store(&hash, bytes)
                     .await
-                    .map_err(|e| ApiError::internal(format!("storing {hash}: {e}")))?;
+                    .map_err(|e| stored_failed(&hash, e))?;
             }
         }
         let mut tx = self.pool.begin().await?;

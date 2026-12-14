@@ -6,8 +6,8 @@
 //!   traveler, walkabout, moves master, social butterfly, vertical voyager);
 //! - `badges-deployments`: `content.deployments` by `id` (the rarity badges,
 //!   profile pro, land architect, the store half of open for business);
-//! - `badges-sales`: the Polygon shop logs by chain position (emotionista,
-//!   fashionista);
+//! - `badges-sales`: the Polygon shop logs by chain position, paid purchases
+//!   only (emotionista, fashionista);
 //! - `badges-recount`: the creators' items, the creators' collections (the
 //!   other half of open for business) and the accepted referrals, recounted
 //!   against the stored progress.

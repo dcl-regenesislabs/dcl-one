@@ -12,6 +12,10 @@ export async function install(path: string, packages: string[] = []): Promise<vo
   await invoke('npm.install', path, packages);
 }
 
+export async function updateUnguardedProtocol(path: string): Promise<boolean> {
+  return invoke('npm.updateUnguardedProtocol', path);
+}
+
 export async function getOutdatedDeps(path: string, packages: string[] = []): Promise<Outdated> {
   return invoke('npm.getOutdatedDeps', path, packages);
 }

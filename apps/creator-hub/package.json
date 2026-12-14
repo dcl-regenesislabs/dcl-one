@@ -5,7 +5,7 @@
     "markdown-to-jsx": "^7.5.0"
   },
   "devDependencies": {
-    "@dcl/ecs": "7.29.0",
+    "@dcl/ecs": "7.35.1",
     "@dcl/ts-proto": "1.154.0",
     "oxlint": "1.93.0",
     "playwright": "1.62.0",

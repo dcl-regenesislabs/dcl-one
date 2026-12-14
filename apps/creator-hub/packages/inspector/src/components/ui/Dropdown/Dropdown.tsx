@@ -116,8 +116,7 @@ const Dropdown = React.forwardRef<HTMLInputElement, Props>((props, parentRef) =>
     popoverRef: optionListRef,
     open: showOptions,
     onDismiss: handleCloseDropdown,
-    // A trigger dropdown sizes its menu to the content, so let the hook measure it.
-    width: isField ? containerSize.width : undefined,
+    // The menu sizes to its options (at least as wide as a field), so let the hook measure it.
     align: menuAlign,
     gap: 1,
   });
@@ -355,7 +354,10 @@ const Dropdown = React.forwardRef<HTMLInputElement, Props>((props, parentRef) =>
                 style={{
                   top: menuPosition.top,
                   left: menuPosition.left,
-                  width: isField ? containerSize.width : undefined,
+                  // containerSize is the content box; the menu matches the field's border box.
+                  minWidth: isField
+                    ? (containerRef.current?.offsetWidth ?? containerSize.width)
+                    : undefined,
                 }}
                 options={options}
                 searchable={searchable}

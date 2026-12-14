@@ -12,6 +12,8 @@ import { COLLISION_LAYERS } from '../GltfInspector/utils';
 import { fromMeshCollider, toMeshCollider, isValidInput } from './utils';
 import { type Props } from './types';
 
+import styles from './MeshColliderInspector.module.css';
+
 export default withSdk<Props>(({ sdk, entities, initialOpen = true }) => {
   const { MeshCollider } = sdk.components;
 
@@ -61,7 +63,7 @@ export default withSdk<Props>(({ sdk, entities, initialOpen = true }) => {
       entity={entities}
       onRemoveContainer={handleRemove}
     >
-      <Block>
+      <Block className={styles.shapeRow}>
         <Dropdown
           label="Shape"
           options={SHAPES}

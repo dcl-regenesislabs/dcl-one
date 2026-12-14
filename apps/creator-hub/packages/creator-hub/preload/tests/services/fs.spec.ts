@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { resolveWithin, resolveWritableWithin } from '../../src/services/fs';
+import { readFileRange, resolveWithin, resolveWritableWithin } from '../../src/services/fs';
 
 describe('resolveWithin', () => {
   let base: string;
@@ -129,6 +129,52 @@ describe('resolveWithin', () => {
       await expect(resolveWithin(base, 'a/b/c/d.txt')).resolves.toBe(
         path.join(base, 'a', 'b', 'c', 'd.txt'),
       );
+    });
+  });
+});
+
+describe('readFileRange', () => {
+  let file: string;
+
+  beforeEach(async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'read-file-range-'));
+    file = path.join(root, 'model.glb');
+    await fs.writeFile(file, '0123456789');
+  });
+
+  afterEach(async () => {
+    await fs.rm(path.dirname(file), { recursive: true, force: true });
+  });
+
+  describe('when the range lies inside the file', () => {
+    it('should return only those bytes', async () => {
+      expect((await readFileRange(file, 2, 3)).toString()).toBe('234');
+    });
+  });
+
+  describe('when the range runs past the end of the file', () => {
+    it('should return the bytes up to the end, without allocating the rest', async () => {
+      const bytes = await readFileRange(file, 8, 64 * 1024 * 1024);
+
+      expect(bytes.toString()).toBe('89');
+      expect(bytes.buffer.byteLength).toBeLessThan(1024 * 1024);
+    });
+
+    it('should return no bytes when it starts past the end', async () => {
+      expect((await readFileRange(file, 20, 4)).length).toBe(0);
+    });
+  });
+
+  describe('when the range is not a pair of non-negative integers', () => {
+    it('should reject it', async () => {
+      await expect(readFileRange(file, -1, 4)).rejects.toThrow('Invalid byte range');
+      await expect(readFileRange(file, 0, 1.5)).rejects.toThrow('Invalid byte range');
+    });
+  });
+
+  describe('when the file does not exist', () => {
+    it('should reject', async () => {
+      await expect(readFileRange(`${file}.missing`, 0, 4)).rejects.toThrow();
     });
   });
 });

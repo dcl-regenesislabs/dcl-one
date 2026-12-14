@@ -5,11 +5,15 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { marketplaceOn } from "../../market/testing-flags";
-import { catalogClient, catalogTransport, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "../fixtures";
-import { invalidateShopQueries } from "@shop/discovery/queryCache";
+import { catalogClient, catalogTransport, fixtureHost, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "../fixtures";
+import { toCatalogItem } from "@shop/discovery/lib/catalogItem";
+import { itemsFilterDefaults, itemsGrid } from "@shop/discovery/lib/itemsGrid";
+import { invalidateShopQueries, primeShopQuery } from "@shop/discovery/queryCache";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
+import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import Items from "./Items";
 
 beforeEach(() => {
@@ -175,42 +179,149 @@ describe("the collectibles grid", () => {
     await waitFor(() => expect(screen.getByTestId("where").textContent).not.toContain("smart"));
   });
 
-  it("narrows by type with checkboxes, as decentraland.org's Shop, and puts the Marketplace's filters after its own", async () => {
+  it("keeps an older server result visible while the wallet resolves on hydration", () => {
+    onTestFinished(marketplaceOn());
+    const host = { ...fixtureHost("signedOut"), resolving: true };
+    const client = catalogClient();
+    const view = render(<ShopHarness entry="/shop/items" host={host} client={client}>{null}</ShopHarness>);
+
+    const { key } = itemsGrid(itemsFilterDefaults("", false), "", false);
+    const wearable = toCatalogItem(catalogRow(PRIMARY_WEARABLE));
+    primeShopQuery(key!, { items: [wearable], total: 1, meta: { freshness: null } }, Date.now() - 60_000);
+    view.rerender(<ShopHarness entry="/shop/items" host={host} client={client}><Items /></ShopHarness>);
+
+    expect(screen.getByTestId("card")).toHaveTextContent(wearable.name);
+    expect(screen.queryByTestId("skeleton-card")).toBeNull();
+  });
+
+  it.each(["signedOut", "web3"] as const)("waits for the wallet before requesting the %s listings on a cold navigation", async (session) => {
+    onTestFinished(marketplaceOn());
+    const client = catalogClient();
+    const page = (resolving: boolean) => (
+      <ShopHarness path="/shop/*" entry="/shop/items?rarities=epic" client={client}>
+        <ShopWalletProvider host={{ ...fixtureHost(resolving ? "signedOut" : session), resolving }}>
+          <Items />
+        </ShopWalletProvider>
+      </ShopHarness>
+    );
+    const view = render(page(true));
+    expect(screen.getByTestId("browse-count-skeleton")).toBeTruthy();
+    expect(client.calls.filter((call) => call.url.includes("/catalog/unified"))).toHaveLength(0);
+
+    view.rerender(page(false));
+    await screen.findAllByTestId("card");
+    const reads = client.calls.filter((call) => call.url.includes("/catalog/unified"));
+    expect(reads).toHaveLength(1);
+    const filters = new URL(reads[0]!.url).searchParams;
+    expect(filters.get("rarity")).toBe("epic");
+    expect(filters.get("listingType")).toBe(session === "web3" ? null : "primary");
+  });
+
+  it("offers a retry for a timed-out catalogue without showing the database diagnostic", async () => {
+    const fixture = catalogTransport();
+    let timedOut = true;
+    const client = createShopClient({
+      base: "http://shop.test",
+      mode: "canonical",
+      signer: null,
+      transport: async (request) => {
+        if (timedOut && request.url.includes("/catalog/unified")) {
+          return { status: 503, body: JSON.stringify({ error: "Service Unavailable", message: "the read ran past its 10 s statement bound: narrow the filters or the page window" }) };
+        }
+        return fixture(request);
+      },
+    });
+    items("/shop/items", { client });
+    const notice = await screen.findByTestId("index-notice");
+    expect(notice).toHaveTextContent("Collectibles is temporarily unavailable.");
+    expect(notice).not.toHaveTextContent(/statement bound|page window/);
+    timedOut = false;
+    fireEvent.click(within(notice).getByRole("button", { name: /try again/i }));
+    expect((await screen.findAllByTestId("card")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("index-notice")).toBeNull();
+  });
+
+  it("narrows by type with the design's SMART switch, after the sections, and offers no creators or collection search", async () => {
     const client = catalogClient();
     items("/shop/items", { client });
     await screen.findAllByTestId("card");
-    const smart = screen.getByRole("checkbox", { name: /smart/i });
-    expect(screen.getByRole("button", { name: /filter by type/i })).toBeTruthy();
+    const smart = screen.getByRole("switch", { name: /smart/i });
     expect(smart).not.toBeChecked();
-    expect(screen.queryByRole("switch", { name: /smart/i })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /smart/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /filter by type/i })).toBeNull();
     fireEvent.click(smart);
     await waitFor(() => expect(lastUrl(client).searchParams.get("isSmart")).toBe("true"));
-    expect(screen.getByRole("checkbox", { name: /smart/i })).toBeChecked();
-    // The hint sits outside the label: reading it never ticks the box.
-    fireEvent.click(screen.getByTestId("smart-hint"));
-    expect(screen.getByRole("checkbox", { name: /smart/i })).toBeChecked();
+    expect(screen.getByRole("switch", { name: /smart/i })).toBeChecked();
+    const status = screen.getByRole("button", { name: /^status/i });
+    expect(status.compareDocumentPosition(smart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Creators" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Collection" })).toBeNull();
+  });
 
-    const order = (label: RegExp) => {
-      const heading = screen.getAllByRole("button").find((b) => label.test(b.textContent ?? ""));
-      return heading ? Array.from(document.querySelectorAll<HTMLElement>("button")).indexOf(heading) : -1;
-    };
-    expect(order(/filter by type/i)).toBeGreaterThan(order(/^status/i));
-    expect(order(/^creators/i)).toBeGreaterThan(order(/filter by type/i));
-    expect(order(/^collection/i)).toBeGreaterThan(order(/^creators/i));
+  it("lists the categories under Shop All, closes the browsed one pressed, keeping it, and Shop All pressed shows every category", async () => {
+    items("/shop/items?category=wearable");
+    await screen.findAllByTestId("card");
+    // The design's Shop All: always open, with no chevron.
+    const shopAll = screen.getByRole("button", { name: "Shop All" });
+    expect(shopAll).not.toHaveAttribute("aria-expanded");
+    expect(shopAll).toHaveAttribute("aria-pressed", "false");
+    // Without the Marketplace the LAND page sends the visitor to the Overview: no Lands row leads there.
+    expect(screen.queryByRole("link", { name: "Lands" })).toBeNull();
+    const wearables = screen.getByRole("button", { name: "Wearables" });
+    expect(wearables).toHaveAttribute("aria-pressed", "true");
+    expect(wearables).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("where").textContent).toContain("category=wearable");
+    fireEvent.click(shopAll);
+    await waitFor(() => expect(screen.getByTestId("where").textContent).not.toContain("category=wearable"));
+    expect(screen.getByRole("button", { name: "Shop All" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("the browsed category pressed with a sub-category picked closes and opens again, keeping both", async () => {
+    items("/shop/items?category=wearable&subCategory=Hat");
+    await screen.findAllByTestId("card");
+    const wearables = screen.getByRole("button", { name: "Wearables" });
+    // The picked row's groups open as the page loads: Hat sits in Accessories.
+    expect(screen.getByRole("button", { name: "Accessories" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("where").textContent).toContain("category=wearable");
+    expect(screen.getByTestId("where").textContent).toContain("subCategory=Hat");
+    expect(screen.getByRole("button", { name: "Hat" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers the Lands row with the Marketplace, and not in the app's web view, as the Shop's LAND tab", async () => {
+    const view = items("/shop/items", { marketplace: true });
+    await screen.findAllByTestId("card");
+    expect(await screen.findByRole("link", { name: "Lands" })).toHaveAttribute("href", "/shop/lands");
+    view.unmount();
+    window.history.replaceState({}, "", "/?view=mobile-iap");
+    resetIapModeCache();
+    onTestFinished(() => {
+      window.history.replaceState({}, "", "/");
+      resetIapModeCache();
+    });
+    items("/shop/items", { marketplace: true });
+    await screen.findAllByTestId("card");
+    // The Marketplace is on here (its Sale type filter shows): only the web view keeps the row out.
+    expect(await screen.findByRole("button", { name: /^Sale type/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Lands" })).toBeNull();
   });
 
   it("starts the Marketplace's filters folded, and opens one already in use", async () => {
     const head = (name: RegExp) => screen.getAllByRole("button").find((b) => name.test(b.textContent ?? ""))!;
     const view = items("/shop/items?category=wearable", { marketplace: true });
     await screen.findAllByTestId("card");
-    for (const name of [/^Creators/, /^Collection/, /^Body shape/, /^Sale type/]) expect(head(name)).toHaveAttribute("aria-expanded", "false");
-    expect(head(/^Filter by type/)).toHaveAttribute("aria-expanded", "true");
+    for (const name of [/^Body shape/, /^Sale type/]) expect(head(name)).toHaveAttribute("aria-expanded", "false");
+    expect(head(/^Price/)).toHaveAttribute("aria-expanded", "true");
     view.unmount();
 
     items(`/shop/items?category=wearable&bodyShape=female&creators=${CREATOR}`, { marketplace: true });
     await screen.findAllByTestId("card");
     expect(head(/^Body shape/)).toHaveAttribute("aria-expanded", "true");
-    expect(head(/^Creators/)).toHaveAttribute("aria-expanded", "true");
     expect(head(/^Sale type/)).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -263,8 +374,8 @@ describe("the collectibles grid", () => {
     items("/shop/items?category=wearable");
     await screen.findAllByTestId("card");
     expect(screen.queryByRole("radiogroup", { name: "Play mode" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "With sound" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "With props" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "With sound" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "With props" })).toBeNull();
   });
 
   it("sends the emote attributes on both feeds, restores them from the URL, and a chip removes one", async () => {
@@ -274,7 +385,7 @@ describe("the collectibles grid", () => {
     expect(lastUrl(client).pathname).toBe("/shop-api/v3/catalog/unified");
     expect(lastUrl(client).searchParams.get("emoteHasSound")).toBe("true");
     expect(within(screen.getByRole("radiogroup", { name: "Play mode" })).getByRole("radio", { name: "Loop" })).toBeChecked();
-    fireEvent.click(screen.getByRole("checkbox", { name: "With props" }));
+    fireEvent.click(screen.getByRole("switch", { name: "With props" }));
     await waitFor(() => expect(lastUrl(client).searchParams.get("emoteHasGeometry")).toBe("true"));
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All$/ }));
     await waitFor(() => expect(lastUrl(client).pathname).toBe("/shop-api/v3/catalog/items"));
@@ -316,7 +427,9 @@ describe("the collectibles grid", () => {
 
   it("an index outage is explained instead of an empty grid", async () => {
     items("/shop/items", { scenario: "outage" });
-    expect(await screen.findByTestId("index-notice")).toHaveTextContent("no complete pass yet");
+    const notice = await screen.findByTestId("index-notice");
+    expect(notice).toHaveTextContent("Collectibles is temporarily unavailable.");
+    expect(notice).not.toHaveTextContent("no complete pass yet");
     expect(screen.getByTestId("browse-count")).toHaveTextContent("Item count unavailable");
     expect(screen.queryByTestId("browse-empty")).toBeNull();
     expect(screen.queryByTestId("grid")).toBeNull();
@@ -325,6 +438,12 @@ describe("the collectibles grid", () => {
   it("the NAMEs category goes to the NAMEs page", async () => {
     items("/shop/items?category=names");
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/shop/names"));
+    expect(screen.getByTestId("where")).not.toHaveTextContent("section=resale");
+  });
+
+  it("the NAMEs category opens the NAME resale browse for a visitor with the Marketplace", async () => {
+    items("/shop/items?category=names", { marketplace: true });
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/shop/names?section=resale"));
   });
 
   it("add to cart keeps the listing, not a price", async () => {
@@ -339,112 +458,9 @@ describe("the collectibles grid", () => {
   });
 });
 
-describe("the creators and collection pickers", () => {
-  const OTHER = "0x00000000000000000000000000000000000000b2";
+describe("creators and a collection in the URL", () => {
   const feedUrl = (client: ShopClient & { calls: { url: string }[] }): URL =>
     client.calls.map((c) => new URL(c.url)).filter((u) => /\/v3\/catalog\/(unified|items)$/.test(u.pathname)).at(-1)!;
-  const named = (address: string) => [{ address, name: address === CREATOR ? "Nacho" : "Nachito" }];
-  const creatorSearch = (url: URL) => ({ data: url.searchParams.get("search") === "nacho" ? [...named(CREATOR), ...named(OTHER)] : [] });
-
-  it("picks creators by name; both feeds ask for any of them, and a chip removes one", async () => {
-    const client = catalogClient("ok", { "/v3/catalog/creators/search": creatorSearch });
-    items("/shop/items", { client });
-    await screen.findAllByTestId("card");
-    const box = screen.getByRole("combobox", { name: "Creators" });
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "nacho" } });
-    fireEvent.click(await screen.findByRole("option", { name: "Nacho" }));
-    await waitFor(() => expect(feedUrl(client).searchParams.get("creator")).toBe(CREATOR));
-    expect(screen.getByTestId("where")).toHaveTextContent(`creators=${CREATOR}`);
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "nacho" } });
-    // A creator already picked is not offered again.
-    const second = await screen.findByRole("option", { name: "Nachito" });
-    expect(screen.queryByRole("option", { name: "Nacho" })).toBeNull();
-    fireEvent.click(second);
-    await waitFor(() => expect(feedUrl(client).searchParams.get("creator")).toBe(`${CREATOR},${OTHER}`));
-    expect(feedUrl(client).pathname).toBe("/shop-api/v3/catalog/unified");
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All$/ }));
-    await waitFor(() => expect(feedUrl(client).pathname).toBe("/shop-api/v3/catalog/items"));
-    expect(feedUrl(client).searchParams.getAll("creator")).toEqual([CREATOR, OTHER]);
-    fireEvent.click(screen.getByRole("button", { name: `Remove ${OTHER.slice(0, 6)}…${OTHER.slice(-4)} filter` }));
-    await waitFor(() => expect(feedUrl(client).searchParams.getAll("creator")).toEqual([CREATOR]));
-  });
-
-  it("offers the top creators on focus, before anything is typed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) =>
-        String(input).includes("/lambdas/profiles")
-          ? new Response(JSON.stringify([{ avatars: [{ ethAddress: CREATOR, userId: CREATOR, name: "Nacho", hasClaimedName: true, avatar: {} }] }]), { status: 200, headers: { "content-type": "application/json" } })
-          : new Response("{}", { status: 200 }),
-      ),
-    );
-    const client = catalogClient("ok", { "/v3/catalog/creators": { data: [{ id: CREATOR, sales: 9, totalSales: 9, collections: 1, items: 3 }] } });
-    items("/shop/items", { client });
-    await screen.findAllByTestId("card");
-    fireEvent.focus(screen.getByRole("combobox", { name: "Creators" }));
-    expect(await screen.findByText("Top creators")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("option", { name: "Nacho" }));
-    await waitFor(() => expect(feedUrl(client).searchParams.get("creator")).toBe(CREATOR));
-    expect(await screen.findByRole("button", { name: "Remove Nacho filter" })).toBeTruthy();
-  });
-
-  it("takes the top creators' names from the ranking when it carries their profiles", async () => {
-    const profile = { name: "Nacho", face: null, claimed: true };
-    const client = catalogClient("ok", { "/v3/catalog/creators": { data: [{ id: CREATOR, sales: 9, totalSales: 9, collections: 1, items: 3, profile }] } });
-    items("/shop/items", { client });
-    await screen.findAllByTestId("card");
-    fireEvent.focus(screen.getByRole("combobox", { name: "Creators" }));
-    // /lambdas/profiles answers nothing here: the name can only come from the ranking.
-    expect(await screen.findByRole("option", { name: "Nacho" })).toBeTruthy();
-  });
-
-  it("picks one collection by name, searching every collection while resales are in the grid", async () => {
-    const client = catalogClient();
-    items("/shop/items", { client, marketplace: true });
-    await screen.findAllByTestId("card");
-    const box = screen.getByRole("combobox", { name: "Collection" });
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "nacho" } });
-    const searched = () => client.calls.map((c) => new URL(c.url)).find((u) => u.pathname.endsWith("/v1/collections") && u.searchParams.get("search") === "nacho");
-    await waitFor(() => expect(searched()).toBeTruthy());
-    expect(searched()!.searchParams.has("isOnSale")).toBe(false);
-    fireEvent.click(await screen.findByRole("option", { name: "Nacho Collection" }));
-    await waitFor(() => expect(feedUrl(client).searchParams.get("contractAddress")).toBe(COLLECTION));
-    expect(screen.getByTestId("where")).toHaveTextContent(`collection=${COLLECTION}`);
-    expect(await screen.findByRole("button", { name: "Remove Nacho Collection filter" })).toBeTruthy();
-    // The sidebar pill removes it too (the unfiltered grid is already cached, so the URL is what changes).
-    fireEvent.click(within(screen.getByTestId("collection-filter")).getByRole("button", { name: "Remove Nacho Collection" }));
-    await waitFor(() => expect(screen.getByTestId("where").textContent).not.toContain("collection="));
-    expect(screen.queryByRole("button", { name: "Remove Nacho Collection filter" })).toBeNull();
-  });
-
-  it("searches only collections on primary sale while the grid shows creator listings only", async () => {
-    const client = catalogClient();
-    items("/shop/items?listingType=primary", { client });
-    await screen.findAllByTestId("card");
-    const box = screen.getByRole("combobox", { name: "Collection" });
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "nacho" } });
-    const searched = () => client.calls.map((c) => new URL(c.url)).find((u) => u.pathname.endsWith("/v1/collections") && u.searchParams.get("search") === "nacho");
-    await waitFor(() => expect(searched()).toBeTruthy());
-    expect(searched()!.searchParams.get("isOnSale")).toBe("true");
-  });
-
-  it("Enter while the search is still waiting picks nothing from the previous list", async () => {
-    const client = catalogClient("ok", { "/v3/catalog/creators/search": creatorSearch });
-    items("/shop/items", { client });
-    await screen.findAllByTestId("card");
-    const box = screen.getByRole("combobox", { name: "Creators" });
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "nacho" } });
-    await screen.findByRole("option", { name: "Nacho" });
-    fireEvent.change(box, { target: { value: "nachoz" } });
-    expect(within(screen.getByTestId("creator-filter")).queryAllByRole("option")).toHaveLength(0);
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(screen.getByTestId("where").textContent).not.toContain("creators=");
-  });
 
   it("a collection and creators in the URL filter the first read; junk in them is ignored", async () => {
     const client = catalogClient();
@@ -453,16 +469,8 @@ describe("the creators and collection pickers", () => {
     expect(feedUrl(client).searchParams.get("contractAddress")).toBe(COLLECTION);
     expect(feedUrl(client).searchParams.get("creator")).toBe(CREATOR);
     expect(await screen.findByRole("button", { name: "Remove Nacho Collection filter" })).toBeTruthy();
-  });
-
-  it("says when a search finds nothing", async () => {
-    const client = catalogClient("ok", { "/v3/catalog/creators/search": creatorSearch });
-    items("/shop/items", { client });
-    await screen.findAllByTestId("card");
-    const box = screen.getByRole("combobox", { name: "Creators" });
-    fireEvent.focus(box);
-    fireEvent.change(box, { target: { value: "zzz" } });
-    expect(await screen.findByText("No results")).toBeTruthy();
+    // One chip for the creator besides the collection's; the junk address gets none.
+    expect(screen.getAllByRole("button", { name: /^Remove .+ filter$/ })).toHaveLength(2);
   });
 });
 

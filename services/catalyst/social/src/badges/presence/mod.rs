@@ -346,23 +346,15 @@ fn gives_up(failures: &mut HashMap<i64, u32>, seq: i64, error: &sqlx::Error, age
 /// Errors a later pass can clear: the connection or pool, a timeout or
 /// cancel, a serialization or deadlock conflict, a read-only failover.
 fn is_transient(error: &sqlx::Error) -> bool {
-    match error {
-        sqlx::Error::Io(_)
-        | sqlx::Error::Tls(_)
-        | sqlx::Error::Protocol(_)
-        | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed
-        | sqlx::Error::WorkerCrashed
-        | sqlx::Error::BeginFailed => true,
-        sqlx::Error::Database(e) => e.code().is_some_and(|code| {
-            // 08 connection, 53 resources, 57 cancel/shutdown
-            ["08", "53", "57"]
-                .iter()
-                .any(|class| code.starts_with(class))
-                || matches!(code.as_ref(), "40001" | "40P01" | "55P03" | "25006")
-        }),
-        _ => false,
-    }
+    crate::shared::postgres::write_connection_unavailable(error)
+        || error
+            .as_database_error()
+            .and_then(|db| db.code())
+            .is_some_and(|code| {
+                code.starts_with("53")
+                    || code.starts_with("57")
+                    || matches!(code.as_ref(), "40001" | "40P01" | "55P03")
+            })
 }
 
 async fn apply_one(pool: &PgPool, flow: &Flow<'_>, seq: i64) -> sqlx::Result<Option<EventOutcome>> {

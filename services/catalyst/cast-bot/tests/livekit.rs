@@ -234,6 +234,11 @@ async fn the_bot_publishes_slides_and_carries_data_both_ways() {
             .await["type"],
         "ack"
     );
+    let duplicate = bot
+        .command(json!({"type": "publishVideo", "width": 64, "height": 48}))
+        .await;
+    assert_eq!(duplicate["code"], "command-failed");
+    assert_eq!(duplicate["message"], "presentation video already published");
     let rgba = BASE64.encode(vec![200u8; 64 * 48 * 4]);
     assert_eq!(
         bot.command(json!({"type": "frame", "width": 64, "height": 48, "rgba": rgba}))

@@ -466,13 +466,44 @@ impl LogRequest {
                 .sum::<usize>()
     }
 
-    fn longest_list(&self) -> usize {
-        [&self.topic0, &self.topic1, &self.topic2, &self.topic3]
-            .iter()
-            .map(|t| t.as_ref().map_or(0, Vec::len))
-            .chain(std::iter::once(self.address.len()))
-            .max()
-            .unwrap_or(0)
+    /// Halve one OR-list while keeping all the other constraints in both requests.
+    /// Count values in each list. On a tie the later topic position wins.
+    fn bisect(&self) -> Option<(Self, Self)> {
+        let topics = [
+            self.topic0.as_deref(),
+            self.topic1.as_deref(),
+            self.topic2.as_deref(),
+            self.topic3.as_deref(),
+        ];
+        // None identifies the address list; Some(i) identifies topic i.
+        let (position, longest) = std::iter::once((None, self.address.as_slice()))
+            .chain(
+                topics
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, topic)| topic.map(|values| (Some(i), values))),
+            )
+            .max_by_key(|(_, values)| values.len())?;
+        if longest.len() < 2 {
+            return None;
+        }
+        let half = |values: &[String]| {
+            let mut address = self.address.as_slice();
+            let mut topics = topics;
+            match position {
+                Some(i) => topics[i] = Some(values),
+                None => address = values,
+            }
+            Self {
+                address: address.to_vec(),
+                topic0: topics[0].map(<[_]>::to_vec),
+                topic1: topics[1].map(<[_]>::to_vec),
+                topic2: topics[2].map(<[_]>::to_vec),
+                topic3: topics[3].map(<[_]>::to_vec),
+            }
+        };
+        let (left, right) = longest.split_at(longest.len() / 2);
+        Some((half(left), half(right)))
     }
 }
 
@@ -505,8 +536,8 @@ impl Filter {
             })
             .collect::<Result<BTreeSet<_>, _>>()?;
         let topics = match &group.topics {
-            Value::Null => Vec::new(),
-            Value::Array(a) => a.clone(),
+            Value::Null => &[][..],
+            Value::Array(a) => a.as_slice(),
             other => return Err(PortalError::Unsupported(format!("topics {other}"))),
         };
         if topics.len() > 4 {
@@ -562,17 +593,19 @@ impl Filter {
                 .and_then(|p| p.as_ref())
                 .map(|s| s.iter().cloned().collect())
         };
-        let addresses: Vec<String> = self.addresses.iter().cloned().collect();
-        addresses
-            .chunks(chunk.clamp(1, MAX_LIST))
-            .map(|piece| LogRequest {
-                address: piece.to_vec(),
+        let chunk = chunk.clamp(1, MAX_LIST);
+        let mut addresses = self.addresses.iter();
+        let mut requests = Vec::with_capacity(addresses.len().div_ceil(chunk));
+        while addresses.len() > 0 {
+            requests.push(LogRequest {
+                address: addresses.by_ref().take(chunk).cloned().collect(),
                 topic0: topic(0),
                 topic1: topic(1),
                 topic2: topic(2),
                 topic3: topic(3),
-            })
-            .collect()
+            });
+        }
+        requests
     }
 }
 
@@ -625,24 +658,12 @@ pub fn pack(from: u64, to: u64, requests: Vec<LogRequest>) -> Vec<Vec<LogRequest
     out
 }
 
-/// Halves a rejected batch: by log requests, or the one request by its
-/// address list; `None` when it holds one request with one address.
+/// Halves a rejected batch by request count, then by the largest address or topic list.
+/// A request with only singleton constraints cannot be split further.
 pub fn split(batch: &[LogRequest]) -> Option<(Vec<LogRequest>, Vec<LogRequest>)> {
     match batch {
         [] => None,
-        [one] if one.address.len() <= 1 && one.longest_list() <= 1 => None,
-        [one] if one.address.len() > 1 => {
-            let mid = one.address.len() / 2;
-            let half = |addresses: &[String]| LogRequest {
-                address: addresses.to_vec(),
-                ..one.clone()
-            };
-            Some((
-                vec![half(&one.address[..mid])],
-                vec![half(&one.address[mid..])],
-            ))
-        }
-        [_] => None,
+        [one] => one.bisect().map(|(left, right)| (vec![left], vec![right])),
         many => {
             let mid = many.len() / 2;
             Some((many[..mid].to_vec(), many[mid..].to_vec()))

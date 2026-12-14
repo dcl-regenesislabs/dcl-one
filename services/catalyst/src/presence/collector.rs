@@ -1,6 +1,6 @@
 //! One collection pass: read the sources, write the snapshot and its five
 //! child relations in ONE transaction, refresh the `/current*` memo, roll
-//! yesterday up into `daily_stats` once a day, and, when a retention is
+//! completed UTC days up into `daily_stats`, and, when a retention is
 //! configured, delete a bounded batch of expired snapshots. The clock is a
 //! parameter throughout (`taken_at`, the rollup date, the retention cutoff):
 //! nothing here reads `now()` in SQL.
@@ -9,12 +9,17 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike, Utc};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
+use tokio_util::sync::CancellationToken;
 
 use super::model::{self, HotScene, Island, Peer};
 use super::sources::Sources;
 use super::{PARTICIPANT_FANOUT, PresenceState, RETENTION_SWEEP_LIMIT};
+use crate::jobs::{Fence, JobContext};
 use crate::shared::casts::len_i32 as count;
+
+/// The error of a pass cancelled before it recorded its snapshot.
+pub const CANCELLED: &str = "the presence pass was cancelled before it recorded a snapshot";
 
 #[derive(Debug, Clone)]
 pub struct SnapshotSummary {
@@ -157,6 +162,18 @@ pub fn summarize(snapshot_id: i64, data: &SnapshotData) -> SnapshotSummary {
 /// one transaction; a duplicate key within a pass keeps the first row
 /// (`ON CONFLICT DO NOTHING`), as the old writer did.
 pub async fn store_snapshot(pool: &PgPool, data: &SnapshotData) -> Result<i64> {
+    store_snapshot_fenced(pool, data, None).await
+}
+
+/// [`store_snapshot`], committed only while `fence` is the lease's latest
+/// claim: a pass that read its sources before another process took the lease
+/// does not add a second snapshot beside that process's own, which would
+/// weigh that moment twice in the day's averages.
+pub async fn store_snapshot_fenced(
+    pool: &PgPool,
+    data: &SnapshotData,
+    fence: Option<&Fence>,
+) -> Result<i64> {
     let summary = summarize(0, data);
     let mut tx = pool.begin().await.context("begin tx")?;
 
@@ -303,13 +320,14 @@ pub async fn store_snapshot(pool: &PgPool, data: &SnapshotData) -> Result<i64> {
         .context("insert world membership")?;
     }
 
+    crate::jobs::check_fence(fence, &mut tx).await?;
     tx.commit().await.context("commit snapshot")?;
     Ok(snapshot_id)
 }
 
 /// The per-UTC-day rollup, upserted from the day's snapshots (derived:
 /// re-running it rebuilds the row).
-pub async fn aggregate_day(pool: &PgPool, date: NaiveDate) -> Result<()> {
+pub async fn aggregate_day<'a>(db: impl PgExecutor<'a>, date: NaiveDate) -> Result<()> {
     sqlx::query(
         "INSERT INTO presence.daily_stats \
             (date, snapshots_taken, peak_peers, avg_peers, \
@@ -338,46 +356,129 @@ pub async fn aggregate_day(pool: &PgPool, date: NaiveDate) -> Result<()> {
             peak_world_users = EXCLUDED.peak_world_users",
     )
     .bind(date)
-    .execute(pool)
+    .execute(db)
     .await
     .context("aggregate daily_stats")?;
     Ok(())
+}
+
+/// Use the archived summary rows as durable completion records. Only days with
+/// complete retained ranges are eligible, including an empty yesterday.
+pub(super) async fn backfill_days(
+    pool: &PgPool,
+    yesterday: NaiveDate,
+    fence: Option<&Fence>,
+) -> Result<bool> {
+    const BATCH: usize = 4;
+    let mut tx = pool.begin().await?;
+    let incomplete_through: Option<NaiveDate> = sqlx::query_scalar(
+        "SELECT incomplete_through FROM presence.retention_progress WHERE singleton FOR SHARE",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let days: Vec<NaiveDate> = sqlx::query_scalar(
+        "WITH oldest AS (SELECT LEAST(min(taken_at)::date, $1::date) AS day FROM presence.snapshots)
+         SELECT oldest.day + n AS day FROM oldest, generate_series(0, $1::date - oldest.day) n
+         WHERE ($3::date IS NULL OR oldest.day + n > $3)
+           AND NOT EXISTS (SELECT 1 FROM presence.daily_stats d WHERE d.date = oldest.day + n)
+           AND (oldest.day + n = $1 OR EXISTS (
+             SELECT 1 FROM presence.snapshots s
+             WHERE s.taken_at >= oldest.day + n AND s.taken_at < oldest.day + n + 1))
+         ORDER BY day LIMIT $2",
+    )
+    .bind(yesterday)
+    .bind(crate::shared::casts::len_i64(BATCH + 1))
+    .bind(incomplete_through)
+    .fetch_all(&mut *tx)
+    .await?;
+    let complete = days.len() <= BATCH;
+    for day in days.into_iter().take(BATCH) {
+        aggregate_day(&mut *tx, day).await?;
+    }
+    crate::jobs::check_fence(fence, &mut tx).await?;
+    tx.commit().await?;
+    Ok(complete)
 }
 
 /// Deletes at most `limit` of the oldest snapshots taken before `cutoff`
 /// (the children go with them by `ON DELETE CASCADE`); returns how many.
 /// Bounded so a pass that first enables a retention pays for one day's
 /// worth of snapshots, never a year's.
-pub async fn sweep_retention(pool: &PgPool, cutoff: NaiveDateTime, limit: i64) -> Result<u64> {
-    let done = sqlx::query(
-        "WITH due AS (SELECT id FROM presence.snapshots WHERE taken_at < $1 ORDER BY taken_at, id LIMIT $2) \
-         DELETE FROM presence.snapshots s USING due WHERE s.id = due.id",
+pub async fn sweep_retention<'a>(
+    db: impl PgExecutor<'a>,
+    cutoff: NaiveDateTime,
+    limit: i64,
+) -> Result<u64> {
+    let deleted: i64 = sqlx::query_scalar(
+        "WITH due AS (
+             SELECT id FROM presence.snapshots WHERE taken_at < $1 ORDER BY taken_at, id LIMIT $2
+         ), removed AS (
+             DELETE FROM presence.snapshots s USING due WHERE s.id = due.id RETURNING s.taken_at
+         ), summary AS (
+             SELECT count(*) AS deleted, max(taken_at)::date AS last_day FROM removed
+         ), advanced AS (
+             UPDATE presence.retention_progress p SET incomplete_through = s.last_day
+             FROM summary s WHERE p.singleton AND s.last_day IS NOT NULL
+               AND (p.incomplete_through IS NULL OR p.incomplete_through < s.last_day)
+         )
+         SELECT deleted FROM summary",
     )
     .bind(cutoff)
     .bind(limit)
-    .execute(pool)
+    .fetch_one(db)
     .await
     .context("retention sweep")?;
-    Ok(done.rows_affected())
+    Ok(u64::try_from(deleted)?)
 }
 
 /// The collector job's body at `now`. Refuses on a node whose data-plane
 /// writes are disabled: the archive is local authority, and a pass recorded
 /// here would be lost with the node.
 pub async fn run_pass(state: &PresenceState, now: DateTime<Utc>) -> Result<SnapshotSummary> {
+    run_leased_pass(state, now, &CancellationToken::new(), None).await
+}
+
+/// [`run_pass`] for the leased job. `cancel` is the pass's token, cancelled
+/// when this process lost the lease or is stopping: the pass then stops
+/// reading its sources and records nothing. `fence` refuses the snapshot of a
+/// pass that has not noticed the loss yet.
+pub async fn run_leased_pass(
+    state: &PresenceState,
+    now: DateTime<Utc>,
+    cancel: &CancellationToken,
+    fence: Option<&Fence>,
+) -> Result<SnapshotSummary> {
+    collect_and_maintain(state, now, cancel, fence, None).await
+}
+
+pub(super) async fn scheduled_pass(state: &PresenceState, ctx: &JobContext) -> Result<()> {
+    collect_and_maintain(state, Utc::now(), &ctx.cancel, ctx.fence(), Some(ctx)).await?;
+    Ok(())
+}
+
+async fn collect_and_maintain(
+    state: &PresenceState,
+    now: DateTime<Utc>,
+    cancel: &CancellationToken,
+    fence: Option<&Fence>,
+    report: Option<&JobContext>,
+) -> Result<SnapshotSummary> {
     if !state.settings.writes_enabled {
         anyhow::bail!(
             "the presence collector records nothing while {}=false",
             state.settings.switch
         );
     }
-    let data = fetch(
-        state.sources.as_ref(),
-        &state.settings.genesis_realm,
-        pass_clock(now),
-    )
-    .await?;
-    let snapshot_id = store_snapshot(&state.pool, &data).await?;
+    let data = tokio::select! {
+        biased;
+        () = cancel.cancelled() => anyhow::bail!("{CANCELLED}"),
+        data = fetch(
+            state.sources.as_ref(),
+            &state.settings.genesis_realm,
+            pass_clock(now),
+        ) => data?,
+    };
+    let snapshot_id = store_snapshot_fenced(&state.pool, &data, fence).await?;
     let summary = summarize(snapshot_id, &data);
     tracing::info!(
         snapshot_id,
@@ -391,27 +492,65 @@ pub async fn run_pass(state: &PresenceState, now: DateTime<Utc>) -> Result<Snaps
         tracing::warn!(error = %e, "presence: current memo refresh failed; serving on demand");
     }
 
-    let yesterday = (now - chrono::Duration::days(1)).date_naive();
-    if *state.last_aggregated.lock() != Some(yesterday) {
-        match aggregate_day(&state.pool, yesterday).await {
-            Ok(()) => *state.last_aggregated.lock() = Some(yesterday),
-            Err(e) => {
-                tracing::error!(error = %e, date = %yesterday, "presence: daily aggregation failed")
+    // Once the snapshot commits, maintenance failures must leave the next
+    // sample on schedule. Report them separately from fetch/write failures.
+    let maintenance = if cancel.is_cancelled() {
+        Ok("maintenance cancelled")
+    } else {
+        maintain_archive(state, now, fence).await
+    };
+    match maintenance {
+        Ok(detail) => {
+            if let Some(report) = report {
+                report.progress(format!("snapshot {snapshot_id} recorded; {detail}"));
             }
         }
+        Err(error) => {
+            let detail = format!("snapshot {snapshot_id} recorded at {now}; {error:#}");
+            tracing::error!(snapshot_id, error = %format!("{error:#}"), "presence archive maintenance failed");
+            if let Some(report) = report {
+                report.error(detail.clone());
+                report.progress(detail);
+            }
+        }
+    }
+    Ok(summary)
+}
+
+async fn maintain_archive(
+    state: &PresenceState,
+    now: DateTime<Utc>,
+    fence: Option<&Fence>,
+) -> Result<&'static str> {
+    let yesterday = (now - chrono::Duration::days(1)).date_naive();
+    if *state.last_aggregated.lock() != Some(yesterday) {
+        if !backfill_days(&state.pool, yesterday, fence)
+            .await
+            .with_context(|| format!("daily aggregation through {yesterday} failed"))?
+        {
+            return Ok("daily aggregation catching up; retention deferred");
+        }
+        *state.last_aggregated.lock() = Some(yesterday);
     }
 
     if let Some(days) = state.settings.retention_days {
         let cutoff = (now - chrono::Duration::days(i64::from(days))).naive_utc();
-        match sweep_retention(&state.pool, cutoff, RETENTION_SWEEP_LIMIT).await {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(
-                deleted = n,
+        let deleted = async {
+            let mut tx = state.pool.begin().await?;
+            let count = sweep_retention(&mut *tx, cutoff, RETENTION_SWEEP_LIMIT).await?;
+            crate::jobs::check_fence(fence, &mut tx).await?;
+            tx.commit().await?;
+            anyhow::Ok(count)
+        }
+        .await
+        .with_context(|| format!("retention sweep before {cutoff} failed"))?;
+        if deleted > 0 {
+            tracing::info!(
+                deleted,
                 retention_days = days,
                 "presence: expired snapshots deleted"
-            ),
-            Err(e) => tracing::error!(error = %e, "presence: retention sweep failed"),
+            );
         }
     }
-    Ok(summary)
+    Ok("archive maintenance complete")
 }

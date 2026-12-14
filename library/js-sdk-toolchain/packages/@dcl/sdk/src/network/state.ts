@@ -89,7 +89,7 @@ export function engineToCrdt(engine: IEngine): Uint8Array[] {
       const networkEntity = NetworkEntity.getOrNull(message.entityId)
 
       // Check if adding this message would exceed the size limit
-      const currentBufferSize = networkBuffer.toBinary().byteLength
+      const currentBufferSize = networkBuffer.currentWriteOffset()
       const messageSize = message.data.byteLength
 
       if ((currentBufferSize + messageSize) / 1024 > LIVEKIT_MAX_SIZE) {

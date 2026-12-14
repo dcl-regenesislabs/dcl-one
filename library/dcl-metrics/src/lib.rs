@@ -239,11 +239,29 @@ impl Registry {
         Ok(handle)
     }
 
-    /// Install during startup, before serving requests or starting jobs.
+    /// Install during startup, before serving requests or starting jobs. The
+    /// listener answers `/metrics`, and `/health` with `OK` while the process
+    /// is up.
     pub fn listen(
         &self,
         builder: PrometheusBuilder,
         bind: SocketAddr,
+    ) -> anyhow::Result<PrometheusHandle> {
+        self.listen_with(
+            builder,
+            bind,
+            axum::Router::new().route("/health", axum::routing::any(|| async { "OK" })),
+        )
+    }
+
+    /// [`Registry::listen`] with the process's own routes beside `/metrics`,
+    /// for a process that serves no other HTTP. `routes` carries its health
+    /// check, `/health`: the listener adds none.
+    pub fn listen_with(
+        &self,
+        builder: PrometheusBuilder,
+        bind: SocketAddr,
+        routes: axum::Router,
     ) -> anyhow::Result<PrometheusHandle> {
         let runtime = tokio::runtime::Handle::try_current()?;
         let listener = std::net::TcpListener::bind(bind)
@@ -261,11 +279,11 @@ impl Registry {
         let handle = self.install(builder)?;
         let scrape_handle = handle.clone();
         let app = axum::Router::new()
-            .route("/health", axum::routing::any(|| async { "OK" }))
             .route(
                 "/metrics",
                 axum::routing::get(move || render(scrape_handle.clone())),
-            );
+            )
+            .merge(routes);
         runtime.spawn(upkeep(handle.clone()));
         runtime.spawn(supervise_listener(bound_addr, move || {
             let socket = first.take().map(Ok).unwrap_or_else(&open_socket);

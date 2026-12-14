@@ -1,4 +1,8 @@
 import { Button } from '../../../components/Button/Button'
+import { CardActionButton } from '../../../components/CardActionButton/CardActionButton'
+import { AnchoredMenu } from '../../../components/ContextMenu/AnchoredMenu'
+import { SocialLink, SocialX } from '../../../foundations/icons/social'
+import { useShareMenu } from '../shared/useShareMenu'
 import { CalendarAddIcon, REMIND_BELL, ShareIcon } from './JumpIcons'
 import styles from './JumpEventActions.module.css'
 
@@ -9,8 +13,9 @@ type JumpEventActionsProps =
       state: 'upcoming'
       calendarHref?: string
       remind: { active: boolean; pending: boolean; onToggle: () => void }
-      onShare: () => void
-      /** Set after a share copied the link instead of opening the share sheet. */
+      /** The Share menu: post the event on X (`xHref`, opened in a new tab), or copy its link. */
+      share: { xHref: string; onCopyLink: () => void }
+      /** The outcome of a copy, announced. */
       shareNotice?: string
     }
 
@@ -38,6 +43,38 @@ function RemindBell({ active }: { active: boolean }) {
   )
 }
 
+/** Share, opening the Share menu the Explorer HUD's event cards open: Share on X, or Copy link. */
+function ShareMenuButton({ share }: { share: { xHref: string; onCopyLink: () => void } }) {
+  const { trigger, menu } = useShareMenu('Share')
+  return (
+    <>
+      <CardActionButton
+        appearance="toggle"
+        size="md"
+        viewport="responsive"
+        {...trigger}
+        icon={<ShareIcon className={styles.shareIcon} />}
+        className={styles.share}
+      />
+      <AnchoredMenu
+        {...menu}
+        items={[
+          {
+            label: 'Share on X',
+            icon: <SocialX size={18} aria-hidden="true" />,
+            onClick: () => window.open(share.xHref, '_blank', 'noopener')
+          },
+          {
+            label: 'Copy link',
+            icon: <SocialLink size={18} aria-hidden="true" />,
+            onClick: share.onCopyLink
+          }
+        ]}
+      />
+    </>
+  )
+}
+
 /** What an event card offers instead of Jump In; a live event keeps Jump In and renders none of this. */
 function JumpEventActions(props: JumpEventActionsProps) {
   if (props.state === 'deleted') {
@@ -59,7 +96,7 @@ function JumpEventActions(props: JumpEventActionsProps) {
       </div>
     )
   }
-  const { calendarHref, remind, onShare, shareNotice } = props
+  const { calendarHref, remind, share, shareNotice } = props
   return (
     <div className={styles.root}>
       {calendarHref ? (
@@ -84,16 +121,7 @@ function JumpEventActions(props: JumpEventActionsProps) {
       >
         Remind me
       </Button>
-      <Button
-        variant="outline"
-        size="md"
-        iconOnly
-        aria-label="Share"
-        onClick={onShare}
-        className={styles.share}
-      >
-        <ShareIcon className={styles.shareIcon} />
-      </Button>
+      <ShareMenuButton share={share} />
       <span className={styles.status} role="status">
         {shareNotice}
       </span>

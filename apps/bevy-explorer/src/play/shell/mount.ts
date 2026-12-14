@@ -4,12 +4,14 @@
 // separate processes. The signed-in identity's key stays here: the app asks for the public
 // identity and for signatures, and never reads the origin's localStorage itself.
 import { exitUrl } from '../host'
-import { authLoginUrl, isLoginMethod, authReturnUrl } from '@explorer-core/features/auth/sso'
+import { authLoginUrl, isLoginMethod, authReturnUrl, rootAddress } from '@explorer-core/features/auth/sso'
 import { ANALYTICS_SESSION_PARAM, ANON_USER_ID_PARAM, dropAttributionParams } from '@explorer-core/lib/analytics'
+import { shellCommerceMessage, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { AUTH_RETURN_PARAM } from '@explorer-core/features/auth/sso'
 import { migratePrefs } from '@explorer-core/lib/prefs'
 import { currentLogin, request } from './login'
 import { framedByAnotherOrigin } from './framing'
+import { createShellKeyGuard } from './keyGuard'
 import { onInWorld } from '@explorer-core/shell/googleTag'
 import { PAGE_DIR } from '../lib/publicUrl'
 import { loadOnce } from '../lib/loadOnce'
@@ -17,6 +19,8 @@ import { reloadPage } from '@explorer-core/lib/reloadPage'
 import { dropDestination } from '@explorer-core/lib/startScreenUrl'
 import { shellResponse } from '@explorer-core/lib/shellReply'
 import type { ShellShop, ShellShopWallet } from './shop/purchase'
+import type { ShopPreviewLink } from './shop/purchaseAvatar'
+import { parsePreviewState, SHOP_PREVIEW_STATE, type ShopPreviewState } from '@dcl/one-ui/apps/shop/purchasePreview'
 import type { ShellDonate } from './donate/donation'
 import type { ShellGift } from './gift/gifting'
 import type { ShellTopUp } from './credits/topUp'
@@ -74,10 +78,17 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
   // Set by the app's sign-out and its return to the lobby: the old app's URL sync must not write its
   // place back before the reload.
   let signedOut = false
+  const commerceAnalytics: ShellCommerceAnalytics = (account, event, properties) => {
+    const login = currentLogin()
+    if (signedOut || !login || rootAddress(login.identity).toLowerCase() !== account.toLowerCase()) return
+    frame?.contentWindow?.postMessage(shellCommerceMessage(account, event, properties), location.origin)
+  }
   // Back, a closed tab or a typed address would drop the session: while the app says one runs
   // (bevy-shell:session, said only when the player turned Ask Before Leaving the Page on in
-  // Settings), the browser asks first. The page's own exits (sign-in, the untrusted-link gate) go
-  // through leave().
+  // Settings), the browser asks first. It asks too while the app says a bound Ctrl or Cmd is held,
+  // when Ctrl+W would close the tab mid-walk, and tells the app as it asks (keyGuard.ts).
+  // The page's own exits (sign-in, the untrusted-link gate) go through leave().
+  const keys = createShellKeyGuard({ post: (message) => frame?.contentWindow?.postMessage(message, location.origin) })
   let live = false
   let leaving = false
   function leave(go: () => void): void {
@@ -89,9 +100,12 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     leaving = false
   })
   function confirmLeave(e: BeforeUnloadEvent): void {
-    if (leaving || !live) return
+    const held = keys.armed()
+    if (leaving || !(live || held)) return
     e.preventDefault()
     e.returnValue = ''
+    // most likely Ctrl+W: the app hears of it now, and says what the browser did if the player stays
+    if (held) keys.asked()
   }
   function mount(): void {
     if (mounting) return
@@ -128,7 +142,11 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     f.src = 'app.html' + (q.size > 0 ? '?' + q.toString() : '') + location.hash
     f.title = 'Decentraland'
     f.allow = 'fullscreen; microphone; clipboard-read; clipboard-write; autoplay; gamepad'
-    f.addEventListener('load', () => f.focus())
+    f.addEventListener('load', () => {
+      // a reloaded app starts with no modifier held: the one it said was held let go unheard
+      keys.modifier(false)
+      f.focus()
+    })
     document.body.appendChild(f)
     frame = f
     addEventListener('beforeunload', confirmLeave)
@@ -151,14 +169,16 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         login: currentLogin,
         ui: overlay.createTopUpOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openPayment: () => {
           const tab = window.open('', '_blank')
           return {
             go: (url) => {
-              if (!tab || tab.closed) return
+              if (!tab || tab.closed) return false
               // The payment page gets no handle on this page.
               tab.opener = null
               tab.location.replace(url)
+              return true
             },
             close: () => tab?.close()
           }
@@ -176,15 +196,25 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     if (!login || login.guest) return null
     return (await balanceRead()).readShellBalance(currentLogin)
   }
+  // The purchase dialog's line to the app for its avatar (shop/purchaseAvatar): its event out, the app's answers in.
+  const previewAnswers = new Set<(state: ShopPreviewState) => void>()
+  const previewLink: ShopPreviewLink = {
+    post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+    listen: (listener) => {
+      previewAnswers.add(listener)
+      return () => previewAnswers.delete(listener)
+    }
+  }
   const shellShop: () => Promise<ShellShop> = loadOnce(() =>
     Promise.all([import('./shop/purchase'), import('./shop/overlay'), shopWallet(), shellCredits()]).then(([purchase, overlay, wallet]) => {
       loadedShop = purchase.createShellShop({
         login: currentLogin,
         wallet,
-        ui: overlay.createShopOverlay(() => frame?.focus()),
+        ui: overlay.createShopOverlay(() => frame?.focus(), previewLink),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
-        buyCredits: () => loadedCredits?.open() === true,
+        buyCredits: (source) => loadedCredits?.open(undefined, source ?? 'checkout') === true,
         signIn: () => leave(() => location.assign(authLoginUrl(authReturnUrl(entryUrl)))),
         otherDialogOpen: () => loadedDonate?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
@@ -199,6 +229,7 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         wallet,
         ui: overlay.createDonateOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
         otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
@@ -245,7 +276,9 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
       case 'bevy-shell:request': {
         const method = typeof m.method === 'string' ? m.method : ''
         const response = await shellResponse(m.id, async () =>
-          method === 'shop.balance' && loadedShop == null
+          // The Shop's header asks for the MANA (shopProtocol's ShopBalanceParams), which only the Shop's code reads; any other
+          // ask before that code loads gets the Credits alone.
+          method === 'shop.balance' && loadedShop == null && (m.params as { mana?: unknown } | null | undefined)?.mana !== true
             ? balanceBeforeShop()
             : method.startsWith('shop.')
             ? (await shellShop()).request(method, m.params)
@@ -258,6 +291,12 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
                   : request(m.method, m.params)
         )
         f.contentWindow?.postMessage(response, location.origin)
+        break
+      }
+      // the purchase dialog's avatar is drawn, or can't be
+      case SHOP_PREVIEW_STATE: {
+        const answer = parsePreviewState(m)
+        if (answer) previewAnswers.forEach((listener) => listener(answer))
         break
       }
       // the engine's URL sync (engine/boot.js set_url_params), mirrored into the address bar
@@ -276,6 +315,17 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
       // a sign-in is under way or landed, or the app is back on its start screen
       case 'bevy-shell:session':
         live = m.live === true
+        break
+      // the keys the app binds, a bound Ctrl or Cmd held or let go, and the engine's Cancel with the
+      // cursor free in fullscreen (keyGuard.ts)
+      case 'bevy-shell:bindings':
+        keys.bindings(m.codes)
+        break
+      case 'bevy-shell:modifier':
+        keys.modifier(m.held)
+        break
+      case 'bevy-shell:exit-fullscreen':
+        keys.exitFullscreen()
         break
       // the session's first move in world: the Google Ads conversion (googleTag.ts), and GA4's ids
       // back to the app for Segment

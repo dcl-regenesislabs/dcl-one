@@ -48,16 +48,27 @@
     #loader .icon { width: calc(64px * var(--s)); height: calc(64px * var(--s)); --img: url('ui/Spinner.png'); background-color: #fff;
       animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* the view switcher: the item alone, or tried on the avatar */
-    #switcher { position: absolute; right: 0; top: 0; display: none; flex-direction: row; overflow: hidden;
-      width: calc(80px * var(--s)); height: calc(32px * var(--s)); border-radius: calc(8px * var(--s)); background: rgb(32,30,36); }
-    body.switcher #switcher { display: flex; }
-    #switcher button { flex: 1 1 0; background: transparent center / calc(20px * var(--s)) no-repeat; transition: background-color .1s; }
+    /* the view switcher, the Shop's design (Figma segmented-switch-icon md, its pdp-preview view toggle): 16px in from
+       the top right at every size, tried on the avatar first and the item alone second, a white pill under the one
+       shown. Not on the Unity reference scale: the page around the preview draws it at this size. */
+    #switcher { position: fixed; top: 16px; right: 16px; display: none; grid-auto-flow: column; grid-auto-columns: 1fr;
+      gap: 4px; box-sizing: border-box; width: 108px; height: 40px; padding: 4px; border-radius: 9999px;
+      background: rgba(0, 0, 0, 0.4); }
+    body.switcher #switcher { display: inline-grid; }
+    #switcher::before { content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 12px) / 2);
+      border-radius: 9999px; background: #fff; pointer-events: none; transition: transform 200ms ease-out; }
+    #switcher[data-view='item']::before { transform: translateX(calc(100% + 4px)); }
+    #switcher button { position: relative; display: flex; align-items: center; justify-content: center; padding: 0 12px;
+      border-radius: 9999px; background: transparent; color: #a09ba8; cursor: pointer; transition: color 200ms ease-out; }
     #switcher button:hover, #switcher button:active { transform: none; }
-    #switcher button.selected { background-color: rgb(231,63,78); }
-    #switcher button:disabled { background-color: rgb(128,128,128); cursor: default; }
-    #show-item { background-image: url('ui/UpperBodyIcon.png') !important; }
-    #show-avatar { background-image: url('ui/BodyIcon.png') !important; }
+    #switcher button[aria-checked='true'] { color: #161518; }
+    @media (hover: hover) { #switcher button[aria-checked='false']:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); } }
+    #switcher button[aria-checked='false']:not(:disabled):active { background: rgba(255, 255, 255, 0.2); }
+    #switcher button:focus-visible { outline: 2px solid #fcfcfc; outline-offset: 2px; }
+    /* locked to the item: it has no representation for the avatar's body shape (the button's title says so) */
+    #switcher button:disabled { cursor: not-allowed; opacity: 0.4; }
+    #switcher svg { width: 20px; height: 20px; flex: none; }
+    @media (prefers-reduced-motion: reduce) { #switcher::before, #switcher button { transition: none; } }
     #thumbnail-bounds { position: fixed; top: 0; bottom: 0; left: 25%; width: 50%; box-sizing: border-box;
       border: 2px solid rgb(115,110,125); display: none; pointer-events: none; }
     body.thumbnail-bounds #thumbnail-bounds { display: block; }
@@ -66,9 +77,9 @@
 <body>
   <div id="stage"><canvas id="preview-canvas"></canvas></div>
   <div class="ui">
-    <div id="switcher" role="group" aria-label="Preview view">
-      <button id="show-item" type="button" title="Wearable" aria-label="Wearable"></button>
-      <button id="show-avatar" type="button" title="Try On" aria-label="Try On"></button>
+    <div id="switcher" role="radiogroup" aria-label="Preview mode">
+      <button id="show-avatar" type="button" role="radio" aria-checked="true" aria-label="On avatar"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M21.845 11.743q1.239 0 2.28.336c2.062.729 2.443 2.135 2.777 3.658l1.584 8.63c0 1.133-1.986 1.633-2.693 0l-1.668-8.036v19.304c0 1.85-3.751 1.802-3.751-.04v-10.85c0-.634-1.103-.634-1.103 0 0 4.693.056 6.157.056 10.85 0 1.818-3.768 1.722-3.768.04V16.331l-1.716 8.035c0 1.382-2.843 1.372-2.843 0l1.833-8.629c.274-1.57.81-2.96 2.647-3.658.6-.224.966-.336 1.829-.336zm-2.102-.972a3.886 3.886 0 1 0 0-7.771 3.886 3.886 0 0 0 0 7.771"/></svg></button>
+      <button id="show-item" type="button" role="radio" aria-checked="false" aria-label="Item"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m14.884 2.826.835.55zm.987-.354.476-.88-.04-.021-.042-.018zm6.702 3.63-.476.88.04.022.043.018zm.372.928.883.47.021-.04.018-.043zm-1.733 3.254-.883-.47-.021.04-.018.042zm-.918.374-.394.92zm-1.729-.74L18.96 9l-1.51-.647.119 1.639zm.734 10.126h1v-.036l-.003-.036zm-.7.706v1zm-13.886-.706-.998-.072-.002.037v.036zm.733-10.166.998.072.118-1.637-1.509.646zm-1.819.779.393.92v-.001zm-.917-.375.922-.388-.014-.033-.017-.033zM1.055 7.027l-.922.387.014.033.016.033zm.37-.927.395.92.044-.02.042-.023zm6.628-3.628-.394-.92-.044.02-.042.023zm.987.353.835-.55zm.96.976-.563.827zm1.962.606v1zm1.962-.606.563.827zm.96-.975.835.55c-.002.003-.009.015-.038.026a.28.28 0 0 1-.204-.01l.394-.92.394-.92c-.918-.392-1.806.103-2.216.724zm.987-.354-.476.88 6.702 3.63.476-.88.477-.878-6.703-3.631zm6.702 3.63-.393.92a.29.29 0 0 1-.157-.38l.922.388.922.387a1.71 1.71 0 0 0-.9-2.233zm.372.928-.882-.47-1.734 3.253.883.47.883.47L23.828 7.5zm-1.733 3.254-.922-.388a.3.3 0 0 1 .398-.157l-.394.92-.394.919a1.7 1.7 0 0 0 2.234-.907zm-.918.374.394-.919L18.959 9l-.394.92-.393.918 1.728.74zm-1.729-.74-.997.073.733 10.125.998-.072.997-.072-.733-10.126zm.734 10.126h-1c0-.154.126-.294.3-.294v2c.947 0 1.7-.771 1.7-1.705zm-.7.706v-1H5.413v2H18.6zm-13.186 0v-1c.174 0 .3.14.3.294h-2c0 .935.753 1.706 1.7 1.706zm-.7-.706.997.072.734-10.166-.998-.072-.997-.072-.734 10.166zm.733-10.166-.393-.92-1.82.78.394.919.393.919 1.82-.778zm-1.819.779-.393-.92a.3.3 0 0 1 .398.157l-.922.388-.922.387a1.7 1.7 0 0 0 2.232.907zm-.917-.375.891-.454-1.655-3.255-.891.454-.892.453 1.656 3.255zM1.055 7.027l.922-.387a.29.29 0 0 1-.157.38l-.394-.92-.394-.92a1.71 1.71 0 0 0-.9 2.234zm.37-.927.481.877L8.533 3.35l-.48-.877-.48-.877L.946 5.223zm6.628-3.628.393.92a.28.28 0 0 1-.202.01c-.03-.01-.037-.023-.039-.026l.835-.55.835-.551c-.411-.623-1.3-1.114-2.216-.722zm.987.353-.835.55c.324.492.741.918 1.232 1.253L10 3.8l.563-.826a2.5 2.5 0 0 1-.688-.7zm.96.976-.563.827a4.5 4.5 0 0 0 2.524.779v-1l.001-1a2.5 2.5 0 0 1-1.4-.432zm1.962.606v1c.9 0 1.78-.272 2.525-.78l-.563-.826-.563-.827a2.5 2.5 0 0 1-1.4.433zm1.962-.606.563.827a4.5 4.5 0 0 0 1.232-1.251l-.835-.55-.835-.551a2.5 2.5 0 0 1-.688.699zm.671 4.35h-3.624a.18.18 0 0 0-.173.123l-1.685 4.793a.184.184 0 0 0 .174.244h1.32c.119 0 .207.112.178.227l-.822 3.374c-.047.19.195.31.32.161l4.362-5.256a.184.184 0 0 0-.142-.3h-1.016a.184.184 0 0 1-.164-.267l1.436-2.832a.184.184 0 0 0-.164-.267"/></svg></button>
     </div>
     <div id="emote-controls">
       <button id="play-stop" type="button"><span class="icon"></span><span class="label">STOP EMOTE</span></button>

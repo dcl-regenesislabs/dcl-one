@@ -65,6 +65,7 @@ pub struct Settings {
     /// `SHOP_NOTIFY_DELIVERY_INTERVAL_SECS`, `SHOP_NOTIFY_WATCH_INTERVAL_SECS`.
     pub delivery_interval: Duration,
     pub watch_interval: Duration,
+    pub skip_delivery: bool,
     pub writes_enabled: bool,
 }
 
@@ -74,6 +75,7 @@ impl Default for Settings {
             shop_base_url: DEFAULT_SHOP_BASE_URL.to_string(),
             delivery_interval: DEFAULT_DELIVERY_INTERVAL,
             watch_interval: DEFAULT_WATCH_INTERVAL,
+            skip_delivery: false,
             writes_enabled: false,
         }
     }
@@ -103,17 +105,9 @@ impl State {
         }
     }
 
-    /// The two loops: the availability watcher (the trigger) and the
-    /// deliveries worker (the sender). Both run whatever the write gate
-    /// says: a row already durable is delivered; with no sender configured
-    /// every claimed row ends `skipped`, never a silent success.
+    /// The watcher queues alerts independently of local mail credentials and the write gate.
+    /// Only eligible replicas compete for the delivery lease.
     pub fn spawn_jobs(self: &Arc<Self>, jobs: &Jobs) {
-        let configured = self.mailer.is_configured();
-        if !configured {
-            tracing::info!(
-                "SENDGRID_API_KEY / SENDGRID_FROM_EMAIL unset: availability alerts are recorded as skipped"
-            );
-        }
         let state = self.clone();
         jobs.spawn_periodic_leased(
             "shop-notify-availability",
@@ -132,6 +126,18 @@ impl State {
                 }
             },
         );
+        let Some(policy) = delivery::DeliveryPolicy::for_replica(
+            self.mailer.as_ref(),
+            self.settings.skip_delivery,
+        ) else {
+            tracing::info!("availability alert delivery waits for a replica with mail credentials");
+            return;
+        };
+        if self.settings.skip_delivery {
+            tracing::info!(
+                "SHOP_NOTIFY_SKIP_DELIVERY enabled: availability alerts are recorded as skipped"
+            );
+        }
         let state = self.clone();
         jobs.spawn_periodic_leased(
             "shop-notify-deliveries",
@@ -141,10 +147,11 @@ impl State {
             move |ctx| {
                 let state = state.clone();
                 async move {
-                    let summary = delivery::run_pass(
+                    let summary = delivery::run_eligible_pass(
                         state.store.pool(),
                         state.mailer.as_ref(),
                         &state.settings.shop_base_url,
+                        policy,
                     )
                     .await?;
                     if summary.claimed > 0 {

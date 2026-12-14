@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { IoIosArrowDown, IoIosArrowForward } from 'react-icons/io';
 import { FiAlertTriangle as WarningIcon } from 'react-icons/fi';
 import { VscTrash as RemoveIcon } from 'react-icons/vsc';
-import { MdContentCopy as CopyIcon, MdContentPaste as PasteIcon } from 'react-icons/md';
+import { GeneralCopy, GeneralPaste, GeneralReset } from '@dcl/one-ui';
 import { cx } from '../../lib/utils/cx';
 import { Button } from '../Button';
 import { InfoTooltip } from '../ui/InfoTooltip';
@@ -84,7 +84,9 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
   const {
     onCopyValues,
     onPasteValues,
+    onResetValues,
     enabled: clipboardEnabled,
+    canReset,
   } = useComponentClipboard(props.entity, props.component);
 
   const hasMenu = !!props.onRemoveContainer || clipboardEnabled;
@@ -105,7 +107,11 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
                 size="sm"
                 onClick={onCopyValues}
               >
-                <CopyIcon /> Copy values
+                <GeneralCopy
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Copy values
               </Button>
             ) : null}
             {clipboardEnabled ? (
@@ -114,7 +120,24 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
                 size="sm"
                 onClick={onPasteValues}
               >
-                <PasteIcon /> Paste values
+                <GeneralPaste
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Paste values
+              </Button>
+            ) : null}
+            {canReset ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onResetValues}
+              >
+                <GeneralReset
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Reset values
               </Button>
             ) : null}
             {props.onRemoveContainer ? (
@@ -137,6 +160,8 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
     clipboardEnabled,
     onCopyValues,
     onPasteValues,
+    canReset,
+    onResetValues,
     props.onRemoveContainer,
   ]);
 

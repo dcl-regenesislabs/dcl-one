@@ -37,6 +37,18 @@ describe("Account (upstream Marketplace AccountPage)", () => {
     expect(document.body.textContent).not.toMatch(/credits/i);
   });
 
+  it("draws each NFT on the catalogue's card: the shared shop card, VIEW to the token's page, and NOT FOR SALE when unlisted", async () => {
+    mountShop({ path: `/shop/accounts/${BOOK.creator}`, who: "web3", routes: [nfts([]), catalog] });
+    const tiles = await screen.findAllByTestId("shop-asset-tile");
+    for (const tile of tiles) {
+      // The design system's shop-card (ShopCard, catalogue variant), as My Items and the catalogue draw it.
+      expect(tile.tagName).toBe("ARTICLE");
+      expect(tile).toHaveAttribute("data-rarity");
+      expect(within(tile).getByTestId("card-view").getAttribute("href")).toMatch(new RegExp(`^/shop/token/0x[0-9a-f]+/\\d+$`));
+    }
+    expect(tiles.some((t) => within(t).queryByTestId("card-nfs"))).toBe(true);
+  });
+
   it("the sidebar switches sections and to Originals", async () => {
     const seen: URLSearchParams[] = [];
     mountShop({ path: `/shop/accounts/${BOOK.creator}`, who: "web3", routes: [nfts(seen), catalog] });

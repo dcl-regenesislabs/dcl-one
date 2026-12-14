@@ -20,11 +20,26 @@ pub mod code {
     pub const HIGH_CONGESTION: &str = "high_congestion";
     pub const EXPECTATION_FAILED: &str = "expectation_failed";
     pub const CONFLICT: &str = "conflict";
+    /// Another post's call for the same approval request is being sent.
+    pub const RELAY_IN_FLIGHT: &str = "relay_in_flight";
+    /// Another post's call for the same approval request may have been sent.
+    pub const RELAY_UNKNOWN: &str = "relay_unknown";
+    /// The approval request was answered without a relayed call.
+    pub const REQUEST_ANSWERED: &str = "request_answered";
     pub const PAYMENT_RULE: &str = crate::guards::ERROR_CODE;
 }
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error(
+        "The meta-transaction was signed with nonce {signed_nonce}, but the target currently expects {expected_nonce}. If another transaction is in flight, wait for it to finish, then refresh the nonce and sign again."
+    )]
+    NonceMismatch {
+        expected_nonce: alloy_primitives::U256,
+        signed_nonce: alloy_primitives::U256,
+    },
+    #[error("Too many relay requests. Try again shortly.")]
+    RateLimited,
     #[error("{0}")]
     InvalidSchema(String),
     #[error("{0}")]
@@ -80,6 +95,15 @@ pub enum ApiError {
     NotImplemented(String),
     #[error("{0}")]
     Conflict(String),
+    /// The approval request's call is being sent by another post: this one is not sent.
+    #[error("{0}")]
+    RelayInFlight(String),
+    /// The approval request's call may have been sent by another post: this one is not sent.
+    #[error("{0}")]
+    RelayUnknown(String),
+    /// The approval request was answered without a relayed call: nothing is sent.
+    #[error("{0}")]
+    RequestAnswered(String),
     /// The Shop payment rule refused the operation (`shop::guards::Refused`,
     /// its own envelope: 422, or 503 naming the missing source).
     #[error("{0}")]
@@ -91,8 +115,28 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    pub(crate) fn metric_reason(&self) -> &'static str {
+        match self {
+            Self::NonceMismatch { .. } => "nonce_mismatch",
+            Self::RateLimited => "rate_limited",
+            Self::InvalidSchema(_) | Self::MissingTransactionData(_) | Self::MalformedBody(_) => {
+                "schema"
+            }
+            Self::InvalidSalePrice(_) => "sale_price",
+            Self::InvalidContractAddress(_) => "contract",
+            Self::InvalidTransaction(_) => "transaction",
+            Self::QuotaReached { .. } => "wallet_quota",
+            Self::RelayBudgetSpent { .. } => "free_budget",
+            Self::HighCongestion(_) => "gas_price",
+            Self::PaymentRule(_) => "payment_rule",
+            Self::RelayerUnavailable(_) => "unavailable",
+            _ => "other",
+        }
+    }
     fn parts(&self) -> (u16, Option<&'static str>) {
         match self {
+            ApiError::RateLimited => (429, Some("rate_limited")),
+            ApiError::NonceMismatch { .. } => (400, Some(code::INVALID_TRANSACTION)),
             ApiError::InvalidSchema(_) => (400, Some(code::INVALID_SCHEMA)),
             ApiError::InvalidSalePrice(_) => (400, Some(code::SALE_PRICE_TOO_LOW)),
             ApiError::InvalidContractAddress(_) => (400, Some(code::INVALID_CONTRACT_ADDRESS)),
@@ -112,6 +156,9 @@ impl ApiError {
             ApiError::MalformedBody(_) => (400, None),
             ApiError::NotImplemented(_) => (501, Some(code::UNKNOWN)),
             ApiError::Conflict(_) => (409, Some(code::CONFLICT)),
+            ApiError::RelayInFlight(_) => (409, Some(code::RELAY_IN_FLIGHT)),
+            ApiError::RelayUnknown(_) => (409, Some(code::RELAY_UNKNOWN)),
+            ApiError::RequestAnswered(_) => (409, Some(code::REQUEST_ANSWERED)),
             ApiError::PaymentRule(refused) => (refused.status().as_u16(), Some(code::PAYMENT_RULE)),
             ApiError::Database(_) => (500, Some(code::UNKNOWN)),
             ApiError::RelayerFailed(_) => (500, Some(code::UNKNOWN)),
@@ -158,6 +205,15 @@ impl ApiError {
         }
         if not_sent {
             body["not_sent"] = json!(true);
+        }
+        if let ApiError::NonceMismatch {
+            expected_nonce,
+            signed_nonce,
+        } = &self
+        {
+            body["reason"] = json!("stale_meta_transaction_nonce");
+            body["expectedNonce"] = json!(expected_nonce.to_string());
+            body["signedNonce"] = json!(signed_nonce.to_string());
         }
         let retry_at = match &self {
             ApiError::QuotaReached {

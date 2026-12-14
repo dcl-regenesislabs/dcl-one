@@ -1,10 +1,8 @@
 //! `/admin/reconcile`: the invariants the ledger design rests on, asserted
 //! in SQL. `available` and `earned_available` must equal the signed ledger
 //! sums per wallet (a `FULL OUTER JOIN` of the per-address sums against
-//! `credits.wallets`), paid purchases must equal the granted `purchase`
-//! rows, a fulfilled checkout's total must equal its confirmed lines, and
-//! every confirmed line must have its escrow lease (`shop.usage_grants`,
-//! a local table now). Drift is never tolerated: `realign_ledger_to_balances`
+//! `credits.wallets`), and paid purchases must equal the granted `purchase`
+//! rows. Drift is never tolerated: `realign_ledger_to_balances`
 //! records it as an explicit adjustment row, walked in keyset chunks so the
 //! widest lock it ever holds is one chunk.
 //!
@@ -41,41 +39,6 @@ pub struct PurchaseGrantDiff {
 }
 
 #[derive(Debug, Serialize)]
-pub struct CheckoutFulfillmentDiff {
-    #[serde(rename = "checkoutId")]
-    pub checkout_id: i64,
-    #[serde(rename = "totalCredits")]
-    pub total_credits: String,
-    #[serde(rename = "confirmedSum")]
-    pub confirmed_sum: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct EscrowHoldings {
-    pub available: bool,
-    pub active: i64,
-    pub revoked: i64,
-    pub released: i64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct EscrowGrantDiff {
-    #[serde(rename = "checkoutId")]
-    pub checkout_id: i64,
-    #[serde(rename = "outboxId")]
-    pub outbox_id: i64,
-    pub address: String,
-    pub urn: String,
-    #[serde(rename = "tokenId")]
-    pub token_id: Option<String>,
-    pub collection: Option<String>,
-    #[serde(rename = "escrowRef")]
-    pub escrow_ref: String,
-    #[serde(rename = "unitPriceCredits")]
-    pub unit_price_credits: String,
-}
-
-#[derive(Debug, Serialize)]
 pub struct CreditUsageDiff {
     #[serde(rename = "creditId")]
     pub credit_id: String,
@@ -100,12 +63,6 @@ pub struct ReconcileReport {
     pub earned_balance_mismatches: Vec<LedgerBalanceDiff>,
     #[serde(rename = "purchaseGrantMismatches")]
     pub purchase_grant_mismatches: Vec<PurchaseGrantDiff>,
-    #[serde(rename = "checkoutFulfillmentMismatches")]
-    pub checkout_fulfillment_mismatches: Vec<CheckoutFulfillmentDiff>,
-    #[serde(rename = "escrowHoldings")]
-    pub escrow_holdings: EscrowHoldings,
-    #[serde(rename = "escrowGrantMismatches")]
-    pub escrow_grant_mismatches: Vec<EscrowGrantDiff>,
     #[serde(rename = "creditUsagesReconciled")]
     pub credit_usages_reconciled: Vec<CreditUsageDiff>,
     /// `unavailable` | `not_ready` | `ready` | `writes_disabled` (the CreditUsed index).
@@ -132,20 +89,10 @@ pub struct LedgerRealignment {
 
 impl Credits {
     pub async fn reconcile(&self) -> Result<ReconcileReport, ApiError> {
-        let (
-            ledger_balance_mismatches,
-            earned_balance_mismatches,
-            purchase_grant_mismatches,
-            checkout_fulfillment_mismatches,
-            escrow_holdings,
-            escrow_grant_mismatches,
-        ) = tokio::try_join!(
+        let (ledger_balance_mismatches, earned_balance_mismatches, purchase_grant_mismatches) = tokio::try_join!(
             self.reconcile_ledger_balance(),
             self.reconcile_earned_balance(),
             self.reconcile_purchase_grant(),
-            self.reconcile_checkout_fulfillment(),
-            self.reconcile_escrow_holdings(),
-            self.reconcile_escrow_grants(),
         )?;
 
         if !ledger_balance_mismatches.is_empty() {
@@ -171,36 +118,16 @@ impl Credits {
                 "RECONCILE ALERT: paid Stripe purchases do not equal granted 'purchase' Credits"
             );
         }
-        if !checkout_fulfillment_mismatches.is_empty() {
-            tracing::error!(
-                invariant = "checkout_total==confirmed_sum",
-                count = checkout_fulfillment_mismatches.len(),
-                "RECONCILE ALERT: fulfilled checkout totals do not equal confirmed line sums"
-            );
-        }
-        if !escrow_grant_mismatches.is_empty() {
-            tracing::error!(
-                invariant = "confirmed_line==usage_grant",
-                count = escrow_grant_mismatches.len(),
-                escrow_refs = ?escrow_grant_mismatches.iter().map(|d| d.escrow_ref.as_str()).collect::<Vec<_>>(),
-                "RECONCILE ALERT: confirmed fulfilment lines (Credits spent, escrow minted) lack a usage_grant \u{2014} the lease overlay is missing and must be re-granted"
-            );
-        }
 
         let ok = ledger_balance_mismatches.is_empty()
             && earned_balance_mismatches.is_empty()
-            && purchase_grant_mismatches.is_empty()
-            && checkout_fulfillment_mismatches.is_empty()
-            && escrow_grant_mismatches.is_empty();
+            && purchase_grant_mismatches.is_empty();
 
         Ok(ReconcileReport {
             ok,
             ledger_balance_mismatches,
             earned_balance_mismatches,
             purchase_grant_mismatches,
-            checkout_fulfillment_mismatches,
-            escrow_holdings,
-            escrow_grant_mismatches,
             credit_usages_reconciled: Vec::new(),
             credit_usage_index: "unavailable",
         })
@@ -432,117 +359,5 @@ impl Credits {
                 granted_credits: r.get("granted_credits"),
             })
             .collect())
-    }
-
-    async fn reconcile_checkout_fulfillment(
-        &self,
-    ) -> Result<Vec<CheckoutFulfillmentDiff>, ApiError> {
-        let rows = sqlx::query(
-            "SELECT c.id AS id, \
-                    c.total_credits::text AS total_credits, \
-                    COALESCE(o.s, 0)::text AS confirmed_sum \
-             FROM credits.checkouts c \
-             LEFT JOIN ( \
-                 SELECT checkout_id, SUM(unit_price_credits) AS s \
-                 FROM credits.fulfillment_outbox WHERE status = 'confirmed' GROUP BY checkout_id \
-             ) o ON o.checkout_id = c.id \
-             WHERE c.status = 'fulfilled' AND c.total_credits <> COALESCE(o.s, 0) \
-             ORDER BY c.id LIMIT $1",
-        )
-        .bind(RECONCILE_LIMIT)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| CheckoutFulfillmentDiff {
-                checkout_id: r.get("id"),
-                total_credits: r.get("total_credits"),
-                confirmed_sum: r.get("confirmed_sum"),
-            })
-            .collect())
-    }
-
-    async fn reconcile_escrow_grants(&self) -> Result<Vec<EscrowGrantDiff>, ApiError> {
-        let confirmed = sqlx::query(
-            "SELECT o.id AS outbox_id, o.checkout_id, c.address AS address, o.urn, \
-                    o.token_id, o.collection, o.external_ref, \
-                    o.unit_price_credits::text AS unit_price_credits \
-             FROM credits.fulfillment_outbox o \
-             JOIN credits.checkouts c ON c.id = o.checkout_id \
-             WHERE o.status = 'confirmed' AND o.external_ref IS NOT NULL \
-               AND NOT EXISTS (SELECT 1 FROM shop.usage_grants g WHERE g.escrow_ref = o.external_ref) \
-             ORDER BY o.id LIMIT $1",
-        )
-        .bind(RECONCILE_LIMIT)
-        .fetch_all(&self.pool)
-        .await?;
-
-        Ok(confirmed
-            .into_iter()
-            .map(|r| {
-                let escrow_ref: String = r.get("external_ref");
-                EscrowGrantDiff {
-                    checkout_id: r.get("checkout_id"),
-                    outbox_id: r.get("outbox_id"),
-                    address: r.get("address"),
-                    urn: r.get("urn"),
-                    token_id: r.get("token_id"),
-                    collection: Some(r.get("collection")),
-                    escrow_ref,
-                    unit_price_credits: r.get("unit_price_credits"),
-                }
-            })
-            .collect())
-    }
-
-    async fn reconcile_escrow_holdings(&self) -> Result<EscrowHoldings, ApiError> {
-        let rows = sqlx::query(
-            "SELECT status, count(*)::bigint AS n FROM shop.usage_grants GROUP BY status",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut holdings = EscrowHoldings {
-            available: true,
-            active: 0,
-            revoked: 0,
-            released: 0,
-        };
-        for r in rows {
-            let status: String = r.get("status");
-            let n: i64 = r.get("n");
-            match status.as_str() {
-                "active" => holdings.active = n,
-                "revoked" => holdings.revoked = n,
-                "released" => holdings.released = n,
-                _ => {}
-            }
-        }
-        Ok(holdings)
-    }
-}
-
-#[cfg(test)]
-mod progress_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn missing_escrow_grants_are_filtered_before_the_batch_limit() {
-        let Some(db) = crate::test_db::OwnDatabase::create("missing_grants").await else {
-            return;
-        };
-        sqlx::query("INSERT INTO credits.checkouts (idempotency_key, address) VALUES ('test', '0x0000000000000000000000000000000000000001')").execute(&db.pool).await.unwrap();
-        sqlx::query("INSERT INTO credits.fulfillment_outbox (checkout_id, item_id, collection, urn, unit_price_credits, mode, status, external_ref) SELECT 1, n::text, '0x0000000000000000000000000000000000000001', 'urn:' || n, 1, 'primary', 'confirmed', 'escrow:' || n FROM generate_series(1, 501) n").execute(&db.pool).await.unwrap();
-        let credits = Credits::new(db.pool.clone());
-        assert_eq!(credits.reconcile_escrow_grants().await.unwrap().len(), 500);
-        sqlx::query("INSERT INTO shop.usage_grants (grantee_address, urn, category, escrow_ref, unlock_at) SELECT '0x0000000000000000000000000000000000000001', 'urn:' || n, 'wearable', 'escrow:' || n, timezone('UTC', now()) FROM generate_series(1, 500) n").execute(&db.pool).await.unwrap();
-        let missing = credits.reconcile_escrow_grants().await.unwrap();
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].outbox_id, 501);
-        sqlx::query("INSERT INTO shop.usage_grants (grantee_address, urn, category, escrow_ref, unlock_at) VALUES ('0x0000000000000000000000000000000000000001', 'different-asset', 'wearable', 'escrow:501', timezone('UTC', now()))").execute(&db.pool).await.unwrap();
-        assert!(
-            credits.reconcile_escrow_grants().await.unwrap().is_empty(),
-            "the existing contract is any grant for the escrow reference"
-        );
-        db.drop().await;
     }
 }

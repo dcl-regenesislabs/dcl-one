@@ -354,6 +354,7 @@ CREATE TABLE builder.terms_acceptances (
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     attempts integer NOT NULL DEFAULT 0,
     next_attempt_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    forward_claim uuid,
     forwarded_at timestamp without time zone,
     CONSTRAINT terms_acceptances_pkey PRIMARY KEY (id),
     CONSTRAINT terms_acceptances_signer_lowercase_check CHECK (signer = lower(signer)),

@@ -695,9 +695,22 @@ async fn a_send_failure_retries_under_the_lease_and_a_dead_worker_never_loses_th
         outcome_of(&claimed, Err(SendFailure::Transient("x".into()))),
         Outcome::Failed(_)
     ));
+    for error in [SendFailure::NotConfigured, SendFailure::NoSigningKey] {
+        assert!(matches!(
+            outcome_of(&claimed, Err(error)),
+            Outcome::Failed(_)
+        ));
+    }
+    let first_claim = Claimed {
+        attempts: 1,
+        ..claimed
+    };
     assert_eq!(
-        outcome_of(&claimed, Err(SendFailure::NotConfigured)),
-        Outcome::Skipped("email delivery not configured".into())
+        outcome_of(&first_claim, Err(SendFailure::NotConfigured)),
+        Outcome::Retry {
+            after: backoff(1),
+            error: "email delivery not configured".into()
+        }
     );
 }
 
@@ -790,8 +803,64 @@ async fn a_claim_whose_lease_ended_neither_sends_nor_records_over_the_next_claim
 }
 
 #[tokio::test]
-async fn without_a_sender_every_claimed_row_ends_skipped_never_notified() {
+async fn the_watcher_runs_on_every_replica_and_only_eligible_replicas_register_for_delivery() {
+    let pool = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+    for (configured, skip_delivery, eligible) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let state = Arc::new(State::new(
+            pool.clone(),
+            Arc::new(Recorder {
+                configured,
+                ..Default::default()
+            }),
+            Settings {
+                skip_delivery,
+                ..Default::default()
+            },
+            None,
+        ));
+        let jobs = Jobs::new();
+        state.spawn_jobs(&jobs);
+        let names: Vec<_> = jobs.report().into_iter().map(|job| job.name).collect();
+        jobs.shutdown(Duration::from_secs(1)).await;
+        assert!(names.iter().any(|name| name == "shop-notify-availability"));
+        assert_eq!(
+            names.iter().any(|name| name == "shop-notify-deliveries"),
+            eligible
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_replica_without_mail_credentials_leaves_due_alerts_for_a_capable_replica() {
     let Some(r) = rig(false).await else { return };
+    let c = contract();
+    subscribe(&r, &r.buyer, &c, "1", "one@example.com").await;
+    let item = OnSaleItem {
+        contract_address: c.clone(),
+        item_id: "1".into(),
+        item_name: None,
+    };
+    assert_eq!(item_on_sale(&r.pool, &item, "test").await.unwrap(), 1);
+    let held = run_pass(&r.pool, r.mailer.as_ref(), BASE).await.unwrap();
+    assert_eq!(held, PassSummary::default());
+    assert_eq!(outbox_rows(&r.pool, &c).await, [("pending".into(), 0)]);
+    let capable = Recorder {
+        configured: true,
+        ..Default::default()
+    };
+    let delivered = run_pass(&r.pool, &capable, BASE).await.unwrap();
+    assert_eq!(delivered.sent, 1);
+    assert_eq!(outbox_rows(&r.pool, &c).await, [("sent".into(), 1)]);
+}
+
+#[tokio::test]
+async fn fleet_skip_policy_leaves_subscribers_pending_even_on_a_mail_capable_replica() {
+    let Some(r) = rig(true).await else { return };
     let c = contract();
     subscribe(&r, &r.buyer, &c, "1", "one@example.com").await;
     assert_eq!(
@@ -808,7 +877,10 @@ async fn without_a_sender_every_claimed_row_ends_skipped_never_notified() {
         .unwrap(),
         1
     );
-    let summary = run_pass(&r.pool, r.mailer.as_ref(), BASE).await.unwrap();
+    let policy = DeliveryPolicy::for_replica(r.mailer.as_ref(), true).unwrap();
+    let summary = run_eligible_pass(&r.pool, r.mailer.as_ref(), BASE, policy)
+        .await
+        .unwrap();
     assert_eq!((summary.claimed, summary.skipped, summary.sent), (1, 1, 0));
     assert_eq!(r.mailer.calls.load(Ordering::SeqCst), 0);
     let status: String = sqlx::query_scalar(

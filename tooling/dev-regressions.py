@@ -16,19 +16,20 @@ SELECTION = "--workspace --exclude dcl-scene-cli --exclude dcl-scene-authoring -
 BROAD = "tooling/catalyst-test.sh " + SELECTION
 VENDOR = "cargo test --locked --manifest-path library/vendor/rusty_enet/Cargo.toml --lib"
 VENDOR_CHECK = "cargo check --locked --manifest-path library/vendor/rusty_enet/Cargo.toml --all-features --all-targets"
-BEVY = "cargo test --all --profile ci-test --locked -- --test-threads=1"
+BEVY = 'cargo test --all "${runtime_features[@]}" --profile ci-test --locked -- --test-threads=1'
+BEVY_RUNTIME_FEATURES = (
+    "          runtime_features=()\n"
+    '          if [ "$RUNNER_OS" = Linux ]; then\n'
+    "            runtime_features=(--features dcl_deno_ipc/embed-scene-runtime)\n"
+    "          fi\n"
+)
 EXTERNAL_COMMAND = "python3 tooling/dev-regressions.py --archipelago-external"
 RUNTIME = 'make -C "$FOUNDATION_DEV_ROOT" catalyst-test || broad=$?'
-# The provisioned tests run beside the broad runtime; the step waits for both and fails if either does.
-CONCURRENT = [
-    EXTERNAL_COMMAND + " > >(sed -u 's/^/[provisioned] /') 2>&1 &",
-    'provisioned=$!',
-    'trap \'kill -- -"$provisioned" 2>/dev/null || kill "$provisioned" 2>/dev/null; foundation-dev down\' EXIT',
+SEQUENCE = [
     'broad=0',
     RUNTIME,
     'external=0',
-    'wait "$provisioned" || external=$?',
-    "trap 'foundation-dev down' EXIT",
+    EXTERNAL_COMMAND + " || external=$?",
     '[ "$external" -eq 0 ] || echo "dev-test: the provisioned Archipelago tests failed with status $external"',
     '[ "$external" -eq 0 ] || [ "${GITHUB_ACTIONS:-}" != true ] || echo "::error title=Provisioned Archipelago tests failed::status $external"',
     '[ "$broad" -eq 0 ] || exit "$broad"',
@@ -335,18 +336,20 @@ TEST_SCRIPT = [
     'same=$(cut -f1,2 "$logs/binaries" | LC_ALL=C sort | LC_ALL=C uniq -d)',
     '[ -z "$same" ] || { echo "catalyst-test: two test binaries have one source file and kind: $same" >&2; exit 1; }',
     'LC_ALL=C sort "$logs/binaries" | python3 -c \'',
-    'rows = [line.rstrip("\\n").split("\\t", 2) for line in sys.stdin]',
+    'raw_rows = [line.rstrip("\\n").split("\\t", 2) for line in sys.stdin]',
+    'for part in range(1, count + 1):',
+    'rows.append((row[0], row[1], f"{row[2]}\\tslice={part}/{count}", per, (row[0], row[1])))',
     'order = lambda shard: sorted(shard, key=lambda row: (time(row) is not None, -(time(row) or 0)))',
     'for number, row in enumerate(rows):',
     'if time(row) is None:',
     'shards[number % total].append(row)',
     'for row in sorted((row for row in rows if time(row) is not None), key=lambda row: (not socket(row), -time(row))):',
-    'best = min((i for i in range(total) if taken[i] == min(taken)), key=lambda i: (cost(shards[i] + [row]), i))',
+    'best = min((i for i in range(total) if taken[i] == min(taken)), key=lambda i: (cost(shards[i] + [row], i), i))',
     'shards[best].append(row)',
     'for row in order(shards[index - 1]):',
     'print(row[2])',
     '\' "$index" "$total" "$durations" > "$logs/shard"',
-    'case "$target" in test/*) targets+=(--test "${target#test/}");; esac',
+    '*) targets+=(--test "${target#test/}") ;;',
     'done < "$logs/shard"',
     'build_targets "$@" "${targets[@]}" > "$logs/artifacts"',
     'python3 "$root/tooling/catalyst-test-targets.py" resolve "$logs/shard" "$logs/binaries" "$logs/artifacts" > "$logs/executables"',
@@ -354,14 +357,24 @@ TEST_SCRIPT = [
     'if [ -n "$inventory" ]; then exit 0; fi',
     'grep -E \'/sockets_[^/]*$\' "$logs/shard" > "$logs/sockets" || [ $? -eq 1 ]',
     'grep -v -E \'/sockets_[^/]*$\' "$logs/shard" > "$logs/others" || [ $? -eq 1 ]',
-    'xargs -P "$1" -I{} sh -c \'',
-    '"$1" > "$log" 2>&1 || status=$?',
-    'cat "$log"',
-    'echo "$line" >> "$2/failures"; exit 1',
+    'xargs -P "$1" -I{} "$root/tooling/catalyst-test-binary.sh" {} "$logs" "$group_threads" "$socket_threads"',
     'run "$jobs" < "$logs/others"',
     'run "$socket_jobs" < "$logs/sockets"',
     'if [ "$doc" -eq "$index" ]; then',
     'cargo test --locked "$@" --doc',
+]
+BINARY_SCRIPT = [
+    'deadline="${CATALYST_TEST_BINARY_TIMEOUT:-900}"',
+    "*[!0-9]*) echo \"catalyst-test: CATALYST_TEST_BINARY_TIMEOUT must be whole seconds, not '$deadline'\" >&2; exit 1 ;;",
+    '"$binary" > "$log" 2>&1 &',
+    'selected = sorted(names)[part - 1 :: total]',
+    'os.execv(binary, [binary, "--exact", *selected])',
+    """(nap=; trap 'kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$deadline" & nap=$!; wait "$nap"; : > "$overdue"; kill -9 "$running" 2>/dev/null) >/dev/null 2>&1 &""",
+    """trap '[ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null; kill -9 "$running" 2>/dev/null; exit 130' INT TERM""",
+    'wait "$running" || status=$?',
+    'sed -n "s|^test result|$label|p" "$log"',
+    'cat "$log"',
+    'echo "$line" >> "$logs/failures"',
 ]
 
 
@@ -418,8 +431,8 @@ def validate_runtime_script(script):
     require(logical.count(sequence) == 1, "vendor compile gate must run unconditionally before the default runtime")
     lines = [line.strip() for line in logical.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     start = lines.index(VENDOR) + 1
-    require(lines[start:start + len(CONCURRENT)] == CONCURRENT and logical.count(EXTERNAL_COMMAND) == 1,
-            "provisioned Archipelago tests must run exactly once after vendor tests, beside the broad runtime, and fail the step")
+    require(lines[start:start + len(SEQUENCE)] == SEQUENCE and logical.count(EXTERNAL_COMMAND) == 1,
+            "provisioned Archipelago tests must run exactly once after the broad runtime, which they must not overlap, and fail the step")
     fixture_commands = [
         "python3 -m unittest discover -s tooling/tests -p 'test_archipelago_fixtures.py'",
         "python3 tooling/archipelago-fixtures.py check",
@@ -457,11 +470,18 @@ def validate_auth_stress_workflow(workflow):
             "auth stress must follow ordinary backend tests")
 
 
-def validate_test_script(script):
+def validate_test_script(script, runner=None):
     # Pins the lines that keep the run complete: bash under set -e, the selected targets compiled,
     # every listed binary of the shard (all of them without CATALYST_TEST_SHARD) run
-    # without arguments in both phases, the doc-tests in one shard (every shard without
-    # CATALYST_TEST_DOC_SHARD), and an early return for inventory builds. Comment lines are inert.
+    # without arguments in both phases under the per-binary deadline, the doc-tests in one shard
+    # (every shard without CATALYST_TEST_DOC_SHARD), and an early return for inventory builds.
+    # Comment lines are inert.
+    if runner is None:
+        runner = (ROOT / "tooling/catalyst-test-binary.sh").read_text()
+    runner_lines = [line.strip() for line in runner.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    found = [[index for index, line in enumerate(runner_lines) if line == pinned] for pinned in BINARY_SCRIPT]
+    require(all(len(places) == 1 for places in found) and found == sorted(found),
+            "catalyst-test-binary.sh must run its binary under the deadline, kill it when it passes one and report its log; update the guard's pinned lines with the script")
     require(script.splitlines()[:1] == ["#!/usr/bin/env bash"], "catalyst-test.sh must run under bash")
     lines = [line.strip() for line in script.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     require(lines[:1] == ["set -euo pipefail"], "catalyst-test.sh must stop at the first failing step")
@@ -484,8 +504,17 @@ def validate_bevy_workflow(workflow):
     step = steps[0]
     require(not re.search(r"^        if:", step, re.M), "native Bevy runtime step must not be conditional")
     require("        run: |\n" in step, "native Bevy runtime step must run its script")
+    require("          DCL_TEST_REQUIRE_SCENE_HOST_SANDBOX: '1'\n" in step,
+            "native Bevy must run the Linux required-sandbox fixtures")
     command = "          " + BEVY + "\n"
     require(workflow.count(command) == 1 and step.endswith(command), "native Bevy runtime invocation moved/changed; retain the unfiltered lane")
+    # The array adds the embedded runtime on Linux. Freeze its setup and uses so it cannot
+    # select a subset of the workspace or make the compile and test runs use different features.
+    before, found, after = step.partition(BEVY_RUNTIME_FEATURES)
+    feature_use = 'cargo test --all "${runtime_features[@]}" --profile ci-test --locked'
+    require(found and "runtime_features" not in before
+            and after.count("runtime_features") == after.count(feature_use) == 3,
+            "native Bevy must build and run the entire workspace with the embedded runtime on Linux")
     require("        working-directory: rendering/bevy-explorer/source\n" in job, "native Bevy workspace default changed")
 
 
@@ -641,6 +670,31 @@ def verify_resolution(root=ROOT):
         manifest = tomllib.loads((root / consumer / "Cargo.toml").read_text())
         dependencies = manifest["dependencies"] if consumer.startswith("services/") else manifest["target"]['cfg(not(target_arch = "wasm32"))']["dependencies"]
         require(dependencies.get("rusty_enet") == {"workspace": True}, f"{consumer}: ENet must inherit the shared workspace dependency")
+    # Basis Universal: the Explorer pins it for its textures, and dcl-satellite-tiles, which both workspaces link, names
+    # the same copy. The tiles crate inherits nothing, so the Explorer builds it from library/ alone.
+    manifest = lambda relative: tomllib.loads((root / relative / "Cargo.toml").read_text())
+    tiles = manifest("library/dcl-satellite-tiles")
+    require(tiles["dependencies"].get("basisu") == {"path": "../vendor/basisu", "version": "=0.1.0"},
+            "library/dcl-satellite-tiles: basisu must use the single pinned vendor path")
+    engine = manifest("rendering/bevy-explorer/source")["workspace"]["dependencies"]
+    require(engine.get("basisu") == {"path": "../../../library/vendor/basisu", "version": "=0.1.0"},
+            "rendering/bevy-explorer/source: basisu must use the single pinned vendor path")
+    require(manifest("rendering/bevy-explorer/source/crates/image_processing")["dependencies"].get("basisu") == {"workspace": True},
+            "image_processing: basisu must inherit the shared workspace dependency")
+    for workspace, relative, consumer in [
+            ("services/catalyst", "../../library/dcl-satellite-tiles", "services/catalyst/explore"),
+            ("rendering/bevy-explorer/source", "../../../library/dcl-satellite-tiles",
+             "rendering/bevy-explorer/source/crates/image_processing")]:
+        require(manifest(workspace)["workspace"]["dependencies"].get("dcl-satellite-tiles") == {"path": relative},
+                f"{workspace}: dcl-satellite-tiles must use the library crate")
+        require(manifest(consumer)["dependencies"].get("dcl-satellite-tiles") == {"workspace": True},
+                f"{consumer}: dcl-satellite-tiles must inherit the shared workspace dependency")
+        lock = tomllib.loads((root / workspace / "Cargo.lock").read_text())
+        for name in ("basisu", "dcl-satellite-tiles"):
+            entries = [entry for entry in lock["package"] if entry["name"] == name]
+            require(len(entries) == 1 and "source" not in entries[0] and "checksum" not in entries[0],
+                    f"{workspace}: the {name} lock must resolve exactly one local crate")
+            require(name != "basisu" or entries[0]["version"] == "0.1.0", f"{workspace}: the basisu lock must be 0.1.0")
 
 
 def verify_targets(required, targets):
@@ -688,11 +742,6 @@ def main():
         check_auth_stress()
         return
     if args.archipelago_external:
-        # Lead a process group so tooling/dev-test.sh can stop the test binaries and their brokers with it.
-        try:
-            os.setpgid(0, 0)
-        except OSError:
-            pass
         check_external()
         return
     manifest = json.loads((ROOT / "tooling/dev-regressions.json").read_text())

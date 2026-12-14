@@ -72,4 +72,19 @@ describe('StorageRPC', () => {
     expect(fs.resolveWritableWithin).not.toHaveBeenCalled();
     expect(fs.readFile).toHaveBeenCalledWith('/scenes/my-scene/package.json');
   });
+
+  it('reads only the byte range the inspector asks for', async () => {
+    vi.mocked(fs.readFileRange).mockResolvedValue(Buffer.from('glTF'));
+
+    const bytes = await inspector.request('read_file_range', {
+      path: 'assets/suit.glb',
+      offset: 0,
+      length: 4,
+    });
+
+    expect(Buffer.from(bytes).toString()).toBe('glTF');
+    expect(fs.resolveWithin).toHaveBeenCalledWith('/scenes/my-scene', 'assets/suit.glb');
+    expect(fs.readFileRange).toHaveBeenCalledWith('/scenes/my-scene/assets/suit.glb', 0, 4);
+    expect(fs.readFile).not.toHaveBeenCalled();
+  });
 });

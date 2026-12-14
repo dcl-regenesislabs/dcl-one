@@ -45,7 +45,10 @@ impl Plugin for LivestreamManagerPlugin {
             )
                 .chain(),
         );
-        app.add_systems(OnEnter(Receiver::Off), drop_transmissions);
+        app.add_systems(
+            OnEnter(Receiver::Off),
+            (drop_transmissions, clear_automatic_image).chain(),
+        );
         app.add_systems(OnEnter(TransmissionKind::Off), clear_automatic_image);
         app.add_systems(
             OnEnter(TransmissionState::Cast),
@@ -354,11 +357,14 @@ fn receiver_off(
         .entity(entity)
         .try_remove::<(ReceiverImage, ReceiverVolume)>();
     if receivers.iter().len() == 1 {
-        debug!("Receivers are now Off");
+        debug!("cast-switch: last receiver {entity} removed, receivers are now Off");
         next_state.set(Receiver::Off);
     }
 }
 
+/// A Cast is on while any of its video tracks is published and, with no video at all (not
+/// even a stream's), while one of its audio tracks is: a streamer with only a microphone, or
+/// one whose screen share or slides ended, is still heard.
 fn transmission_kind(
     livestream_manager: Single<
         (
@@ -367,6 +373,7 @@ fn transmission_kind(
             Option<&ManagingActiveCasts>,
             Option<&ManagingCasts>,
             Option<&ManagingVideoStreams>,
+            Option<&ManagingAudioCasts>,
         ),
         With<LivestreamManager>,
     >,
@@ -378,21 +385,28 @@ fn transmission_kind(
     let has_active_casts = livestream_manager.2.is_some();
     let has_casts = livestream_manager.3.is_some();
     let has_streams = livestream_manager.4.is_some();
+    let has_audio_casts = livestream_manager.5.is_some();
     let new_transmission_kind =
         if has_presentations || has_screenshares || has_active_casts || has_casts {
             TransmissionKind::Cast
         } else if has_streams {
             TransmissionKind::Stream
+        } else if has_audio_casts {
+            TransmissionKind::Cast
         } else {
             TransmissionKind::Off
         };
 
     if new_transmission_kind != **transmission_kind {
-        debug!("Changing transmission kind to {:?}", new_transmission_kind);
+        info!(
+            "cast-switch: transmission kind {:?} -> {:?} (presentations={has_presentations} screenshares={has_screenshares} active_casts={has_active_casts} casts={has_casts} streams={has_streams} audio_casts={has_audio_casts})",
+            **transmission_kind, new_transmission_kind
+        );
         next_transmission_kind.set(new_transmission_kind);
     }
 }
 
+/// Skipped while the Cast has audio only: there is no video track to show.
 fn manage_casts(
     mut commands: Commands,
     livestream_manager: Single<(
@@ -424,7 +438,7 @@ fn manage_casts(
     if highest_priority != old_active {
         let highest_priority = highest_priority
             .expect("Entity is available if any of the relationships are populated");
-        debug!("{highest_priority} is the transmitter with highest priority.");
+        info!("cast-switch: automatic source {old_active:?} -> {highest_priority}");
         if let Some(old_active) = old_active {
             commands
                 .entity(old_active)
@@ -634,6 +648,10 @@ fn clear_hidden_automatic_output(
     mut resized: EventWriter<TransmissionImageResized>,
 ) {
     if transmitters.contains(trigger.target()) {
+        debug!(
+            "cast-switch: automatic output cleared as {} stopped being shown",
+            trigger.target()
+        );
         clear_automatic_output(&manager, &mut images, &mut resized);
     }
 }

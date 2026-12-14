@@ -14,7 +14,15 @@ type PlaceGridProps = {
 } & PlaceCardHandlers
 
 /** The Explore grid: 1 column on phones, 2 on tablets, 3 on desktops and 4 on wide screens. */
-function PlaceGrid({ cards, labels, skeletons = 0, label, onOpen, onJumpIn }: PlaceGridProps) {
+function PlaceGrid({
+  cards,
+  labels,
+  skeletons = 0,
+  label,
+  onOpen,
+  onJumpIn,
+  renderActions
+}: PlaceGridProps) {
   return (
     <ul className={styles.grid} aria-label={label} aria-busy={skeletons > 0 || undefined}>
       {cards.map((card) => (
@@ -22,6 +30,7 @@ function PlaceGrid({ cards, labels, skeletons = 0, label, onOpen, onJumpIn }: Pl
           key={card.id}
           card={card}
           labels={labels}
+          renderActions={renderActions}
           onOpen={onOpen}
           onJumpIn={onJumpIn}
         />

@@ -7,6 +7,8 @@ import { Skeleton } from '../../components/Skeleton/Skeleton'
 import { t } from '../../../shop/discovery/intl'
 import { rarityMedia } from '../../../shop/discovery/lib/rarity'
 import { ShopCard, type ShopCardLinkComponent } from '../../components/ShopCard/ShopCard'
+import { ItemThumb } from '../../components/ItemThumb/ItemThumb'
+import type { RarityTagRarity } from '../../components/RarityTag/RarityTag'
 import styles from './ShopCollection.module.css'
 import detail from './ShopDetailBadges.module.css'
 
@@ -202,23 +204,27 @@ export function ShopCollectionCard({
   )
 }
 
+/**
+ * The product page's collection line (Figma pdp-info): the page item's own picture as a 32px item-card with its
+ * rarity glow, then the label with the collection's name as the link's text.
+ */
 export function ShopCollectionBadge({
   href,
   linkComponent: Anchor,
   name,
-  thumbnails,
+  image,
+  rarity,
   label
 }: {
   href: string
   linkComponent: ShopCardLinkComponent
   name?: string
-  thumbnails?: string[]
+  /** The page item's image, drawn on its rarity's glow. */
+  image?: string | null
+  rarity?: RarityTagRarity
   label?: (name: ReactNode) => ReactNode
 }) {
   if (!name) return null
-  const thumbs = (thumbnails ?? []).filter(Boolean).slice(0, 4)
-  const row1 = thumbs.slice(0, 2)
-  const row2 = thumbs.slice(2, 4)
   const display = (
     <span className={detail.display} data-testid="creator-display">
       {name.charAt(0).toUpperCase() + name.slice(1)}
@@ -226,22 +232,7 @@ export function ShopCollectionBadge({
   )
   return (
     <Anchor className={detail.root} href={href} data-testid="creator" data-kind="collection">
-      {thumbs.length > 0 ? (
-        <span className={`${detail.ava} ${detail.collage}`} data-testid="creator-ava" aria-hidden>
-          <span className={detail.row} data-full={row2.length === 0 || undefined}>
-            {row1.map((src, i) => (
-              <img key={i} src={src} alt="" />
-            ))}
-          </span>
-          {row2.length > 0 ? (
-            <span className={detail.row}>
-              {row2.map((src, i) => (
-                <img key={i} src={src} alt="" />
-              ))}
-            </span>
-          ) : null}
-        </span>
-      ) : null}
+      <ItemThumb image={image} rarity={rarity} size={32} className={detail.thumb} />
       <span className={detail.name} data-testid="creator-name">
         {label ? label(display) : display}
       </span>

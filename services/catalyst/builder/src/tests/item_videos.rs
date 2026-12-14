@@ -24,7 +24,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, OWNER_KEY, address, committee_index, on_chain, request, save_collection,
+    FakeCommittee, OWNER_KEY, address, index_without_subgraphs, on_chain, request, save_collection,
     saved_item, temp_storage, unique,
 };
 use crate::items::video::{self, VIDEO_FILE};
@@ -127,15 +127,18 @@ fn untouchable() -> (Body, Arc<AtomicU64>) {
     (Body::from_stream(stream), polled)
 }
 
-/// Waits until `ready` holds, failing the test after 30 seconds.
+/// Waits until `ready` holds, failing the test after 30 seconds of real
+/// time. It sets no timer, so it holds under a paused clock too, and never
+/// lets the runtime idle into moving it.
 async fn until(what: &str, ready: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !ready() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("{what} never happened"));
+    let started = std::time::Instant::now();
+    while !ready() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{what} never happened"
+        );
+        tokio::task::yield_now().await;
+    }
 }
 
 struct Node {
@@ -174,7 +177,7 @@ async fn node_on(
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         storage.clone(),
-        Some(committee_index(&committee).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: writes,
             ..crate::Settings::default()
@@ -182,6 +185,7 @@ async fn node_on(
         configure,
     )
     .await;
+    committee.publish(&pool).await;
     Some(Node {
         pool,
         app,
@@ -1092,16 +1096,24 @@ async fn a_sender_that_stalls_is_cut_at_the_idle_bound_and_leaves_nothing() {
     );
     let video = mp4("stalled");
     let (_, item) = smart_wearable(&node, &video).await;
-    let (body, tx, pulled) = fed();
+    let (body, tx, _) = fed();
+    // The clock stops before the node sees a byte, so the idle bound runs
+    // from the instant it stopped at, however long the node takes to spool
+    // and count its first bytes: a spool file exists before the blocking
+    // open that made it hands it back, and a count taken after the test
+    // moved the clock would push the bound past the moves below.
+    tokio::time::pause();
     let uploading = tokio::spawn({
         let app = node.app.clone();
         async move { send_unbounded(&app, OWNER_KEY, &format!("/v1/items/{item}/videos"), body).await }
     });
     tx.send(Bytes::copy_from_slice(&video_form(&video)[..120]))
         .unwrap();
-    until("the upload's spool file", || spool_entries(&node) == 1).await;
-    pulled_to(&pulled, 120, || false).await;
-    tokio::time::pause();
+    until("the node counted the first bytes", || {
+        node.state.videos.places.receiving() == 1
+    })
+    .await;
+    assert_eq!(spool_entries(&node), 1);
     settle().await;
     tokio::time::advance(Duration::from_secs(29)).await;
     settle().await;
@@ -1269,7 +1281,8 @@ async fn hold(node: &Node, key: &str, ip: &str) -> (tokio::task::JoinHandle<()>,
     let video = mp4("held");
     let collection = smart_wearable_of(node, key, &video).await;
     let item = item_of(node, collection).await;
-    let before = node.state.videos.in_flight();
+    let videos = &node.state.videos;
+    let before = (videos.in_flight(), videos.places.receiving());
     let whole = video_form(&video);
     let (body, _) = counted(whole[..headers_end(&whole) + 40].to_vec(), 0, vec![], true);
     let app = node.app.clone();
@@ -1284,8 +1297,9 @@ async fn hold(node: &Node, key: &str, ip: &str) -> (tokio::task::JoinHandle<()>,
         .await;
         let _ = app.oneshot(request).await;
     });
+    // Held and no longer at no bytes, where a newcomer finds it behind.
     until("a held place", || {
-        node.state.videos.in_flight() == before + 1
+        (videos.in_flight(), videos.places.receiving()) == (before.0 + 1, before.1 + 1)
     })
     .await;
     (task, collection)
@@ -1521,22 +1535,37 @@ async fn the_node_reads_at_most_its_places_of_videos_and_refuses_the_next_at_onc
     collections.push(collection);
 }
 
+/// The first upload after a crash removes the spool file the crashed upload
+/// left once it has aged; a live upload's spool file stays however old it
+/// grows, and so do a young leftover and entries no upload named.
 #[tokio::test]
 async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() {
+    use crate::storage::upload_spool::{ClaimKind, ScratchClaim};
     let Some(node) = node().await else { return };
     let root = video::spool_root(&node.storage);
     std::fs::create_dir_all(&root).unwrap();
-    let (old, fresh) = (root.join("old-crash"), root.join("live-upload"));
-    std::fs::write(&old, b"left over").unwrap();
-    std::fs::write(&fresh, b"in flight").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(
-            std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
-        )
+    let crashed = |n: u32| root.join(format!("{n}-{}", Uuid::new_v4().simple()));
+    let (old, fresh) = (crashed(1), crashed(2));
+    let (unknown, unknown_dir) = (root.join("old-crash"), root.join("operator-files"));
+    for file in [&old, &fresh, &unknown] {
+        std::fs::write(file, b"left over").unwrap();
+    }
+    std::fs::create_dir_all(&unknown_dir).unwrap();
+    // An upload paused past the orphan age, still holding its spool file.
+    let live = ScratchClaim::create(&root, "", ClaimKind::File, "test")
+        .await
         .unwrap();
+    let age = |path: &std::path::Path| {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
+            )
+            .unwrap();
+    };
+    for path in [&old, &unknown, &unknown_dir, &live.path().to_path_buf()] {
+        age(path);
+    }
     let video = mp4("sweep");
     let (collection, item) = smart_wearable(&node, &video).await;
     assert_eq!(
@@ -1546,17 +1575,18 @@ async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() 
         200
     );
     assert!(!old.exists(), "the orphan stays");
-    assert!(fresh.exists(), "a live upload's spool was removed");
+    assert!(fresh.exists(), "a young leftover was removed");
+    assert!(
+        live.path().exists(),
+        "a live upload's aged spool was removed"
+    );
+    assert!(
+        unknown.exists() && unknown_dir.exists(),
+        "an unknown entry was removed"
+    );
     assert!(node.state.videos.deadline < video::SPOOL_ORPHAN_AGE);
 
-    std::fs::File::options()
-        .write(true)
-        .open(&fresh)
-        .unwrap()
-        .set_modified(
-            std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
-        )
-        .unwrap();
+    age(&fresh);
     let later = mp4("a later upload");
     name_video(&node, collection, item, &later).await;
     assert_eq!(
@@ -1569,6 +1599,8 @@ async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() 
         !fresh.exists(),
         "a leftover too young at the first sweep stays once it has aged"
     );
+    assert!(live.path().exists() && unknown.exists() && unknown_dir.exists());
+    drop(live);
 }
 
 #[tokio::test]
@@ -3262,7 +3294,9 @@ async fn a_stalled_file_upload_gives_its_place_to_a_creator_that_sends() {
     };
     let collection = smart_wearable_of(&node, WALLET_KEYS[0], &mp4("stalled files")).await;
     let item = item_of(&node, collection).await;
-    let (body, _) = counted(b"--videoboundary\r\n".to_vec(), 0, vec![], true);
+    let held = vec![5u8; 1024];
+    let whole = form(&[(&hash(&held), Some("blob"), &held)]);
+    let (body, _) = counted(whole[..headers_end(&whole) + 40].to_vec(), 0, vec![], true);
     let stalled = tokio::spawn({
         let app = node.app.clone();
         async move {
@@ -3271,8 +3305,9 @@ async fn a_stalled_file_upload_gives_its_place_to_a_creator_that_sends() {
             answer(app.oneshot(request).await.unwrap()).await
         }
     });
-    until("the stalled upload's place", || {
-        node.state.file_uploads.in_flight() == 1
+    until("the stalled upload's place and first bytes", || {
+        let uploads = &node.state.file_uploads;
+        (uploads.in_flight(), uploads.receiving()) == (1, 1)
     })
     .await;
     let (status, body, _) = tiny_files(&node, WALLET_KEYS[1], "198.51.100.81", 2, "creator").await;

@@ -1,7 +1,7 @@
 //! The "Performance Metrics" event, one per `common::perf::PerformanceSnapshot` event read.
 
 use bevy::prelude::*;
-use common::perf::PerformanceSnapshot;
+use common::{memory::MemoryStatus, perf::PerformanceSnapshot};
 
 use crate::{
     data_definition::{SegmentEvent, SegmentEventPerformanceMetrics, SegmentGpuFrameTimes},
@@ -20,27 +20,28 @@ impl Plugin for FrameMetricPlugin {
 fn report_performance_snapshot_system(
     mut snapshots: EventReader<PerformanceSnapshot>,
     mut metrics: ResMut<SegmentMetricsEvents>,
-    config: Option<Res<SegmentConfig>>,
+    config: Res<SegmentConfig>,
+    memory: Res<MemoryStatus>,
 ) {
-    let Some(config) = config else {
-        return;
-    };
     for snapshot in snapshots.read() {
-        metrics.add_event(
-            SegmentEvent::PerformanceMetrics(SegmentEventPerformanceMetrics::from_snapshot(
-                snapshot,
-            )),
-            config.common(),
-        );
+        let mut report = SegmentEventPerformanceMetrics::from_snapshot(snapshot);
+        report.engine_memory_used_bytes = memory.reading().map(|reading| reading.used_bytes);
+        metrics.add_event(SegmentEvent::PerformanceMetrics(report), config.common());
     }
 }
 
 impl SegmentEventPerformanceMetrics {
     fn from_snapshot(snapshot: &PerformanceSnapshot) -> Self {
         let cpu = &snapshot.cpu_frame_times;
+        let cpu_frame_time_sum_ms = cpu.mean_ms * cpu.sample_count as f32;
         Self {
             samples: cpu.sample_count,
-            total_time: cpu.mean_ms * cpu.sample_count as f32,
+            total_time: cpu_frame_time_sum_ms,
+            snapshot_duration_seconds: snapshot.snapshot_duration_seconds,
+            cpu_frame_time_sum_ms,
+            entity_count: snapshot.entity_count,
+            target_fps: snapshot.target_fps,
+            scene_js_heap: snapshot.js_heap,
             hiccups_in_thousand_frames: (u64::from(cpu.frames_over_hiccup_threshold_count) * 1000
                 / u64::from(cpu.sample_count.max(1)))
                 as u32,
@@ -92,6 +93,7 @@ impl SegmentEventPerformanceMetrics {
             player_count: -1,
             used_jsheap_size: -1,
             memory_usage: -1,
+            engine_memory_used_bytes: None,
         }
     }
 }
@@ -120,7 +122,7 @@ mod tests {
             SegmentEventPerformanceMetrics::from_snapshot(&snapshot),
         );
         let common =
-            SegmentEventCommonExplorerFields::new("session".into(), "version".into(), None);
+            SegmentEventCommonExplorerFields::new("session".into(), "version".into(), None, "dev");
         serde_json::to_value(
             build_segment_event_batch_item(
                 "user".into(),
@@ -144,6 +146,9 @@ mod tests {
             "session_id": "session",
             "samples": 6,
             "total_time": 240.0,
+            "snapshot_duration_seconds": 15.0,
+            "cpu_frame_time_sum_ms": 240.0,
+            "entity_count": 0,
             "hiccups_in_thousand_frames": 333,
             "hiccups_time": 0.125,
             "median_frame_time": 50.0,

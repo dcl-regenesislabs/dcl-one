@@ -51,10 +51,11 @@ export class EngineDriver implements LoginDriver {
   // The shell creates the guest account and keeps it, key included, like a sign-in; the engine
   // gets the public identity and signs through the shell. Outside the shell (a credentialless
   // embed) there is nowhere to keep it, so the guest is a throwaway one.
-  async loginPersistentGuest(pick?: NewAccountPick): Promise<void> {
+  async loginPersistentGuest(pick?: NewAccountPick): Promise<string | void> {
     if (!inShell) return this.loginGuest()
     const login = await trackGuestWalletCreation(() => shellRequest<GuestLogin>('createGuest', undefined, CREATE_GUEST_TIMEOUT_MS))
     await this.loginWithIdentity(login.identity, false, true, pick)
+    return rootAddress(login.identity)
   }
 
   // The shell makes the thirdweb calls and keeps the account's key, like a sign-in page's; the app
@@ -94,10 +95,14 @@ export class EngineDriver implements LoginDriver {
 
   // "Jump in": reuse the SSO identity via `/login_identity`; if none is stored, fall back to
   // the engine's own saved login.
-  async jumpIn(defaultOnError?: boolean): Promise<void> {
+  async jumpIn(defaultOnError?: boolean): Promise<string | void> {
     const login = await getLogin()
-    if (login) await this.loginWithIdentity(login.identity, defaultOnError, login.guest === true)
-    else await this.loginPrevious(defaultOnError)
+    if (login == null) {
+      await this.loginPrevious(defaultOnError)
+      return
+    }
+    await this.loginWithIdentity(login.identity, defaultOnError, login.guest === true)
+    return rootAddress(login.identity)
   }
 
   send(msg: PageToScene): void {

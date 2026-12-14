@@ -58,23 +58,21 @@ pub const SALE_KIND: &str = "publication_fee";
 pub const ASSET_KIND: &str = "collection";
 pub const SOURCE: &str = "credits-publication";
 pub const SIGNER_CONFIGURE: &str = "CREDITS_EXTERNAL_CALL_SIGNER_KEY_FILE";
-pub const TTL_CONFIGURE: &str = "CREDITS_TTL_SECONDS";
+pub const TTL_CONFIGURE: &str = "CREDITS_PUBLICATION_TTL_SECONDS";
 pub const MANAGER_CONFIGURE: &str = "CREDITS_MANAGER_CONTRACT";
+/// A publication credit's default life: twice the app's call window, so a
+/// retry inside that window still finds the pledge alive past its new call.
+pub const DEFAULT_TTL_SECONDS: u64 = 30 * 60;
 
 /// The window the creators app signs its call for (`EXTERNAL_CALL_TTL_MS`).
-/// A node whose credits live shorter than this can co-sign none of its calls,
-/// and says so instead of refusing each one.
-const CLIENT_CALL_WINDOW: u64 = 4 * 60;
+/// A node whose publication credits live shorter co-signs none of its calls.
+const CLIENT_CALL_WINDOW: u64 = 15 * 60;
 
-/// How far ahead a co-signed `createCollection` may expire: exactly the life
-/// of the credit it is issued with, so the call never outlives it. A
-/// co-signature cannot be revoked, and past the credit's expiry it would only
-/// serve to pair the call with another credit this node issued. The app dates
-/// the call by this node's own clock and asks for less than this, so the two
-/// never meet at the edge; a node whose credits live shorter than the app's
-/// window takes no publication paid in credits.
+/// How far ahead a co-signed `createCollection` may expire: the life of its
+/// credit. The co-signature cannot be revoked and does not cover the credit,
+/// so past the credit's expiry it could only pair with another credit.
 fn call_window(settings: &super::Settings) -> u64 {
-    settings.credit_ttl_seconds
+    settings.credit_publication_ttl_seconds
 }
 
 /// What a `createCollection` call publishes and costs.
@@ -290,7 +288,7 @@ pub async fn authorize(
     if call_window(settings) < CLIENT_CALL_WINDOW {
         return Err(unavailable(
             TTL_CONFIGURE,
-            "a publication cannot be paid with credits on this node: its credits live shorter than the call the app signs",
+            "a publication cannot be paid with credits on this node: its publication credits live shorter than the call the app signs",
         ));
     }
     let wallet = TreasuryWallet::from_hex(signer_key)
@@ -463,7 +461,7 @@ pub async fn authorize(
     );
     let salt_hex = bytes32_hex(salt);
     let expires_at_s = now_s
-        .checked_add(settings.credit_ttl_seconds)
+        .checked_add(call_window(settings))
         .ok_or_else(|| ApiError::Internal("expiry out of range".into()))?;
     let expires_at = i64::try_from(expires_at_s)
         .ok()

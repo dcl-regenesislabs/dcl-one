@@ -135,7 +135,7 @@ const MIN_BLOB = 24
 
 /** `text` (a line of the page's console) with the value of every credential the engine's strings
  *  are known to carry replaced, by the rules the engine's own benchmark log follows
- *  (`crates/perf_output/src/scrub.rs`) and a few more, since the report is public: a field named
+ *  (`crates/common/src/scrub.rs`) and a few more, since the report is public: a field named
  *  `access_token`, `accessToken`, `privateKey`, `private_key` or `signature`, quoted however JSON,
  *  `Debug` (`Some("…")` too) or an event field quotes it, or bare after `=` (a URL's query: a comms
  *  adapter's room credential); a `Bearer` token; and base64 that decodes to text naming a private

@@ -91,6 +91,21 @@ describe("a mixed checkout's part leaving the cart through its receipt", () => {
     expect(units(c)).toBe(1);
   });
 
+  it("takes nothing out of a unit the buyer adds again after its part took the item out, on a delivery replayed past 100 other operations", async () => {
+    // both units go with a part that bought two
+    const two = receipt({ items: [{ contract: CONTRACT, itemId: "1", quantity: 2 }] });
+    expect(await c.applyReceipt(two)).toBe("applied");
+    expect(units(c)).toBe(0);
+    await hundredOthers(tab(s));
+    expect(JSON.parse(s.data.get(CART_KEY)!).applied).not.toContain(PART);
+    await c.add(item("1"));
+    expect(units(c)).toBe(1);
+    // the ack was lost: the shell says the receipt again, from this tab and another
+    expect(await c.applyReceipt(two)).toBe("already");
+    expect(await tab(s).applyReceipt(two)).toBe("already");
+    expect(units(c)).toBe(1);
+  });
+
   it("keeps the remaining unit when a suspended tab delivers a pre-ack status after another tab acked and wrote 100 times", async () => {
     const suspended = tab(s);
     const other = tab(s);

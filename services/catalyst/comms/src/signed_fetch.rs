@@ -39,6 +39,28 @@ pub const EXPLORER_METADATA_KEYS: &[&str] = &["signer", "intent", "secret"];
 pub struct VerifiedAuth {
     pub signer: Address,
     pub metadata: Value,
+    pub(crate) avatar_session: Option<(String, i64)>,
+}
+
+/// The final delegated key and earliest delegation expiry. Pulse's legacy verifier accepts
+/// ordinary ECDSA login delegations, so these are the only chains that exchange a proof.
+pub(crate) fn avatar_session(chain: &AuthChain) -> Option<(String, i64)> {
+    use crate::auth::{AuthLinkType, auth_chain::parse_ephemeral_payload};
+    let mut session = None;
+    let mut expires = i64::MAX;
+    for link in chain {
+        if link.link_type == AuthLinkType::EcdsaEphemeral {
+            let (_, key, deadline) = parse_ephemeral_payload(&link.payload).ok()?;
+            session = Some(key.trim().to_ascii_lowercase());
+            expires = expires.min(deadline);
+        } else if !matches!(
+            link.link_type,
+            AuthLinkType::SIGNER | AuthLinkType::EcdsaSignedEntity
+        ) {
+            return None;
+        }
+    }
+    session.map(|key| (key, expires))
 }
 
 impl VerifiedAuth {
@@ -367,7 +389,11 @@ pub async fn require_verified(
         }
         settled => settled?,
     };
-    Ok(VerifiedAuth { signer, metadata })
+    Ok(VerifiedAuth {
+        signer,
+        metadata,
+        avatar_session: avatar_session(&chain),
+    })
 }
 
 /// Upstream's signed-fetch `onError`: the middleware's message in `error`, the

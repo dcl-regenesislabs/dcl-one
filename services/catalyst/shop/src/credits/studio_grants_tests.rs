@@ -846,7 +846,9 @@ async fn an_operator_is_paced() {
         assert!(allowed <= 3 * limit, "never paced after {allowed} attempts");
     };
     assert!(allowed >= limit, "paced after {allowed} of {limit}");
-    assert_eq!(refused["retryAfterSeconds"], 60);
+    // The wait is the next grant's refill, not the whole window.
+    let wait = refused["retryAfterSeconds"].as_u64().unwrap();
+    assert!((1..=2).contains(&wait), "wait {wait}");
     let (status, v) = grant(&app, &other, &studio, &player.address, 1, "pace-key-02").await;
     assert_eq!(
         status,

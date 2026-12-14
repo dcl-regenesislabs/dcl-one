@@ -292,7 +292,7 @@ impl Signed {
         self.files.iter().map(|f| hash_bytes_v1(f)).collect()
     }
 
-    /// Deploys through a fresh deployer (its rate limiter is per instance).
+    /// Deploys through a fresh deployer that keeps its rate limit to itself.
     async fn deploy(
         &self,
         pool: &PgPool,
@@ -302,6 +302,7 @@ impl Signed {
         let mut uploads = vec![self.entity.clone()];
         uploads.extend(self.files.iter().cloned());
         WriteDeployer::with_partial_validation_for_tests(pool.clone(), storage.clone(), None)
+            .with_own_rate_limits_only()
             .with_forwarder(forward.cloned())
             .deploy_entity(uploads, &self.entity_id, self.chain.clone(), "LOCAL")
             .await

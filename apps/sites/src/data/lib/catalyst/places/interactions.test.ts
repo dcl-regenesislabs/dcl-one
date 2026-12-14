@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthIdentity } from "../../auth/types";
-import { signedGetJSON } from "../client";
-import { loadPlaceViewer } from "./interactions";
+import { getJSON, signedGetJSON } from "../client";
+import { loadPlaceRating, loadPlaceViewer } from "./interactions";
 
 vi.mock("../client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../client")>()),
   signedGetJSON: vi.fn(),
+  getJSON: vi.fn(),
 }));
 
 const IDENTITY: AuthIdentity = {
@@ -45,5 +46,18 @@ describe("loadPlaceViewer", () => {
   it("an answer without the viewer fields is refused rather than read as not saved", async () => {
     vi.mocked(signedGetJSON).mockResolvedValueOnce({ ok: true, data: { id: PLACE_ID } });
     await expect(loadPlaceViewer(IDENTITY, PLACE_ID)).rejects.toThrow();
+  });
+});
+
+describe("loadPlaceRating", () => {
+  it.each([[PLACE_ID, "places", 0.87], ["sample.dcl.eth", "worlds", null]] as const)("reads the catalogue rate for %s", async (id, surface, rate) => {
+    vi.mocked(getJSON).mockResolvedValueOnce({ ok: true, data: { like_rate: rate } });
+    await expect(loadPlaceRating(id)).resolves.toBe(rate);
+    expect(getJSON).toHaveBeenCalledWith(`/places/api/${surface}/${id}`, { signal: undefined });
+  });
+
+  it("rejects an omitted rate", async () => {
+    vi.mocked(getJSON).mockResolvedValueOnce({ ok: true, data: { likes: 9, dislikes: 1 } });
+    await expect(loadPlaceRating(PLACE_ID)).rejects.toThrow();
   });
 });

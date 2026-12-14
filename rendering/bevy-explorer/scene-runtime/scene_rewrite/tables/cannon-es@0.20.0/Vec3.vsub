@@ -1,0 +1,1 @@
+E(L0,L1){if(L1)L1.x=this.x-L0.x,L1.y=this.y-L0.y,L1.z=this.z-L0.z;else return new F0(this.x-L0.x,this.y-L0.y,this.z-L0.z)}

@@ -22,7 +22,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{FromRequest, Multipart, Request};
@@ -37,7 +37,8 @@ use tokio::time::Instant;
 use crate::access::{self, ItemChange};
 use crate::chain_state;
 use crate::http::ApiError;
-use crate::storage::{StagingGuard, Storage, create_staging_file};
+use crate::storage::Storage;
+use crate::storage::upload_spool::{ClaimKind, ScratchClaim, sweep_unclaimed};
 
 use super::ItemsComponent;
 use super::places::{self, Admission, Places, Timing};
@@ -99,11 +100,19 @@ pub const FRAMING_BYTES: u64 = 64 * 1024;
 
 const SLICE_BYTES: usize = 16 * 1024;
 
-/// How old a spool file must be to be a crashed upload's, far past
-/// [`DEFAULT_DEADLINE`] and the store after it.
+/// How old an unheld spool file must be before the sweep removes it. The
+/// upload holds its file's claim ([`ScratchClaim`]) through the body, the
+/// store and the record however long they take, so this only spares a
+/// claim its process just left.
 pub const SPOOL_ORPHAN_AGE: Duration = Duration::from_secs(60 * 60);
 
 const SPOOL_DIR: &str = "item-videos";
+
+/// The spool files' names are `<pid>-<uuid>` ([`ScratchClaim::create`]).
+const SPOOL_PREFIX: &str = "";
+
+/// The route label of a spool file that could not be removed.
+const SPOOL_ROUTE: &str = "item-videos";
 
 /// Where uploads spool: beside the blob tree, so storing is a hard link.
 pub fn spool_root(storage: &Storage) -> PathBuf {
@@ -243,31 +252,17 @@ impl Videos {
         self.in_flight() == 0
     }
 
-    /// Removes the spool files at least [`SPOOL_ORPHAN_AGE`] old, which only
-    /// an upload a crash or restart cut short leaves.
+    /// Removes the spool files no upload holds any more, at least
+    /// [`SPOOL_ORPHAN_AGE`] old, which only an upload a crash or restart cut
+    /// short leaves; a held file and anything not named as a spool file stay.
     pub async fn sweep(&self, root: &Path) {
-        let Ok(mut entries) = tokio::fs::read_dir(root).await else {
-            return;
-        };
-        let now = SystemTime::now();
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let orphan = entry
-                .metadata()
-                .await
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|m| now.duration_since(m).ok())
-                .is_some_and(|age| age >= SPOOL_ORPHAN_AGE);
-            if orphan && let Err(error) = tokio::fs::remove_file(entry.path()).await {
-                tracing::warn!(path = %entry.path().display(), %error, "an orphan video spool file stays");
-            }
-        }
+        sweep_unclaimed(root, SPOOL_PREFIX, ClaimKind::File, SPOOL_ORPHAN_AGE).await;
     }
 }
 
-/// A received video: its spool file (removed when dropped), hash and size.
+/// A received video: its claimed spool file (removed when dropped), hash and size.
 pub struct Spooled {
-    guard: StagingGuard,
+    claim: ScratchClaim,
     hash: String,
     size: u64,
 }
@@ -336,16 +331,10 @@ pub async fn receive(
             "The video is sent as the file video.mp4",
         ));
     }
-    tokio::fs::create_dir_all(root).await.map_err(io)?;
-    let path = root.join(format!(
-        "{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
-    let (file, guard) = create_staging_file(path)
+    let claim = ScratchClaim::create(root, SPOOL_PREFIX, ClaimKind::File, SPOOL_ROUTE)
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let mut file = BufWriter::with_capacity(256 * 1024, file);
+        .map_err(io)?;
+    let mut file = BufWriter::with_capacity(256 * 1024, claim.file().map_err(io)?);
     let (mut hasher, mut container, mut size) = (HashV1Writer::new(), Mp4::default(), 0u64);
     while let Some(chunk) = place.read(field.chunk()).await?.map_err(failed)? {
         delivered.fetch_add(chunk.len() as u64, Ordering::SeqCst);
@@ -375,8 +364,9 @@ pub async fn receive(
     }
     file.flush().await.map_err(io)?;
     file.get_ref().sync_all().await.map_err(io)?;
+    drop(file);
     Ok(Spooled {
-        guard,
+        claim,
         hash: hasher.finish(),
         size,
     })
@@ -523,9 +513,9 @@ impl ItemsComponent {
         }
         if !self.held(&video.hash).await? {
             self.blobs
-                .store_file(&video.hash, video.guard.path())
+                .store_file(&video.hash, video.claim.path())
                 .await
-                .map_err(|e| ApiError::internal(format!("storing {}: {e}", video.hash)))?;
+                .map_err(|e| super::upload::stored_failed(&video.hash, e))?;
         }
         let mut tx = self.pool.begin().await?;
         let view = chain_state::for_decision(&mut tx, &self.clock, self.network.chain_id).await?;

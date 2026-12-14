@@ -9,6 +9,8 @@
 //!   rows (a request to its active deployment and room). Implemented by
 //!   worlds' `rooms::SceneResolver`; the gatekeeper and its relay authority
 //!   take it.
+//! - [`LoginRecorder`]: social's referral login days, credited for a wallet
+//!   that completed the `/ws` challenge handshake.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -89,6 +91,10 @@ pub trait AccessPolicy: Send + Sync {
 /// `rooms` function of the same name over the ONE pool.
 #[async_trait::async_trait]
 pub trait SceneIdentity: Send + Sync {
+    /// Classify a Pulse realm by its world key. An ambiguous alias has no authority.
+    async fn avatar_world(&self, _realm: &str) -> Result<AvatarWorld, ResolveError> {
+        Err(ResolveError::AvatarCatalogueUnavailable)
+    }
     /// Classify complete room bytes. Refusal is distinct from unrelated rooms;
     /// catalogue failures remain errors. Implementations must not infer lobbies.
     async fn classify_room(
@@ -121,6 +127,13 @@ pub trait SceneIdentity: Send + Sync {
     /// How many scenes the world has here, counted up to two: a Cast watcher
     /// needs a parcel in a world with several.
     async fn world_scene_count(&self, world: &WorldName) -> Result<usize, ResolveError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AvatarWorld {
+    OtherRealm,
+    World(WorldName),
+    Ambiguous,
 }
 
 /// Name ownership is supplied by Shop, which owns both its NFT index and
@@ -262,11 +275,58 @@ pub trait SocialDirectory: Send + Sync {
     ) -> Result<(), sqlx::Error>;
 }
 
+/// Why a login was not recorded.
+#[derive(Debug)]
+pub enum LoginRecordError {
+    /// Worth retrying with the same login id (contention, a database error).
+    Transient(String),
+    /// Refused for good (quota, invalid wallet).
+    Refused(String),
+}
+
+/// Social records an authenticated login of `wallet`: comms calls it once a
+/// wallet signs a fresh server challenge. `login_id` is unique per
+/// handshake; recording the same id again is a no-op.
+#[async_trait::async_trait]
+pub trait LoginRecorder: Send + Sync {
+    async fn record_login(
+        &self,
+        wallet: &str,
+        login_id: uuid::Uuid,
+    ) -> Result<(), LoginRecordError>;
+}
+
+/// Records nothing: the node's social writes are off.
+pub struct NoLoginRecorder;
+
+#[async_trait::async_trait]
+impl LoginRecorder for NoLoginRecorder {
+    async fn record_login(&self, _: &str, _: uuid::Uuid) -> Result<(), LoginRecordError> {
+        Ok(())
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used, reason = "test support")]
 pub mod test_support {
     use super::*;
     use crate::access::AccessGrant;
+
+    /// Records every login it is handed.
+    #[derive(Default)]
+    pub struct RecordedLogins(pub std::sync::Mutex<Vec<(String, uuid::Uuid)>>);
+
+    #[async_trait::async_trait]
+    impl LoginRecorder for RecordedLogins {
+        async fn record_login(
+            &self,
+            wallet: &str,
+            login_id: uuid::Uuid,
+        ) -> Result<(), LoginRecordError> {
+            self.0.lock().unwrap().push((wallet.to_string(), login_id));
+            Ok(())
+        }
+    }
 
     /// In-memory social seam; records notifications for assertions.
     #[derive(Default)]
@@ -672,6 +732,7 @@ pub mod test_support {
     fn copy_resolve(error: &ResolveError) -> ResolveError {
         use ResolveError::*;
         match error {
+            AvatarCatalogueUnavailable => AvatarCatalogueUnavailable,
             UnresolvedRoom(room) => UnresolvedRoom(room.clone()),
             SceneNotInWorld { world, scene } => SceneNotInWorld {
                 world: world.clone(),

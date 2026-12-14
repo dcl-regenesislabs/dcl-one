@@ -8,12 +8,9 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ORIGIN_X, ORIGIN_Y, PARCELS_PER_TILE, PARCEL_METERS, atlasPx, tileUrl, type Chunk, type ParcelRect, type ParcelTile } from '@explorer-core/features/map/atlas'
-import { SatelliteDetail, type DetailTile } from '@explorer-core/features/map/satelliteTiles'
+import { useOptionalSession } from '../session/SessionContext'
+import { satelliteDetailForHost } from '@explorer-core/features/map/satelliteTiles'
 import styles from './Minimap.module.css'
-
-const NO_TILES: readonly DetailTile[] = []
-const noTiles = (): readonly DetailTile[] => NO_TILES
-const noSubscribe = (): (() => void) => () => {}
 
 /** The parcel-space rect the chunks cover together, or null when there are none. */
 function chunksRect(chunks: readonly Chunk[]): ParcelRect | null {
@@ -37,17 +34,20 @@ export const BASE_PX_PER_PARCEL = 32
 
 /**
  * The base chunks, each covered once loaded by the satellite pyramid's level-3 tile of the same
- * rect: a newer capture, decoded by the engine (`fetchTile`). Without a decoder the chunks stay.
+ * rect. The chunks remain visible while the browser loads the newer capture.
  */
-export function SatelliteTiles({ chunks, fetchTile }: { chunks: Chunk[]; fetchTile?: (path: string) => Promise<string | null> }): React.JSX.Element {
+export function SatelliteTiles({ chunks }: { chunks: Chunk[] }): React.JSX.Element {
   const tilePx = PARCELS_PER_TILE * BASE_PX_PER_PARCEL
   const half_a_parcel = BASE_PX_PER_PARCEL / 2
-  const store = useMemo(() => (fetchTile == null ? null : new SatelliteDetail({ fetchTile })), [fetchTile])
-  useEffect(() => () => store?.dispose(), [store])
+  const reader = useOptionalSession()?.fetchSatelliteTile
+  const store = useMemo(() => satelliteDetailForHost(reader), [reader])
+  useEffect(() => () => store.setView(null), [store])
   const rect = useMemo(() => chunksRect(chunks), [chunks])
   // no px per parcel: the store plans level 3, one tile per chunk
-  useEffect(() => store?.setView(rect == null ? null : { rect, pxPerParcel: 0 }), [store, rect])
-  const newer = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getSnapshot ?? noTiles)
+  useEffect(() => {
+    store.setView(rect == null ? null : { rect, pxPerParcel: 0 })
+  }, [store, rect])
+  const newer = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const place = (col: number, row: number): React.CSSProperties => ({ left: col * tilePx + half_a_parcel, top: row * tilePx - half_a_parcel })
   return (
     <>

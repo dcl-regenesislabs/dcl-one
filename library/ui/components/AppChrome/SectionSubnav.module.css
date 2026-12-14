@@ -1,0 +1,42 @@
+/* The Shop's and Create's violet field. The page field hands it to the site layout's root, whose own background reads
+   --site-layout-background, so the field wins whatever order the stylesheets load in. */
+:global([data-site-layout]):has(.page),
+.field {
+  --section-field: radial-gradient(61.64% 109.58% at 50% 54.49%, var(--dcl-background-web-light) 0%, #7c27a8 25%, #642089 50%, #4b1a6b 75%, var(--dcl-background-web-dark) 100%) fixed var(--dcl-background-web-dark);
+}
+:global([data-site-layout]):has(.page) {
+  --site-layout-background: var(--section-field);
+}
+.field {
+  background: var(--section-field);
+}
+
+/* The wash and its blur sit on a layer behind the bar's content, not on the bar: an element with a backdrop-filter is
+   a backdrop root, so a menu inside the bar (the Shop's search suggestions) could blur only the bar, and the page under
+   the menu would show through sharp. The layer reaches under the bottom border, as the bar's own background did, and
+   draws the border itself: it paints over the bar's own, which keeps the bar's height and stays transparent. */
+.wash {
+  isolation: isolate;
+  border-bottom: 1px solid transparent;
+}
+/* The layer's box. Without specificity, so a caller's own position (the Shop's relative, Create's sticky) wins whatever
+   order the sheets load in. */
+:where(.wash) {
+  position: relative;
+}
+.wash::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -1px;
+  z-index: -1;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+  background: var(--dcl-transparencies-black-20);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  transition: background 0.25s ease;
+}
+.wash[data-scrolled]::before {
+  background: var(--dcl-transparencies-black-60);
+}

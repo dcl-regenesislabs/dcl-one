@@ -16,6 +16,7 @@ use bevy::{
 
 use common::{
     partition::{scene_partition, Tier},
+    runtime_analytics::RuntimeAnalytics,
     sets::{PostUpdateSets, RealmLifecycle},
     structs::{
         server_mode, AppConfig, AppError, CurrentRealm, EditorMode, GlobalCrdtStateUpdate,
@@ -94,6 +95,7 @@ pub struct SceneLifecyclePlugin;
 
 impl Plugin for SceneLifecyclePlugin {
     fn build(&self, app: &mut App) {
+        app.add_event::<RuntimeAnalytics>();
         app.init_resource::<CurrentImposterScene>();
         app.init_resource::<CurrentSceneLoading>();
         app.init_resource::<LiveScenes>();
@@ -162,6 +164,10 @@ pub enum SceneLoading {
 
 #[derive(Component)]
 pub struct SceneEntityDefinitionHandle(pub Handle<EntityDefinition>);
+
+/// The portion of an immutable deployment still active in a pinned parcel snapshot.
+#[derive(Component)]
+pub struct PinnedSceneParcels(pub HashSet<IVec2>);
 
 #[derive(Component)]
 pub struct SceneInitialData {
@@ -297,7 +303,12 @@ pub struct SerializedCrdtStore(pub Vec<u8>);
 pub(crate) fn load_scene_javascript(
     mut commands: Commands,
     config: Res<AppConfig>,
-    loading_scenes: Query<(Entity, &SceneLoading, &SceneEntityDefinitionHandle)>,
+    loading_scenes: Query<(
+        Entity,
+        &SceneLoading,
+        &SceneEntityDefinitionHandle,
+        Option<&PinnedSceneParcels>,
+    )>,
     scene_definitions: Res<Assets<EntityDefinition>>,
     main_crdts: Res<Assets<SerializedCrdtStore>>,
     ipfas: IpfsAssetServer,
@@ -311,9 +322,9 @@ pub(crate) fn load_scene_javascript(
     preview_mode: Res<PreviewMode>,
     mut storage_buffers: Option<ResMut<Assets<ShaderStorageBuffer>>>,
 ) {
-    for (root, state, h_scene) in loading_scenes
+    for (root, state, h_scene, pinned) in loading_scenes
         .iter()
-        .filter(|(_, state, _)| matches!(**state, SceneLoading::MainCrdt { .. }))
+        .filter(|(_, state, _, _)| matches!(**state, SceneLoading::MainCrdt { .. }))
     {
         let mut fail = |msg: &str| {
             warn!("{root:?} failed to initialize scene: {msg}");
@@ -385,6 +396,14 @@ pub(crate) fn load_scene_javascript(
             continue;
         };
 
+        let parcels = match pinned {
+            Some(active) if active.0.is_subset(&parcels) => active.0.clone(),
+            Some(_) => {
+                fail("snapshot names a parcel outside the entity footprint");
+                continue;
+            }
+            None => parcels,
+        };
         let bounds = if portable.is_some() {
             Vec::default()
         } else {
@@ -417,11 +436,8 @@ pub(crate) fn load_scene_javascript(
                 }
             }
         } else {
-            // deliberately not base_domain-derived: renderer-artifacts is only deployed
-            // on decentraland.org (no zone or custom-domain equivalents)
-            ipfas.load_url_uncached(
-                "https://renderer-artifacts.decentraland.org/sdk6-adaption-layer/main/index.min.js",
-            )
+            // the adapter is part of the build; it loads the scene's own SDK6 code itself
+            ipfas.asset_server().add(crate::sdk6_adapter::scene_js())
         };
 
         let crdt_component_interfaces = CrdtComponentInterfaces(HashMap::from_iter(
@@ -786,7 +802,7 @@ pub(crate) fn initialize_scene(
         }
 
         let wake = SceneWake::default();
-        let (main_sx, kill_guard) = spawn_scene(
+        let spawn = spawn_scene(
             context.crdt_store.clone(),
             scene_context,
             crdt_context.to_bits(),
@@ -800,6 +816,16 @@ pub(crate) fn initialize_scene(
             scene_origin,
             wake.clone(),
         );
+
+        let (main_sx, kill_guard) = match spawn {
+            Ok(handle) => handle,
+            Err(error) => {
+                error!("{root:?}: failed to start scene sandbox: {error:#}");
+                context.state = SceneState::Broken;
+                commands.entity(root).remove::<SceneLoading>();
+                continue;
+            }
+        };
 
         context.inspected = inspected;
         // set last_sent so the scene doesn't get extreme starvation priority
@@ -1174,6 +1200,19 @@ impl ScenePointers {
             .then(|| (min - BORDER_PADDING, max + BORDER_PADDING))
     }
 
+    /// Fix the terrain grid and its height scale across offline captures of the same city.
+    /// The batch only loads local scene roots, but hills depend on city-wide occupancy.
+    pub fn set_capture_terrain(&mut self, occupied: &HashSet<IVec2>) {
+        let bounds = self.realm_bounds;
+        self.terrain = TerrainTargets::fixed_city(bounds, |p| {
+            if occupied.contains(&p) {
+                Occupancy::Occupied
+            } else {
+                Occupancy::Empty
+            }
+        });
+    }
+
     /// Resolve terrain step targets for pointers changed since the last call.
     pub fn resolve_terrain(&mut self) -> Option<TerrainChange> {
         let Self {
@@ -1438,7 +1477,7 @@ pub fn process_realm_change(
                 .about_url
                 .strip_suffix("about")
                 .unwrap_or(&current_realm.about_url);
-            segment_config.update_realm(realm.to_owned());
+            segment_config.update_realm(realm.to_owned(), current_realm.config.realm_name.clone());
         }
     }
 }
@@ -1545,7 +1584,14 @@ fn load_active_entities(
     player: Query<(Entity, &GlobalTransform), With<PrimaryUser>>,
     range: Res<SceneLoadDistance>,
     mut pointers: ResMut<ScenePointers>,
-    mut pointer_request: Local<Option<(HashSet<IVec2>, HashMap<String, String>, ActiveEntityTask)>>,
+    mut pointer_request: Local<
+        Option<(
+            HashSet<IVec2>,
+            HashMap<String, String>,
+            ActiveEntityTask,
+            Option<web_time::Instant>,
+        )>,
+    >,
     ipfas: IpfsAssetServer,
     mut global_crdt: Query<&mut GlobalCrdtState>,
     mut consecutive_fetch_fail_count: Local<usize>,
@@ -1555,6 +1601,7 @@ fn load_active_entities(
     mut teleport_target: ResMut<RealmInitialLocation>,
     mut pending_teleport: Local<bool>,
     mut city_scenes: ResMut<SceneList>,
+    mut analytics: EventWriter<RuntimeAnalytics>,
 ) {
     let teleport_components =
         |parcel: IVec2, spawn_point: Option<String>| -> (Transform, OutOfWorld) {
@@ -1564,7 +1611,7 @@ fn load_active_entities(
                     0.0,
                     (parcel.y as f32 + 0.5) * -16.0,
                 )),
-                OutOfWorld { spawn_point },
+                OutOfWorld::at_spawn_point(spawn_point),
             )
         };
 
@@ -1589,17 +1636,9 @@ fn load_active_entities(
                 )
             });
         // take local parcel bounds
-        for parcel in current_realm
-            .config
-            .local_scene_parcels
-            .as_ref()
-            .map(|p| p.iter())
-            .unwrap_or_default()
-        {
-            if let Ok(IVec2Arg(parcel)) = IVec2Arg::from_str(parcel) {
-                bounds_min = bounds_min.min(parcel);
-                bounds_max = bounds_max.max(parcel);
-            }
+        for parcel in current_realm.config.local_parcels() {
+            bounds_min = bounds_min.min(parcel);
+            bounds_max = bounds_max.max(parcel);
         }
         pointers.set_realm(bounds_min, bounds_max);
         pointers.reset_terrain(current_realm.config.lists_scenes());
@@ -1851,6 +1890,7 @@ fn load_active_entities(
                         ipfs::ActiveEntitiesRequest::Pointers(pointers),
                         current_realm.config.city_loader_content_server.as_deref(),
                     ),
+                    Some(web_time::Instant::now()),
                 ));
             }
         } else {
@@ -1902,12 +1942,25 @@ fn load_active_entities(
                         ipfs::ActiveEntitiesRequest::Urns(required_paths),
                         current_realm.config.city_loader_content_server.as_deref(),
                     ),
+                    None,
                 ));
             }
         }
     } else if let Some(task_result) = pointer_request.as_mut().and_then(|req| req.2.complete()) {
         // process active scenes in the requested set
-        let (mut requested_parcels, mut urn_lookup, _) = pointer_request.take().unwrap();
+        let (mut requested_parcels, mut urn_lookup, _, started) = pointer_request.take().unwrap();
+        let count = requested_parcels.len();
+        let elapsed = started.map(|start| start.elapsed());
+        let mut report = |failed_count, success| {
+            if let Some(elapsed) = elapsed {
+                analytics.write(RuntimeAnalytics::SceneEntitiesRetrieved {
+                    count,
+                    failed_count,
+                    elapsed,
+                    success,
+                });
+            }
+        };
 
         let retrieved_parcels = match task_result {
             Ok(res) => {
@@ -1917,6 +1970,7 @@ fn load_active_entities(
                 res
             }
             Err(e) => {
+                report(count, false);
                 warn!(
                     "failed to retrieve active scenes ({} parcels), will retry",
                     requested_parcels.len()
@@ -2018,6 +2072,7 @@ fn load_active_entities(
         }
 
         // any remaining requested parcels are empty
+        report(requested_parcels.len(), true);
         for empty_parcel in requested_parcels {
             pointers.insert(empty_parcel, PointerResult::Nothing);
         }

@@ -1,0 +1,176 @@
+/* Figma's menu-header: the user type from the design system's Menu page and the profile type from the Explorer
+   Annex's me-panel. These rules sit outside the cascade layer, as the ContextMenu's do: its address row is a native
+   button a host's reset would otherwise restyle. The user type's 45 % white has no token. */
+.user {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-12);
+  padding: 10px var(--dcl-space-12) var(--dcl-space-12);
+}
+.info {
+  min-width: 0;
+}
+.userName {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--dcl-text-primary);
+}
+.userTag {
+  color: rgba(255, 255, 255, 0.45); /* = HUD --ink-45 */
+  font-weight: 600;
+}
+.wallet {
+  margin-top: 3px;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
+}
+
+/* The profile type: the name (heading/5) centred, 16px over the copy buttons, which sit 8px apart. */
+.profile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--dcl-space-16);
+}
+.profileName {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  font-size: var(--dcl-font-size-heading-5);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.base {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--menu-header-name, var(--dcl-text-primary));
+}
+.profileTag {
+  flex: none;
+  color: var(--dcl-text-secondary);
+  font-weight: 400;
+}
+.verified {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--dcl-space-8);
+}
+/* Figma's copy-address: 32px high, white 10 %, the address in 12px semibold beside a 14px copy icon. */
+.address {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dcl-space-4);
+  box-sizing: border-box;
+  height: 32px;
+  padding: var(--dcl-space-4) var(--dcl-space-8);
+  border: 0;
+  border-radius: var(--dcl-radius-sm);
+  background: var(--dcl-transparencies-white-10);
+  color: var(--dcl-neutrals-snow);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: normal;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+.address:hover,
+.address:focus-visible {
+  background: var(--dcl-transparencies-white-20);
+}
+.address:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+.addressText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.copyIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.invite {
+  flex: 1;
+}
+
+/* The Explorer's header on another player (addressLook 'line'): the name (16px) and the wallet (14px, white 30 %)
+   centred, each a button that copies itself beside a 16px copy icon, then the host's action. White 30 % has no token. */
+.profileLine {
+  gap: var(--dcl-space-4);
+}
+.profileLine .profileName {
+  height: auto;
+  font-size: 16px;
+}
+.copyName,
+.addressLine {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dcl-space-4);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 2px var(--dcl-space-4);
+  border: 0;
+  border-radius: var(--dcl-radius-sm);
+  background: none;
+  font-family: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+.addressLine {
+  color: rgba(255, 255, 255, 0.5); /* white 30 % in the Explorer's linear-light blending */
+  font-size: 14px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.copyName:hover,
+.copyName:focus-visible,
+.addressLine:hover,
+.addressLine:focus-visible {
+  background: var(--dcl-transparencies-white-10);
+}
+.copyName:focus-visible,
+.addressLine:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+.copiedText {
+  color: var(--dcl-text-primary);
+}
+.lineIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: rgba(255, 255, 255, 0.5); /* as the wallet line */
+}
+.action {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--dcl-space-8);
+}

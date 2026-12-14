@@ -154,7 +154,7 @@ export async function fetchRegisteredThirdParty(chainId: number, thirdPartyId: s
   }
 }
 
-/** The contracts the registry itself lists for the third party right now, ahead of the subgraph. */
+/** The contracts the registry itself lists for the third party right now, ahead of the registry index. */
 export async function fetchRegisteredContracts(chainId: number, thirdPartyId: string): Promise<LinkedContract[]> {
   const record = await readThirdPartyRecord(chainId, thirdPartyId)
   return contractsFromRawMetadata(record.metadata)

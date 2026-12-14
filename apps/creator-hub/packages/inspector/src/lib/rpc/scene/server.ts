@@ -41,6 +41,7 @@ import {
 } from '../../../redux/data-layer';
 import { updateCanSave } from '../../../redux/app';
 import { getConfig } from '../../logic/config';
+import { forgetRiggedModels } from '../../logic/rigged-model-cache';
 import { withAssetDir } from '../../data-layer/host/fs-utils';
 import type { SessionRecorder } from '../../recorder';
 import { isSdkTooOld } from '../../sdk/operations/add-asset/compatibility';
@@ -139,7 +140,8 @@ type Params = {
     }[];
   };
   [Method.NOTIFY_SCENE_BUILD]: SceneBuildEvent;
-  [Method.NOTIFY_ASSETS_CHANGED]: Record<string, never>;
+  /** `paths`: the changed files, relative to the project; omitted when unknown. */
+  [Method.NOTIFY_ASSETS_CHANGED]: { paths?: string[] };
   [Method.CREATE_ENTITY]: { name?: string; parent?: number };
   [Method.REMOVE_ENTITY]: { entity: number };
   [Method.SET_PARENT]: { entity: number; parent: number };
@@ -405,7 +407,9 @@ export class SceneServer extends RPC<Method, Params, Result> {
     // A file landed in the project's assets/ tree from outside the editor. Re-list the
     // catalog; the saga is takeLatest, so a burst collapses to one fetch. Renderer-agnostic
     // (pure redux dispatch), so it runs under Babylon and Bevy alike.
-    this.handle('notify_assets_changed', async () => {
+    this.handle('notify_assets_changed', async ({ paths }) => {
+      // What was read from those files is stale too; a host that names no files drops it all.
+      forgetRiggedModels(paths);
       store.dispatch(getAssetCatalog());
     });
 

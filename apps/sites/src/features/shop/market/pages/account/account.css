@@ -300,82 +300,20 @@
   cursor: pointer;
 }
 
+/* The Shop's card grid (discovery/components/browselayout.css .shop-grid), for items and NFTs alike: columns of
+   220px at least, 16px apart; two columns 12px apart on a phone (below). */
 .acct-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 14px 13px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
 }
-.acct-grid[data-kind="item"] { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+/* A card's place while the grid loads: the shop card's 188px thumbnail and 113px info. */
 .acct-skeleton {
-  height: 345px;
+  height: 301px;
   border-radius: 12px;
   background: rgba(22, 8, 34, 0.75);
 }
-.acct-grid[data-kind="item"] .acct-skeleton { height: 300px; }
-.acct-card {
-  display: flex;
-  flex-direction: column;
-  height: 345px;
-  overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--acct-card);
-  color: #fff;
-  text-decoration: none;
-  transition: box-shadow 0.15s ease;
-}
-.acct-card:hover,
-.acct-card:focus-visible { box-shadow: 0 0 8px 2px #a524b3; }
-.acct-card__media {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  height: 223px;
-  overflow: hidden;
-  border-radius: 12px 12px 0 0;
-  background-color: #ecebed;
-}
-.acct-card__media img { width: 100%; height: 100%; object-fit: contain; }
-.acct-card__media[data-kind="parcel"] img,
-.acct-card__media[data-kind="estate"] img { object-fit: cover; }
-.acct-card__media[data-kind="ens"] { background: linear-gradient(135deg, #ff2d55, #a524b3); }
-.acct-card__ens {
-  padding: 0 16px;
-  overflow: hidden;
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #fff;
-}
-.acct-card__body { flex: 1; min-width: 0; padding: 14px 14px 12px; }
-.acct-card__head { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.acct-card__name {
-  flex: 1 2 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 17px;
-  line-height: 26px;
-  letter-spacing: -0.2px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.acct-card__price { flex: none; font-size: 17px; line-height: 26px; }
-.acct-card__meta { margin-bottom: 4px; font-size: 14.5px; line-height: 20px; color: var(--acct-secondary); }
-.acct-card__tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.acct-card__rarity {
-  padding: 0 7px;
-  border: 1px solid #a09ba8;
-  border-radius: 3px;
-  background: #ecebed;
-  color: #43404a;
-  font-size: 11px;
-  line-height: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
+/* The NFT card's tags, drawn as its badges (NftCard). */
 .acct-card__icon {
   display: inline-flex;
   align-items: center;
@@ -411,15 +349,11 @@
   .acct-rail { display: none; }
   .acct-browse[data-rail-open] .acct-rail { display: block; margin-bottom: 16px; }
   .acct-filterbtn { display: inline-flex; }
-  .acct-grid,
-  .acct-grid[data-kind="item"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .acct-chips { margin-bottom: 16px; }
 }
+@media (max-width: 720px) {
+  .acct-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
 @media (max-width: 480px) {
-  .acct-card { height: 310px; }
-  .acct-card__media { height: 190px; }
-  .acct-card__body { padding: 10px; }
-  .acct-card__name,
-  .acct-card__price { font-size: 15px; }
   .acct-search { height: 44px; }
 }

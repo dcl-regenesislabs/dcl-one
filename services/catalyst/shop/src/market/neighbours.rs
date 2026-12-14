@@ -11,9 +11,13 @@
 //! log does not carry; this reads *current holdings* from `shop.nft`
 //! (a v2 token by its item id, a v1 token by its collection URN and
 //! wearable id). The band still drops the airdrop farms the paid filter was
-//! for. The table is rebuilt whole, in one transaction, every
-//! `MARKETPLACE_NEIGHBOURS_INTERVAL_SECS` once the nft index is published on
-//! a network, and `item_neighbors_meta` names the folds it was built from.
+//! for. The table is rebuilt whole, in one transaction, once the nft index is
+//! published on a network ([`published_networks`]), and `item_neighbors_meta`
+//! names the folds it was built from. A rebuild is due
+//! `MARKETPLACE_NEIGHBOURS_INTERVAL_SECS` after the `built_at` of that row,
+//! not after the process started: a restart leaves a fresh table alone
+//! ([`rebuild_due_in`]). A build that left a network out is looked at again
+//! within [`MIN_REBUILD_INTERVAL`], and rebuilt once that network publishes.
 //! Until a build exists the rail answers the trending fallback
 //! (`personalized: false`), as the old rail did for a wallet it knew nothing
 //! about.
@@ -22,13 +26,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use chrono::Utc;
+use futures::TryStreamExt;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 
 use super::MarketplaceState;
 use super::casts::{self, OutOfRange};
-use super::chain_walk::{ChainNet, INDEXER_NFT, ready_cursor};
+use super::chain_walk::{self, ChainNet, INDEXER_NFT};
+use super::nft_index::Catalogue;
 use crate::jobs::{Jobs, PeriodicCfg};
 
 pub const ALGORITHM: &str = "co-ownership-holdings-v1";
@@ -42,6 +49,10 @@ const MAX_WALLET_ITEMS_BUFFER: usize = 512;
 pub const DEFAULT_BLOCK_WIDTH: usize = 128;
 /// Any constant; the same in every replica (the old job's key).
 const REBUILD_SESSION_LOCK_KEY: i64 = 8_421_312;
+/// Held by the swap's transaction. The session lock above is on another
+/// connection: when that one drops mid-rebuild a second rebuild starts, and
+/// only this lock keeps the two swaps apart.
+const SWAP_LOCK_KEY: i64 = 8_421_313;
 
 /// Acquisitions in compressed row form, one row per wallet: wallet `w` owns
 /// `[offsets[w], offsets[w + 1])`; `weights` carries the hoarder damping.
@@ -118,7 +129,6 @@ pub fn build_co_ownership_neighbors(
     options: CoOwnershipOptions,
 ) -> Vec<NeighborRow> {
     let item_count = matrix.item_count;
-    let k = options.neighbors_per_item.max(1);
     let norms = compute_norms(matrix);
     let mut columns: Vec<usize> = Vec::new();
     let mut column_of = vec![-1i32; item_count];
@@ -134,6 +144,7 @@ pub fn build_co_ownership_neighbors(
     if columns.is_empty() {
         return Vec::new();
     }
+    let k = options.neighbors_per_item.clamp(1, columns.len());
     let mut heaps = TopKHeaps::new(item_count, k);
     let width = options.block_width.max(1).min(columns.len());
     let mut dot = vec![0.0f64; item_count * width];
@@ -218,7 +229,6 @@ struct TopKHeaps {
     neighbors: Vec<usize>,
     supports: Vec<u32>,
     sizes: Vec<usize>,
-    item_count: usize,
     k: usize,
 }
 
@@ -229,7 +239,6 @@ impl TopKHeaps {
             neighbors: vec![0; item_count * k],
             supports: vec![0; item_count * k],
             sizes: vec![0; item_count],
-            item_count,
             k,
         }
     }
@@ -257,28 +266,25 @@ impl TopKHeaps {
     }
 
     fn drain(self) -> Vec<NeighborRow> {
-        let mut rows: Vec<NeighborRow> = Vec::new();
-        for anchor in 0..self.item_count {
-            let size = self.sizes[anchor];
+        let mut rows = Vec::with_capacity(self.sizes.iter().sum());
+        for (anchor, &size) in self.sizes.iter().enumerate() {
             if size == 0 {
                 continue;
             }
             let base = anchor * self.k;
-            let mut slice: Vec<NeighborRow> = (0..size)
-                .map(|i| NeighborRow {
-                    item: anchor,
-                    neighbor: self.neighbors[base + i],
-                    sim: self.sims[base + i],
-                    support: self.supports[base + i],
-                })
-                .collect();
-            slice.sort_by(|a, b| {
+            let start = rows.len();
+            rows.extend((0..size).map(|i| NeighborRow {
+                item: anchor,
+                neighbor: self.neighbors[base + i],
+                sim: self.sims[base + i],
+                support: self.supports[base + i],
+            }));
+            rows[start..].sort_unstable_by(|a, b| {
                 b.sim
                     .partial_cmp(&a.sim)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then_with(|| a.neighbor.cmp(&b.neighbor))
             });
-            rows.extend(slice);
         }
         rows
     }
@@ -375,15 +381,8 @@ impl MatrixBuilder {
             }
             self.wallet = Some(wallet.to_string());
         }
-        self.scratch.clear();
-        for (i, part) in [network, contract, item].into_iter().enumerate() {
-            if i > 0 {
-                self.scratch.push('\0');
-            }
-            self.scratch.push_str(part);
-        }
-        let id = match self.index.get(self.scratch.as_str()) {
-            Some(id) => *id,
+        let id = match self.lookup_item(network, contract, item) {
+            Some(id) => id,
             None => {
                 let id = casts::len_i32(self.keys.len())?;
                 self.index.insert(self.scratch.clone(), id);
@@ -394,6 +393,18 @@ impl MatrixBuilder {
         };
         self.items.push(id);
         Ok(())
+    }
+
+    /// Leave the encoded key in scratch so push can insert it on a miss.
+    fn lookup_item(&mut self, network: &str, contract: &str, item: &str) -> Option<i32> {
+        self.scratch.clear();
+        for (i, part) in [network, contract, item].into_iter().enumerate() {
+            if i > 0 {
+                self.scratch.push('\0');
+            }
+            self.scratch.push_str(part);
+        }
+        self.index.get(self.scratch.as_str()).copied()
     }
 
     pub fn pairs(&self) -> usize {
@@ -441,6 +452,8 @@ pub fn build_matrix(
 /// The longest the holdings scan may stream before the rebuild gives up (the
 /// old loader's scan deadline; the statement's own timeout bounds the SQL).
 pub const HOLDINGS_SCAN_DEADLINE: Duration = Duration::from_secs(900);
+/// Wall-clock budget for reading and matching all candidate rows.
+const CANDIDATE_SCAN_DEADLINE: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RebuildOutcome {
@@ -451,30 +464,53 @@ pub struct RebuildOutcome {
 }
 
 /// One rebuild under the session advisory lock (replicas take turns): read
-/// the holdings of every published network, compute off the runtime, swap
-/// the table whole in one transaction with its meta row.
-pub async fn rebuild(pool: &PgPool) -> anyhow::Result<RebuildOutcome> {
-    let now = Utc::now();
-    let mut networks: Vec<String> = Vec::new();
-    let mut folded: HashMap<ChainNet, i64> = HashMap::new();
-    for net in ChainNet::ALL {
-        if let Some(c) = ready_cursor(pool, INDEXER_NFT, net, now).await {
-            networks.push(net.db_name().to_string());
-            folded.insert(net, c.last_block);
-        }
-    }
-    rebuild_from(
+/// the holdings of the `published` networks, each with the block its nft
+/// index published (as [`published_networks`] reads them), compute off the
+/// runtime, swap the table whole in one transaction with its meta row. The
+/// swap takes its own transaction lock, so two never interleave, and commits
+/// only while `fence` is the job lease's latest claim, so a rebuild still
+/// computing after another process took the lease cannot replace that
+/// process's newer table with one built from older holdings.
+pub async fn rebuild_fenced(
+    pool: &PgPool,
+    fence: Option<&crate::jobs::Fence>,
+    published: &[(ChainNet, i64)],
+) -> anyhow::Result<RebuildOutcome> {
+    let networks: Vec<String> = published
+        .iter()
+        .map(|(net, _)| net.db_name().to_string())
+        .collect();
+    let block = |net: ChainNet| {
+        published
+            .iter()
+            .find(|(n, _)| *n == net)
+            .map(|(_, block)| *block)
+    };
+    rebuild_from_fenced(
         pool,
+        fence,
         &networks,
-        folded.get(&ChainNet::Matic).copied(),
-        folded.get(&ChainNet::Ethereum).copied(),
+        block(ChainNet::Matic),
+        block(ChainNet::Ethereum),
     )
     .await
 }
 
-/// [`rebuild`] over the given networks (the tests pass them directly).
+/// A rebuild over the given networks, unfenced (the tests and the bench pass
+/// them directly).
 pub async fn rebuild_from(
     pool: &PgPool,
+    networks: &[String],
+    matic_block: Option<i64>,
+    ethereum_block: Option<i64>,
+) -> anyhow::Result<RebuildOutcome> {
+    rebuild_from_fenced(pool, None, networks, matic_block, ethereum_block).await
+}
+
+/// [`rebuild_from`] with the swap fenced as in [`rebuild_fenced`].
+pub async fn rebuild_from_fenced(
+    pool: &PgPool,
+    fence: Option<&crate::jobs::Fence>,
     networks: &[String],
     matic_block: Option<i64>,
     ethereum_block: Option<i64>,
@@ -486,6 +522,9 @@ pub async fn rebuild_from(
         });
     }
     let mut guard = pool.acquire().await?;
+    // A cancelled lock acquisition can have reached PostgreSQL. Never return
+    // this session to the pool while a rebuild lock could still be held.
+    guard.close_on_drop();
     let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
         .bind(REBUILD_SESSION_LOCK_KEY)
         .fetch_one(&mut *guard)
@@ -496,25 +535,20 @@ pub async fn rebuild_from(
             ..Default::default()
         });
     }
-    let outcome = rebuild_locked(pool, networks, matic_block, ethereum_block).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(REBUILD_SESSION_LOCK_KEY)
-        .execute(&mut *guard)
-        .await;
-    outcome
+    rebuild_locked(&mut guard, fence, networks, matic_block, ethereum_block).await
 }
 
 async fn rebuild_locked(
-    pool: &PgPool,
+    conn: &mut PgConnection,
+    fence: Option<&crate::jobs::Fence>,
     networks: &[String],
     matic_block: Option<i64>,
     ethereum_block: Option<i64>,
 ) -> anyhow::Result<RebuildOutcome> {
-    let builder = {
-        use futures::TryStreamExt;
+    let mut builder = {
         let started = std::time::Instant::now();
         let mut builder = MatrixBuilder::new();
-        let mut tx = pool.begin().await?;
+        let mut tx = conn.begin().await?;
         sqlx::query("SET LOCAL statement_timeout = '900s'")
             .execute(&mut *tx)
             .await?;
@@ -545,15 +579,30 @@ async fn rebuild_locked(
         tx.commit().await?;
         builder
     };
-    let candidates: std::collections::HashSet<ItemKey> = sqlx::query("SELECT network, contract_address, item_id::text AS item_id FROM shop.items WHERE search_is_collection_approved AND emote_outcome_type IS NULL")
-        .fetch_all(pool)
-        .await?
-        .iter()
-        .map(|r| (r.get("network"), r.get("contract_address"), r.get("item_id")))
-        .collect();
+    let mut is_candidate = vec![false; builder.keys.len()];
+    tokio::time::timeout(CANDIDATE_SCAN_DEADLINE, async {
+        let mut tx = conn.begin().await?;
+        sqlx::raw_sql("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '900s'")
+            .execute(&mut *tx)
+            .await?;
+        let mut candidates = sqlx::query("SELECT network, contract_address, item_id::text AS item_id FROM shop.items WHERE search_is_collection_approved AND emote_outcome_type IS NULL")
+            .fetch(&mut *tx);
+        while let Some(row) = candidates.try_next().await? {
+            if let Some(id) = builder.lookup_item(
+                row.try_get("network")?,
+                row.try_get("contract_address")?,
+                row.try_get("item_id")?,
+            ) {
+                is_candidate[ix(id)] = true;
+            }
+        }
+        drop(candidates);
+        tx.commit().await
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("the item-neighbours candidate scan timed out"))??;
     let (neighbours, keys, wallets) = tokio::task::spawn_blocking(move || {
         let (matrix, keys) = builder.finish();
-        let is_candidate: Vec<bool> = keys.iter().map(|k| candidates.contains(k)).collect();
         (
             build_co_ownership_neighbors(&matrix, &is_candidate, CoOwnershipOptions::default()),
             keys,
@@ -561,59 +610,59 @@ async fn rebuild_locked(
         )
     })
     .await?;
-    type Columns = (
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-        Vec<String>,
-        Vec<f32>,
-        Vec<i32>,
-        Vec<i16>,
-    );
-    let mut cols: Columns = Default::default();
-    let mut rank: HashMap<usize, i16> = HashMap::new();
-    for row in &neighbours {
-        let r = rank.entry(row.item).or_insert(0);
-        *r += 1;
-        let (a, b) = (&keys[row.item], &keys[row.neighbor]);
-        cols.0.push(a.0.clone());
-        cols.1.push(a.1.clone());
-        cols.2.push(a.2.clone());
-        cols.3.push(b.0.clone());
-        cols.4.push(b.1.clone());
-        cols.5.push(b.2.clone());
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "a similarity in (0, 1], stored as real"
-        )]
-        cols.6.push((row.sim.min(1.0)) as f32);
-        cols.7.push(casts::to_i32(row.support)?);
-        cols.8.push(*r);
-    }
-    let mut tx = pool.begin().await?;
+    let mut tx = conn.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '900s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(SWAP_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM shop.item_neighbors")
         .execute(&mut *tx)
         .await?;
-    for start in (0..cols.0.len()).step_by(5_000) {
-        let end = (start + 5_000).min(cols.0.len());
+    let mut rank: HashMap<usize, i16> = HashMap::new();
+    for chunk in neighbours.chunks(5000) {
+        let mut item_networks = Vec::with_capacity(chunk.len());
+        let mut contracts = Vec::with_capacity(chunk.len());
+        let mut items = Vec::with_capacity(chunk.len());
+        let mut neighbour_networks = Vec::with_capacity(chunk.len());
+        let mut neighbour_contracts = Vec::with_capacity(chunk.len());
+        let mut neighbour_items = Vec::with_capacity(chunk.len());
+        let mut similarities = Vec::with_capacity(chunk.len());
+        let mut supports = Vec::with_capacity(chunk.len());
+        let mut ranks = Vec::with_capacity(chunk.len());
+        for row in chunk {
+            let r = rank.entry(row.item).or_insert(0);
+            *r += 1;
+            let (a, b) = (&keys[row.item], &keys[row.neighbor]);
+            item_networks.push(a.0.as_str());
+            contracts.push(a.1.as_str());
+            items.push(a.2.as_str());
+            neighbour_networks.push(b.0.as_str());
+            neighbour_contracts.push(b.1.as_str());
+            neighbour_items.push(b.2.as_str());
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a similarity in (0, 1], stored as real"
+            )]
+            similarities.push((row.sim.min(1.0)) as f32);
+            supports.push(casts::to_i32(row.support)?);
+            ranks.push(*r);
+        }
         sqlx::query(
             "INSERT INTO shop.item_neighbors (network, contract_address, item_id, neighbor_network, neighbor_contract_address, neighbor_item_id, sim, support, rank) \
              SELECT a, b, c::numeric, d, e, f::numeric, g, h, i FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::real[], $8::int[], $9::smallint[]) AS u(a, b, c, d, e, f, g, h, i)",
         )
-        .bind(&cols.0[start..end])
-        .bind(&cols.1[start..end])
-        .bind(&cols.2[start..end])
-        .bind(&cols.3[start..end])
-        .bind(&cols.4[start..end])
-        .bind(&cols.5[start..end])
-        .bind(&cols.6[start..end])
-        .bind(&cols.7[start..end])
-        .bind(&cols.8[start..end])
+        .bind(&item_networks[..])
+        .bind(&contracts[..])
+        .bind(&items[..])
+        .bind(&neighbour_networks[..])
+        .bind(&neighbour_contracts[..])
+        .bind(&neighbour_items[..])
+        .bind(&similarities[..])
+        .bind(&supports[..])
+        .bind(&ranks[..])
         .execute(&mut *tx)
         .await?;
     }
@@ -631,6 +680,7 @@ async fn rebuild_locked(
     .bind(ethereum_block)
     .execute(&mut *tx)
     .await?;
+    super::mirrors::check_fence(fence, &mut tx).await?;
     tx.commit().await?;
     Ok(RebuildOutcome {
         skipped: None,
@@ -640,43 +690,257 @@ async fn rebuild_locked(
     })
 }
 
-/// Attaches `item-neighbours` with the nft index: a first run 5 min after
-/// start, then every `MARKETPLACE_NEIGHBOURS_INTERVAL_SECS`.
+/// The floor of `MARKETPLACE_NEIGHBOURS_INTERVAL_SECS`; the wait after a
+/// pass that was due but could not rebuild (no network's nft index is
+/// published yet, or another replica holds the rebuild lock); and the longest
+/// a build that left a network out waits before it is looked at again.
+const MIN_REBUILD_INTERVAL: Duration = Duration::from_secs(600);
+/// Upper bound of the random delay added to the wait for a build of every
+/// network that is not due yet, and of the first pass's delay after start or
+/// a lease handoff.
+const REBUILD_JITTER: Duration = Duration::from_secs(300);
+
+/// The last build as the schedule reads it from `shop.item_neighbors_meta`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LastBuild {
+    /// Made by this [`ALGORITHM`].
+    current: bool,
+    /// Seconds since its `built_at`, on the database's clock.
+    age_secs: f64,
+    /// It folded Polygon's nft index (`source_folded_block_matic`).
+    matic: bool,
+    /// It folded Ethereum's (`source_folded_block_ethereum`).
+    ethereum: bool,
+}
+
+impl LastBuild {
+    fn folded(&self, net: ChainNet) -> bool {
+        match net {
+            ChainNet::Matic => self.matic,
+            ChainNet::Ethereum => self.ethereum,
+        }
+    }
+}
+
+/// When the schedule looks at a build again that is not due yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotDue {
+    /// A build of every network: due this long from now, once `interval` has
+    /// passed since its `built_at`. The pass adds up to [`REBUILD_JITTER`].
+    Until(Duration),
+    /// A build that left out the networks named: looked at again after this
+    /// long, at most [`MIN_REBUILD_INTERVAL`] and without jitter, so their
+    /// items join soon after their index publishes.
+    Recheck(Duration, Vec<ChainNet>),
+}
+
+/// When a rebuild is due: `None` when one is due now. That is when no build
+/// exists, the last one was made by another [`ALGORITHM`], it left out a
+/// network in `published`, or `interval` has passed since its `built_at`.
+/// The age is taken on the database's clock, the one `built_at` was written
+/// with. One keyed read of the meta row.
+pub async fn rebuild_due_in(
+    pool: &PgPool,
+    interval: Duration,
+    published: &[ChainNet],
+) -> Result<Option<NotDue>, sqlx::Error> {
+    let meta: Option<(bool, f64, bool, bool)> = sqlx::query_as(
+        "SELECT algorithm = $1, EXTRACT(EPOCH FROM timezone('UTC', now()) - built_at)::float8, \
+                source_folded_block_matic IS NOT NULL, source_folded_block_ethereum IS NOT NULL \
+         FROM shop.item_neighbors_meta WHERE id = 1",
+    )
+    .bind(ALGORITHM)
+    .fetch_optional(pool)
+    .await?;
+    let last = meta.map(|(current, age_secs, matic, ethereum)| LastBuild {
+        current,
+        age_secs,
+        matic,
+        ethereum,
+    });
+    Ok(due_in(last, interval, published))
+}
+
+/// [`rebuild_due_in`]'s rule. A `built_at` ahead of the clock counts as built
+/// now. A build that left out a network not published yet is looked at again
+/// within [`MIN_REBUILD_INTERVAL`], so that network's items join soon after
+/// its index publishes rather than a whole interval later.
+fn due_in(last: Option<LastBuild>, interval: Duration, published: &[ChainNet]) -> Option<NotDue> {
+    let last = last?;
+    if !last.current || published.iter().any(|net| !last.folded(*net)) {
+        return None;
+    }
+    let age = Duration::try_from_secs_f64(last.age_secs.max(0.0)).unwrap_or(Duration::MAX);
+    let left = interval.checked_sub(age).filter(|left| !left.is_zero())?;
+    let left_out: Vec<ChainNet> = ChainNet::ALL
+        .into_iter()
+        .filter(|net| !last.folded(*net))
+        .collect();
+    if left_out.is_empty() {
+        Some(NotDue::Until(left))
+    } else {
+        Some(NotDue::Recheck(left.min(MIN_REBUILD_INTERVAL), left_out))
+    }
+}
+
+/// The networks whose nft index is published now, each with the block it
+/// published: the publish marker alone (`chain_walk::published_block`),
+/// checked against the chain the `catalogue` serves on that network, as
+/// `owned_items::Rule::Fresh` checks it. The walk advances `last_block`
+/// before it folds and publishes, so the stricter `chain_walk::ready_cursor`
+/// misses a network that is serving for part of every pass. A pass reads
+/// this once, and the schedule and the rebuild go by the same answer. A
+/// database error fails the pass (the job's error backoff) rather than
+/// building without that network.
+///
+/// The owned-items reads take the cursor and the rows on one snapshot; the
+/// rebuild reads the holdings in a later transaction. While a walk is ahead
+/// of its fold, `shop.nft` can already hold the rows of the next fold,
+/// committed but not yet published, and a build takes them while its meta
+/// row's `source_folded_block_*` names the published block. The neighbours
+/// are statistical and those blocks are only checked for NULL, so a build
+/// that runs one fold ahead is harmless.
+pub async fn published_networks(
+    pool: &PgPool,
+    catalogue: Catalogue,
+) -> Result<Vec<(ChainNet, i64)>, sqlx::Error> {
+    let now = Utc::now();
+    let mut published = Vec::new();
+    for net in ChainNet::ALL {
+        let chain_id = catalogue.chain_id(net);
+        if let Some(block) =
+            chain_walk::published_block(pool, INDEXER_NFT, net, chain_id, now).await?
+        {
+            published.push((net, block));
+        }
+    }
+    Ok(published)
+}
+
+/// What one pass did.
+#[derive(Debug)]
+enum Pass {
+    /// No rebuild was due.
+    NotDue(NotDue),
+    /// A rebuild ran, or was skipped.
+    Rebuilt(RebuildOutcome),
+}
+
+/// One pass of `item-neighbours`: calls `rebuild` (over the `published`
+/// networks) only when [`rebuild_due_in`] finds a rebuild due for them.
+/// Returns the wait before the next pass and what the pass did. A build of
+/// every network is looked at again when it falls due, plus up to `jitter`;
+/// one that left a network out, within [`MIN_REBUILD_INTERVAL`]. A rebuild
+/// that was skipped is retried after [`MIN_REBUILD_INTERVAL`]. After a
+/// completed one the wait comes from the meta row it wrote, read as the next
+/// pass will read it: `interval` for a build of every network, the recheck
+/// for one that left a network out, and [`MIN_REBUILD_INTERVAL`] when the row
+/// cannot be read or says a rebuild is due.
+async fn scheduled_pass<F, Fut>(
+    pool: &PgPool,
+    interval: Duration,
+    jitter: Duration,
+    published: &[(ChainNet, i64)],
+    rebuild: F,
+) -> anyhow::Result<(Duration, Pass)>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = anyhow::Result<RebuildOutcome>>,
+{
+    let networks: Vec<ChainNet> = published.iter().map(|(net, _)| *net).collect();
+    match rebuild_due_in(pool, interval, &networks).await? {
+        Some(NotDue::Until(left)) => {
+            let jittered = left.saturating_add(jitter.mul_f64(rand::random_range(0.0..1.0)));
+            return Ok((jittered, Pass::NotDue(NotDue::Until(left))));
+        }
+        Some(NotDue::Recheck(left, left_out)) => {
+            return Ok((left, Pass::NotDue(NotDue::Recheck(left, left_out))));
+        }
+        None => {}
+    }
+    let outcome = rebuild().await?;
+    let floor = MIN_REBUILD_INTERVAL.min(interval);
+    let wait = if outcome.skipped.is_some() {
+        floor
+    } else {
+        match rebuild_due_in(pool, interval, &[]).await {
+            Ok(Some(NotDue::Until(_))) => interval,
+            Ok(Some(NotDue::Recheck(left, _))) => left,
+            Ok(None) => floor,
+            Err(e) => {
+                tracing::warn!(error = %e, "item-neighbours: cannot read the build just made; looking again after the floor");
+                floor
+            }
+        }
+    };
+    Ok((wait, Pass::Rebuilt(outcome)))
+}
+
+/// The job's progress line for a pass that did `pass` and waits `wait`.
+fn progress(wait: Duration, pass: &Pass) -> String {
+    match pass {
+        Pass::NotDue(NotDue::Until(_)) => format!(
+            "the last build is fresh; next check in {} s",
+            wait.as_secs()
+        ),
+        Pass::NotDue(NotDue::Recheck(_, left_out)) => format!(
+            "the last build left out {}; next check in {} s",
+            left_out
+                .iter()
+                .map(|net| net.db_name())
+                .collect::<Vec<_>>()
+                .join(" and "),
+            wait.as_secs()
+        ),
+        Pass::Rebuilt(RebuildOutcome {
+            skipped: Some(why), ..
+        }) => format!("skipped: {why}"),
+        Pass::Rebuilt(outcome) => format!(
+            "{} neighbour rows over {} items from {} wallets",
+            outcome.rows, outcome.items, outcome.wallets
+        ),
+    }
+}
+
+/// Attaches `item-neighbours` with the nft index. Its first pass runs within
+/// [`REBUILD_JITTER`] of start (or of taking the lease) and rebuilds only when
+/// [`rebuild_due_in`] says so; each pass names the wait before the next
+/// ([`scheduled_pass`]). The interval is `MARKETPLACE_NEIGHBOURS_INTERVAL_SECS`,
+/// at least [`MIN_REBUILD_INTERVAL`].
 pub fn spawn_job(state: &Arc<MarketplaceState>, jobs: &Jobs) {
     if !state.settings.market.indexes.nft_enabled {
         return;
     }
     let pool = state.pool.clone();
-    let mut cfg = PeriodicCfg::every(
-        state
-            .settings
-            .market
-            .indexes
-            .neighbours_interval
-            .max(Duration::from_secs(600)),
-    );
-    cfg = cfg
-        .with_jitter(Duration::from_secs(300))
+    let interval = state
+        .settings
+        .market
+        .indexes
+        .neighbours_interval
+        .max(MIN_REBUILD_INTERVAL);
+    let catalogue = state.settings.catalogue();
+    let cfg = PeriodicCfg::every(interval)
+        .with_jitter(REBUILD_JITTER)
         .with_error_backoff(Duration::from_secs(6 * 3600));
-    jobs.spawn_periodic_leased("item-neighbours", cfg, move |ctx| {
+    jobs.spawn_periodic_leased_with_delay("item-neighbours", cfg, move |ctx| {
         let pool = pool.clone();
         async move {
-            let outcome = rebuild(&pool).await?;
-            ctx.progress(match &outcome.skipped {
-                Some(why) => format!("skipped: {why}"),
-                None => format!(
-                    "{} neighbour rows over {} items from {} wallets",
-                    outcome.rows, outcome.items, outcome.wallets
-                ),
-            });
-            Ok(())
+            let published = published_networks(&pool, catalogue)
+                .await
+                .context("reading the nft index cursors")?;
+            let (wait, pass) = scheduled_pass(&pool, interval, REBUILD_JITTER, &published, || {
+                rebuild_fenced(&pool, ctx.fence(), &published)
+            })
+            .await?;
+            ctx.progress(progress(wait, &pass));
+            Ok(wait)
         }
     });
 }
 
 /// The meta row, for `/v1/indexes`.
 pub async fn status(pool: &PgPool) -> Value {
-    match sqlx::query("SELECT built_at, algorithm, wallets, items, rows_written FROM shop.item_neighbors_meta WHERE id = 1").fetch_optional(pool).await {
+    match crate::db::read_scope::named("indexes.status", sqlx::query("SELECT built_at, algorithm, wallets, items, rows_written FROM shop.item_neighbors_meta WHERE id = 1").fetch_optional(pool)).await {
         Ok(Some(r)) => json!({
             "builtAt": r.get::<chrono::NaiveDateTime, _>("built_at").and_utc().timestamp_millis(),
             "algorithm": r.get::<String, _>("algorithm"),
@@ -928,6 +1192,24 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_above_the_candidate_count_keeps_every_eligible_neighbour() {
+        let m = matrix(&[&[0, 1, 2], &[0, 1, 2], &[0, 1, 2], &[0, 1]], 3);
+        let candidates = [false, true, true];
+        let rows = build_co_ownership_neighbors(
+            &m,
+            &candidates,
+            CoOwnershipOptions {
+                neighbors_per_item: usize::MAX,
+                ..options(3)
+            },
+        );
+        let default_rows = build_co_ownership_neighbors(&m, &candidates, options(3));
+        assert_eq!(rows, default_rows);
+        let pairs: Vec<_> = rows.iter().map(|row| (row.item, row.neighbor)).collect();
+        assert_eq!(pairs, [(0, 1), (0, 2), (1, 2), (2, 1)]);
+    }
+
+    #[test]
     fn blocking_over_columns_does_not_change_the_result() {
         let wallets: Vec<Vec<usize>> = (0..12)
             .map(|w| vec![w % 5, (w + 1) % 5, (w + 2) % 5])
@@ -956,6 +1238,30 @@ mod tests {
             assert_eq!((a.item, a.neighbor), (b.item, b.neighbor));
             assert!((a.sim - b.sim).abs() < 1e-12, "{a:?} vs {b:?}");
         }
+    }
+
+    #[test]
+    fn drain_orders_retained_neighbours_by_anchor_score_and_neighbour_id() {
+        let mut heaps = TopKHeaps::new(6, 3);
+        heaps.offer(4, 2, 0.25, 3);
+        heaps.offer(0, 5, 0.75, 4);
+        heaps.offer(0, 4, 0.25, 3);
+        heaps.offer(0, 3, 0.75, 5);
+        heaps.offer(0, 1, 1.0, 6);
+        let actual: Vec<_> = heaps
+            .drain()
+            .into_iter()
+            .map(|r| (r.item, r.neighbor, r.sim, r.support))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (0, 1, 1.0, 6),
+                (0, 3, 0.75, 5),
+                (0, 5, 0.75, 4),
+                (4, 2, 0.25, 3)
+            ]
+        );
     }
 
     #[test]
@@ -988,6 +1294,18 @@ mod tests {
     }
 
     #[test]
+    fn candidate_lookup_matches_the_full_held_item_key_without_adding_items() {
+        let mut builder = MatrixBuilder::new();
+        builder.push("a", "matic", "0xc", "12").unwrap();
+        builder.push("a", "matic", "0xc1", "2").unwrap();
+        assert_eq!(builder.lookup_item("matic", "0xc", "12"), Some(0));
+        assert_eq!(builder.lookup_item("matic", "0xc1", "2"), Some(1));
+        assert_eq!(builder.lookup_item("ethereum", "0xc", "12"), None);
+        assert_eq!(builder.lookup_item("matic", "0xc", "3"), None);
+        assert_eq!(builder.keys.len(), 2);
+    }
+
+    #[test]
     fn the_matrix_groups_consecutive_wallet_rows() {
         let k = |i: &str| ("matic".to_string(), "0xc".to_string(), i.to_string());
         let rows = vec![
@@ -1005,10 +1323,711 @@ mod tests {
         assert!((m.weights[0] - damp(2)).abs() < 1e-6 && (m.weights[2] - 1.0).abs() < 1e-6);
     }
 
+    #[tokio::test]
+    async fn a_single_connection_can_rebuild_and_cancellation_releases_its_lock() {
+        let Some(db) = crate::test_db::OwnDatabase::create("neighbor_guard").await else {
+            return;
+        };
+        let worker = db.another_pool(1).await;
+        let run = || {
+            let pool = worker.clone();
+            tokio::spawn(async move { rebuild_from(&pool, &["matic".into()], Some(1), None).await })
+        };
+        let wait = Duration::from_secs(10);
+        assert!(
+            tokio::time::timeout(wait, run())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .skipped
+                .is_none()
+        );
+        let mut blocker = db.pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(SWAP_LOCK_KEY)
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+        let task = run();
+        tokio::time::timeout(wait, async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND database =
+                     (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid::bigint = $1 AND NOT granted)"
+                ).bind(SWAP_LOCK_KEY).fetch_one(&db.pool).await.unwrap();
+                if waiting { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        blocker.rollback().await.unwrap();
+        tokio::time::timeout(wait, async {
+            let mut fresh = db.pool.begin().await.unwrap();
+            sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                .bind(REBUILD_SESSION_LOCK_KEY)
+                .execute(&mut *fresh)
+                .await
+                .unwrap();
+            fresh.commit().await.unwrap();
+        })
+        .await
+        .expect("aborting a rebuild must release its session lock");
+        worker.close().await;
+        db.drop().await;
+    }
+
+    /// A rebuild still computing after another process took the lease read
+    /// older holdings than the table that process swapped in.
+    #[tokio::test]
+    async fn a_rebuild_that_lost_its_lease_swaps_nothing() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        sqlx::query(
+            "INSERT INTO shop.item_neighbors_meta (id, built_at, algorithm, wallets, items, rows_written, source_folded_block_matic) \
+             VALUES (1, timezone('UTC', now()), 'newer', 9, 9, 1, 500)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.item_neighbors (network, contract_address, item_id, neighbor_network, neighbor_contract_address, neighbor_item_id, sim, support, rank) \
+             VALUES ('matic', '0xaa', 1, 'matic', '0xbb', 2, 0.5, 3, 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let kept = async || -> (String, Option<i64>, i64) {
+            let (algorithm, block): (String, Option<i64>) = sqlx::query_as(
+                "SELECT algorithm, source_folded_block_matic FROM shop.item_neighbors_meta WHERE id = 1",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.item_neighbors")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            (algorithm, block, rows)
+        };
+
+        let fence = crate::market::mirrors::tests::superseded_fence(&pool, "item-neighbours").await;
+        let refused = super::rebuild_from_fenced(
+            &pool,
+            Some(&fence),
+            &["matic".to_string()],
+            Some(100),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("was taken again"),
+            "{refused:#}"
+        );
+        assert_eq!(kept().await, ("newer".to_string(), Some(500), 1));
+
+        // The holder's rebuild swaps: no holdings here, so an empty table.
+        let out = super::rebuild_from(&pool, &["matic".to_string()], Some(600), None)
+            .await
+            .unwrap();
+        assert_eq!(out.skipped, None);
+        assert_eq!(kept().await, (ALGORITHM.to_string(), Some(600), 0));
+        pool.close().await;
+    }
+
+    /// Leaves the meta row a build of `algorithm` over both networks wrote
+    /// `age` ago.
+    async fn built(pool: &PgPool, algorithm: &str, age: Duration) {
+        built_over(pool, algorithm, age, &ChainNet::ALL).await;
+    }
+
+    /// [`built`] over the `folded` networks only.
+    async fn built_over(pool: &PgPool, algorithm: &str, age: Duration, folded: &[ChainNet]) {
+        sqlx::query(
+            "INSERT INTO shop.item_neighbors_meta (id, built_at, algorithm, wallets, items, rows_written, \
+                 source_folded_block_matic, source_folded_block_ethereum) \
+             VALUES (1, timezone('UTC', now()) - make_interval(secs => $2), $1, 1, 1, 1, $3, $4) \
+             ON CONFLICT (id) DO UPDATE SET built_at = EXCLUDED.built_at, algorithm = EXCLUDED.algorithm, \
+                 source_folded_block_matic = EXCLUDED.source_folded_block_matic, \
+                 source_folded_block_ethereum = EXCLUDED.source_folded_block_ethereum",
+        )
+        .bind(algorithm)
+        .bind(age.as_secs_f64())
+        .bind(folded.contains(&ChainNet::Matic).then_some(100_i64))
+        .bind(folded.contains(&ChainNet::Ethereum).then_some(100_i64))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// `nets`, each published at block 100, as [`published_networks`]
+    /// answers them.
+    fn at(nets: &[ChainNet]) -> Vec<(ChainNet, i64)> {
+        nets.iter().map(|net| (*net, 100)).collect()
+    }
+
+    /// One [`scheduled_pass`] with both networks published, whose rebuild
+    /// only records that it ran and answers `skipped`; one not skipped writes
+    /// the meta row over the networks it was handed, as the real one does.
+    /// The wait it returned and whether it rebuilt.
+    async fn pass(pool: &PgPool, jitter: Duration, skipped: Option<&str>) -> (Duration, bool) {
+        pass_over(pool, jitter, skipped, &ChainNet::ALL).await
+    }
+
+    /// [`pass`] with the `published` networks only.
+    async fn pass_over(
+        pool: &PgPool,
+        jitter: Duration,
+        skipped: Option<&str>,
+        published: &[ChainNet],
+    ) -> (Duration, bool) {
+        let called = std::cell::Cell::new(false);
+        let (wait, pass) = scheduled_pass(pool, DAY, jitter, &at(published), || async {
+            called.set(true);
+            if skipped.is_none() {
+                built_over(pool, ALGORITHM, Duration::ZERO, published).await;
+            }
+            Ok(RebuildOutcome {
+                skipped: skipped.map(str::to_string),
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(matches!(pass, Pass::Rebuilt(_)), called.get());
+        (wait, called.get())
+    }
+
+    fn near(wait: Duration, expected: Duration, slack: Duration) -> bool {
+        wait + Duration::from_secs(60) >= expected
+            && wait <= expected + slack + Duration::from_secs(60)
+    }
+
+    /// A restart one hour after a build: the pass at start does not rebuild,
+    /// and waits for the rest of the interval (plus at most the jitter).
+    #[tokio::test]
+    async fn a_fresh_build_is_not_rebuilt_at_start() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        built(&pool, ALGORITHM, HOUR).await;
+        let (wait, rebuilt) = pass(&pool, Duration::ZERO, None).await;
+        assert!(!rebuilt);
+        assert!(near(wait, DAY - HOUR, Duration::ZERO), "{wait:?}");
+        let (wait, rebuilt) = pass(&pool, REBUILD_JITTER, None).await;
+        assert!(!rebuilt);
+        assert!(near(wait, DAY - HOUR, REBUILD_JITTER), "{wait:?}");
+        pool.close().await;
+    }
+
+    /// A build older than the interval, or none at all, is rebuilt by the
+    /// first pass, which then waits the whole interval.
+    #[tokio::test]
+    async fn a_stale_or_missing_build_is_rebuilt() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        assert_eq!(pass(&pool, REBUILD_JITTER, None).await, (DAY, true));
+        built(&pool, ALGORITHM, DAY + HOUR).await;
+        assert_eq!(pass(&pool, REBUILD_JITTER, None).await, (DAY, true));
+        pool.close().await;
+    }
+
+    /// A build by another algorithm is rebuilt however fresh it is.
+    #[tokio::test]
+    async fn a_build_by_another_algorithm_is_rebuilt() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        built(&pool, "co-ownership-holdings-v0", Duration::from_secs(60)).await;
+        assert_eq!(pass(&pool, REBUILD_JITTER, None).await, (DAY, true));
+        pool.close().await;
+    }
+
+    /// A due pass whose rebuild was skipped (no published nft index yet, or
+    /// another replica rebuilding) tries again after the floor, not a day.
+    #[tokio::test]
+    async fn a_skipped_rebuild_is_retried_after_the_floor() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        assert_eq!(
+            pass(&pool, REBUILD_JITTER, Some("another replica is rebuilding")).await,
+            (MIN_REBUILD_INTERVAL, true)
+        );
+        pool.close().await;
+    }
+
+    /// A build made while only Polygon's nft index was published: fresh as
+    /// long as Ethereum's is not, but looked at again within the floor (no
+    /// jitter), and rebuilt as soon as Ethereum's publishes.
+    #[tokio::test]
+    async fn a_network_published_after_the_build_is_folded_in_soon() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        built_over(&pool, ALGORITHM, HOUR, &[ChainNet::Matic]).await;
+        assert_eq!(
+            pass_over(&pool, REBUILD_JITTER, None, &[ChainNet::Matic]).await,
+            (MIN_REBUILD_INTERVAL, false)
+        );
+        assert_eq!(
+            pass_over(&pool, Duration::ZERO, None, &ChainNet::ALL).await,
+            (DAY, true)
+        );
+        pool.close().await;
+    }
+
+    /// A rebuild that completes while only Polygon's nft index is published
+    /// is looked at again within the floor, not a day later: the wait comes
+    /// from the meta row it wrote. A row that still says a rebuild is due
+    /// after one completed waits the floor too.
+    #[tokio::test]
+    async fn a_rebuild_that_left_a_network_out_is_looked_at_again_soon() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        assert_eq!(
+            pass_over(&pool, REBUILD_JITTER, None, &[ChainNet::Matic]).await,
+            (MIN_REBUILD_INTERVAL, true)
+        );
+        assert_eq!(
+            pass_over(&pool, REBUILD_JITTER, None, &[ChainNet::Matic]).await,
+            (MIN_REBUILD_INTERVAL, false),
+            "still only Polygon: looked at again, not rebuilt"
+        );
+        built(&pool, ALGORITHM, DAY + HOUR).await;
+        let (wait, pass) =
+            scheduled_pass(&pool, DAY, REBUILD_JITTER, &at(&ChainNet::ALL), || async {
+                Ok(RebuildOutcome::default())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            (wait, matches!(pass, Pass::Rebuilt(_))),
+            (MIN_REBUILD_INTERVAL, true),
+            "a row left stale: the floor"
+        );
+        pool.close().await;
+    }
+
+    /// Leaves the nft cursor of `net` walked to `last`, published at `folded`
+    /// `age` ago, on chain `chain_id`.
+    async fn nft_cursor(
+        pool: &PgPool,
+        net: ChainNet,
+        last: i64,
+        folded: Option<i64>,
+        age: Duration,
+        chain_id: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, fold_through, folded_block, folded_at, full_history, chain_id) \
+             VALUES ('nft', $1, 0, $2, $3, $3, timezone('UTC', now()) - make_interval(secs => $4), true, $5) \
+             ON CONFLICT (indexer, network) DO UPDATE SET last_block = EXCLUDED.last_block, \
+                 fold_through = EXCLUDED.fold_through, folded_block = EXCLUDED.folded_block, \
+                 folded_at = EXCLUDED.folded_at, chain_id = EXCLUDED.chain_id",
+        )
+        .bind(net.db_name())
+        .bind(last)
+        .bind(folded)
+        .bind(age.as_secs_f64())
+        .bind(chain_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// The networks come from the publish marker: a network whose walk has
+    /// gone ahead of its last fold still counts, at the block it published;
+    /// one never published, or published longer ago than the ready window,
+    /// does not.
+    #[tokio::test]
+    async fn published_networks_reads_the_publish_marker() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let read = || async { published_networks(&pool, Catalogue::Mainnet).await.unwrap() };
+        let mainnet = |net: ChainNet| net.chain_id();
+        assert_eq!(read().await, vec![]);
+        nft_cursor(
+            &pool,
+            ChainNet::Matic,
+            120,
+            Some(100),
+            Duration::ZERO,
+            mainnet(ChainNet::Matic),
+        )
+        .await;
+        nft_cursor(
+            &pool,
+            ChainNet::Ethereum,
+            50,
+            None,
+            Duration::ZERO,
+            mainnet(ChainNet::Ethereum),
+        )
+        .await;
+        assert_eq!(
+            read().await,
+            vec![(ChainNet::Matic, 100)],
+            "Polygon's walk is ahead of its fold; Ethereum never published"
+        );
+        nft_cursor(
+            &pool,
+            ChainNet::Ethereum,
+            50,
+            Some(50),
+            Duration::ZERO,
+            mainnet(ChainNet::Ethereum),
+        )
+        .await;
+        assert_eq!(
+            read().await,
+            vec![(ChainNet::Ethereum, 50), (ChainNet::Matic, 100)]
+        );
+        nft_cursor(
+            &pool,
+            ChainNet::Matic,
+            120,
+            Some(120),
+            HOUR,
+            mainnet(ChainNet::Matic),
+        )
+        .await;
+        assert_eq!(
+            read().await,
+            vec![(ChainNet::Ethereum, 50)],
+            "Polygon's fold is an hour old"
+        );
+        pool.close().await;
+    }
+
+    /// The chain a cursor must be bound to is the one the catalogue serves on
+    /// its network: a testnet node's cursors count there and not on mainnet,
+    /// and the other way round. A cursor that cannot be read is an error, not
+    /// a network left out.
+    #[tokio::test]
+    async fn published_networks_checks_the_catalogue_chain_and_fails_on_a_read_error() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        for net in ChainNet::ALL {
+            nft_cursor(
+                &pool,
+                net,
+                50,
+                Some(50),
+                Duration::ZERO,
+                net.testnet_chain_id(),
+            )
+            .await;
+        }
+        let both = vec![(ChainNet::Ethereum, 50), (ChainNet::Matic, 50)];
+        assert_eq!(
+            published_networks(&pool, Catalogue::Testnet).await.unwrap(),
+            both
+        );
+        assert_eq!(
+            published_networks(&pool, Catalogue::Mainnet).await.unwrap(),
+            vec![],
+            "a testnet cursor on a mainnet catalogue"
+        );
+        sqlx::query("ALTER TABLE shop.chain_cursor RENAME TO chain_cursor_away")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            published_networks(&pool, Catalogue::Testnet).await.is_err(),
+            "an unreadable cursor"
+        );
+        pool.close().await;
+    }
+
+    #[test]
+    fn a_build_is_due_once_the_interval_has_passed() {
+        let both = |current, age_secs| {
+            Some(LastBuild {
+                current,
+                age_secs,
+                matic: true,
+                ethereum: true,
+            })
+        };
+        let all = &ChainNet::ALL[..];
+        assert_eq!(due_in(None, DAY, all), None);
+        assert_eq!(due_in(both(false, 0.0), DAY, all), None);
+        assert_eq!(due_in(both(true, 0.0), DAY, all), Some(NotDue::Until(DAY)));
+        assert_eq!(
+            due_in(both(true, -5.0), DAY, all),
+            Some(NotDue::Until(DAY)),
+            "ahead of the clock"
+        );
+        assert_eq!(
+            due_in(both(true, 3600.0), DAY, all),
+            Some(NotDue::Until(DAY - HOUR))
+        );
+        assert_eq!(due_in(both(true, DAY.as_secs_f64()), DAY, all), None);
+        assert_eq!(due_in(both(true, f64::MAX), DAY, all), None);
+        let matic_only = Some(LastBuild {
+            current: true,
+            age_secs: 3600.0,
+            matic: true,
+            ethereum: false,
+        });
+        let without_ethereum = |wait| Some(NotDue::Recheck(wait, vec![ChainNet::Ethereum]));
+        assert_eq!(
+            due_in(matic_only, DAY, &[ChainNet::Matic]),
+            without_ethereum(MIN_REBUILD_INTERVAL),
+            "Ethereum not published yet: looked at again soon"
+        );
+        assert_eq!(
+            due_in(matic_only, DAY, &[]),
+            without_ethereum(MIN_REBUILD_INTERVAL),
+            "nothing published: still looked at again soon"
+        );
+        assert_eq!(
+            due_in(matic_only, DAY, all),
+            None,
+            "Ethereum published since"
+        );
+        assert_eq!(
+            due_in(matic_only, Duration::from_secs(3900), &[ChainNet::Matic]),
+            without_ethereum(Duration::from_secs(300)),
+            "the floor never pushes past the interval"
+        );
+        let neither = Some(LastBuild {
+            current: true,
+            age_secs: 3600.0,
+            matic: false,
+            ethereum: false,
+        });
+        assert_eq!(
+            due_in(neither, DAY, &[]),
+            Some(NotDue::Recheck(
+                MIN_REBUILD_INTERVAL,
+                ChainNet::ALL.to_vec()
+            )),
+            "a row that names no fold"
+        );
+    }
+
+    #[test]
+    fn the_progress_line_tells_a_whole_build_from_one_that_left_a_network_out() {
+        let ten = Duration::from_secs(600);
+        assert_eq!(
+            progress(DAY, &Pass::NotDue(NotDue::Until(DAY))),
+            "the last build is fresh; next check in 86400 s"
+        );
+        assert_eq!(
+            progress(
+                ten,
+                &Pass::NotDue(NotDue::Recheck(ten, vec![ChainNet::Ethereum]))
+            ),
+            "the last build left out ethereum; next check in 600 s"
+        );
+        assert_eq!(
+            progress(
+                ten,
+                &Pass::NotDue(NotDue::Recheck(ten, ChainNet::ALL.to_vec()))
+            ),
+            "the last build left out ethereum and matic; next check in 600 s"
+        );
+        assert_eq!(
+            progress(
+                ten,
+                &Pass::Rebuilt(RebuildOutcome {
+                    skipped: Some("another replica is rebuilding".into()),
+                    ..Default::default()
+                })
+            ),
+            "skipped: another replica is rebuilding"
+        );
+        assert_eq!(
+            progress(
+                DAY,
+                &Pass::Rebuilt(RebuildOutcome {
+                    skipped: None,
+                    wallets: 3,
+                    items: 2,
+                    rows: 1,
+                })
+            ),
+            "1 neighbour rows over 2 items from 3 wallets"
+        );
+    }
+
+    /// The job as the process attaches it, with the first pass right away. A
+    /// stale build goes to the rebuild, which skips while no nft index is
+    /// published. Once both are, a fresh build is left alone, and a stale one
+    /// is rebuilt (an empty table here) from the blocks the pass read.
+    #[tokio::test]
+    async fn the_job_checks_the_last_build_before_rebuilding() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let state = job_state(&pool, Catalogue::Mainnet);
+        for (age, publish, expected, rebuilt) in [
+            (
+                DAY + HOUR,
+                false,
+                "skipped: no network's nft index is published",
+                false,
+            ),
+            (HOUR, true, "the last build is fresh", false),
+            (DAY + HOUR, true, "neighbour rows", true),
+        ] {
+            built(&pool, ALGORITHM, age).await;
+            if publish {
+                // Polygon's walk is ahead of its fold, as for part of every pass.
+                let (matic, ethereum) = (ChainNet::Matic, ChainNet::Ethereum);
+                nft_cursor(
+                    &pool,
+                    matic,
+                    120,
+                    Some(100),
+                    Duration::ZERO,
+                    matic.chain_id(),
+                )
+                .await;
+                nft_cursor(
+                    &pool,
+                    ethereum,
+                    50,
+                    Some(50),
+                    Duration::ZERO,
+                    ethereum.chain_id(),
+                )
+                .await;
+            }
+            let before = meta(&pool).await;
+            let (progress, error) = first_pass(&state, &pool).await;
+            assert_eq!(error, None);
+            assert!(progress.contains(expected), "{progress}");
+            let after = meta(&pool).await;
+            if rebuilt {
+                assert_ne!(after.0, before.0, "rebuilt");
+                assert_eq!(
+                    (after.1, after.2),
+                    (Some(100), Some(50)),
+                    "the published blocks the pass read"
+                );
+            } else {
+                assert_eq!(after, before, "nothing was rebuilt");
+            }
+        }
+        pool.close().await;
+    }
+
+    /// A testnet node's job reads its cursors on the testnet chains, and a
+    /// pass that cannot read them fails rather than building without them.
+    #[tokio::test]
+    async fn the_job_reads_the_catalogue_chains_and_fails_on_a_cursor_error() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let state = job_state(&pool, Catalogue::Testnet);
+        assert_eq!(state.settings.catalogue(), Catalogue::Testnet);
+        built(&pool, ALGORITHM, DAY + HOUR).await;
+        for net in ChainNet::ALL {
+            nft_cursor(
+                &pool,
+                net,
+                70,
+                Some(70),
+                Duration::ZERO,
+                net.testnet_chain_id(),
+            )
+            .await;
+        }
+        let (progress, error) = first_pass(&state, &pool).await;
+        assert_eq!(error, None);
+        assert!(progress.contains("neighbour rows"), "{progress}");
+        let (_, matic, ethereum) = meta(&pool).await;
+        assert_eq!(
+            (matic, ethereum),
+            (Some(70), Some(70)),
+            "built on the testnet cursors"
+        );
+
+        built(&pool, ALGORITHM, DAY + HOUR).await;
+        let before = meta(&pool).await;
+        sqlx::query("ALTER TABLE shop.chain_cursor RENAME TO chain_cursor_away")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_, error) = first_pass(&state, &pool).await;
+        let error = error.expect("the pass failed");
+        assert!(error.contains("reading the nft index cursors"), "{error}");
+        assert_eq!(meta(&pool).await, before, "nothing was rebuilt");
+        pool.close().await;
+    }
+
+    /// The marketplace state `spawn_job` reads, with the nft index on and
+    /// the chains of `catalogue` configured.
+    fn job_state(pool: &PgPool, catalogue: Catalogue) -> Arc<MarketplaceState> {
+        let mut settings = crate::market::Settings::for_tests();
+        settings.market.indexes.nft_enabled = true;
+        settings.market.indexes.chain_id_ethereum = catalogue.chain_id(ChainNet::Ethereum);
+        settings.market.indexes.chain_id_matic = catalogue.chain_id(ChainNet::Matic);
+        Arc::new(MarketplaceState::new(
+            pool.clone(),
+            crate::http::Outbound::for_tests(),
+            settings,
+        ))
+    }
+
+    /// The meta row's `built_at` and source blocks (Polygon, Ethereum).
+    async fn meta(pool: &PgPool) -> (chrono::NaiveDateTime, Option<i64>, Option<i64>) {
+        sqlx::query_as(
+            "SELECT built_at, source_folded_block_matic, source_folded_block_ethereum \
+             FROM shop.item_neighbors_meta WHERE id = 1",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Runs the job as `spawn_job` attaches it, under a lease and with the
+    /// first pass right away, until that pass ends: its progress line and
+    /// its error.
+    async fn first_pass(state: &Arc<MarketplaceState>, pool: &PgPool) -> (String, Option<String>) {
+        let jobs = crate::jobs::Jobs::with_leases(
+            pool.clone(),
+            crate::jobs::LeaseSettings {
+                namespace: format!("test-{}", uuid::Uuid::new_v4().simple()),
+                ..Default::default()
+            },
+        )
+        .with_first_pass_now(true);
+        spawn_job(state, &jobs);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            let report = jobs.report();
+            let job = report.iter().find(|j| j.name == "item-neighbours").unwrap();
+            if job.passes >= 1 {
+                break (
+                    job.progress.clone().unwrap_or_default(),
+                    job.last_error.clone(),
+                );
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no pass in 20 s");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        jobs.shutdown(Duration::from_secs(5)).await;
+        ended
+    }
+
     /// Not a contract: `CATALYST_NEIGHBOURS_BENCH_DATABASE_URL` names a
-    /// disposable database whose `shop.nft` holds the holdings to
-    /// rebuild over (METRICS.md, "Item neighbours rebuild"). Prints the wall
-    /// time and the process's peak RSS.
+    /// disposable database whose `shop.nft` holds the holdings to rebuild
+    /// over (Polygon only, as published at block 1). Prints the wall time of
+    /// one rebuild and the process's peak RSS (`VmHWM`, Linux only).
     #[tokio::test]
     #[ignore]
     async fn bench_the_rebuild_over_a_populated_nft_table() {

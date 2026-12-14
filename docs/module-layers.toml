@@ -7,6 +7,9 @@
 # reached through their module aliases but depend on nothing in the
 # application. The creator SDK app sits outside the layers: the node never
 # links it.
+#
+# The layers bind SQL too: docs/table-edges.toml [upward] holds the reason for each
+# module that reaches, by shared SQL, the tables of a module not below it.
 
 [layers]
 # leaf crates (services/catalyst/<module>/): db, then jobs, then fed
@@ -17,12 +20,16 @@ shared = 3
 # conformance fixtures the tests share; depends on nothing in the app
 testing = 3
 config = 4
+# the scene insights API: its own process over shared, reading the telemetry store and the node's public routes
+scene_insights = 4
 storage = 4
 price = 4
 chain_index = 4
 land_authz = 5
 # the community chat message router: its own process over db, shared and config
 message_router = 5
+# the scene pod supervisor: its own process in each scene pod, using no application module
+scene_supervisor = 5
 content = 6
 explore = 7
 # comms: pulse, the archipelago connector, the gatekeeper and live presence; worlds and social call it
@@ -32,8 +39,12 @@ social = 10
 builder = 11
 camera_reel = 12
 shop = 13
+# the multiplayer controller: its own process over comms' bus, room and identity vocabulary
+multiplayer = 14
 presence = 15
 ops = 16
+# the asset-bundle conversion queue: its job reads the content and worlds tables by shared SQL
+abgen = 16
 # end-to-end scenarios against a running comms stack: a tool above every module, so the
 # check refuses any module that would use it
 comms_e2e = 17

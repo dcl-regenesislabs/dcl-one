@@ -11,7 +11,9 @@ use common::structs::{AppConfig, ConfigField};
 
 use super::{AppSetting, EnumAppSetting, SettingCategory};
 
-/// Native only: the browser paces the web build to the display.
+/// The browser paces frames to the display and has no user-controlled VSync.
+pub const AVAILABLE: bool = !cfg!(target_arch = "wasm32");
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum VsyncSetting {
     Off,

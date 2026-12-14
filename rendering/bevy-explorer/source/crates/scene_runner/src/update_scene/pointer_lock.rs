@@ -8,7 +8,7 @@ use common::{
         PrimaryCamera, CAMERA_CURSOR_LOCK,
     },
 };
-use input_manager::{InputManager, InputPriority};
+use input_manager::{ClickState, InputManager, InputPriority, InputType, TapOrHold};
 use platform::{platform_pointer_is_locked, platform_pointer_lock_requested};
 
 use super::{
@@ -36,9 +36,16 @@ impl Plugin for PointerLockPlugin {
             SceneComponentId::POINTER_LOCK,
             ComponentPosition::EntityOnly,
         );
+        app.add_event::<ExitFullscreenRequest>();
         app.add_systems(Update, update_pointer_lock.in_set(SceneSets::Input));
     }
 }
+
+/// The player's Cancel found the cursor already free and nothing above the world to close. On the
+/// web the page then leaves fullscreen: there the keyboard lock keeps Escape from the browser, so a
+/// first Cancel frees a locked cursor and a second one leaves fullscreen.
+#[derive(Event, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ExitFullscreenRequest;
 
 #[derive(Component)]
 pub struct CumulativePointerDelta {
@@ -58,43 +65,15 @@ impl From<PbPointerLock> for PointerLock {
 #[derive(SystemParam)]
 pub struct CameraInteractionState<'w, 's> {
     input_manager: InputManager<'w, 's>,
-    state: Local<'s, (ClickState, f64)>,
+    state: Local<'s, TapOrHold>,
     time: Res<'w, Time>,
     _p: PhantomData<&'s ()>,
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ClickState {
-    #[default]
-    None,
-    Clicked,
-    Held,
-    Released,
-}
-
 impl CameraInteractionState<'_, '_> {
     pub fn update(&mut self, action: Action) -> ClickState {
-        match self.state.0 {
-            ClickState::None | ClickState::Released => {
-                if self.input_manager.just_down(action, InputPriority::None) {
-                    *self.state = (ClickState::Held, self.time.elapsed_secs_f64());
-                } else {
-                    self.state.0 = ClickState::None;
-                }
-            }
-            ClickState::Held => {
-                if self.input_manager.just_up(action) {
-                    if self.time.elapsed_secs_f64() - self.state.1 > 0.25 {
-                        self.state.0 = ClickState::Released;
-                    } else {
-                        self.state.0 = ClickState::Clicked;
-                    }
-                }
-            }
-            ClickState::Clicked => self.state.0 = ClickState::Released,
-        }
-
-        self.state.0
+        let edges = self.input_manager.press_edges(action, InputPriority::None);
+        self.state.update(self.time.elapsed_secs_f64(), edges)
     }
 }
 
@@ -221,6 +200,7 @@ pub fn update_pointer_lock(
     interactable_area: Res<InteractableArea>,
     hud_focus: Res<HudFocus>,
     mut left_drag: LeftDragCamera,
+    (mut exit_fullscreen, mut cancel_was_held): (EventWriter<ExitFullscreenRequest>, Local<bool>),
 ) {
     let Ok(window) = window.single() else {
         return;
@@ -263,9 +243,29 @@ pub fn update_pointer_lock(
     // comes back after. while it is up the toggle can be cleared but not set
     let dialog_open = active_dialog.is_some_and(|ad| ad.in_use()) || hud_focus.0;
 
+    // the cursor as the last frame left it: no lock of the camera, a scene's drag or photo mode
+    let cursor_was_free = locks.0.is_empty();
+
+    // a scene's focused text field holds Cancel and lets go of it in `defocus` (ui_core) in the
+    // frame its Cancel arrives, the pad's Select too, which the keyboard's reservation misses: a
+    // Cancel held by anything when the last frame ended only ended that
+    let cancel_held = mb_state
+        .input_manager
+        .priorities()
+        .get(InputType::Action(Action::System(SystemAction::Cancel)))
+        > InputPriority::None;
+    let cancel_was_held = std::mem::replace(&mut *cancel_was_held, cancel_held);
+
     // Handle mouse input
     let mut state = mb_state.update(Action::System(SystemAction::CameraLock));
     let input_manager = &mb_state.input_manager;
+    // read at no reservation: a dialog, a HUD surface or a text field takes Cancel first
+    if cursor_was_free
+        && !cancel_was_held
+        && input_manager.just_down(SystemAction::Cancel, InputPriority::None)
+    {
+        exit_fullscreen.write(ExitFullscreenRequest);
+    }
     if state == ClickState::None
         && (input_manager.just_down(SystemAction::Cancel, InputPriority::None)
             || (!dialog_open && platform_pointer_is_locked() == Some(false)))
@@ -445,6 +445,7 @@ mod tests {
                 .init_resource::<LeftDragPan>()
                 .init_resource::<UiPointerTarget>()
                 .init_resource::<PointerActionTarget>()
+                .add_event::<ExitFullscreenRequest>()
                 .add_systems(Update, update_pointer_lock);
             let mut window = Window::default();
             window.set_cursor_position(Some(Vec2::new(400.0, 300.0)));
@@ -506,6 +507,22 @@ mod tests {
                 .release(button);
         }
 
+        /// A right click as two frames see it: the press, then the release.
+        fn right_click(&mut self) {
+            self.press(MouseButton::Right);
+            self.frame();
+            self.release(MouseButton::Right);
+            self.frame();
+        }
+
+        /// Moves the frame clock on, as a frame that took this long does for the next one.
+        fn advance(&mut self, millis: u64) {
+            self.app
+                .world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(millis));
+        }
+
         fn move_pointer(&mut self, moving: bool) {
             let mut keys = self.app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             if moving {
@@ -548,6 +565,30 @@ mod tests {
 
         fn phase(&self) -> Phase {
             self.app.world().resource::<LeftDragPan>().phase()
+        }
+
+        /// A tap of the cancel key (Escape by default) as two frames see it.
+        fn cancel(&mut self) {
+            let escape = KeyCode::Escape;
+            self.app
+                .world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(escape);
+            self.frame();
+            self.app
+                .world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(escape);
+            self.frame();
+        }
+
+        /// The requests to leave fullscreen since the last call.
+        fn exit_requests(&mut self) -> usize {
+            self.app
+                .world_mut()
+                .resource_mut::<Events<ExitFullscreenRequest>>()
+                .drain()
+                .count()
         }
 
         fn set_scene_lock(&mut self, locked: bool) {
@@ -609,10 +650,7 @@ mod tests {
     #[test]
     fn a_locked_cursor_does_not_pan() {
         let mut rig = Rig::new(true);
-        rig.press(MouseButton::Right);
-        rig.frame();
-        rig.release(MouseButton::Right);
-        rig.frame();
+        rig.right_click();
         assert!(rig.camera_locked(), "a right click toggles the lock on");
         rig.drag();
         assert_eq!(rig.phase(), Phase::Spent);
@@ -628,10 +666,7 @@ mod tests {
         rig.press(MouseButton::Right);
         rig.frame();
         // held longer than a click, so releasing it does not toggle the lock
-        rig.app
-            .world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(300));
+        rig.advance(300);
         rig.release(MouseButton::Left);
         rig.frame();
         assert!(rig.camera_locked(), "the right button still holds it");
@@ -806,5 +841,174 @@ mod tests {
         rig.frame();
         assert!(rig.camera_locked(), "the right button still holds it");
         assert_eq!(rig.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_right_click_within_one_frame_frees_a_locked_cursor() {
+        let mut rig = Rig::new(true);
+        rig.right_click();
+        assert!(rig.camera_locked(), "a right click toggles the lock on");
+        rig.frame();
+        // both edges arrive together, as they do after a frame longer than the click
+        rig.press(MouseButton::Right);
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(!rig.camera_locked() && !rig.crdt_lock());
+        rig.frame();
+        assert!(!rig.camera_locked(), "nothing is left held");
+        rig.right_click();
+        assert!(rig.camera_locked(), "the next click is read as a click");
+    }
+
+    #[test]
+    fn a_right_click_within_one_frame_locks_a_free_cursor() {
+        let mut rig = Rig::new(true);
+        rig.press(MouseButton::Right);
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(
+            rig.camera_locked() && rig.crdt_lock(),
+            "the click toggles the lock on"
+        );
+        rig.frame();
+        rig.frame();
+        rig.right_click();
+        assert!(
+            !rig.camera_locked(),
+            "the first click after it frees the cursor"
+        );
+    }
+
+    #[test]
+    fn a_right_press_in_the_frame_after_a_click_is_the_next_click() {
+        let mut rig = Rig::new(true);
+        // a fast double click: the first within one frame, the second pressed in the next
+        rig.press(MouseButton::Right);
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(rig.camera_locked(), "the first click toggles the lock on");
+        rig.right_click();
+        assert!(
+            !rig.camera_locked() && !rig.crdt_lock(),
+            "the second click toggles it off"
+        );
+    }
+
+    #[test]
+    fn a_right_button_let_go_and_pressed_again_in_one_frame_is_two_clicks() {
+        let mut rig = Rig::new(true);
+        rig.press(MouseButton::Right);
+        rig.frame();
+        // a fast double click at a low frame rate: one frame brings the first release and the
+        // second press
+        rig.release(MouseButton::Right);
+        rig.press(MouseButton::Right);
+        rig.frame();
+        assert!(rig.camera_locked(), "the first click toggles the lock on");
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(
+            !rig.camera_locked() && !rig.crdt_lock(),
+            "the second click toggles it off"
+        );
+    }
+
+    #[test]
+    fn a_click_released_after_a_long_frame_frees_a_locked_cursor() {
+        let mut rig = Rig::new(true);
+        rig.right_click();
+        assert!(rig.camera_locked(), "a right click toggles the lock on");
+        rig.frame();
+        rig.press(MouseButton::Right);
+        rig.frame();
+        // the frame that saw the press took 400 ms, so the release is seen that much later
+        rig.advance(400);
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(!rig.camera_locked() && !rig.crdt_lock());
+    }
+
+    #[test]
+    fn a_button_seen_down_past_the_click_time_is_a_hold() {
+        let mut rig = Rig::new(true);
+        // from a free cursor: the camera is held while the button is down, and no longer
+        rig.press(MouseButton::Right);
+        rig.frame();
+        assert!(rig.camera_locked(), "the held button holds the camera");
+        rig.advance(300);
+        rig.frame();
+        rig.release(MouseButton::Right);
+        rig.frame();
+        assert!(!rig.camera_locked() && !rig.crdt_lock());
+        rig.frame();
+        assert!(!rig.camera_locked(), "the hold did not toggle the lock on");
+
+        // from a locked cursor: the hold leaves the lock on
+        rig.right_click();
+        assert!(rig.camera_locked(), "a right click toggles the lock on");
+        rig.frame();
+        rig.press(MouseButton::Right);
+        rig.frame();
+        rig.advance(300);
+        rig.frame();
+        rig.release(MouseButton::Right);
+        rig.frame();
+        rig.frame();
+        assert!(rig.camera_locked(), "the hold did not toggle the lock off");
+    }
+    #[test]
+    fn a_cancel_with_the_cursor_free_asks_to_leave_fullscreen() {
+        let mut rig = Rig::new(false);
+        rig.cancel();
+        assert_eq!(rig.exit_requests(), 1);
+    }
+
+    #[test]
+    fn a_cancel_frees_a_locked_cursor_first_and_the_next_leaves_fullscreen() {
+        let mut rig = Rig::new(false);
+        rig.right_click();
+        assert!(rig.camera_locked(), "a right click toggles the lock on");
+        rig.frame();
+        rig.cancel();
+        assert!(!rig.camera_locked(), "the first cancel frees the cursor");
+        assert_eq!(rig.exit_requests(), 0, "and stays in fullscreen");
+        rig.cancel();
+        assert_eq!(rig.exit_requests(), 1, "the second one leaves it");
+    }
+
+    #[test]
+    fn a_cancel_a_hud_surface_takes_does_not_leave_fullscreen() {
+        let mut rig = Rig::new(false);
+        rig.app.world_mut().resource_mut::<HudFocus>().0 = true;
+        rig.app
+            .world_mut()
+            .resource_mut::<InputPriorities>()
+            .reserve(InputType::All, InputPriority::Ui);
+        rig.cancel();
+        assert_eq!(rig.exit_requests(), 0);
+    }
+
+    #[test]
+    fn a_cancel_that_ends_a_text_fields_focus_does_not_leave_fullscreen() {
+        let mut rig = Rig::new(false);
+        // the focus code that holds Cancel while a scene's text field has the focus and lets go
+        // of it as the press that ends the focus arrives (a pad's Select passes the keyboard's
+        // reservation)
+        rig.app.add_plugins(ui_core::focus::FocusPlugin);
+        rig.app.world_mut().spawn(ui_core::focus::Focus);
+        rig.frame();
+        rig.cancel();
+        assert!(
+            rig.app
+                .world_mut()
+                .query::<&ui_core::focus::Focus>()
+                .iter(rig.app.world())
+                .next()
+                .is_none(),
+            "the cancel ended the focus"
+        );
+        assert_eq!(rig.exit_requests(), 0, "and only that");
+        rig.cancel();
+        assert_eq!(rig.exit_requests(), 1, "the next one leaves fullscreen");
     }
 }

@@ -258,6 +258,9 @@ export const NODE_TELEMETRY = /^\/telemetry(\/|$)/;
 
 /** A request the dcl-one side makes to its own origin (or that sites makes to the node). */
 export function fromNodePath(method: string, path: string): { service: Service; path: string } {
+  // The node's profile faces are the peer's `/lambdas/profiles` without the items, which no batch reader of a
+  // name and a face reads: the recorded profiles answer them.
+  if (method === "POST" && path === `${SHOP_API_PREFIX}/v1/profiles/faces`) return { service: "peer", path: "/lambdas/profiles" };
   if (path.startsWith(`${SHOP_API_PREFIX}/`)) {
     const r = fromShopApi(method, path.slice(SHOP_API_PREFIX.length));
     if (r) return r;

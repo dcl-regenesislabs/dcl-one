@@ -72,8 +72,8 @@ shared row key sets (`expected.body.item_keys`, named by other entries'
 carry `harness.skip`; any other skip is `BAD` (`SKIPPED` in
 `tests/explore_parity.rs`).
 
-Eleven entries record dcl-one's accepted answer rather than the old service's
-(`ACCEPTED_ENTRIES` in the harness). Two are `GET /api/status`: the old services mount
+Forty-three entries record dcl-one's accepted answer rather than the old service's
+(`ACCEPTED_ENTRIES` in the harness). Eleven cover accepted divergences on upstream routes: two are `GET /api/status`: the old services mount
 the framework's `status()` without a handler of their own (`events@b60d5bbd
 src/server.ts:48-58`, `places@e660fbc2 src/server.ts:78`, `decentraland-gatsby@9.0.1
 dist/entities/Route/routes/status.js:9-26`), so `data` is exactly `{image, version,
@@ -95,23 +95,35 @@ dcl-one requires the event poster's `^https?://` pattern (`Event/schemas.ts:562-
 design and answers the `pattern` keyword (`events.schedules.post_image_not_http`). Two are the rating
 code `RP`, which the old places service stores and answers but refuses in a PUT body
 (`places.put_rating.rp_accepted`, `worlds.put_rating.rp_accepted`: dcl-one
-accepts `PR` and `RP` and answers the code verbatim). They are checked like
+accepts `PR` and `RP` and answers the code verbatim). Thirty-two more cover the ten
+dcl-one-only routes that have no upstream counterpart: `PATCH /api/places/{place_id}/disable`
+(`places.patch_disable.*`), `GET /api/worlds/{world_id}/scenes` (`worlds.get_scenes.*`),
+`GET/POST /api/pois` (`pois.get.*`, `pois.post.*`), `PATCH/DELETE /api/pois/{position}`
+(`pois.patch.*`, `pois.delete.*`), `GET /api/reports` (`reports.get.*`),
+`PATCH /api/reports/{id}` (`reports.patch.*`), `PUT /api/report/upload/{filename}`
+(`report.upload.*`), and `GET /api/events/moderation` (`events.get_moderation.*`). They are checked like
 every other entry but are excluded from the ratchet: they can never appear in
-`known_gaps.json`, so a failure there is a regression, not a gap. Every other
-entry must have `source.kind: "source"`.
+`known_gaps.json`, so a failure there is a regression, not a gap. The `$defs`
+entries for dcl-one-only rows (`places.$defs.poi_row`, `places.$defs.report_row`)
+also carry `source.kind: "accepted"`; every other entry must have
+`source.kind: "source"`.
 
 The seeded events start in 2031 and the seeded schedule ends in 2036; the
 time-dependent list entries (`events.get_events.default_anonymous`,
 `list_live`, `list_upcoming`, `events.get_schedules.list`) hold until then.
+`reseed()` also seeds `worlds.worlds` + `worlds.world_scenes` + `explore.world_scene_place`
+for `harbour.dcl.eth` (at `0,0`), one enabled POI `'10,10'` in `explore_api.lists_local`,
+and one open report (`id = 1`, `filename = 'harness-report-open.json'`, `reporter = user`,
+deterministic 32-hex upload capability token `0123456789abcdef0123456789abcdef`) in `explore.place_reports`.
 
 ## Files
 
 | File | Content |
 |---|---|
-| `places.writes.fixture.json` | places and worlds interactions, admin PUT/DELETE, destinations ranking, report; `places.$defs.place_write_row` and `worlds.$defs.world_write_row` define the admin write answers |
+| `places.writes.fixture.json` | places and worlds interactions, admin PUT/DELETE/disable, destinations ranking, POIs, reports and report uploads; `places.$defs.place_write_row`, `worlds.$defs.world_write_row`, `places.$defs.poi_row`, and `places.$defs.report_row` define the shared write/extension answers |
 | `events.writes.fixture.json` | events create/patch/delete, admin PATCH, attendees, posters, schedules, profiles, subscriptions; the `events.$defs.*` entries define the shared records, the auth vocabulary and the validation envelope |
-| `places.reads.fixture.json` | places, categories, map, destinations, worlds, world names, social cards, unknown route, batch POST status codes; the `places.$defs.*` entries define the shared rows |
-| `events.reads.fixture.json` | events list validation and visibility, event by id, attendees, categories, schedules, sitemaps, unknown route |
+| `places.reads.fixture.json` | places, categories, map, destinations, worlds, world names, world scenes, social cards, unknown route, batch POST status codes; the `places.$defs.*` entries define the shared rows |
+| `events.reads.fixture.json` | events list validation and visibility, event by id, attendees, categories, schedules, sitemaps, moderation, unknown route |
 | `known_gaps.json` | the ratchet |
 
 ## Entry schema

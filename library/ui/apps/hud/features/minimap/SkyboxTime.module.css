@@ -1,0 +1,83 @@
+/* The minimap's Night/Day footer, 240px wide: a 28px row (the button, the time, and while open the
+   Auto switch at the right), then while open the time slider centred in the next 33px. */
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  color: var(--text);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: 17px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+}
+/* the Night/Day button: the sun-and-moon art on a #3c3c3c tile */
+.button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: #3c3c3c;
+  cursor: pointer;
+}
+.button img {
+  width: 28px;
+  height: 28px;
+}
+.time {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+/* "Auto" 6px before a 32x18 switch at the row's right */
+.auto {
+  gap: 6px;
+  --toggle-w: 32px;
+  --toggle-h: 18px;
+  --toggle-pad: 1px;
+}
+.slider {
+  display: flex;
+  align-items: center;
+  height: 33px;
+}
+.slider > div {
+  flex: 1;
+  gap: 4px;
+}
+/* the day's sky along an 11px track, see-through like Unity's */
+.slider input[type='range'] {
+  height: 11px;
+  border-radius: 6px;
+  background: linear-gradient(to right, #1c1438bf 0%, #3b2a5cbf 22%, #8a6f8fbf 34%, #2f8fa3bf 50%, #5d7fa0bf 62%, #7a5a8cbf 74%, #3a2658bf 88%, #1c1438bf 100%);
+  opacity: 1;
+}
+/* the handle stays white while Auto runs the sky, as Unity draws it */
+.slider input[type='range']::-webkit-slider-thumb {
+  background: var(--white);
+  transform: none;
+}
+.slider input[type='range']::-moz-range-thumb {
+  background: var(--white);
+}
+/* bare white chevrons in 12px targets */
+.slider button {
+  width: 12px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 20px;
+}
+.slider button:disabled {
+  opacity: 1;
+}

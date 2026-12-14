@@ -78,6 +78,30 @@ pub struct AdminConfig {
     #[arg(long, env = "ABGEN_ADMIN_URL")]
     pub abgen_admin_url: Option<String>,
 
+    /// The abgen asset-bundle function's full ARN
+    /// (`arn:aws:lambda:<region>:<account>:function:<name>`). Set, every
+    /// scene, wearable and emote this node published itself is queued in
+    /// `ops.abgen_conversion`
+    /// and handed to that function by an asynchronous invocation
+    /// (src/abgen.rs); it needs `PUBLIC_URL`, which the function reads the
+    /// entity from, `ABGEN_RESULT_CDN`, which the node reads to verify each
+    /// conversion, and AWS credentials in the environment. Unset or empty,
+    /// nothing is queued or invoked.
+    #[arg(long, env = "ABGEN_LAMBDA_FUNCTION")]
+    pub abgen_lambda_function: Option<String>,
+
+    /// The `http(s)` address the function named by `ABGEN_LAMBDA_FUNCTION`
+    /// publishes its results to, where the node reads
+    /// `manifest/<entityId>_<platform>.json` to verify a conversion. It is the
+    /// function's own store, not `ABGEN_UPSTREAM_AB_CDN` (the upstream of
+    /// `/ab-cdn`), and must be a passive store: an address that builds on
+    /// request must not be used. `/ab-cdn` also reads it, for any key its
+    /// upstream answers 404 or 403 for or with no upstream, so a manifest of
+    /// an entity converted only here is served and not retired. No default and
+    /// no posture sets it; required while `ABGEN_LAMBDA_FUNCTION` is set.
+    #[arg(long, env = "ABGEN_RESULT_CDN")]
+    pub abgen_result_cdn: Option<String>,
+
     /// abgen's admin bearer (or `_FILE`) for its queue and denylist controls.
     #[arg(long, env = "AB_REGISTRY_ADMIN_TOKEN", hide_env_values = true)]
     pub ab_registry_admin_token: Option<String>,
@@ -115,6 +139,14 @@ mod tests {
         );
         assert_eq!(c.admin.admin_session_ttl_secs, 43_200);
         assert!(c.admin.abgen_admin_url.is_none() && c.admin.ab_registry_admin_token.is_none());
+        assert!(
+            Config::non_empty(&c.admin.abgen_lambda_function).is_none(),
+            "no asset-bundle function is invoked until an operator names one"
+        );
+        assert!(
+            Config::non_empty(&c.admin.abgen_result_cdn).is_none(),
+            "no results address until an operator names one"
+        );
 
         let c = parse(&[
             "x",

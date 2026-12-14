@@ -1,0 +1,561 @@
+/* The LAND page (Figma "Land PDP · Opción 4"): breadcrumb; land-preview (1045) and land-info (514) 48px apart, in
+ * the item page's column (1721px, the same 1045fr / 514fr grid); then Explore Nearby LAND, land-uses, the estate's
+ * parcels, pdp-activity and pdp-sales-table, 48px apart. The sale box keeps its markup (and tests) and takes the
+ * design's buttons here. */
+
+.shop-landtoken.shop-landpdp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-48);
+  max-width: calc(1721px + 2 * var(--shop-gutter, 54px));
+  padding: 28px var(--shop-gutter, 54px) 80px;
+}
+
+.shop-landpdp__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The item page's breadcrumb. */
+.shop-landpdp__crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-8);
+  margin-bottom: calc(var(--dcl-space-24) - var(--dcl-space-48));
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-button-sm);
+}
+.shop-landpdp__crumbs a {
+  color: inherit;
+  text-decoration: none;
+}
+.shop-landpdp__crumbs a:hover {
+  color: var(--dcl-neutrals-white);
+}
+.shop-landpdp__crumbs > span[aria-hidden] {
+  color: var(--dcl-text-secondary);
+}
+.shop-landpdp__crumbs [aria-current] {
+  color: var(--dcl-text-primary);
+  font-weight: 600;
+}
+
+.shop-landpdp__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1045fr) minmax(0, 514fr);
+  gap: var(--dcl-space-48);
+  align-items: start;
+}
+
+/* Figma land-preview: 1045 × 664 behind a 2px white-20 edge and radius/xl, the controls 22px in. */
+.shop-landpdp__preview {
+  position: relative;
+  aspect-ratio: 1045 / 664;
+  overflow: hidden;
+  border: 2px solid var(--dcl-transparencies-white-20);
+  border-radius: var(--dcl-radius-xl);
+  background: var(--dcl-neutrals-shadow);
+}
+.shop-landpdp__preview:fullscreen {
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.shop-landpdp__map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.shop-landpdp__dissolved {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(5px);
+}
+.shop-landpdp__dissolved > div {
+  padding: var(--dcl-space-8);
+  border-radius: var(--dcl-radius-sm);
+  background: var(--dcl-neutrals-shadow);
+}
+.shop-landpdp__controls {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-8);
+}
+.shop-landpdp__coords {
+  position: absolute;
+  bottom: 19px;
+  left: 22px;
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+}
+.shop-landpdp__jump {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+}
+
+/* Figma land-info: 24px between its parts. */
+.shop-landpdp__info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+  min-width: 0;
+}
+.shop-landpdp__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-12);
+}
+.shop-landtoken__title.shop-landpdp__title {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--dcl-font-size-heading-1);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.shop-landpdp__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-8);
+}
+
+/* Figma's Description: a label/sm-caps title over body/md. */
+.shop-landpdp .shop-landtoken__subheader {
+  margin: 0 0 var(--dcl-space-8);
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-label-sm-caps);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+.shop-landpdp .shop-landtoken__description-text {
+  margin: 0;
+  color: var(--dcl-text-primary);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+}
+
+/* Figma land-attribute: a 160px label (16px icon, label/sm-caps) and its value (body/md), 12px apart. */
+.shop-landpdp__attributes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  margin: 0;
+}
+.shop-landpdp__attribute {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-12);
+}
+.shop-landpdp__attribute dt {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  width: 160px;
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-label-sm-caps);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+.shop-landpdp__attribute dd {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+}
+/* Figma user-cell: the 24px avatar and the name in System/Blue Light 1, body/md-strong. */
+.shop-landpdp__owner,
+.shop-landpdp__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  color: var(--dcl-system-blue-light-1);
+  font-weight: 600;
+  text-decoration: none;
+}
+.shop-landpdp__owner:hover,
+.shop-landpdp__link:hover {
+  text-decoration: underline;
+}
+.shop-landpdp__divider {
+  width: 100%;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--dcl-transparencies-white-20);
+}
+.shop-landpdp__note {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  margin: 0;
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+}
+
+/* The sale box in the design: Price (label/sm-caps) over the amount (heading/4) and its USD, then the xl buttons:
+ * Buy with MANA primary, Make an offer secondary, 56px, radius/lg, button/xl, 12px apart. */
+.shop-landpdp .shop-landtoken__action-box {
+  width: 100%;
+  margin: 0;
+}
+.shop-landpdp .shop-landtoken__sale {
+  margin: 0;
+  border-radius: 0;
+  background: none;
+}
+.shop-landpdp .shop-landtoken__price-value svg {
+  color: var(--dcl-text-primary);
+}
+.shop-landpdp .shop-landtoken__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+  padding: 0;
+}
+.shop-landpdp .shop-landtoken__price {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-8);
+}
+.shop-landpdp .shop-landtoken__price-title {
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-label-sm-caps);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+.shop-landpdp .shop-landtoken__price-value {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+}
+.shop-landpdp .shop-landtoken__price-mana {
+  font-size: var(--dcl-font-size-heading-4);
+  font-weight: 600;
+  line-height: 1.25;
+}
+/* The unit is drawn, not read: the price reads its MANA with the network ("MANA on Ethereum") from its own text. The plain
+   declaration first: an engine without alternative text for `content` (before Safari 17.4, Firefox 128) drops the second
+   and still draws the unit, though it may read it before the hidden name. */
+.shop-landpdp .shop-landtoken__price-mana::after {
+  content: " MANA";
+  content: " MANA" / "";
+}
+.shop-landpdp .shop-landtoken__fiat {
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-md);
+}
+.shop-landpdp .shop-landtoken__sale-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+}
+.shop-landpdp .shop-landtoken__primary,
+.shop-landpdp .shop-landtoken__bid,
+.shop-landpdp .shop-landtoken__manage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dcl-space-12);
+  width: 100%;
+  height: 56px;
+  padding: 0 var(--dcl-space-32);
+  border: 0;
+  border-radius: var(--dcl-radius-lg);
+  font-size: var(--dcl-font-size-button-xl);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  line-height: 1.25;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.shop-landpdp .shop-landtoken__primary {
+  background: var(--dcl-brand-ruby);
+  color: var(--dcl-neutrals-white);
+}
+.shop-landpdp .shop-landtoken__primary:hover {
+  background: var(--dcl-action-primary-hover);
+}
+.shop-landpdp .shop-landtoken__primary svg {
+  width: 24px;
+  height: 24px;
+}
+.shop-landpdp .shop-landtoken__bid,
+.shop-landpdp .shop-landtoken__manage {
+  background: var(--dcl-bg-hover);
+  color: var(--dcl-text-primary);
+}
+.shop-landpdp .shop-landtoken__bid:hover,
+.shop-landpdp .shop-landtoken__manage:hover {
+  background: var(--dcl-transparencies-white-20);
+}
+.shop-landpdp .shop-landtoken__bid img {
+  width: 24px;
+  height: 24px;
+}
+.shop-landpdp button.shop-landtoken__bid {
+  font-family: inherit;
+  cursor: default;
+}
+.shop-landpdp .shop-landtoken__primary[aria-disabled="true"],
+.shop-landpdp .shop-landtoken__bid[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Explore Nearby LAND: Figma shop-carousel's header (heading, View all) over the cards, both flush with the
+   land-preview's left edge (the arrows reach into the page's gutter), and its cards 305px wide (Figma's 305.8),
+   five to a desktop row. */
+.shop-landpdp__nearby {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+}
+.shop-landpdp__nearby [data-testid="land-card"] {
+  width: 305px;
+}
+/* Where the page's margin is 16px, the arrows come inside the row, so the next one is not cut at the page's edge. */
+@media (max-width: 768px) {
+  .shop-landpdp__nearby {
+    --paged-rail-arrow-outset: 0px;
+  }
+}
+.shop-landpdp__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-16);
+}
+.shop-landpdp__section-title {
+  margin: 0;
+  font-size: var(--dcl-font-size-heading-3, 20px);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.shop-landpdp__view-all {
+  color: var(--dcl-text-primary);
+  font-size: var(--dcl-font-size-button-sm);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+.shop-landpdp__view-all::after {
+  content: " ›";
+  color: var(--dcl-brand-ruby);
+}
+.shop-landpdp__view-all:hover {
+  text-decoration: underline;
+}
+
+/* Figma land-uses: black-20 with a white-10 edge, radius/xl, 32 × 48 padding; heading/2 over four 40px uses. */
+.shop-landpdp__uses {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dcl-space-32);
+  padding: var(--dcl-space-32) var(--dcl-space-48);
+  border: 1px solid var(--dcl-transparencies-white-10);
+  border-radius: var(--dcl-radius-xl);
+  background: var(--dcl-transparencies-black-20);
+}
+.shop-landpdp__uses-title {
+  margin: 0;
+  font-size: var(--dcl-font-size-heading-2, 24px);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+}
+.shop-landpdp__uses-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--dcl-space-48);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shop-landpdp__uses-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dcl-space-12);
+  font-size: var(--dcl-font-size-body-md);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* Figma pdp-activity and pdp-sales-table: black-20 boxes with radius/lg and 24px in. */
+.shop-landpdp__activity,
+.shop-landpdp .shop-landtoken__table,
+.shop-landpdp .shop-landtoken__parcels {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  padding: var(--dcl-space-24);
+  border-radius: var(--dcl-radius-lg);
+  background: var(--dcl-transparencies-black-20);
+}
+/* The shared tab strip without its underline bar: Figma's pdp-activity sets the two tabs side by side. */
+.shop-landpdp__activity-tabs {
+  display: flex;
+  gap: var(--dcl-space-8);
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+/* Figma pdp-activity is 547px tall whichever tab shows: a longer list scrolls inside, and an empty state sits centred
+   in the 423px under the tabs. */
+.shop-landpdp__activity {
+  height: 547px;
+}
+.shop-landpdp__activity-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.shop-landpdp__activity-panel > [data-variant="inline"] {
+  margin-block: auto;
+}
+/* The parcel chips: the coordinates centred in their 110px box. */
+.shop-landpdp .shop-landtoken__coordinates .shop-landtoken__badge {
+  justify-content: center;
+}
+.shop-landpdp__activity-panel .shop-landtoken__table {
+  padding: 0;
+  background: none;
+}
+
+/* The tables as Figma sales-row cards: label/xs-caps headers, rows on black-40 with radius/md, 12px apart. */
+.shop-landpdp .shop-landtoken__table-tabs {
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+.shop-landpdp .shop-landtoken__table-title {
+  height: auto;
+  margin: 0;
+  border: 0;
+  font-size: var(--dcl-font-size-heading-4);
+  font-weight: 600;
+  line-height: 1.25;
+  text-transform: none;
+}
+.shop-landpdp .shop-landtoken__table-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 var(--dcl-space-12);
+  margin: calc(-1 * var(--dcl-space-12)) 0;
+}
+.shop-landpdp .shop-landtoken__table-grid th {
+  padding: 0 var(--dcl-space-16);
+  border: 0;
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-label-xs-caps);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-align: left;
+  text-transform: uppercase;
+}
+.shop-landpdp .shop-landtoken__table-grid td {
+  height: 60px;
+  border: 0;
+  padding: var(--dcl-space-12) var(--dcl-space-16);
+  background: var(--dcl-transparencies-black-40);
+  font-size: var(--dcl-font-size-body-sm);
+  font-weight: 600;
+}
+.shop-landpdp .shop-landtoken__table-grid td:first-child {
+  border-radius: var(--dcl-radius-md) 0 0 var(--dcl-radius-md);
+}
+.shop-landpdp .shop-landtoken__table-grid td:last-child {
+  border-radius: 0 var(--dcl-radius-md) var(--dcl-radius-md) 0;
+}
+.shop-landpdp .shop-landtoken__table-grid td a {
+  color: var(--dcl-system-blue-light-1);
+}
+.shop-landpdp .shop-landtoken__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-16);
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-body-sm);
+}
+.shop-landpdp .shop-landtoken__page {
+  min-width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--dcl-radius-sm);
+  background: none;
+  color: var(--dcl-text-primary);
+  font-size: var(--dcl-font-size-body-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.shop-landpdp .shop-landtoken__page[aria-current="page"] {
+  background: var(--dcl-neutrals-snow);
+  color: var(--dcl-neutrals-shadow);
+}
+
+@media (max-width: 1024px) {
+  .shop-landpdp__hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A phone: Figma's mobile land-preview (358 × 300) and the uses in 2 × 2. */
+@media (max-width: 600px) {
+  .shop-landpdp__nearby {
+    padding-inline: 0;
+  }
+  .shop-landtoken.shop-landpdp {
+    padding: 16px var(--shop-gutter, 16px) 56px;
+    gap: var(--dcl-space-32);
+  }
+  .shop-landpdp__preview {
+    aspect-ratio: 358 / 300;
+  }
+  .shop-landpdp__jump {
+    left: 22px;
+    right: 22px;
+    bottom: 64px;
+  }
+  .shop-landpdp__uses {
+    padding: var(--dcl-space-32) var(--dcl-space-16);
+  }
+  .shop-landpdp__uses-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--dcl-space-24);
+  }
+  .shop-landpdp__attribute dt {
+    width: 130px;
+  }
+}

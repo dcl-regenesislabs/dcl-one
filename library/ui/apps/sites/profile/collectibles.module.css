@@ -36,26 +36,6 @@
   margin-bottom: var(--dcl-space-16);
 }
 
-.viewAll {
-  composes: text626f64792f736d from '../../../foundations/typography/text-styles.module.css';
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dcl-space-4);
-  color: var(--dcl-text-link);
-  font-size: var(--dcl-font-size-body-sm);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.viewAll:hover {
-  text-decoration: underline;
-}
-
-.viewAll:focus-visible {
-  outline: 2px solid var(--dcl-neutrals-snow);
-  outline-offset: 2px;
-}
-
 .status,
 .count {
   composes: text626f64792f736d from '../../../foundations/typography/text-styles.module.css';
@@ -213,9 +193,10 @@
   }
 }
 
+/* The public ShopCard's columns keep the design system's shop-card minimum, 220px. */
 @media (min-width: 1024px) {
   .grid {
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 28px var(--dcl-space-16);
   }
 }
@@ -228,4 +209,10 @@
 
 .badge {
   display: inline-flex;
+}
+
+/* The empty state sits 48px under the filters (design review, 2026-12-08). The shared EmptyState keeps no top padding
+   of its own at `lg`, so the panel places it. */
+.empty {
+  margin-top: var(--dcl-space-48);
 }

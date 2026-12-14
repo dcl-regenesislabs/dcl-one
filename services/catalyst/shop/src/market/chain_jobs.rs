@@ -184,6 +184,7 @@ pub struct Supervisor {
     pub name: String,
     pub pool: PgPool,
     pub http: crate::http::Outbound,
+    pub cooldowns: crate::chain_index::rpc::Cooldowns,
     pub settings: IndexSettings,
     pub projections: Vec<Projection>,
     /// How long a projection's own step in a shared walk (its gate, its
@@ -475,6 +476,11 @@ async fn run(
                 slot.line = "asking for the lease".into();
                 continue;
             }
+            // Defer even a carried solo fallback before its gate, lease
+            // ownership checks or RPC preflight. Keep its budget in place.
+            if defer_for_rpc(&supervisor, i, &mut slots[i]) {
+                continue;
+            }
             let others = companions(&supervisor, &slots, i, now);
             if others.is_empty() {
                 dispatch_attempt(
@@ -549,6 +555,16 @@ async fn run(
         }
     }
     Ok(())
+}
+
+fn defer_for_rpc(supervisor: &Supervisor, i: usize, slot: &mut Slot) -> bool {
+    let Some(until) = supervisor.cooldowns.until(&supervisor.projections[i].url) else {
+        return false;
+    };
+    slot.due = until + Duration::from_millis(rand::random_range(0..=1_000));
+    slot.invitable = false;
+    slot.line = "waiting for the RPC endpoint to recover".into();
+    true
 }
 
 /// The projections that walk with slot `i`, due now: idle ones holding their
@@ -659,8 +675,7 @@ fn dispatch_group(
     let handle = tasks.spawn(async move {
         let walk = chain_group::walk_together(
             &sup.pool,
-            &sup.http,
-            &url,
+            crate::chain_index::rpc::Rpc::at(&sup.http, &url).with_cooldowns(&sup.cooldowns),
             &sup.settings,
             walkers,
             &at,
@@ -720,10 +735,10 @@ fn dispatch_close(
             let projection = &sup.projections[i];
             let source = Shadowed::new(
                 AdmittedPortal::new(
-                    chain_walk::RpcSource::new(crate::chain_index::rpc::Rpc::at(
-                        &sup.http,
-                        &projection.url,
-                    )),
+                    chain_walk::RpcSource::new(
+                        crate::chain_index::rpc::Rpc::at(&sup.http, &projection.url)
+                            .with_cooldowns(&sup.cooldowns),
+                    ),
                     sup.portal.as_deref(),
                 ),
                 sup.shadow.as_deref(),
@@ -1116,6 +1131,14 @@ async fn settle_one(
             slot.invitable = false;
             slot.line = why;
         }
+        Attempt::Ran(Err(err)) if chain_walk::admission_fence_held(&err) => {
+            ctx.pass_done();
+            slot.due = now + cfg.interval;
+            slot.checkpoint = None;
+            slot.invitable = false;
+            slot.line = "a sales admission fence was held; the next pass retries".into();
+            tracing::info!(lease = %projection.lease, acquisition = number, error = %format!("{err:#}"), "marketplace chain index pass met a held sales admission fence; the next pass retries");
+        }
         Attempt::Ran(Err(err)) => {
             ctx.pass_done();
             acquisition.failures += 1;
@@ -1237,6 +1260,22 @@ fn settle_member(
             slot.invitable = false;
             slot.line = out.summary();
         }
+        MemberEnd::Failed { error, tainted } if chain_walk::admission_fence_held(&error) => {
+            ctx.pass_done();
+            if tainted {
+                supervisor
+                    .stats
+                    .cut_short
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                slot.suspect(projection);
+            }
+            slot.due = now + cfg.interval;
+            slot.checkpoint = None;
+            slot.invitable = false;
+            slot.line =
+                "a sales admission fence was held in a shared walk; the next pass retries".into();
+            tracing::info!(lease = %projection.lease, error = %format!("{error:#}"), tainted, "marketplace chain index: a shared walk's member met a held sales admission fence; the next pass retries");
+        }
         MemberEnd::Failed { error, tainted } => {
             ctx.pass_done();
             let failures = slot.acquisition.as_mut().map_or(1, |a| {
@@ -1338,10 +1377,10 @@ async fn attempt(
         }
         let source = Shadowed::new(
             AdmittedPortal::new(
-                chain_walk::RpcSource::new(crate::chain_index::rpc::Rpc::at(
-                    &supervisor.http,
-                    &projection.url,
-                )),
+                chain_walk::RpcSource::new(
+                    crate::chain_index::rpc::Rpc::at(&supervisor.http, &projection.url)
+                        .with_cooldowns(&supervisor.cooldowns),
+                ),
                 supervisor.portal.as_deref(),
             ),
             supervisor.shadow.as_deref(),
@@ -1423,6 +1462,9 @@ pub fn projections(
 }
 
 /// Includes explicitly enabled projections even when their RPC is missing.
+/// The committee index is the exception: it is on by default, so a node that
+/// never asked for it and has no Polygon endpoint expects no cursor from it
+/// (the startup line still names the endpoint it would need).
 pub fn expected_cursors(
     state: &Arc<MarketplaceState>,
     net: ChainNet,
@@ -1529,26 +1571,26 @@ fn visit_projections(
             market_cfg(),
         );
     }
-    // The switch alone: `add` schedules nothing without the URL, and the
-    // cursor stays in the monitored targets with none, an alertable gap.
-    if settings.walks_committee() && net == ChainNet::Matic {
-        add(
-            "committee-index",
-            state.polygon_mainnet_rpc_url(),
-            Arc::new(|| Arc::new(super::committee_index::CommitteeIndex)),
-            None,
-            market_cfg(),
-        );
+    if settings.committee_enabled && net == ChainNet::Matic {
+        let index = super::committee_index::CommitteeIndex::for_chain(chain_id)
+            .expect("validated Polygon index chain");
+        if let Some(url) = state.polygon_index_rpc_url() {
+            add(
+                "committee-index",
+                Some(url),
+                Arc::new(move || Arc::new(index)),
+                None,
+                market_cfg(),
+            );
+        }
     }
-    if settings.collections_enabled && net == ChainNet::Matic && mainnet {
-        // Nothing repairs pre-upgrade curations without the subgraph: say
-        // so loudly while any remain (#2806).
+    if settings.collections_enabled && net == ChainNet::Matic {
+        let factories = super::collections_index::Factories::for_chain(chain_id)
+            .expect("validated Polygon index chain");
         if super::curation_attestation::source_warning_due(
             settings.collections_owned.contains(&ChainNet::Matic),
             state.settings.matic_collections_subgraph_url.as_deref(),
         ) {
-            // Once a process: this is reached for the scheduler and for the
-            // metrics' expected cursors alike.
             static WARNED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -1558,17 +1600,13 @@ fn visit_projections(
                 });
             }
         }
-        let url = state.chain_rpc_url(net);
-        // The factories' lists (the walk's filter) and the collections'
-        // creation state, read before each attempt.
+        let url = state.polygon_index_rpc_url();
         let gate: Gate = {
             let (state, url) = (state.clone(), url.clone().unwrap_or_default());
             Arc::new(move || {
                 let (state, url) = (state.clone(), url.clone());
                 async move {
                     let rpc = crate::chain_index::rpc::Rpc::at(&state.http, &url);
-                    // The repair of pre-upgrade curations reads the
-                    // collections subgraph, where one is configured.
                     let graph = state
                         .settings
                         .matic_collections_subgraph_url
@@ -1577,22 +1615,23 @@ fn visit_projections(
                             index: &state.index,
                             url,
                         });
-                    super::collections_index::gate(&state.pool, &rpc, graph).await
+                    super::collections_index::gate(factories, &state.pool, &rpc, graph).await
                 }
                 .boxed()
             })
         };
         add(
             "collections-index",
-            url,
+            url.clone(),
             {
-                // Only a network the operator hands it is projected: the
-                // mirror and the fold never both write a network's rows.
                 let project = settings.collections_owned.contains(&ChainNet::Matic);
+                let http = state.http.clone();
                 Arc::new(move || {
-                    Arc::new(super::collections_index::CollectionsIndex::projecting(
-                        project,
-                    ))
+                    let index = super::collections_index::CollectionsIndex::on(factories, project);
+                    Arc::new(match &url {
+                        Some(url) => index.reading(http.clone(), url.clone()),
+                        None => index,
+                    })
                 })
             },
             Some(gate),
@@ -1614,11 +1653,13 @@ fn visit_projections(
             market_cfg(),
         );
     }
-    if settings.third_party_registry_enabled && net == ChainNet::Matic && mainnet {
+    if settings.third_party_registry_enabled && net == ChainNet::Matic {
+        let index = super::third_party_registry::ThirdPartyRegistryIndex::for_chain(chain_id)
+            .expect("validated Polygon index chain");
         add(
             "third-party-registry-index",
-            state.polygon_mainnet_rpc_url(),
-            Arc::new(|| Arc::new(super::third_party_registry::ThirdPartyRegistryIndex)),
+            state.polygon_index_rpc_url(),
+            Arc::new(move || Arc::new(index)),
             None,
             market_cfg(),
         );
@@ -1670,13 +1711,28 @@ fn visit_projections(
 pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bool>) {
     log_switches(state, rentals);
     // The open-trade listing legs the catalogue reads serve from (#2852):
-    // one fleet-wide drain of the journal its triggers keep.
+    // one fleet-wide drain of the journal its triggers keep. The LAND
+    // on-sale offers and the item offers it copies into are refreshed by
+    // their own jobs.
     super::trade_listing::spawn(jobs, state.pool.clone());
+    super::land_listing::spawn(jobs, state.pool.clone());
+    super::item_offer::spawn(jobs, state.pool.clone());
     for net in ChainNet::ALL {
         if state.settings.market.indexes.sales_enabled
             && state.settings.market.indexes.serves_mainnet(net)
             && let Some(url) = state.chain_rpc_url(net)
         {
+            super::sale_history::register_receipt_counter(net);
+            let pool = state.pool.clone();
+            jobs.spawn_periodic_leased(
+                format!("sale-categories-{}", net.db_name()),
+                PeriodicCfg::every(Duration::from_secs(2))
+                    .with_error_backoff(Duration::from_secs(30)),
+                move |_| {
+                    let pool = pool.clone();
+                    async move { super::category_jobs::refresh(&pool, net).await }
+                },
+            );
             let state = state.clone();
             let cfg = PeriodicCfg::every(state.settings.market.indexes.interval)
                 .with_error_backoff(Duration::from_secs(60));
@@ -1687,7 +1743,13 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bo
                     let (state, url) = (state.clone(), url.clone());
                     async move {
                         let rpc = crate::chain_index::rpc::Rpc::at(&state.http, &url);
-                        super::sale_fold::pass(&state.pool, &rpc, net).await
+                        match super::sale_fold::pass(&state.pool, &rpc, net).await {
+                            Err(error) if chain_walk::admission_fence_held(&error) => {
+                                tracing::info!(network = net.db_name(), error = %format!("{error:#}"), "sales accounting met a held sales admission fence; the next pass retries");
+                                Ok(())
+                            }
+                            out => out,
+                        }
                     }
                 },
             );
@@ -1715,6 +1777,7 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bo
                 name: job_name(net),
                 pool: state.pool.clone(),
                 http: state.http.clone(),
+                cooldowns: Default::default(),
                 settings: state.settings.market.indexes.clone(),
                 projections,
                 member_deadline: Duration::from_secs(60),
@@ -1821,13 +1884,6 @@ fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
     let settings = &state.settings.market.indexes;
     let any_url =
         |f: &dyn Fn(ChainNet) -> Option<String>| ChainNet::ALL.into_iter().any(|n| f(n).is_some());
-    let polygon_mainnet = settings.serves_mainnet(ChainNet::Matic);
-    if !polygon_mainnet {
-        tracing::info!(
-            chain_id = settings.chain_id(ChainNet::Matic),
-            "mainnet-only committee, collections and third-party registry walks are off for this catalogue"
-        );
-    }
     for net in ChainNet::ALL {
         if settings.mana_transfers_enabled && !settings.serves_mainnet(net) {
             tracing::info!(
@@ -1886,21 +1942,20 @@ fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
     if !settings.committee_enabled {
         tracing::info!(
             job = "committee-index",
-            "committee index off: builder's committee routes admit only BUILDER_ADMIN_ADDRESSES"
+            "committee index off: every builder committee decision answers 503 unless some node publishes the index on this database"
         );
-    } else if polygon_mainnet && state.polygon_mainnet_rpc_url().is_none() {
+    } else if state.polygon_index_rpc_url().is_none() {
         tracing::warn!(
             job = "committee-index",
-            "committee index enabled but no Polygon JSON-RPC endpoint is configured (TRADE_RPC_URLS 137=, or RPC_ENDPOINT_POLYGON on mainnet): it stays off"
+            chain_id = settings.chain_id(ChainNet::Matic),
+            "committee index enabled but no Polygon JSON-RPC endpoint is configured for its chain (TRADE_RPC_URLS, or RPC_ENDPOINT_POLYGON on the chain ETH_NETWORK pairs): it stays off"
         );
     }
-    if settings.collections_enabled
-        && polygon_mainnet
-        && state.chain_rpc_url(ChainNet::Matic).is_none()
-    {
+    if settings.collections_enabled && state.polygon_index_rpc_url().is_none() {
         tracing::warn!(
             job = "collections-index",
-            "collections index enabled but no Polygon JSON-RPC endpoint is configured (TRADE_RPC_URLS 137=): it stays off"
+            chain_id = settings.chain_id(ChainNet::Matic),
+            "collections index enabled but no Polygon JSON-RPC endpoint is configured for its chain (TRADE_RPC_URLS, or RPC_ENDPOINT_POLYGON on the chain ETH_NETWORK pairs): it stays off"
         );
     }
     let ethereum_walk = settings.serves_mainnet(ChainNet::Ethereum)
@@ -1923,13 +1978,11 @@ fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
         ),
         None => {}
     }
-    if settings.third_party_registry_enabled
-        && polygon_mainnet
-        && state.polygon_mainnet_rpc_url().is_none()
-    {
+    if settings.third_party_registry_enabled && state.polygon_index_rpc_url().is_none() {
         tracing::warn!(
             job = "third-party-registry-index",
-            "third-party registry index enabled but no Polygon JSON-RPC endpoint is configured (TRADE_RPC_URLS 137=, or RPC_ENDPOINT_POLYGON on mainnet): it stays off"
+            chain_id = settings.chain_id(ChainNet::Matic),
+            "third-party registry index enabled but no Polygon JSON-RPC endpoint is configured for its chain (TRADE_RPC_URLS, or RPC_ENDPOINT_POLYGON on the chain ETH_NETWORK pairs): it stays off"
         );
     }
     if rentals == Some(false) {
@@ -2064,12 +2117,50 @@ mod tests {
                 .connect_lazy("postgres://localhost/unused")
                 .unwrap(),
             http: crate::http::Outbound::for_tests(),
+            cooldowns: Default::default(),
             settings: IndexSettings::default(),
             projections,
             member_deadline: Duration::from_secs(60),
             stats: Arc::default(),
             shadow: None,
             portal: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_endpoint_delays_its_fallbacks_without_consuming_their_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let sup = supervisor(vec![
+            projection("a", &url),
+            projection("b", &url),
+            projection("c", "https://other.invalid/"),
+        ]);
+        let rpc = crate::chain_index::rpc::Rpc::at(&sup.http, &url).with_cooldowns(&sup.cooldowns);
+        assert!(rpc.head_block().await.is_err());
+        let until = sup.cooldowns.until(&url).unwrap();
+        let now = Instant::now();
+        let budget = Budget {
+            remaining: 3,
+            first_window_used: true,
+        };
+        for (i, p) in sup.projections.iter().enumerate() {
+            let mut s = slot(p, Some(checkpoint(50)), now);
+            fall_back(&mut s, budget, now);
+            assert_eq!(defer_for_rpc(&sup, i, &mut s), i < 2);
+            assert_eq!(s.carry, Some(budget));
+            assert!(s.solo_once);
+            if i < 2 {
+                assert!(s.due >= until && s.due <= until + Duration::from_secs(1));
+                assert!(!s.invitable);
+            } else {
+                assert_eq!(s.due, now);
+            }
         }
     }
 
@@ -2227,5 +2318,99 @@ mod tests {
         slots[1].acquisition.as_mut().unwrap().failures = 0;
         slots[1].solo_once = true;
         assert!(companions(&sup, &slots, 0, now).is_empty());
+    }
+
+    /// A walk that met a held sales admission fence, alone or as a shared
+    /// walk's member, is retried at its next interval: no failure counted,
+    /// no backoff, no error recorded on the job. The error is the one a
+    /// store-set writer's claim raises against another holder.
+    #[tokio::test]
+    async fn a_held_admission_fence_is_retried_without_a_failure() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let mut holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT shop.claim_store_sale_issue_fence()")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let held = || async {
+            let e = sqlx::query(
+                "INSERT INTO shop.store_sale_line (block_number, bought_log, block_time, ordinal, tx_hash, \
+                     contract_address, item_id, beneficiary, price) \
+                 VALUES (70, 5, 700, 0, '0x' || lpad('46', 64, '0'), '0x00000000000000000000000000000000000000ab', \
+                     1, '0x00000000000000000000000000000000000000b0', 5)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap_err();
+            anyhow::Error::new(e).context("committing a window")
+        };
+        let (grouped, alone) = (held().await, held().await);
+        holder.commit().await.unwrap();
+        assert!(chain_walk::admission_fence_held(&grouped));
+        let jobs = Jobs::new();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        jobs.spawn("admission-fence-test", move |ctx| async move {
+            let sup = Arc::new(supervisor(vec![projection(
+                "sales-index-matic",
+                "http://rpc",
+            )]));
+            let cfgs = vec![sup.projections[0].cfg.clone()];
+            let interval = cfgs[0].interval;
+            let now = Instant::now();
+            let mut slots = vec![slot(&sup.projections[0], Some(checkpoint(70)), now)];
+            let (mut tasks, mut running) = (JoinSet::new(), HashMap::new());
+            settle_member(
+                &ctx,
+                &sup,
+                &cfgs,
+                &mut slots,
+                0,
+                MemberEnd::Failed {
+                    error: grouped,
+                    tainted: false,
+                },
+                &mut tasks,
+                &mut running,
+                &None,
+                false,
+            );
+            let member = (
+                slots[0].acquisition.as_ref().unwrap().failures,
+                slots[0].due <= Instant::now() + interval,
+                slots[0].line.clone(),
+            );
+            settle_one(
+                &ctx,
+                &sup,
+                &cfgs,
+                &mut slots[0],
+                0,
+                Done::Attempted(Attempt::Ran(Err(alone)), None, false),
+                &None,
+                false,
+            )
+            .await;
+            let single = (
+                slots[0].acquisition.as_ref().unwrap().failures,
+                slots[0].due <= Instant::now() + interval,
+                slots[0].line.clone(),
+            );
+            let _ = tx.send((member, single));
+            Ok(())
+        });
+        let (member, single) = rx.await.unwrap();
+        for (what, (failures, due, line)) in [("shared walk", member), ("alone", single)] {
+            assert_eq!(failures, 0, "{what}: no failure counted");
+            assert!(due, "{what}: the next pass at the interval, no backoff");
+            assert!(line.contains("sales admission fence"), "{what}: {line}");
+        }
+        let report = jobs.report();
+        let job = report
+            .iter()
+            .find(|j| j.name == "admission-fence-test")
+            .unwrap();
+        assert_eq!(job.last_error, None, "no error recorded");
     }
 }

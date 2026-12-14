@@ -7,6 +7,10 @@
   display: inline-flex;
 }
 
+.tip[hidden] {
+  display: none;
+}
+
 .tip {
   position: absolute;
   z-index: var(--z-overlay, 60);
@@ -21,7 +25,7 @@
   font-family: var(--font-family, Inter, system-ui, sans-serif);
   font-size: var(--tooltip-size, 12px);
   font-weight: var(--tooltip-weight, 600);
-  line-height: 15px;
+  line-height: var(--tooltip-line-height, 15px);
   box-shadow: var(--tooltip-shadow, var(--shadow-panel, 0 8px 24px rgba(0, 0, 0, 0.35)));
   opacity: 0;
   pointer-events: none;
@@ -32,6 +36,10 @@
 
 .shortcut {
   opacity: 0.6;
+}
+
+.modalTip {
+  text-align: start;
 }
 
 .right {
@@ -224,6 +232,48 @@
 .hudRail.top,
 .hudRoot:hover .hudRail.top {
   transform: translate(-50%, -4px);
+}
+
+.darkBold {
+  box-sizing: border-box;
+  padding: var(--dcl-space-16) 20px;
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-neutrals-shadow);
+  color: var(--dcl-neutrals-snow);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  box-shadow: 0 4px 8px rgb(0 0 0 / 25%);
+}
+
+.darkBold.arrow::before {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.darkBold.arrow:is(.top, .bottom)::before {
+  left: calc(clamp(16px, var(--tt-arrow-offset, 50%), 100% - 16px) - 8px);
+}
+
+.darkBold.arrow:is(.left, .right)::before {
+  top: calc(clamp(16px, var(--tt-arrow-offset, 50%), 100% - 16px) - 8px);
+}
+
+.darkBold.arrow.top::before {
+  bottom: -8px;
+}
+
+.darkBold.arrow.bottom::before {
+  top: -8px;
+}
+
+.darkBold.arrow.right::before {
+  left: -8px;
+}
+
+.darkBold.arrow.left::before {
+  right: -8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

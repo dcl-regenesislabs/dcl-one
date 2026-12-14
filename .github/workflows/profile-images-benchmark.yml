@@ -1,0 +1,235 @@
+name: Profile images / Benchmark
+# The worker of the profile image jobs with a real renderer on a Linux runner that has no GPU: the
+# engine's avatar_render under software Vulkan (lavapipe). It reports how long one profile takes
+# from its deployment row to its stored pictures and how fast a backlog drains with each number of
+# workers side by side (services/catalyst/social/src/profile_images/worker/bench.rs). It builds the
+# engine, so it runs only when asked: add the label `profile-images-benchmark` to a pull request,
+# or start it by hand. With the label `profile-images-benchmark-arm64`, or started by hand with
+# `arch: arm64`, it runs on an ARM runner, as the cluster's Graviton nodes, and draws with the
+# profile-images image's renderer (infra/packages/avatar-render.nix, built by Nix). `cpus` pins each
+# run to that many processors with LP_NUM_THREADS at the same number, as a worker pod with that CPU
+# limit; the ARM label sizes such a pod: one worker, one avatar to a run, on 1, 2 and 4 processors.
+# The label `profile-images-image-arm64` runs the same ARM job without the benchmark: it builds the
+# renderer and the image, draws a base avatar in it and runs the end-to-end check, in about 35
+# minutes where the benchmark adds one to two hours. Use it to check a change to the image or to the
+# pipeline; use the benchmark label for the sizes.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      entities:
+        description: Profile entity ids to draw, comma-separated; empty takes the newest profiles of the catalyst
+        type: string
+        default: ''
+      workers:
+        description: Numbers of workers (one renderer process each) to compare, comma-separated
+        type: string
+        default: '1,2,4'
+      batches:
+        description: Most avatars in one renderer run, each compared with every number of workers, comma-separated
+        type: string
+        default: '8,1'
+      arch:
+        description: Processor of the runner; arm64 draws with the image's renderer, built by Nix
+        type: choice
+        options: [amd64, arm64]
+        default: amd64
+      cpus:
+        description: Processors each run is pinned to, comma-separated, with LP_NUM_THREADS at the same number; empty runs once unpinned
+        type: string
+        default: ''
+permissions:
+  contents: read
+# One run for each pull request and label: the workflow starts for every label a pull request gets,
+# and a run started for another label must not cancel a benchmark that takes hours.
+concurrency:
+  group: profile-images-benchmark-${{ github.ref }}-${{ github.event.label.name || 'manual' }}-${{ inputs.arch || 'amd64' }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    name: Worker with a software renderer
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.label.name == 'profile-images-benchmark'
+      || github.event.label.name == 'profile-images-benchmark-arm64'
+      || github.event.label.name == 'profile-images-image-arm64'
+    runs-on: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64'
+      || github.event.label.name == 'profile-images-image-arm64')
+      && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
+      || vars.RUNNER_LINUX_X86_UBUNTU_24_04_16CORE || 'ubuntu-24.04-16core' }}
+    # The ARM runner builds the engine with Nix and fewer processors.
+    timeout-minutes: ${{ github.event.label.name == 'profile-images-image-arm64' && 90
+      || (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64') && 330 || 180 }}
+    services:
+      # A disposable cluster for the scratch databases of the benchmark's phases. It listens on the
+      # runner's loopback only and holds nothing, so it takes connections without a password.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CATALYST_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      ARCH: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64'
+        || github.event.label.name == 'profile-images-image-arm64') && 'arm64' || 'amd64' }}
+      # The image check alone: the steps of the benchmark are skipped.
+      IMAGE_ONLY: ${{ github.event.label.name == 'profile-images-image-arm64' }}
+      ARM_LABEL: ${{ github.event.label.name == 'profile-images-benchmark-arm64' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reserve disk space for the engine and the catalyst builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          avail=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 40 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup
+          fi
+          df -h /
+      # ARM64: the renderer is the image's, and the benchmark builds in the catalyst CI shell, which
+      # has the toolchain, protoc and clang that the steps below install on AMD64.
+      - uses: ./.github/actions/install-nix
+        if: env.ARCH == 'arm64'
+      - name: Build the image's avatar renderer
+        if: env.ARCH == 'arm64'
+        run: |
+          nix build -L .#avatar-render --out-link "$RUNNER_TEMP/avatar-render"
+          # The benchmark builds in the CI shell.
+          [ "$IMAGE_ONLY" = true ] || nix develop .#ci --command true
+          echo "PROFILE_IMAGES_AVATAR_RENDER_BIN=$RUNNER_TEMP/avatar-render/bin/avatar_render" >> "$GITHUB_ENV"
+      # The image itself, as a worker pod runs it: read-only root, a writable /tmp, a CPU limit of
+      # two with LP_NUM_THREADS at the same number. It draws a base avatar from the content server.
+      - name: Build the profile-images image and draw an avatar in it
+        if: env.ARCH == 'arm64'
+        run: |
+          nix build -L .#image-profile-images --out-link "$RUNNER_TEMP/image"
+          docker load < "$RUNNER_TEMP/image"
+          docker run --rm foundation-profile-images:nix profile-images --help
+          out="$RUNNER_TEMP/smoke"
+          mkdir -p "$out" && chmod 777 "$out"
+          base=urn:decentraland:off-chain:base-avatars
+          cat > "$out/payload.json" <<EOF
+          {"baseUrl": "https://peer.decentraland.org/content", "payload": [{
+            "entity": "smoke-base-avatar", "destPath": "/out/body.png", "width": 256, "height": 512,
+            "faceDestPath": "/out/face.png", "faceWidth": 256, "faceHeight": 256,
+            "avatar": {"bodyShape": "$base:BaseMale", "wearables": ["$base:eyes_00", "$base:eyebrows_00",
+              "$base:mouth_00", "$base:casual_hair_01", "$base:blue_tshirt", "$base:brown_pants", "$base:sneakers"]}}]}
+          EOF
+          start=$(date +%s)
+          docker run --rm --cpus 2 -e LP_NUM_THREADS=2 -e DCL_PROFILE_DIR=/tmp/engine --read-only \
+            --tmpfs /tmp:exec,size=2g -v "$out:/out" --entrypoint /bin/avatar_render foundation-profile-images:nix \
+            --avatars /out/payload.json --realm https://peer.decentraland.org --content-server https://peer.decentraland.org \
+            > "$out/render.log" 2>&1 || { tail -n 50 "$out/render.log"; exit 1; }
+          grep -m 5 -E 'AdapterInfo|llvmpipe' "$out/render.log" || true
+          test -s "$out/body.png" && test -s "$out/face.png"
+          {
+            echo '### Image smoke (arm64)'
+            echo
+            echo "foundation-profile-images:nix, $(docker image inspect foundation-profile-images:nix --format '{{.Size}}' | numfmt --to=iec) unpacked;"
+            echo "base avatar drawn in $(( $(date +%s) - start )) s on 2 processors: body $(stat -c %s "$out/body.png") B, face $(stat -c %s "$out/face.png") B"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The whole pipeline from the images: serve's /profile-images route and the deployment trigger
+      # queue jobs, the worker container draws them, serve answers from the blob volume they share.
+      - name: Draw profiles end to end through serve and the worker image
+        if: env.ARCH == 'arm64'
+        run: |
+          python3 tooling/profile-images-smoke.py --cpus 2 \
+            --logs "$RUNNER_TEMP/smoke/end-to-end" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        if: env.ARCH == 'amd64'
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.ARCH == 'amd64'
+        with:
+          python-version: '3.12'
+      - name: Install protoc
+        if: env.ARCH == 'amd64'
+        run: python apps/bevy-explorer/install-protoc.py
+      - name: Install Linux build dependencies, lavapipe and the Vulkan tools
+        if: env.ARCH == 'amd64'
+        run: |
+          sudo python3 apps/bevy-explorer/install-linux-deps.py \
+            libasound2-dev libudev-dev ninja-build clang curl pkg-config \
+            libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
+            libssl-dev libx11-dev libgl1-mesa-dev mesa-vulkan-drivers vulkan-tools libxext-dev \
+            libglib2.0-dev libdrm-dev libgbm-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev
+      - name: Install clang for webrtc-sys
+        if: env.ARCH == 'amd64'
+        uses: ./.github/actions/bevy-explorer-clang
+      - name: Build the avatar renderer
+        if: env.ARCH == 'amd64'
+        run: |
+          python3 apps/bevy-explorer/build-avatar-render.py
+          echo "PROFILE_IMAGES_AVATAR_RENDER_BIN=$GITHUB_WORKSPACE/apps/bevy-explorer/dist/avatar_render" >> "$GITHUB_ENV"
+      - name: Name the graphics device and the processor
+        run: |
+          {
+            echo '### Host'
+            echo
+            echo '```'
+            if [ "$ARCH" = arm64 ]; then
+              echo "renderer: $(readlink -f "$PROFILE_IMAGES_AVATAR_RENDER_BIN"), $(grep -aom1 '/nix/store/[a-z0-9]*-mesa-[0-9.]*' "$PROFILE_IMAGES_AVATAR_RENDER_BIN" | sed 's|.*-mesa-|Mesa |') lavapipe"
+            else
+              vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|deviceType|driverName|driverInfo' || echo 'vulkaninfo reported no device'
+            fi
+            echo "processor: $(lscpu | sed -n 's/^Model name: *//p' | head -n1), $(uname -m), $(nproc) cores"
+            echo "memory: $(free -g | awk '/^Mem:/ {print $2}') GB"
+            echo '```'
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the benchmark
+        if: env.IMAGE_ONLY != 'true'
+        working-directory: services/catalyst
+        run: |
+          # shellcheck disable=SC2016 # the inner bash expands them, in the CI shell
+          shell() { if [ "$ARCH" = arm64 ]; then nix develop ../..#ci --command bash -c \
+            '[ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; exec "$@"' bash "$@"; else "$@"; fi; }
+          shell cargo test --locked -p catalyst-social --lib --no-run
+      - name: Run the benchmark
+        if: env.IMAGE_ONLY != 'true'
+        working-directory: services/catalyst
+        env:
+          CATALYST_PROFILE_IMAGES_BENCH: '1'
+          PROFILE_IMAGES_BENCH_ENTITIES: ${{ inputs.entities || vars.PROFILE_IMAGES_BENCH_ENTITIES }}
+          PROFILE_IMAGES_BENCH_WORKERS: ${{ inputs.workers || (env.ARM_LABEL == 'true' && '1') || '1,2,4' }}
+          # A software renderer draws an avatar faster alone than in a batch, so both are measured.
+          PROFILE_IMAGES_BENCH_BATCHES: ${{ inputs.batches || (env.ARM_LABEL == 'true' && '1') || '8,1' }}
+          # Under a software renderer a batched run needs longer than its default limit (225 s for eight).
+          PROFILE_IMAGES_RENDER_TIMEOUT_SECONDS: '900'
+          CPUS: ${{ inputs.cpus || (env.ARM_LABEL == 'true' && '1,2,4') || '' }}
+        run: |
+          set -o pipefail
+          export PROFILE_IMAGES_BENCH_REPORT="$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2016 # the inner bash expands them, in the CI shell
+          shell() { if [ "$ARCH" = arm64 ]; then nix develop ../..#ci --command bash -c \
+            '[ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; exec "$@"' bash "$@"; else "$@"; fi; }
+          bench() { shell "$@" cargo test --locked -p catalyst-social --lib profile_images::worker::bench -- --nocapture \
+            | tee -a "$RUNNER_TEMP/profile-images-benchmark.log"; }
+          if [ -z "$CPUS" ]; then
+            bench
+          else
+            # A worker pod with a CPU limit of n: the renderer, its engine and lavapipe on n processors,
+            # lavapipe told so (it counts the host's processors, not the container's limit).
+            for n in ${CPUS//,/ }; do
+              echo "### Pinned to $n processors, LP_NUM_THREADS=$n" | tee -a "$PROFILE_IMAGES_BENCH_REPORT"
+              LP_NUM_THREADS=$n bench taskset -c "0-$((n - 1))"
+            done
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: profile-images-benchmark-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/profile-images-benchmark.log
+            ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+          retention-days: 14

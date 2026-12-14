@@ -14,6 +14,11 @@ export default defineConfig({
       '~system/SignedFetch': fileURLToPath(new URL('./test/mocks/system.ts', import.meta.url)),
       '~system/Runtime': fileURLToPath(new URL('./test/mocks/system.ts', import.meta.url)),
       '~system/EngineApi': fileURLToPath(new URL('./test/mocks/system.ts', import.meta.url)),
+      '~system/CommsApi': fileURLToPath(new URL('./test/mocks/system.ts', import.meta.url)),
+      '~system/CommunicationsController': fileURLToPath(
+        new URL('./test/mocks/system.ts', import.meta.url),
+      ),
+      '~system/UserIdentity': fileURLToPath(new URL('./test/mocks/system.ts', import.meta.url)),
     },
   },
 });

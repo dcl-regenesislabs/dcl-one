@@ -38,6 +38,7 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { createAvatarTurner, type AvatarTurner } from '../engine/avatarTurner'
 import { openCommunityModal } from '../communities/CommunityModal'
+import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
 import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
@@ -57,6 +58,7 @@ import { LobbyPicture, type ConnectedFriend } from './LobbyCards'
 import { CustomizeModal, DropMarker, EditorGrids, WidgetHandle, WidgetPreview, useLayoutEditor } from './LobbyEditor'
 import { openExploreSection, type ExploreSection } from './ExploreSectionModal'
 import { LobbyProfileMenu } from './LobbyProfileMenu'
+import { inviteLink } from '../sidebar/inviteLink'
 import { LobbyWidget, widgetShown, type LobbyWidgetContext } from './LobbyWidgets'
 import { cellRect, type Rect } from './grid'
 import { offlineTitle, refreshWhere, useFriendLocations, useLanding, usePlaces } from './useLobbyData'
@@ -85,11 +87,12 @@ function clipToModal(rect: Rect | null): ReturnType<typeof modalHole> {
 }
 
 /** Until the engine has drawn the stage, so the lobby never shows an empty or half-loaded centre. */
-export function StandInStage({ hidden, body, preset }: { hidden: boolean; body?: string; preset?: string }): React.JSX.Element {
-  const backdrop = STAGE_BACKDROPS[lobbyStagePreset(preset).id]
+export function StandInStage({ hidden, body, preset }: { hidden: boolean; body?: string; preset: string | null }): React.JSX.Element {
+  // no look is known to be on offer yet: no picture, rather than one the engine may not show
+  const backdrop = preset == null ? null : STAGE_BACKDROPS[lobbyStagePreset(preset).id]
   return (
     <div className={cx(styles.standIn, hidden && styles.standInHidden)} aria-hidden="true">
-      <img className={styles.standInBackdrop} src={backdrop} alt="" />
+      {backdrop != null && <img className={styles.standInBackdrop} src={backdrop} alt="" />}
       <div className={styles.standInFloor} />
       {body && <img className={styles.standInAvatar} src={body} alt="" draggable={false} />}
     </div>
@@ -307,7 +310,6 @@ export function LobbyHome({
   )
 
   const openSection = (section: ExploreSection): void => {
-    if (section === 'places' || section === 'events') lobbyAnalytics.sectionOpened(section)
     moveOn()
     openExploreSection(section)
   }
@@ -317,7 +319,7 @@ export function LobbyHome({
   const openShop = (): void => {
     clickButton('SHOP', 'LOBBY')
     moveOn()
-    if (inWorldShop) session.shop.toggle()
+    if (inWorldShop) session.shop.toggle('lobby')
     else openWebShop()
   }
 
@@ -413,13 +415,14 @@ export function LobbyHome({
           if (where.kind === 'genesis') {
             if (pick({ kind: 'parcel', x: where.parcel.x, y: where.parcel.y })) lobbyAnalytics.friendJoined(f.address, where.parcel)
           } else if (where.kind === 'world') {
-            if (pick({ kind: 'world', realm: where.world })) lobbyAnalytics.friendJoined(f.address, where.parcel ?? { x: 0, y: 0 })
+            if (pick({ kind: 'world', realm: where.world })) lobbyAnalytics.friendJoined(f.address, where.parcel)
           } else showToast(FRIEND_UNKNOWN)
         })
         .catch(() => showToast(FRIEND_UNKNOWN))
     },
     viewCommunity: (c: Community) => {
       moveOn()
+      trackCommunityProfileClick(c.id)
       openCommunityModal(c.id, () => undefined)
     },
     openPhoto: (index) => {
@@ -705,9 +708,9 @@ export function LobbyHome({
         <LobbyProfileMenu
           name={profile?.name ?? ''}
           address={profile?.address ?? null}
-          picture={profile?.picture ?? null}
           verified={profile?.hasClaimedName === true}
           nameColor={nameColor}
+          inviteLink={inviteLink(profile ?? null)}
           withClose={onClose != null}
           onClose={() => setMenuOpen(false)}
           onProfile={() => {
@@ -715,6 +718,14 @@ export function LobbyHome({
             moveOn()
             openPassport(profile.address)
           }}
+          onBadges={
+            profile == null
+              ? null
+              : () => {
+                  moveOn()
+                  openPassport(profile.address, 'badges')
+                }
+          }
           onSettings={() => openSection('settings')}
           onReportBug={() => window.open(bugReportUrl(), '_blank', 'noopener')}
           // in world the engine keeps its account while a realm is loaded

@@ -1,0 +1,224 @@
+/* The selected pill's position, in options: registered so it interpolates as a number, and the pill transitions
+   the index alone, never its computed box, so a change of the track padding (a size switch to or from xs and xxs)
+   or of the option count moves it at once and only a change of the selected index slides it. A browser without
+   @property moves it without the slide. */
+@property --ss-index {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+@layer dcl.components {
+  .root {
+    position: relative;
+    --ss-height: 48px;
+    --ss-pad: var(--dcl-space-4);
+    --ss-option-pad: var(--dcl-space-16);
+    --ss-icon: 24px;
+    --ss-font: var(--dcl-font-size-body-md-strong);
+    --ss-line: 1.5;
+    display: inline-grid;
+    grid-auto-columns: 1fr;
+    /* Never narrower than its content: squeezed, 1fr columns would size to their labels and the pill would not
+       cover its option. */
+    min-width: max-content;
+    grid-auto-flow: column;
+    gap: var(--ss-pad);
+    box-sizing: border-box;
+    height: var(--ss-height);
+    padding: var(--ss-pad);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-transparencies-black-40);
+  }
+
+  .root[data-kind='icon'] {
+    --ss-option-pad: var(--dcl-space-12);
+  }
+
+  .root[data-size='md'] {
+    --ss-height: 40px;
+    --ss-option-pad: var(--dcl-space-12);
+    --ss-icon: 20px;
+  }
+
+  .root[data-size='sm'] {
+    --ss-height: 32px;
+    --ss-option-pad: var(--dcl-space-8);
+    --ss-icon: 16px;
+    --ss-font: var(--dcl-font-size-body-sm-strong);
+  }
+
+  .root[data-kind='icon'][data-size='sm'] {
+    --ss-option-pad: var(--dcl-space-12);
+  }
+
+  /* Figma draws the icon-only switch at a fixed width with its two options filling it: 108px at lg, md and sm (either
+     viewport), 88 at xs and 72 at xxs. Its icons alone are narrower, so the options would otherwise hug them. */
+  .root[data-icon-only] {
+    width: 108px;
+  }
+
+  .root[data-icon-only][data-size='xs'] {
+    width: 88px;
+  }
+
+  .root[data-icon-only][data-size='xxs'] {
+    width: 72px;
+  }
+
+  .root[data-size='xs'] {
+    --ss-height: 24px;
+    --ss-pad: 2px;
+    --ss-option-pad: var(--dcl-space-8);
+    --ss-icon: 12px;
+    --ss-font: var(--dcl-font-size-body-xs);
+    --ss-line: normal;
+  }
+
+  .root[data-size='xxs'] {
+    --ss-height: 20px;
+    --ss-pad: 2px;
+    --ss-option-pad: 6px;
+    --ss-icon: 10px;
+    --ss-font: var(--dcl-font-size-caption);
+    --ss-line: normal;
+  }
+
+  /* Mobile heights: lg 52, md 48, sm 44 (Figma viewport=mobile). */
+  .root[data-device='mobile'][data-size='lg'] {
+    --ss-height: 52px;
+  }
+
+  .root[data-device='mobile'][data-size='md'] {
+    --ss-height: 48px;
+  }
+
+  .root[data-device='mobile'][data-size='sm'] {
+    --ss-height: 44px;
+    --ss-option-pad: var(--dcl-space-12);
+  }
+
+  @media (max-width: 767.98px) {
+    .root:not([data-device])[data-size='lg'] {
+      --ss-height: 52px;
+    }
+
+    .root:not([data-device])[data-size='md'] {
+      --ss-height: 48px;
+    }
+
+    .root:not([data-device])[data-size='sm'] {
+      --ss-height: 44px;
+      --ss-option-pad: var(--dcl-space-12);
+    }
+  }
+
+  .root[aria-disabled='true'] {
+    opacity: 0.4;
+  }
+
+  /* The grid's columns are equal (1fr) and the gap equals the padding, so the pill's box is computed, never
+     measured: it is right on first paint, on the server and in either direction (inset-inline-start). */
+  .indicator {
+    --ss-column: calc((100% - 2 * var(--ss-pad) - (var(--ss-count) - 1) * var(--ss-pad)) / var(--ss-count));
+    position: absolute;
+    inset-block: var(--ss-pad);
+    inset-inline-start: calc(var(--ss-pad) + var(--ss-index) * (var(--ss-column) + var(--ss-pad)));
+    width: var(--ss-column);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-white);
+    pointer-events: none;
+    transition: --ss-index 200ms ease-out;
+  }
+
+  .option {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dcl-space-4);
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0 var(--ss-option-pad);
+    border: 0;
+    border-radius: var(--dcl-radius-full);
+    background: transparent;
+    color: var(--dcl-text-secondary);
+    font: inherit;
+    font-weight: 600;
+    font-size: var(--ss-font);
+    line-height: var(--ss-line);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 200ms ease-out;
+  }
+
+  .root[data-size='xxs'] .option {
+    gap: 2px;
+  }
+
+  .option[aria-checked='true'] {
+    color: var(--dcl-neutrals-shadow);
+  }
+
+  .option:disabled {
+    cursor: not-allowed;
+  }
+
+  @media (hover: hover) {
+    .option[aria-checked='false']:not(:disabled):hover {
+      background: var(--dcl-bg-hover);
+    }
+  }
+
+  .option[aria-checked='false']:not(:disabled):active {
+    background: var(--dcl-bg-pressed);
+  }
+
+  .option:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  .icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    width: var(--ss-icon);
+    height: var(--ss-icon);
+  }
+
+  .icon > :is(svg, img) {
+    width: 100%;
+    height: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .indicator,
+    .option {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    /* HighlightText switches with the selection, so the Highlight pill moves at once to stay under it and the
+       labels swap colour at once to keep their contrast against it. */
+    .indicator {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+
+    .indicator,
+    .option {
+      transition: none;
+    }
+
+    .option[aria-checked='true'] {
+      forced-color-adjust: none;
+      color: HighlightText;
+    }
+
+    .option:focus-visible {
+      outline-color: CanvasText;
+    }
+  }
+}

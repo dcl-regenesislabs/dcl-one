@@ -26,8 +26,8 @@ configuration and its npm package layout, and its `proto/` tree is the **only** 
 source in this repository.
 
 - The Explorer compiles from it: `crates/dcl_component/build.rs` resolves
-  `library/protocol/proto` through `DCL_ONE_ROOT` (`DCL_PROTOCOL_PROTO` overrides it for a
-  build outside the repository) and its copy is deleted entirely (the v1 friendships proto
+  `library/protocol/proto` through `DCL_ONE_ROOT` (`DCL_PROTOCOL_PROTO` overrides the
+  proto directory for component generation) and its copy is deleted entirely (the v1 friendships proto
   it alone still carried went with #123).
 - The protocol's wire-compatibility check (`buf breaking`) compares against this
   repository's `main`, so every change to `proto/` is additive or explicitly reserved.
@@ -83,8 +83,10 @@ places where its copy was behind `main`.
   Explorer already lives with the five `main`-only components. Additive only.
 - Deleting the Explorer's copy changes `rendering/bevy-explorer/source`; its workflows build
   and publish the engine from `library/protocol` as they do for any engine change.
-- `rendering/bevy-explorer/source` is no longer self-contained: it needs the repository root
-  (`DCL_ONE_ROOT`) or `DCL_PROTOCOL_PROTO`.
+- To build `rendering/bevy-explorer/source` outside the repository, set `DCL_ONE_ROOT`
+  to a dcl-one checkout. Explorer analytics reads its shared commerce contract from
+  `library/explorer-core/features/shop/commerceWire.json` there. For standalone component
+  generation, setting `DCL_PROTOCOL_PROTO` to the proto directory is sufficient.
 
 ## Follow-ups
 

@@ -54,6 +54,13 @@ fn report_resolved(
         }),
         config.common(),
     );
+    metrics.add_event(
+        SegmentEvent::InitialLoading {
+            state: "feature_flags_resolved",
+            result: None,
+        },
+        config.common(),
+    );
 }
 
 /// Show where the session's feature flags came from and how each flag this client reads resolved.
@@ -88,4 +95,41 @@ fn feature_flags_command(mut cmd: ConsoleCommand<FeatureFlagsCommand>, flags: Re
         })
         .to_string(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use common::{feature_flags::FeatureFlagsPlugin, rpc::RpcStreamSender, structs::AppConfig};
+
+    #[test]
+    fn one_resolution_sends_one_replayable_snapshot_and_one_loading_milestone() {
+        let (sender, mut events) = RpcStreamSender::channel();
+        let mut metrics = SegmentMetricsEvents::default();
+        metrics.add_listener(sender);
+        let mut app = App::new();
+        app.init_resource::<AppConfig>()
+            .insert_resource(SegmentConfig::new(
+                "user".into(),
+                "session".into(),
+                "1".into(),
+                None,
+                false,
+            ))
+            .insert_resource(metrics)
+            .add_plugins(FeatureFlagsPlugin {
+                overrides: Some("-*,bevy-test".into()),
+            })
+            .add_systems(Update, report_resolved);
+        for _ in 0..3 {
+            app.update();
+        }
+        let snapshot = events.try_recv().unwrap();
+        assert_eq!(snapshot.event, "Feature Flags Resolved");
+        assert_eq!(snapshot.properties["feature_flags"], "-*,bevy-test");
+        let milestone = events.try_recv().unwrap();
+        assert_eq!(milestone.event, "initial_loading");
+        assert_eq!(milestone.properties["state"], "feature_flags_resolved");
+        assert!(events.try_recv().is_err());
+    }
 }

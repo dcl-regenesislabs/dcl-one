@@ -45,7 +45,10 @@ use query::{
 pub use rows::{
     ActiveRows, CategoryTarget, PlaceListFilters, PlaceOrderBy, PlaceRow, PlaceStatusRow, WorldRow,
 };
-use rows::{WORLD_THUMBNAIL_JOIN, place_columns, place_image_url, row_to_place, viewer_columns};
+use rows::{
+    INTERACTIONS_JOIN, WORLD_THUMBNAIL_JOIN, place_columns, place_image_url, row_to_place,
+    viewer_columns,
+};
 
 type CategoryCounts = Vec<(String, i64)>;
 type ParcelAliases = Arc<HashMap<String, String>>;
@@ -400,7 +403,7 @@ impl PlacesComponent {
         viewer: Option<&str>,
     ) -> Result<Option<PlaceRow>, ApiError> {
         let sql = format!(
-            "SELECT {}, world_thumbnail_hash{} FROM explore.place_indexed {WORLD_THUMBNAIL_JOIN} WHERE id = $1",
+            "SELECT {}, world_thumbnail_hash{} FROM explore.place_indexed {WORLD_THUMBNAIL_JOIN} {INTERACTIONS_JOIN} WHERE id = $1",
             place_columns(),
             viewer.map(|_| viewer_columns(2)).unwrap_or_default()
         );
@@ -608,7 +611,7 @@ impl PlacesComponent {
         viewer: Option<&str>,
     ) -> Result<Option<PlaceRow>, ApiError> {
         let sql = format!(
-            "SELECT {}, world_thumbnail_hash{} FROM explore.place_indexed {WORLD_THUMBNAIL_JOIN} \
+            "SELECT {}, world_thumbnail_hash{} FROM explore.place_indexed {WORLD_THUMBNAIL_JOIN} {INTERACTIONS_JOIN} \
              WHERE world IS TRUE AND (id = $1 OR lower(world_name) = lower($1)) \
              ORDER BY (id = $1) DESC, {} DESC LIMIT 1",
             place_columns(),
@@ -865,7 +868,7 @@ fn list_sql_from(
             SELECT {cols}, world_thumbnail_hash{rank_col}{viewer_cols}{total}
             FROM explore.place_indexed{indexed_join}
             JOIN page USING (id)
-            {WORLD_THUMBNAIL_JOIN}
+            {WORLD_THUMBNAIL_JOIN} {INTERACTIONS_JOIN}
             ORDER BY {order_clause}
             "#,
             cols = place_columns(),
@@ -899,7 +902,7 @@ fn list_sql_from(
             SELECT {projection}{cols}, world_thumbnail_hash{rank_col}{viewer_cols}{total}
             FROM {relation}{recount_join}
             JOIN page USING (id)
-            {WORLD_THUMBNAIL_JOIN}
+            {WORLD_THUMBNAIL_JOIN} {INTERACTIONS_JOIN}
             ORDER BY {order_clause}
             "#,
             cols = place_columns(),

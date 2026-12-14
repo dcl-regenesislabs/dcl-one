@@ -1,4 +1,4 @@
-/* The badges row and the look of its shared Tooltip. The design system has no Badge yet, so it is drawn
+/* The badges row and the stacking of its shared Tooltip. The design system has no Badge yet, so it is drawn
  * here. The source's 30px gap has no spacing token; the nearest one (32px) is used. */
 .root {
   width: 100%;
@@ -52,16 +52,8 @@
   font-weight: 600;
 }
 
-/* The shared Tooltip's surface, set through its --tooltip-* properties; the tip is drawn in a portal on <body>. */
+/* Stacking level for the tooltip portal on <body>. */
 .tip {
-  --tooltip-pad: var(--dcl-space-8);
-  --tooltip-radius: var(--dcl-radius-sm);
-  --tooltip-bg: var(--dcl-bg-surface-raised);
-  --tooltip-text: var(--dcl-text-primary);
-  --tooltip-size: var(--dcl-font-size-body-sm);
-  --tooltip-weight: 400;
-  --tooltip-shadow: none;
-  --font-family: 'Inter', sans-serif;
   --z-overlay: 2;
 }
 

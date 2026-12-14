@@ -1,13 +1,17 @@
 import React, { useRef } from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act, render } from '@testing-library/react';
 
 import { usePopoverPosition } from './usePopoverPosition';
 
 interface HarnessProps {
-  rects: { anchor: Partial<DOMRect>; popover: Partial<DOMRect> };
+  rects: {
+    anchor: Partial<DOMRect>;
+    popover: Partial<DOMRect> | ((el: HTMLDivElement) => Partial<DOMRect>);
+  };
   width?: number;
   align?: 'left' | 'right';
+  side?: 'bottom' | 'left';
   gap?: number;
 }
 
@@ -34,7 +38,11 @@ function Harness({ rects, ...options }: HarnessProps) {
       />
       <div
         ref={el => {
-          if (el) el.getBoundingClientRect = () => rects.popover as DOMRect;
+          if (el) {
+            const { popover } = rects;
+            el.getBoundingClientRect = () =>
+              (typeof popover === 'function' ? popover(el) : popover) as DOMRect;
+          }
           (popoverRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
           popoverEl = el;
         }}
@@ -123,5 +131,126 @@ describe('usePopoverPosition', () => {
       />,
     );
     expect(popoverEl?.style.maxHeight).toBe('');
+  });
+
+  describe('and the popover sizes to its content', () => {
+    let observers: { callback: () => void; disconnected: boolean }[];
+
+    beforeEach(() => {
+      observers = [];
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          entry = { callback: () => {}, disconnected: false };
+          constructor(callback: () => void) {
+            this.entry.callback = callback;
+            observers.push(this.entry);
+          }
+          observe() {}
+          disconnect() {
+            this.entry.disconnected = true;
+          }
+        },
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    // A fixed popover left near the window's right edge by its last placement is squeezed to
+    // the room that is left; measured there, its options would be cut off.
+    it('measures it from the left edge of the window, not from the last placement', () => {
+      const naturalWidth = 300;
+      render(
+        <Harness
+          rects={{
+            anchor: anchorAt(100, { left: 900, right: 1000 }),
+            popover: el => ({
+              width: Math.min(naturalWidth, 1000 - (parseFloat(el.style.left) || 0)),
+              height: 100,
+            }),
+          }}
+          gap={4}
+        />,
+      );
+      expect(placed.left).toBe(696);
+
+      popoverEl!.style.left = '900px';
+      act(() => observers[0].callback());
+      expect(placed.left).toBe(696);
+      expect(popoverEl?.style.left).toBe('696px');
+    });
+
+    it('places it again when its size changes', () => {
+      let width = 200;
+      render(
+        <Harness
+          rects={{
+            anchor: anchorAt(100, { left: 900, right: 1000 }),
+            popover: () => ({ width, height: 100 }),
+          }}
+          gap={4}
+        />,
+      );
+      expect(placed.left).toBe(796);
+
+      width = 320;
+      act(() => observers[0].callback());
+      expect(placed.left).toBe(676);
+    });
+
+    it('is not observed when the caller gives the width', () => {
+      render(
+        <Harness
+          rects={{ anchor: anchorAt(100), popover: { width: 160, height: 100 } }}
+          width={160}
+        />,
+      );
+      expect(observers).toHaveLength(0);
+    });
+  });
+
+  it('opens on the left of the anchor, centred on it, when side is left', () => {
+    render(
+      <Harness
+        rects={{
+          anchor: anchorAt(300, { left: 500, right: 660 }),
+          popover: { width: 193, height: 296 },
+        }}
+        side="left"
+        gap={12}
+      />,
+    );
+    expect(placed.left).toBe(500 - 12 - 193);
+    expect(placed.top).toBe(300 + 12 - 148);
+  });
+
+  it('opens on the right when the left side has no room', () => {
+    render(
+      <Harness
+        rects={{
+          anchor: anchorAt(300, { left: 40, right: 200 }),
+          popover: { width: 193, height: 296 },
+        }}
+        side="left"
+        gap={12}
+      />,
+    );
+    expect(placed.left).toBe(212);
+  });
+
+  it('keeps a side popover inside the window vertically', () => {
+    render(
+      <Harness
+        rects={{
+          anchor: anchorAt(560, { left: 500, right: 660 }),
+          popover: { width: 193, height: 296 },
+        }}
+        side="left"
+        gap={12}
+      />,
+    );
+    expect(placed.top).toBe(600 - 296 - 12);
   });
 });

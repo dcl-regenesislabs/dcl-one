@@ -18,6 +18,9 @@ export const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 /** A uint256 in decimal: at most 78 digits, no leading zeros. */
 export const UINT = /^(0|[1-9][0-9]{0,77})$/;
 
+/** A cart record's stamp, as the cart writes it and a purchase request names it (`cartStamp`): one rule for both. */
+export const CART_STAMP = /^[0-9A-Za-z-]{8,64}$/;
+
 /** Whether two references name the same item (contracts as given: lowercase, as parsed). */
 export const sameItem = (a: { contract: string; itemId: string }, b: { contract: string; itemId: string }): boolean =>
   a.contract === b.contract && a.itemId === b.itemId;

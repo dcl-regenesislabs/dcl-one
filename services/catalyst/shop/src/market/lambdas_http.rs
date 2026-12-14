@@ -1,9 +1,12 @@
-//! The HTTP edges of the `/lambdas/*` routes in [`super::router`], as the
+//! The HTTP edges of the Lambdas routes in [`super::router`], as the
 //! production peer answers them (`captures/lambdas-profiles/LP-31-*.json`):
 //! lamb2's http-server CORS (`cors: { maxAge: 36000 }`) instead of the
 //! node's shared one, and the gateway's nginx 404 page for a `/lambdas/`
-//! path no route matches (an unknown name or another case). The router's
-//! other paths (`/outfits`, `/explorer`, `/v1/trades`) keep the shared CORS.
+//! path no route matches (an unknown name or another case). Root Lambdas
+//! mounts (`/explorer/*`, which `peer.decentraland.org` serves at root;
+//! `/outfits/*`, aligned as a root alias of `/lambdas/outfits/*`; and
+//! `/lamb2/status`) share the same `lamb2` CORS; `/v1/trades*` keeps the
+//! shared CORS.
 
 use axum::extract::Request;
 use axum::http::{StatusCode, header};
@@ -15,10 +18,15 @@ use crate::shared::cors;
 /// The page the peer's nginx answers for a path it does not route to lamb2.
 const NGINX_NOT_FOUND: &str = "<html>\n<head><title>404 Not Found</title></head>\n<body>\n<center><h1>404 Not Found</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>\n";
 
-/// [`cors::lambdas_cors`] for the Lambdas routes and the legacy status alias.
+/// [`cors::lambdas_cors`] for the Lambdas routes, the root `/explorer/*` and
+/// `/outfits/*` mounts, and the legacy status alias.
 pub async fn cors_middleware(req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    if path.starts_with("/lambdas/") || path == "/lamb2/status" {
+    if path.starts_with("/lambdas/")
+        || path.starts_with("/explorer/")
+        || path.starts_with("/outfits/")
+        || path == "/lamb2/status"
+    {
         return cors::lambdas_cors(req, next).await;
     }
     cors::cors_middleware(req, next).await
@@ -132,7 +140,60 @@ mod tests {
         );
     }
 
-    /// The root Shop paths use the node's shared CORS.
+    /// Root `/explorer/*` (matching `peer.decentraland.org/explorer/*`) and
+    /// `/outfits/*` (root alias aligned with `/lambdas/outfits/*`) answer
+    /// lamb2's CORS (`*`, max-age 36000) on both preflight and GET requests.
+    #[tokio::test]
+    async fn root_explorer_and_outfits_paths_answer_lambdas_cors() {
+        for uri in [
+            "/explorer/0x0000000000000000000000000000000000000001/wearables",
+            "/explorer/0x0000000000000000000000000000000000000001/emotes",
+            "/outfits/0x0000000000000000000000000000000000000001",
+        ] {
+            let resp = send(
+                Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri(uri)
+                    .header(header::ORIGIN, "https://example.org")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::NO_CONTENT, "{uri}");
+            let h = resp.headers();
+            assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*", "{uri}");
+            assert_eq!(h[header::ACCESS_CONTROL_MAX_AGE], "36000", "{uri}");
+            assert_eq!(h[header::VARY], "Access-Control-Request-Headers", "{uri}");
+            assert!(
+                h.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none(),
+                "{uri}"
+            );
+        }
+
+        for uri in [
+            "/explorer/not-an-address/wearables?collectionType=on-chain",
+            "/outfits/0x0000000000000000000000000000000000000001",
+        ] {
+            let resp = send(
+                Request::get(uri)
+                    .header(header::ORIGIN, "https://example.org")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            let h = resp.headers();
+            assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*", "{uri}");
+            assert!(
+                h.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none(),
+                "{uri}"
+            );
+            assert!(h.get(header::VARY).is_none(), "{uri}");
+        }
+    }
+
+    /// The non-Lambdas Shop paths use the node's shared CORS.
     #[tokio::test]
     async fn other_paths_keep_the_shared_cors() {
         let resp = send(

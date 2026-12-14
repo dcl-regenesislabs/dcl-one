@@ -5,11 +5,13 @@ import { ENDPOINTS } from "@shop/api/endpoints";
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { slotOf } from "@shop/discovery/lib/outfit";
+import { outfitItemKey, outfitRefKey, outfitRefOf, parseOutfitItemRef, type OutfitItemRef } from "@shop/discovery/lib/outfitRef";
 import { identitySigner } from "@web-core/auth/shopRequest";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
+export { outfitItemKey, outfitRefKey, resolveOutfitItem, resolveOutfitItems, type OutfitItemRef } from "@shop/discovery/lib/outfitRef";
+
 export type OutfitBodyShape = "male" | "female" | "unisex";
-export type OutfitItemRef = { contractAddress: string; itemId: string };
 
 export type Outfit = {
   id: string;
@@ -32,10 +34,6 @@ export const MAX_OUTFIT_ITEMS = 20;
 export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 export const DEFAULT_OUTFIT_GRADIENT = { from: "#c640cd", to: "#691fa9" } as const;
 
-export function outfitItemKey(ref: OutfitItemRef): string {
-  return `${ref.contractAddress.toLowerCase()}-${ref.itemId}`;
-}
-
 export function parseOutfit(body: unknown): Outfit | null {
   const raw = (body && typeof body === "object" && "outfit" in body ? (body as { outfit: unknown }).outfit : body) as Partial<Outfit> & { author?: string } | null;
   if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || typeof raw.name !== "string" || !Array.isArray(raw.items)) return null;
@@ -43,7 +41,7 @@ export function parseOutfit(body: unknown): Outfit | null {
     id: raw.id,
     name: raw.name,
     thumbnailHash: typeof raw.thumbnailHash === "string" ? raw.thumbnailHash : "",
-    items: raw.items.filter((i) => i && typeof i.contractAddress === "string" && typeof i.itemId === "string").map((i) => ({ contractAddress: i.contractAddress, itemId: i.itemId })),
+    items: raw.items.map(parseOutfitItemRef).filter((i): i is OutfitItemRef => !!i),
     bodyShape: raw.bodyShape === "male" || raw.bodyShape === "female" ? raw.bodyShape : "unisex",
     gradientFrom: typeof raw.gradientFrom === "string" ? raw.gradientFrom : "",
     gradientTo: typeof raw.gradientTo === "string" ? raw.gradientTo : "",
@@ -164,19 +162,32 @@ export function classifyOutfitItem(item: CatalogItem, options: { address?: strin
   return "purchasable";
 }
 
+/**
+ * The outfit's references after picking an item. Picked again, it leaves. Otherwise it goes in, named with its network, in
+ * place of the item in its slot and of a reference saved without a network for its contract and item ID. `resolved` maps
+ * each reference's identity (`outfitRefKey`) to the item it names.
+ */
 export function toggleOutfitItem(refs: OutfitItemRef[], picked: CatalogItem, resolved: ReadonlyMap<string, CatalogItem>): OutfitItemRef[] {
-  if (!picked.itemId) return refs;
-  const pickedRef: OutfitItemRef = { contractAddress: picked.contractAddress.toLowerCase(), itemId: picked.itemId };
-  const pickedKey = outfitItemKey(pickedRef);
-  if (refs.some((ref) => outfitItemKey(ref) === pickedKey)) return refs.filter((ref) => outfitItemKey(ref) !== pickedKey);
+  const pickedRef = outfitRefOf(picked);
+  if (!pickedRef) return refs;
+  const pickedKey = outfitRefKey(pickedRef);
+  // A reference names the picked item when it is its identity, or, saved without a network, when it resolves to it.
+  const names = (ref: OutfitItemRef): boolean => {
+    if (outfitRefKey(ref) === pickedKey) return true;
+    if (ref.network) return false;
+    const item = resolved.get(outfitRefKey(ref));
+    const itemRef = item ? outfitRefOf(item) : null;
+    return !!itemRef && outfitRefKey(itemRef) === pickedKey;
+  };
+  if (refs.some(names)) return refs.filter((ref) => !names(ref));
   const slot = slotOf(picked);
-  const kept =
-    slot == null
-      ? refs
-      : refs.filter((ref) => {
-          const item = resolved.get(outfitItemKey(ref));
-          return !item || slotOf(item) !== slot;
-        });
+  const bare = outfitItemKey(pickedRef);
+  const kept = refs.filter((ref) => {
+    if (!ref.network && outfitItemKey(ref) === bare) return false;
+    if (slot == null) return true;
+    const item = resolved.get(outfitRefKey(ref));
+    return !item || slotOf(item) !== slot;
+  });
   return [...kept, pickedRef];
 }
 
@@ -186,6 +197,7 @@ export type OutfitImport = {
   colors?: { skin?: string; hair?: string; eyes?: string };
 };
 
+// A collections-v2 URN on Polygon (matic) or its testnet (amoy): the item is a Polygon item, and the reference says so.
 const IMPORT_ITEM_URN = /^urn:decentraland:(?:matic|amoy):collections-v2:(0x[0-9a-f]{40}):(\d+)$/i;
 
 export function parseOutfitImport(raw: string): OutfitImport | null {
@@ -196,8 +208,8 @@ export function parseOutfitImport(raw: string): OutfitImport | null {
   for (const urn of [...params.getAll("urn"), ...params.getAll("emote")]) {
     const match = IMPORT_ITEM_URN.exec(urn.trim());
     if (!match) continue;
-    const ref = { contractAddress: match[1]!.toLowerCase(), itemId: match[2]! };
-    const key = outfitItemKey(ref);
+    const ref: OutfitItemRef = { contractAddress: match[1]!.toLowerCase(), itemId: match[2]!, network: "MATIC" };
+    const key = outfitRefKey(ref);
     if (seen.has(key)) continue;
     seen.add(key);
     items.push(ref);

@@ -51,7 +51,7 @@ fn settings_with_policy(
         api_url: api_url.to_owned(),
         api_key: "wert-api-key-example".to_owned(),
         policy: Arc::new(policy),
-        signer_budget: Arc::new(RateLimiter::new(requests_per_minute.get(), SIGN_WINDOW)),
+        signer_budget: Arc::new(signer_budget(requests_per_minute)),
     }
 }
 
@@ -804,7 +804,18 @@ async fn the_configured_budget_refills_and_reports_the_token_wait() {
     let budget = wert.signer_budget.clone();
     let app = app_with(Some(wert));
     let auth = signed_headers("post", PATH, MARKETPLACE, true).await;
-    drop(budget.reserve(&address(), requests.get() - 1).unwrap());
+    // No database here: the spend falls back to this process's own bucket,
+    // the one the route then reads.
+    let nowhere = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgres://nobody@127.0.0.1:1/nowhere")
+        .unwrap();
+    drop(
+        budget
+            .reserve(&nowhere, &address(), requests.get() - 1)
+            .await
+            .unwrap(),
+    );
     let (status, body) = post(app.clone(), PATH, auth.clone(), request_body(None)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, headers, body) =
@@ -845,4 +856,35 @@ async fn the_pending_router_no_longer_claims_the_route() {
         (status, body["source"].as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, Some("wert"))
     );
+}
+
+/// Two processes over one database give a wallet one signing budget between
+/// them: each limiter here is a process's own, built as the settings build it.
+#[tokio::test]
+async fn two_processes_share_one_signing_budget() {
+    let Some(pool) = crate::db::scratch::pool(2).await else {
+        eprintln!("SKIP: the shared signing budget needs CATALYST_TEST_DATABASE_URL");
+        return;
+    };
+    let budget = DEFAULT_WERT_SIGN_REQUESTS_PER_MINUTE;
+    // An hour's window, so no token returns while the test runs.
+    let process = || FleetLimiter::new(SIGN_SCOPE, budget.get(), Duration::from_secs(3600));
+    let processes = [process(), process()];
+    let wallet = format!(
+        "{:#x}",
+        random_key().parse::<PrivateKeySigner>().unwrap().address()
+    );
+    let mut admitted = 0;
+    for attempt in 0..2 * budget.get() as usize {
+        if processes[attempt % 2].allow(&pool, &wallet).await {
+            admitted += 1;
+        }
+    }
+    assert_eq!(admitted, budget.get(), "the budget, not twice it");
+    // The settings spend that scope.
+    let settings = signer_budget(NonZeroU32::new(budget.get() * 60).unwrap());
+    assert!(matches!(
+        settings.reserve(&pool, &wallet, 1).await,
+        Err(RateLimitDenial::RetryAfter(_))
+    ));
 }

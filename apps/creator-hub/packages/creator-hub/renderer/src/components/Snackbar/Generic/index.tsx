@@ -45,6 +45,7 @@ export function Generic({ severity, message, description, onClose }: Props) {
     <SnackbarAlert
       {...props}
       data-testid={testId}
+      onClose={onClose}
     >
       {message}
     </SnackbarAlert>

@@ -9,7 +9,6 @@ use std::{
 
 use alloy_core::primitives::Address;
 use bevy::{
-    math::DVec3,
     pbr::CascadeShadowConfig,
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -23,8 +22,8 @@ use dcl_component::proto_components::{
     social_service::v2::PrivateMessagePrivacySetting,
 };
 pub use platform::{
-    default_color_grading, scatter_bloom, scatter_lerp, BLOOM_SCATTER, GRADING_MIDTONES_RANGE,
-    GRADING_SHADOWS_WEIGHT,
+    default_color_grading, scaled_bloom, scatter_bloom, scatter_lerp, CameraLook, BLOOM_SCATTER,
+    GRADING_MIDTONES_RANGE, GRADING_SHADOWS_WEIGHT,
 };
 use serde::{Deserialize, Serialize};
 use system_api_types::SatelliteView;
@@ -372,6 +371,10 @@ pub fn avatar_tilt_quat(pitch_deg: f32, roll_deg: f32) -> bevy::math::Quat {
     )
 }
 
+/// A triggered emote's crossfade: the full-body one when nothing asks for another (and for a
+/// scene's one that no `Duration` holds), and the upper-body one, in and out.
+pub const EMOTE_TRANSITION_SECONDS: f32 = 0.2;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneDrivenAnimationRequest {
     // scene-relative path (e.g. "assets/walk.glb") — used for feedback to the controlling
@@ -398,6 +401,37 @@ pub struct SceneDrivenAnimationRequest {
     // The scene is a startup portable, as the movement scene is, so the clip's file name says the
     // avatar's motion (`ClipMotion::of_clip`). False for remote requests.
     pub movement_scene: bool,
+}
+
+/// The request as this client plays it, wherever it came from (a scene, another player), and as
+/// it goes out to other players.
+impl SceneDrivenAnimationRequest {
+    /// The full-body transition time as a `Duration` holds it: a negative one cuts, and NaN, an
+    /// infinite one or one too long to hold take the default; the rest is kept.
+    pub fn usable_transition_seconds(&self) -> f32 {
+        let seconds = self.transition_seconds;
+        if seconds < 0.0 {
+            0.0
+        } else if std::time::Duration::try_from_secs_f32(seconds).is_ok() {
+            seconds
+        } else {
+            EMOTE_TRANSITION_SECONDS
+        }
+    }
+
+    /// The speed: NaN or an infinite one plays at 1, as a clip with no speed does.
+    pub fn usable_speed(&self) -> f32 {
+        if self.speed.is_finite() {
+            self.speed
+        } else {
+            1.0
+        }
+    }
+
+    /// The seek, in seconds: a NaN or negative one is the top.
+    pub fn usable_seek(&self) -> Option<f32> {
+        self.seek.map(|seek| if seek >= 0.0 { seek } else { 0.0 })
+    }
 }
 
 // Current scene-driven animation playback state, written by `play_current_emote` in
@@ -503,6 +537,20 @@ pub struct PrimaryCamera {
     pub scene_override: Option<CameraOverride>,
     /// The scene whose camera mode area or virtual camera set `scene_override`.
     pub scene_override_owner: Option<Entity>,
+    /// The last move to a new view the camera started; set by `user_input`'s
+    /// `update_camera_position`.
+    pub last_move: Option<CameraMove>,
+}
+
+/// A move of the primary camera to a new view: what it moves to and over how long.
+#[derive(Clone, Debug)]
+pub struct CameraMove {
+    /// the override in effect at the end of the move
+    pub to: Option<CameraOverride>,
+    /// seconds; 0 when the camera snaps
+    pub time: f32,
+    /// `Time::elapsed_secs_f64` when the move started
+    pub started: f64,
 }
 
 /// Where the camera sits relative to the player, with a scene's override applied.
@@ -584,6 +632,7 @@ impl Default for PrimaryCamera {
             shoulder: Default::default(),
             scene_override: None,
             scene_override_owner: None,
+            last_move: None,
         }
     }
 }
@@ -1010,7 +1059,21 @@ pub const SETTINGS_GENERATION: u32 = 7;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
-pub const INPUTS_GENERATION: u32 = 3;
+pub const INPUTS_GENERATION: u32 = 4;
+
+/// each quick emote with its numpad key and its top-row digit
+const QUICK_EMOTE_KEYS: [(SystemAction, KeyCode, KeyCode); 10] = [
+    (SystemAction::QuickEmote0, KeyCode::Numpad0, KeyCode::Digit0),
+    (SystemAction::QuickEmote1, KeyCode::Numpad1, KeyCode::Digit1),
+    (SystemAction::QuickEmote2, KeyCode::Numpad2, KeyCode::Digit2),
+    (SystemAction::QuickEmote3, KeyCode::Numpad3, KeyCode::Digit3),
+    (SystemAction::QuickEmote4, KeyCode::Numpad4, KeyCode::Digit4),
+    (SystemAction::QuickEmote5, KeyCode::Numpad5, KeyCode::Digit5),
+    (SystemAction::QuickEmote6, KeyCode::Numpad6, KeyCode::Digit6),
+    (SystemAction::QuickEmote7, KeyCode::Numpad7, KeyCode::Digit7),
+    (SystemAction::QuickEmote8, KeyCode::Numpad8, KeyCode::Digit8),
+    (SystemAction::QuickEmote9, KeyCode::Numpad9, KeyCode::Digit9),
+];
 
 /// bump when the terms of use change, so every install accepts them again
 pub const TERMS_VERSION: u32 = 1;
@@ -1516,7 +1579,7 @@ impl AppConfig {
     /// (generation 1: RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes
     /// moved off the Action 3-6 digits onto the numpad; generation 2: the microphone moved
     /// from KeyV to KeyT and ChatPanel lost KeyT; generation 3: Gallery moved from KeyG to
-    /// KeyK), and add
+    /// KeyK; generation 4: quick emotes also take their top-row digit), and add
     /// defaults for any actions the saved table doesn't mention
     pub fn migrate_inputs(&mut self) {
         if self.inputs_generation < 1 {
@@ -1619,6 +1682,34 @@ impl AppConfig {
                 }
             }
         }
+        if self.inputs_generation < 4 {
+            let defaults = InputMapSerialized::default().0;
+            for (emote, numpad, digit) in QUICK_EMOTE_KEYS {
+                let emote = Action::System(emote);
+                let numpad = InputIdentifier::Key(numpad);
+                let digit = InputIdentifier::Key(digit);
+                // a quick emote still on its numpad default takes the digit too, unless an
+                // action that does not share the digit by default holds it; otherwise one
+                // press would fire both. The scene actions on the digits 1 to 4 share them:
+                // a quick emote plays only while the emotes wheel is open, and scenes get
+                // neither edge of a key pressed while it is
+                let digit_taken = self.inputs.0.iter().any(|(action, bindings)| {
+                    *action != emote
+                        && bindings.contains(&digit)
+                        && !defaults.iter().any(|(default_action, default_bindings)| {
+                            default_action == action && default_bindings.contains(&digit)
+                        })
+                });
+                if digit_taken {
+                    continue;
+                }
+                for (action, bindings) in self.inputs.0.iter_mut() {
+                    if *action == emote && *bindings == [numpad] {
+                        bindings.push(digit);
+                    }
+                }
+            }
+        }
         self.inputs_generation = self.inputs_generation.max(INPUTS_GENERATION);
         // ShowProfile is legacy (see the SystemAction variant): drop saved rows so the dead
         // action neither lingers in tables nor resurfaces anywhere.
@@ -1700,7 +1791,9 @@ impl AppConfig {
             | PermissionType::SetLocomotion
             | PermissionType::HideAvatarsNametags
             | PermissionType::DisableVoice
-            | PermissionType::OpenExplorerUi => PermissionValue::Allow,
+            | PermissionType::OpenExplorerUi
+            | PermissionType::Fetch
+            | PermissionType::Websocket => PermissionValue::Allow,
             _ => PermissionValue::Ask,
         }
     }
@@ -1899,6 +1992,9 @@ pub struct AudioSettings {
     pub avatar: i32,
     /// Whether [`Self::microphone_focus`] passes the client window's focus through.
     pub mute_mic_in_background: bool,
+    /// "Hear others": off is nearby voice off by the player's choice. Nobody nearby is heard and
+    /// the nearby mic stays closed. Calls are unaffected.
+    pub hear_nearby_voice: bool,
     /// The chosen audio input's device id; `None` uses the system default.
     pub microphone: Option<String>,
 }
@@ -1914,6 +2010,7 @@ impl Default for AudioSettings {
             system: 100,
             avatar: 100,
             mute_mic_in_background: true,
+            hear_nearby_voice: true,
             microphone: None,
         }
     }
@@ -1929,6 +2026,9 @@ impl AudioSettings {
         }
     }
     pub fn voice(&self) -> f32 {
+        if !self.hear_nearby_voice {
+            return 0.0;
+        }
         (self.voice * self.master) as f32 / 10_000.0
     }
     pub fn voice_chat(&self) -> f32 {
@@ -1975,11 +2075,6 @@ pub struct StageLight;
 /// alone.
 #[derive(Component)]
 pub struct ShadowlessLight;
-
-/// The camera that shows the lobby stage, drawn with no post-processing: the bloom setting
-/// leaves it alone.
-#[derive(Component)]
-pub struct StageCamera;
 
 /// The sun's cascades for a quality and a shadow distance, `None` when it casts no shadows. Low's
 /// one cascade stops at `SUN_LOW_MAX_DISTANCE`.
@@ -2510,23 +2605,41 @@ impl DialogPermit {
 }
 
 #[derive(Event, Clone)]
-pub struct SystemAudio(pub String);
+pub struct SystemAudio {
+    pub path: String,
+    /// Scales the System volume for this sound; 1 plays it as the setting has it.
+    pub volume: f32,
+}
+
+impl SystemAudio {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            volume: 1.0,
+        }
+    }
+
+    pub fn with_volume(mut self, volume: f32) -> Self {
+        self.volume = volume;
+        self
+    }
+}
 
 impl From<&str> for SystemAudio {
     fn from(value: &str) -> Self {
-        Self(value.to_owned())
+        Self::new(value)
     }
 }
 
 impl From<String> for SystemAudio {
     fn from(value: String) -> Self {
-        Self(value)
+        Self::new(value)
     }
 }
 
 impl From<&String> for SystemAudio {
     fn from(value: &String) -> Self {
-        Self(value.to_owned())
+        Self::new(value)
     }
 }
 
@@ -2565,6 +2678,11 @@ impl SceneImposterBake {
 #[derive(Resource, Default)]
 pub struct CursorLocks(pub HashSet<&'static str>);
 
+/// Present on a window whose display server is Wayland.
+/// Wayland compositors refuse unlocked cursor warps and exclusive fullscreen modes.
+#[derive(Component, Default, Debug)]
+pub struct WaylandWindow;
+
 /// The `CursorLocks` entry held while the pointer turns the camera.
 pub const CAMERA_CURSOR_LOCK: &str = "camera";
 
@@ -2573,24 +2691,32 @@ pub const CAMERA_CURSOR_LOCK: &str = "camera";
 pub struct EngineMovementControl {
     /// Non-empty means collision/clipping is disabled (e.g. "noclip" from /idnoclip)
     pub suppress_clipping: HashSet<&'static str>,
-    /// Non-empty means avatar physics movement systems are suppressed (e.g. "move_player_to" during interpolation)
+    /// Non-empty means avatar physics movement systems are suppressed (e.g. "player_move" during a
+    /// timed `movePlayerTo`). The controller scene's velocity and orientation are then ignored:
+    /// whoever holds the suppression moves the avatar, writes its `AvatarDynamicState::velocity`
+    /// and sets that velocity to zero when it lets go. The scene's animation still plays: the
+    /// holder tells the scene the velocity it applies (`AvatarMovementInfo`'s `actual_velocity`,
+    /// with no `requested_velocity`), and the scene animates the move from it.
     pub suppress_avatar_physics: HashSet<&'static str>,
     /// Scene-driven `AvatarMovement` is ignored (physics suppressed) until a tick
     /// initiated strictly after this time (engine dispatch clock, `last_sent` secs)
-    /// is received. Set by `movePlayerTo` when it imposes a facing, so the imposed
-    /// orientation survives until the controller scene reads the new transform and
-    /// echoes it back, rather than being clobbered by an in-flight stale tick.
+    /// is received. Set by `movePlayerTo` when it places the player (at once, or at the
+    /// end of a timed move), so no in-flight stale tick moves it from there, the
+    /// controller scene sees the placement as a move without a requested velocity, and
+    /// an imposed orientation survives until the scene reads the new transform and
+    /// echoes it back.
     pub accept_movement_after: f64,
-    /// Set by `movePlayerTo` (teleport or interpolation end): the scene deliberately
-    /// placed the player here, possibly inside a collider (sit-on-chair emotes).
-    /// While set, depenetration is not applied in x/z and the sweep ignores colliders
-    /// the player starts inside; movement is only clamped to not go deeper. Cleared
-    /// by `resolve_collisions` once no correction is required.
-    pub deliberate_penetration: bool,
-    /// While `deliberate_penetration` is set: the per-axis depenetration bounds
-    /// (min, max) relative to the current transform, refreshed each frame by
-    /// `resolve_collisions`. `min.axis > 0` means the eject direction is +axis.
-    pub penetration_bounds: (DVec3, DVec3),
+}
+
+impl EngineMovementControl {
+    /// The [`Self::suppress_avatar_physics`] entry a reload hold ([`Landing::Stay`]) keeps until
+    /// the player lands, so nothing moves the avatar from where it is held.
+    pub const RELOAD_HOLD: &'static str = "reload_hold";
+
+    /// Whether anything holds `suppress_avatar_physics`: the engine is moving the avatar itself.
+    pub fn avatar_physics_suppressed(&self) -> bool {
+        !self.suppress_avatar_physics.is_empty()
+    }
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -2697,10 +2823,46 @@ pub struct PlayerParcelChanged {
 /// than `scene_runner`) so lower-level crates like `comms` can read it; `scene_runner` re-exports it.
 #[derive(Component, Default, Debug)]
 pub struct OutOfWorld {
-    /// The name of the spawn point of the destination scene to be placed on, compared in
-    /// lowercase. Without one, or when the scene has none of that name, the scene's default spawn
-    /// points are used.
-    pub spawn_point: Option<String>,
+    pub landing: Landing,
+}
+
+impl OutOfWorld {
+    /// A landing on the destination scene's spawn point of this name.
+    pub fn at_spawn_point(spawn_point: Option<String>) -> Self {
+        Self {
+            landing: Landing::SpawnPoint(spawn_point),
+        }
+    }
+
+    /// The name of the spawn point this landing looks for.
+    pub fn spawn_point(&self) -> Option<&String> {
+        match &self.landing {
+            Landing::SpawnPoint(name) => name.as_ref(),
+            Landing::Stay(_) => None,
+        }
+    }
+
+    /// Whether the loading screen covers the wait: an arrival does, a hold in place does not.
+    pub fn shows_loading_screen(&self) -> bool {
+        !matches!(self.landing, Landing::Stay(_))
+    }
+}
+
+/// Where the player is placed once their scene can hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landing {
+    /// On a spawn point of the destination scene: the one of this name, compared in lowercase.
+    /// Without one, or when the scene has none of that name, the scene's default spawn points.
+    SpawnPoint(Option<String>),
+    /// Where a reload of the parcel scene under the player holds them: where they stood when it
+    /// started, or where a move during the hold took them.
+    Stay(Vec3),
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Self::SpawnPoint(None)
+    }
 }
 
 /// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
@@ -2718,7 +2880,7 @@ pub struct PhotoMode;
 
 /// The player is let back into the world (`OutOfWorld` removed), and why: the parcel scene is
 /// ready (or there is none), or it never will be and they go in regardless.
-#[derive(Event, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReturnedToWorld {
     SceneReady,
     /// the parcel scene hung past the not-responding timeout, errored or was unreachable
@@ -2818,6 +2980,8 @@ pub struct AudioEmitter {
     pub global: bool,
     pub seek_time: Option<f32>,
     pub ty: AudioType,
+    /// How the sound fades with its distance to the listener, unless `global`.
+    pub rolloff: Rolloff,
 }
 
 impl Default for AudioEmitter {
@@ -2831,7 +2995,141 @@ impl Default for AudioEmitter {
             global: false,
             seek_time: None,
             ty: AudioType::System,
+            rolloff: Rolloff::default(),
         }
+    }
+}
+
+impl AudioEmitter {
+    /// The sound's gain before its distance falloff and panning: its bus's slider times its own
+    /// volume (voices take the slider alone). A scene's sound plays only while the player is in
+    /// that scene.
+    pub fn source_volume(&self, settings: &AudioSettings, in_player_scene: bool) -> f32 {
+        match self.ty {
+            AudioType::Voice => settings.voice(),
+            AudioType::System => self.volume * settings.system(),
+            AudioType::Avatar => self.volume * settings.avatar(),
+            AudioType::Scene if in_player_scene => self.volume * settings.scene(),
+            AudioType::Scene => 0.0,
+        }
+    }
+}
+
+/// How a positioned sound's gain falls with its distance (metres) to the listener.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rolloff {
+    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds and streams.
+    #[default]
+    Quadratic,
+    /// An avatar's movement sounds: full volume within 1 m, `1 / d` beyond it to 32 m, then a
+    /// smooth fade to silence at 50 m.
+    InverseDistance,
+    /// A nearby player's voice: full volume within 3 m, half at 8 m, 3% at 14 m, silent from
+    /// 16 m, along a cubic curve through those points (see [`NEARBY_VOICE_CURVE`]).
+    NearbyVoice,
+}
+
+/// One point of [`NEARBY_VOICE_CURVE`]: a distance in metres, the gain there, and the slope (gain
+/// per metre) arriving at it and leaving it.
+struct CurvePoint {
+    distance: f32,
+    gain: f32,
+    slope_in: f32,
+    slope_out: f32,
+}
+
+const fn point(distance: f32, gain: f32, slope_in: f32, slope_out: f32) -> CurvePoint {
+    CurvePoint {
+        distance,
+        gain,
+        slope_in,
+        slope_out,
+    }
+}
+
+/// The gain of a nearby voice by distance. Between two points the gain is the cubic Hermite
+/// curve through their gains, leaving the first at its `slope_out` and arriving at the second at
+/// its `slope_in`; past the last point it stays at the last gain, which is zero.
+const NEARBY_VOICE_CURVE: [CurvePoint; 5] = [
+    point(0.0, 1.0, 0.0, 0.0),
+    point(3.0, 1.0, 0.0, 0.0),
+    point(8.0, 0.5, -0.15, -0.15),
+    point(14.0, 0.03, -0.04, -0.02),
+    point(16.0, 0.0, -0.01, 0.0),
+];
+
+impl Rolloff {
+    /// Metres within which [`Rolloff::InverseDistance`] plays at full volume.
+    const MIN_DISTANCE: f32 = 1.0;
+    /// Metres from which [`Rolloff::InverseDistance`] fades from `1 / d` to silence.
+    const FADE_DISTANCE: f32 = 32.0;
+    /// Metres from which [`Rolloff::InverseDistance`] is silent.
+    const MAX_DISTANCE: f32 = 50.0;
+
+    pub(crate) fn gain(self, distance: f32) -> f32 {
+        match self {
+            Rolloff::Quadratic => (1. - distance / 75.0).clamp(0., 1.).powi(2),
+            Rolloff::InverseDistance if distance >= Self::MAX_DISTANCE => 0.0,
+            Rolloff::InverseDistance if distance > Self::FADE_DISTANCE => Self::fade(distance),
+            Rolloff::InverseDistance => Self::MIN_DISTANCE / distance.max(Self::MIN_DISTANCE),
+            Rolloff::NearbyVoice => Self::nearby_voice(distance),
+        }
+    }
+
+    fn nearby_voice(distance: f32) -> f32 {
+        let last = &NEARBY_VOICE_CURVE[NEARBY_VOICE_CURVE.len() - 1];
+        // a distance that is not a number is silent, not loud
+        if distance.is_nan() || distance >= last.distance {
+            return last.gain;
+        }
+        let distance = distance.max(0.0);
+        for pair in NEARBY_VOICE_CURVE.windows(2) {
+            let (from, to) = (&pair[0], &pair[1]);
+            if distance <= to.distance {
+                let span = to.distance - from.distance;
+                let s = (distance - from.distance) / span;
+                let gain = Self::hermite(
+                    from.gain,
+                    span * from.slope_out,
+                    to.gain,
+                    span * to.slope_in,
+                    s,
+                );
+                return gain.clamp(0.0, 1.0);
+            }
+        }
+        last.gain
+    }
+
+    /// The fade from `1 / d` to silence: a cubic Hermite from `1 / 32` at 32 m to 0 at 50 m, its
+    /// slopes in gain per unit of `d / 50`. `START_SLOPE` is the slope of `1 / d` at 32 m
+    /// (`-50 / 32²`), so the fade joins `1 / d` without a kink. `END_SLOPE` is the tangent of the
+    /// curve's end at 50 m in the same units (about -0.002 gain per metre): the gain reaches zero
+    /// at 50 m still falling, so the sound ends there instead of lingering just above silence.
+    fn fade(distance: f32) -> f32 {
+        const START_SLOPE: f32 = -Rolloff::MIN_DISTANCE * Rolloff::MAX_DISTANCE
+            / (Rolloff::FADE_DISTANCE * Rolloff::FADE_DISTANCE);
+        const END_SLOPE: f32 = -0.098_127_85;
+        let span = Self::MAX_DISTANCE - Self::FADE_DISTANCE;
+        let tangent_scale = span / Self::MAX_DISTANCE;
+        let s = (distance - Self::FADE_DISTANCE) / span;
+        Self::hermite(
+            Self::MIN_DISTANCE / Self::FADE_DISTANCE,
+            tangent_scale * START_SLOPE,
+            0.0,
+            tangent_scale * END_SLOPE,
+            s,
+        )
+    }
+
+    /// The cubic Hermite curve at `s`, 0 to 1 along it, from `start` leaving at `start_tangent` to
+    /// `end` arriving at `end_tangent`; the tangents are per unit of `s`.
+    fn hermite(start: f32, start_tangent: f32, end: f32, end_tangent: f32, s: f32) -> f32 {
+        let (s2, s3) = (s * s, s * s * s);
+        (2. * s3 - 3. * s2 + 1.) * start
+            + (s3 - 2. * s2 + s) * start_tangent
+            + (-2. * s3 + 3. * s2) * end
+            + (s3 - s2) * end_tangent
     }
 }
 
@@ -3010,6 +3308,12 @@ pub struct MicState {
     /// Counts the mic opens the scene refused.
     #[serde(default)]
     pub refusals: u32,
+    /// The mic key opened the nearby mic, this time or the last; false when the HUD did.
+    #[serde(skip)]
+    opened_by_key: bool,
+    /// A press of the mic key is holding the nearby mic open.
+    #[serde(default)]
+    key_held: bool,
 }
 
 impl MicState {
@@ -3057,12 +3361,39 @@ impl MicState {
         self.refusals = self.refusals.wrapping_add(1);
     }
 
+    pub const fn opened_by_key(&self) -> bool {
+        self.opened_by_key
+    }
+
+    pub const fn key_held(&self) -> bool {
+        self.key_held
+    }
+
+    /// The mic key went down outside a call: it opens the nearby mic and holds it open until
+    /// [`MicState::key_up`].
+    pub fn key_down(&mut self) {
+        if !self.enabled {
+            self.opened_by_key = true;
+        }
+        self.enabled = true;
+        self.key_held = true;
+    }
+
+    pub fn key_up(&mut self) {
+        self.enabled = false;
+        self.key_held = false;
+    }
+
     /// Closing the mic is never refused.
     pub fn request_enabled(&mut self, enabled: bool) {
         if enabled && self.available && self.scene_blocked {
             self.refuse();
         }
-        self.enabled = self.available && !self.scene_blocked && enabled;
+        let open = self.available && !self.scene_blocked && enabled;
+        if open && !self.enabled {
+            self.opened_by_key = false;
+        }
+        self.enabled = open;
     }
 }
 
@@ -3103,7 +3434,10 @@ pub struct DebugInfo {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum GlobalCrdtStateUpdate {
-    Crdt(Vec<u8>, dcl_component::Localizer),
+    Crdt(
+        #[serde(with = "crate::rpc::binary_bytes")] Vec<u8>,
+        dcl_component::Localizer,
+    ),
     Time(TimeOfDay),
     /// Vertical FOV of the active camera, in radians. Pushed when the value
     /// changes (camera zoom etc.).
@@ -3123,6 +3457,13 @@ pub struct Clips {
 /// treat remote and local emotes differently read this instead of the comms type.
 #[derive(Component, Default, Debug, Clone, Copy)]
 pub struct ForeignAvatar;
+
+/// On a remote player hidden for being farther than the Max Avatars nearest. The avatar crate keeps
+/// it current; the player's visibility reads it as one more reason to hide, and the player's
+/// whole avatar (body, props, nametag, reactions) goes with it. Scene avatars never carry it: the
+/// setting limits the crowd of other players, not a scene's own content.
+#[derive(Component, Default, Debug, Clone, Copy)]
+pub struct BeyondMaxAvatars;
 
 // used for responses to scenes which require strict monotonic timestamps
 // by convention we use T = the protobuf struct containing the timestamp (e.g. PbPointerEventsResult, PbTriggerAreaResult)
@@ -3226,6 +3567,15 @@ impl ServerConfiguration {
         self.scenes_urn
             .as_ref()
             .is_some_and(|urns| !urns.is_empty())
+    }
+
+    /// The parcels of a project being developed (see [`CurrentRealm::is_local`]).
+    pub fn local_parcels(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.local_scene_parcels
+            .iter()
+            .flatten()
+            .filter_map(|parcel| IVec2Arg::from_str(parcel).ok())
+            .map(|IVec2Arg(parcel)| parcel)
     }
 }
 
@@ -3349,6 +3699,31 @@ pub struct DmPrivacyOf {
 #[derive(Asset, Debug, Clone, TypePath)]
 pub struct SceneJsFile(pub Arc<String>);
 
+impl SceneJsFile {
+    // Scene code travels as a `String` through the asset, the sidecar pipe and the web relay,
+    // so a wasm scene rides along as this marker plus base64.
+    const WASM_MARKER: &'static str = "\0asm:";
+
+    /// A scene's main file as loaded: javascript source, or a wasm module.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, std::string::FromUtf8Error> {
+        use base64::Engine;
+        if bytes.starts_with(b"\0asm") {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            return Ok(Self(Arc::new(format!("{}{encoded}", Self::WASM_MARKER))));
+        }
+        Ok(Self(Arc::new(String::from_utf8(bytes)?)))
+    }
+
+    /// The wasm module, when the scene is one.
+    pub fn wasm_module(&self) -> Option<Vec<u8>> {
+        use base64::Engine;
+        let encoded = self.0.strip_prefix(Self::WASM_MARKER)?;
+        base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()
+    }
+}
+
 /// Starts the `localStorage` root of a system scene (`scene_runner::initialize_scene::storage_root`).
 pub const SYSTEM_SCENE_STORAGE_PREFIX: &str = "system-scene.";
 
@@ -3370,6 +3745,101 @@ pub struct WorldPasswordPrompter(pub tokio::sync::mpsc::UnboundedSender<WorldPas
 mod tests {
     use super::*;
     use crate::inputs::CommonInputAction;
+
+    /// An avatar sound at the default volume keeps its level: the Avatar slider alone.
+    #[test]
+    fn an_avatar_sound_at_the_default_volume_plays_at_the_slider() {
+        let settings = AudioSettings {
+            avatar: 50,
+            ..Default::default()
+        };
+        let emitter = AudioEmitter {
+            ty: AudioType::Avatar,
+            ..Default::default()
+        };
+        assert_eq!(emitter.source_volume(&settings, false), 0.5);
+    }
+
+    #[test]
+    fn scene_sounds_keep_the_quadratic_rolloff() {
+        assert_eq!(AudioEmitter::default().rolloff, Rolloff::Quadratic);
+        for (distance, expected) in [(0.0, 1.0), (5.27, 0.864_404), (37.5, 0.25), (75.0, 0.0)] {
+            let gain = Rolloff::Quadratic.gain(distance);
+            assert!(
+                (gain - expected).abs() < 1e-5,
+                "{distance} m: {gain}, expected {expected}"
+            );
+        }
+    }
+
+    /// A nearby voice holds full volume to 3 m, is half at 8 m, 3% at 14 m and silent from 16 m,
+    /// falling smoothly between those points and never rising with distance.
+    #[test]
+    fn a_nearby_voice_fades_to_silence_at_16_m() {
+        for (distance, expected) in [
+            (0.0, 1.0),
+            (3.0, 1.0),
+            (8.0, 0.5),
+            (14.0, 0.03),
+            (16.0, 0.0),
+            (30.0, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NAN, 0.0),
+            (-1.0, 1.0),
+        ] {
+            let gain = Rolloff::NearbyVoice.gain(distance);
+            assert!(
+                (gain - expected).abs() < 1e-6,
+                "{distance} m: {gain}, expected {expected}"
+            );
+        }
+        let mut previous = 1.0;
+        for step in 0..=1700 {
+            let gain = Rolloff::NearbyVoice.gain(step as f32 * 0.01);
+            assert!(
+                (0.0..=1.0).contains(&gain) && gain <= previous + 1e-6,
+                "step {step}: {gain}"
+            );
+            previous = gain;
+        }
+    }
+
+    /// A movement sound plays at full volume within 1 m, fades as 1/d to 32 m, then smoothly to
+    /// silence at 50 m; 5.27 m is the default third-person camera's distance to the avatar's feet.
+    #[test]
+    fn a_movement_sound_fades_as_one_over_distance_to_silence_at_50_m() {
+        for (distance, expected) in [
+            (5.27, 1.0 / 5.27),
+            (0.5, 1.0),
+            (1.0, 1.0),
+            (25.0, 0.04),
+            (32.0, 0.031_25),
+            (40.0, 0.019_683_8),
+            (48.0, 0.003_980_1),
+            (50.0, 0.0),
+            (60.0, 0.0),
+        ] {
+            let gain = Rolloff::InverseDistance.gain(distance);
+            assert!(
+                (gain - expected).abs() < 1e-6,
+                "{distance} m: gain {gain}, expected {expected}"
+            );
+        }
+    }
+
+    /// The movement curve's fade leaves `1 / d` at 32 m on the same slope, `-1 / 32²` per metre.
+    /// The fade is a cubic in distance, so four samples 6 m apart fix it, and its slope at 32 m
+    /// is `(-11 f(32) + 18 f(38) - 9 f(44) + 2 f(50)) / 36`.
+    #[test]
+    fn the_movement_fade_leaves_one_over_distance_on_its_slope() {
+        let [at32, at38, at44, at50] = [32.0, 38.0, 44.0, 50.0].map(Rolloff::fade);
+        let slope = (-11. * at32 + 18. * at38 - 9. * at44 + 2. * at50) / 36.;
+        let expected = -Rolloff::MIN_DISTANCE / (32. * 32.);
+        assert!(
+            ((slope - expected) / expected).abs() < 5e-5,
+            "slope {slope} per metre at 32 m, expected {expected}"
+        );
+    }
 
     /// `--autopilot-walk-to` fails the run on these instead of standing still
     #[test]
@@ -3519,6 +3989,40 @@ mod tests {
     }
 
     #[test]
+    fn scaled_bloom_multiplies_the_whole_glow() {
+        let own = scatter_bloom(BLOOM_SCATTER);
+        let max_mip = 7.0;
+        let weights = |b: &bevy::core_pipeline::bloom::Bloom| {
+            let mut weight = 1.0;
+            (0..=7)
+                .map(|mip| {
+                    weight *= bevy_bloom_blend(b, mip as f32, max_mip);
+                    weight
+                })
+                .collect::<Vec<f32>>()
+        };
+        let base = weights(&own);
+        for scale in [0.0, 0.5, 1.5, 2.0] {
+            for (mip, (w, b)) in weights(&scaled_bloom(&own, scale))
+                .iter()
+                .zip(&base)
+                .enumerate()
+            {
+                assert!(
+                    (w - b * scale).abs() < 1e-5,
+                    "scale {scale}, mip {mip}: {w} vs {b}"
+                );
+            }
+        }
+        // capped where the composite reaches full weight
+        assert_eq!(scaled_bloom(&own, 4.0).intensity, 1.0);
+        assert_eq!(
+            weights(&scaled_bloom(&own, 4.0)),
+            weights(&scaled_bloom(&own, 2.0))
+        );
+    }
+
+    #[test]
     fn landscape_distance_from_config_is_clamped() {
         let from = |metres| LandscapeDistance::from_config(metres).0;
         assert_eq!(from(1000.0), 1000.0);
@@ -3567,6 +4071,7 @@ mod tests {
                 system: 20,
                 avatar: 10,
                 mute_mic_in_background: true,
+                hear_nearby_voice: true,
                 microphone: None,
             }
         );
@@ -3642,6 +4147,38 @@ mod tests {
         mic.request_enabled(true);
         assert!(mic.enabled);
         assert_eq!(mic.refusals, 1);
+    }
+
+    #[test]
+    fn hearing_off_silences_nearby_voice_at_any_volume() {
+        let mut audio = AudioSettings::default();
+        assert_eq!(audio.voice(), 1.0);
+        audio.hear_nearby_voice = false;
+        assert_eq!(audio.voice(), 0.0);
+        assert_eq!(audio.voice_chat(), 1.0, "calls are unaffected");
+    }
+
+    #[test]
+    fn the_mic_remembers_whether_the_key_opened_it() {
+        let mut mic = MicState {
+            available: true,
+            ..Default::default()
+        };
+        mic.key_down();
+        assert!(mic.enabled && mic.key_held && mic.opened_by_key);
+        mic.key_up();
+        assert!(!mic.enabled && !mic.key_held);
+        assert!(mic.opened_by_key, "the closing chime still follows the key");
+
+        mic.request_enabled(true);
+        assert!(mic.enabled && !mic.opened_by_key);
+        mic.key_down();
+        assert!(
+            mic.key_held && !mic.opened_by_key,
+            "a press with the mic open did not open it"
+        );
+        mic.key_up();
+        assert!(!mic.enabled && !mic.opened_by_key);
     }
 
     #[test]
@@ -4306,10 +4843,14 @@ mod tests {
         );
         // the legacy ShowProfile row is stripped, not merged back
         assert_eq!(get(&config, SystemAction::ShowProfile), None);
-        // quick emotes: old digit default remapped to the numpad, a rebind preserved
+        // quick emotes: old digit default remapped to the numpad, which then takes the digit
+        // beside it (generation 4); a rebind preserved
         assert_eq!(
             get(&config, SystemAction::QuickEmote3),
-            Some(vec![InputIdentifier::Key(KeyCode::Numpad3)])
+            Some(vec![
+                InputIdentifier::Key(KeyCode::Numpad3),
+                InputIdentifier::Key(KeyCode::Digit3)
+            ])
         );
         assert_eq!(
             get(&config, SystemAction::QuickEmote4),
@@ -4435,6 +4976,92 @@ mod tests {
         config.inputs_generation = INPUTS_GENERATION;
         config.migrate_inputs();
         assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+    }
+
+    #[test]
+    fn migrate_inputs_gives_quick_emotes_their_digit() {
+        let key = InputIdentifier::Key;
+        let scene_on =
+            |action: CommonInputAction, code: KeyCode| (Action::Scene(action), vec![key(code)]);
+
+        // on the numpad default: the digit joins it, for a digit a scene action shares by
+        // default (1 to 4) and for a free one alike
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote3, Some(KeyCode::Numpad3)),
+                (SystemAction::QuickEmote7, Some(KeyCode::Numpad7)),
+            ],
+        );
+        config
+            .inputs
+            .0
+            .push(scene_on(CommonInputAction::IaAction5, KeyCode::Digit3));
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::Numpad3), key(KeyCode::Digit3)]
+        );
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote7),
+            vec![key(KeyCode::Numpad7), key(KeyCode::Digit7)]
+        );
+        assert_eq!(config.inputs_generation, INPUTS_GENERATION);
+
+        // a rebound or unbound quick emote keeps what the player chose
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote3, Some(KeyCode::KeyX)),
+                (SystemAction::QuickEmote7, None),
+            ],
+        );
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::KeyX)]
+        );
+        assert_eq!(bindings_of(&config, SystemAction::QuickEmote7), vec![]);
+
+        // a digit the player gave another action stays that action's alone: a system action,
+        // or a scene action other than the one that shares the digit by default
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote7, Some(KeyCode::Numpad7)),
+                (SystemAction::Map, Some(KeyCode::Digit7)),
+                (SystemAction::QuickEmote2, Some(KeyCode::Numpad2)),
+            ],
+        );
+        config
+            .inputs
+            .0
+            .push(scene_on(CommonInputAction::IaPrimary, KeyCode::Digit2));
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote7),
+            vec![key(KeyCode::Numpad7)]
+        );
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote2),
+            vec![key(KeyCode::Numpad2)]
+        );
+
+        // a table already at this generation is left alone: a player may take the digit off
+        let mut config = input_table(4, &[(SystemAction::QuickEmote3, Some(KeyCode::Numpad3))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::Numpad3)]
+        );
+
+        // a table with no quick emote rows takes the defaults, both keys
+        let mut config = input_table(3, &[(SystemAction::Map, Some(KeyCode::KeyM))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote1),
+            vec![key(KeyCode::Numpad1), key(KeyCode::Digit1)]
+        );
     }
 
     #[test]

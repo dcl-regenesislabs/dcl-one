@@ -14,6 +14,7 @@ serde_json = { workspace = true }
 bevy = { workspace = true }
 anyhow = { workspace = true }
 common = { workspace = true }
+comms = { workspace = true }
 console = { workspace = true }
 bevy_console = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
@@ -22,6 +23,9 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 wallet = { workspace = true }
 system_bridge = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sysinfo = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

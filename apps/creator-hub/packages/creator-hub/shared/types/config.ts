@@ -3,6 +3,7 @@ import {
   DEFAULT_DEPENDENCY_UPDATE_STRATEGY,
   DEFAULT_PREVIEW_CLIENT,
   DEFAULT_RENDERER,
+  RENDERER,
 } from './settings';
 
 export const CURRENT_CONFIG_VERSION = 2;
@@ -45,7 +46,6 @@ export const DEFAULT_CONFIG: Config = {
       loadRawGltfs: false,
       client: DEFAULT_PREVIEW_CLIENT,
     },
-    experimental: false,
     renderer: DEFAULT_RENDERER,
     aiAssistant: true,
     exposeMcpServer: false,
@@ -93,6 +93,13 @@ export function dropGuiEditorSetting(settings: Partial<AppSettings> | undefined)
   }
 }
 
+/** Removes the retired `experimental` key, which used to gate the renderer choice, in place. */
+export function dropExperimentalSetting(settings: Partial<AppSettings> | undefined): void {
+  if (settings) {
+    delete (settings as Record<string, unknown>).experimental;
+  }
+}
+
 /** Removes the retired "Compress Assets" keys that stored configs still carry, in place. */
 export function dropCompressAssetsSettings(settings: Partial<AppSettings> | undefined): void {
   if (!settings) return;
@@ -107,6 +114,15 @@ export function promoteAiAssistantSetting(settings: Partial<AppSettings> | undef
   if (settings && !settings.aiAssistantPromoted) {
     settings.aiAssistant = true;
     settings.aiAssistantPromoted = true;
+  }
+}
+
+/** Switches the renderer to Bevy once, in place, on merged settings not yet promoted. A
+ * creator can still go back to Babylon from Settings. */
+export function promoteBevyRenderer(settings: Partial<AppSettings> | undefined): void {
+  if (settings && !settings.bevyRendererPromoted) {
+    settings.renderer = RENDERER.BEVY;
+    settings.bevyRendererPromoted = true;
   }
 }
 

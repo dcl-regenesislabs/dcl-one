@@ -6,14 +6,19 @@ License 2.0 (`LICENSE` at the root of this workspace); the licence applies to th
 Copyright Decentraland.
 
 `tooling/lobby-stage-assets.py` converts the lobby stage: each model becomes one GLB holding its
-own textures, and the pictures are re-encoded (JPEG) or resized. They are otherwise unchanged.
+own textures, and the pictures are re-encoded (JPEG), resized or copied. They are otherwise
+unchanged.
 
 | Files | Source in unity-explorer, under `Explorer/Assets/` |
 |---|---|
 | `candle03.glb`, `candle04.glb`, `pumpkin1.glb` … `pumpkin4.glb` | the Halloween props and their textures (`DCL/LobbyStage/Props/Halloween`) |
 | `rock01.glb` … `rock03.glb` | the stylized rocks (`DCL/Landscape/Assets/Rocks`) and their textures (`DCL/Landscape/Assets/Textures`); the smoothness, metallic and emission values come from the rock materials in `DCL/Landscape/Assets/GPUI/Rocks` |
 | `podium.glb` | the character preview platform (`DCL/Character/CharacterPreview/Assets/PreviewPlatform`) |
-| `halloween_backdrop.jpg`, `game_world_backdrop.jpg`, `ground.jpg` | the lobby's backgrounds and ground (`DCL/Lobby/Textures`) |
+| `xmas_tree.glb`, `gift_pile_a.glb` … `gift_pile_c.glb`, `ornament_red.glb`, `ornament_green.glb`, `ornament_yellow.glb`, `bells.glb`, `fireplace.glb` | the Holidays props, with their materials and textures (`DCL/LobbyStage/Props/Holidays`) |
+| `fire_glow.png` | the Holidays fire particles' glow (`DCL/LobbyStage/Props/Holidays/Materials/FireGlow_Holidays.png`), copied |
+| `halloween_backdrop.jpg`, `game_world_backdrop.jpg`, `holidays_backdrop.jpg`, `ground.jpg` | the lobby's backgrounds and ground (`DCL/Lobby/Textures`) |
+| `holidays_window_mask.png` | the Holidays background's window mask (`DCL/Lobby/Textures/Holidays26_WindowMask.png`), copied |
+| `snow.png` | the window snow's flakes (`DCL/LobbyStage/Materials/LobbyStage_Snow.png`), copied |
 | `blob_shadow.png` | the radial glow (`Textures/Common/RadialGlow.png`), baked to one grey channel |
 | `sky/horizon_noise.png` | the stylized skybox's horizon noise (`DCL/StylizedSkybox/Textures/Noise4.png`), halved to 1024 a side, the size Unity imports it at, and stored as its one grey channel |
 | `sky/clouds_overhead.png`, `sky/clouds_low.png`, `sky/clouds_cumulus.png` | the stylized skybox's cloud strips (`DCL/StylizedSkybox/Textures/Clouds/SkyboxCloudsOverhead_V2.png`, `SkyboxCloudsLow_V2.png`, `SkyboxCloudsCumulus_V2.png`), reduced from 4096 by 512 to 1024 by 128 (bicubic, each channel on its own, wrapping around the seam) |

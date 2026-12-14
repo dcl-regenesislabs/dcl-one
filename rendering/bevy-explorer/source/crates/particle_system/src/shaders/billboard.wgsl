@@ -1,5 +1,6 @@
-// Quad orientation: camera-facing (BILLBOARD), along the velocity (FACE_TRAVEL), or the
-// particle's own rotation. `velocity` is in world space.
+// Quad orientation: camera-facing (BILLBOARD) and turned by the particle's roll in the
+// screen plane, along the velocity (FACE_TRAVEL), or the particle's own rotation.
+// `velocity` is in world space.
 #import "embedded://particle_system/shaders/common.wgsl"::{Particle, quat_rotate}
 
 struct QuadAxes {
@@ -22,12 +23,20 @@ fn quad_axes(p: Particle, velocity: vec3<f32>, world_from_local: mat4x4<f32>, wo
             axes.right = right / right_len;
         }
     }
-#else ifndef BILLBOARD
+#else
+#ifdef BILLBOARD
+    // a positive roll turns clockwise on screen
+    let c = cos(p.roll);
+    let s = sin(p.roll);
+    axes.right = view_right * c - view_up * s;
+    axes.up = view_right * s + view_up * c;
+#else
     axes.right = quat_rotate(p.rotation, vec3(1.0, 0.0, 0.0));
     axes.up = quat_rotate(p.rotation, vec3(0.0, 1.0, 0.0));
 #ifndef WORLD_SPACE
     axes.right = normalize((world_from_local * vec4(axes.right, 0.0)).xyz);
     axes.up = normalize((world_from_local * vec4(axes.up, 0.0)).xyz);
+#endif
 #endif
 #endif
     return axes;

@@ -113,9 +113,10 @@ describe("One list: a private list is never rendered to another account", () => 
     expect(m.shop.requests.some((r) => r.url.pathname.endsWith("/picks"))).toBe(false);
   });
 
-  it("lists are the Marketplace's: signed out, a list link goes to the overview without reading the list", async () => {
+  it("a list link is anyone's with the rollout on, once signed in: signed out, it asks to sign in and reads nothing", async () => {
     const m = mountShop({ path: "/shop/my-favorites/list-private", who: "signedOut", routes: [{ method: "GET", path: /^\/v1\/lists\/list-private$/, reply: () => ({ status: 401, body: { ok: false, message: "unauthorized" } }) }] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
+    expect(await screen.findByText("Get Started")).toBeInTheDocument();
+    expect(m.router.state.location.pathname).toBe("/shop/my-favorites/list-private");
     expect(m.shop.requests.some((r) => r.url.pathname.startsWith("/v1/lists"))).toBe(false);
   });
 
@@ -174,7 +175,7 @@ describe("One list: a private list is never rendered to another account", () => 
 
   it("the default list is never shown as someone else's", async () => {
     const m = mountShop({ path: `/shop/my-favorites/${DEFAULT_LIST_ID}`, who: "signedOut", routes: [{ method: "GET", path: /^\/v1\/lists\/[^/]+$/, reply: () => ({ body: { ok: true, data: LISTS[0] } }) }] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
+    expect(await screen.findByText("Get Started")).toBeInTheDocument();
     expect(m.shop.requests.some((r) => r.url.pathname.endsWith("/picks"))).toBe(false);
   });
 });
@@ -184,7 +185,9 @@ describe("loading states", () => {
     const { PENDING } = await import("@/features/shop/market/testing");
     const pending = (path: RegExp, method = "GET"): FakeRoute => ({ method, path, reply: PENDING });
     let view = mountShop({ path: "/shop/my-items", who: "web3", routes: [pending(/^\/v1\/nfts$/), pending(/^\/v3\/catalog\/importable$/)] });
-    expect(await screen.findByText("Loading your wearables…")).toBeInTheDocument();
+    // My Items loads as the catalogue does: skeleton cards in its grid, announced as loading.
+    const owned = await screen.findByRole("status", { name: "Loading your wearables…" });
+    expect(within(owned).getAllByTestId("skeleton-card").length).toBeGreaterThan(0);
     view.unmount();
     view = mountShop({ path: "/shop/rankings", who: "web3", routes: [pending(/^\/v1\/volume\//), pending(/^\/v1\/rankings\//)] });
     expect(await screen.findByText("Loading rankings…")).toBeInTheDocument();

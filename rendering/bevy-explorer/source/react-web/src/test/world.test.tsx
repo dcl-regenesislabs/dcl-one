@@ -69,4 +69,13 @@ describe('world domain', () => {
     h.driver.emit({ kind: 'mic', enabled: true, available: true })
     expect(h.session().mic).toMatchObject({ enabled: true, available: true })
   })
+
+  it('the mic stream says whether the mic key holds the mic open', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    h.driver.emit({ kind: 'mic', enabled: true, available: true, keyHeld: true })
+    expect(h.session().mic.keyHeld).toBe(true)
+    h.driver.emit({ kind: 'mic', enabled: true, available: true })
+    expect(h.session().mic.keyHeld).toBe(false)
+  })
 })

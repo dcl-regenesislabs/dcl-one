@@ -96,7 +96,11 @@ export type BevyRealmSupervisionEvent =
 // project arrive; filter by `path`. Shared for the same reason as the events above.
 export const PROJECT_ASSETS_CHANGED_EVENT = 'project.assetsChanged';
 
-export type ProjectAssetsChangedEvent = { path: string };
+export type ProjectAssetsChangedEvent = {
+  path: string;
+  /** The changed catalog files since the last event, relative to `path` and `/`-separated. */
+  files?: string[];
+};
 
 // The editor's own scene save reached the disk in a watched project: the composite or
 // scene.json was written. The title bar's save status turns to "saved" on it. Events for
@@ -201,6 +205,7 @@ export interface MobileDebugBroadcastResult {
 
 export interface Ipc {
   'electron.getEnvOverride': () => Env | null;
+  'electron.isEnvFromArgument': () => boolean;
   'electron.getUserDataPath': () => string;
   'electron.getDefaultScenesPath': () => string;
   'electron.getAppVersion': () => Promise<string>;
@@ -234,6 +239,7 @@ export interface Ipc {
     verifier: string,
   ) => Promise<{ status: number; body: string }>;
   'electron.openExternal': (url: string) => Promise<void>;
+  'electron.relaunch': () => void;
   'electron.openDeepLink': (url: string) => Promise<boolean>;
   'electron.logDeployment': (entry: DeploymentLogEntry) => Promise<void>;
   'electron.logRendererError': (entry: RendererErrorLogEntry) => Promise<void>;
@@ -305,6 +311,7 @@ export interface Ipc {
   'analytics.getProjectId': (path: string) => Promise<string>;
   'feedback.send': (report: FeedbackReport) => Promise<FeedbackDelivery>;
   'npm.install': (path: string, packages?: string[]) => Promise<void>;
+  'npm.updateUnguardedProtocol': (path: string) => Promise<boolean>;
   'npm.getOutdatedDeps': (path: string, packages?: string[]) => Promise<Outdated>;
   'npm.getContextFiles': (path: string) => Promise<void>;
   'skills.getProjectStatus': (path: string) => Promise<SkillsUpdateStatus>;

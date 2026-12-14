@@ -6,7 +6,7 @@
 
 Outputs (stdout as JSON, and GITHUB_OUTPUT when set): `run` (true or false), `reason`, `sha` (the
 commit whose suite runs, checked out by the job), `web_artifact` and `web_run_id` (the web app to
-download, from tooling/benchmark-inputs.py's artifact search), and `pr` (the pull request number,
+download from Bevy Explorer / CI), and `pr` (the pull request number,
 or empty). `suite-changed` writes `changed` (true or false) instead.
 
 - `pull_request`: the `labeled` event of the RUN_LABEL label on a pull request of this repository
@@ -23,7 +23,6 @@ or empty). `suite-changed` writes `changed` (true or false) instead.
 - `workflow_dispatch`: `inputs.sha`'s suite, with the web app its CI run built, or main's newest
   when that run built none (a commit that changes the suite alone); else main's newest.
 """
-import importlib.util
 import json
 import os
 import re
@@ -33,9 +32,10 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-_spec = importlib.util.spec_from_file_location('benchmark_inputs', Path(__file__).resolve().parent / 'benchmark-inputs.py')
-bench = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bench)
+WORKFLOW = '.github/workflows/bevy-explorer-ci.yml'
+RUNS_PATH = 'actions/workflows/bevy-explorer-ci.yml/runs'
+SHA = re.compile(r'[0-9a-f]{40}')
+WEB_ARTIFACT = re.compile(r'bevy-explorer-web-[0-9a-f]{40}')
 
 # What the workflow's `pull_request` trigger lists for the suite's own checks: the suite, the
 # workflow and its tooling.
@@ -48,6 +48,11 @@ DEFAULT_WAIT_SECONDS = 5400
 DEFAULT_POLL_SECONDS = 30
 # How long a CI run may take to appear after the push: past it, the commit started none.
 START_SECONDS = 180
+
+
+def api(path):
+    """Read JSON from the GitHub REST API through gh."""
+    return json.loads(subprocess.check_output(['gh', 'api', '--method', 'GET', path], timeout=60))
 
 
 def api_delete(path):
@@ -64,11 +69,17 @@ def unlabel(repo, pr):
     api_delete(f'repos/{repo}/issues/{pr}/labels/{quote(RUN_LABEL, safe="")}')
 
 
+def web_artifacts(repo, run_id, require_complete=False):
+    data = api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100')
+    if require_complete and data['total_count'] != len(data['artifacts']):
+        raise ValueError(f'run {run_id} has more artifacts than one page lists')
+    return [row for row in data['artifacts'] if WEB_ARTIFACT.fullmatch(row['name'])]
+
+
 def web_app_of(repo, run_id):
     """The run's web app artifact: (name, 'kept'), (name, 'expired') or (None, 'none'). Expired
     artifacts are told apart from a run that built none: a pull request's web app is kept 7 days."""
-    data = bench.api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100')
-    rows = [row for row in data['artifacts'] if re.fullmatch(re.escape(bench.WEB) + '-[0-9a-f]{40}', row['name'])]
+    rows = web_artifacts(repo, run_id)
     kept = [row for row in rows if not row['expired']]
     if kept:
         return kept[0]['name'], 'kept'
@@ -85,7 +96,7 @@ def changes_suite(repo, pr):
     """Whether the pull request changes a file under SUITE_PATHS (its files, a page at a time)."""
     page = 1
     while True:
-        files = bench.api(f'repos/{repo}/pulls/{pr}/files?per_page=100&page={page}')
+        files = api(f'repos/{repo}/pulls/{pr}/files?per_page=100&page={page}')
         if any(entry['filename'].startswith(SUITE_PATHS) for entry in files):
             return True
         if len(files) < 100:
@@ -93,27 +104,34 @@ def changes_suite(repo, pr):
         page += 1
 
 
+def ci_runs(repo, query, events):
+    runs = api(f'repos/{repo}/{RUNS_PATH}?{query}&per_page=100')['workflow_runs']
+    return [run for run in runs if run['path'] == WORKFLOW and run['event'] in events
+            and (run.get('head_repository') or {}).get('full_name') == repo]
+
+
+def successful_ci(run):
+    return run['status'] == 'completed' and run['conclusion'] == 'success' and SHA.fullmatch(run['head_sha'])
+
+
 def newest_main(repo):
     """Main's newest successful push run that still has its web app: (artifact name, run), or None."""
-    found = bench.search(repo, bench.base_runs(repo, ''), (bench.WEB,))
-    if bench.WEB not in found:
-        return None
-    name, run, _ = found[bench.WEB]
-    return name, run
+    for run in ci_runs(repo, 'branch=main&event=push&status=success', ('push',)):
+        if run['head_branch'] == 'main' and successful_ci(run):
+            names = {row['name'] for row in web_artifacts(repo, run['id'], require_complete=True) if not row['expired']}
+            if len(names) == 1:
+                return names.pop(), run
+    return None
 
 
 def run_of(repo, sha):
-    runs = bench.api(f'repos/{repo}/{bench.RUNS_PATH}?head_sha={sha}&status=success&per_page=100')['workflow_runs']
-    runs = [run for run in runs if bench.ci_run(run, repo, ('push', 'pull_request', 'workflow_dispatch'))
-            and run['head_sha'] == sha]
-    return runs[0] if runs else None
+    runs = ci_runs(repo, f'head_sha={sha}&status=success', ('push', 'pull_request', 'workflow_dispatch'))
+    return next((run for run in runs if run['head_sha'] == sha and successful_ci(run)), None)
 
 
 def ci_runs_of(repo, sha, events):
     """The commit's Bevy Explorer / CI runs from this repository, newest first, whatever their state."""
-    runs = bench.api(f'repos/{repo}/{bench.RUNS_PATH}?head_sha={sha}&per_page=100')['workflow_runs']
-    return [run for run in runs if run['path'] == bench.WORKFLOW and run['event'] in events and run['head_sha'] == sha
-            and (run.get('head_repository') or {}).get('full_name') == repo]
+    return [run for run in ci_runs(repo, f'head_sha={sha}', events) if run['head_sha'] == sha]
 
 
 class StillRunning(Exception):
@@ -191,7 +209,7 @@ def resolve(event_name, event, repo, wait=None):
     if event_name in ('schedule', 'workflow_dispatch'):
         sha = ((event.get('inputs') or {}).get('sha') or '').strip()
         if sha:
-            if not bench.SHA.fullmatch(sha):
+            if not SHA.fullmatch(sha):
                 raise ValueError('sha must be a full 40-character commit hash')
             run = run_of(repo, sha)
             if not run:

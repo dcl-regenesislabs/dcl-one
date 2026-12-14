@@ -76,8 +76,8 @@ impl LegacyProducer {
         candidates.sort_by(|a, b| a.address.cmp(&b.address));
         self.published.retain(|address, old| {
             if candidates
-                .iter()
-                .any(|c| &c.address == address && c.link.id == old.link.id)
+                .binary_search_by(|c| c.address.as_str().cmp(address.as_str()))
+                .is_ok_and(|i| candidates[i].link.id == old.link.id)
             {
                 return true;
             }
@@ -102,6 +102,7 @@ impl LegacyProducer {
             }
             false
         });
+        let mut allocated = false;
         // One bounded batch belongs to the feed job; no allocation spawns a task.
         // Lost nextval responses consume ordering metadata, never room authority.
         let missing: Vec<_> = candidates
@@ -109,6 +110,7 @@ impl LegacyProducer {
             .filter(|candidate| !self.published.contains_key(&candidate.address))
             .collect();
         if state.outbox.is_linked() && !missing.is_empty() {
+            allocated = true;
             use futures::StreamExt;
             self.cursor %= missing.len();
             let count = missing.len().min(
@@ -145,8 +147,14 @@ impl LegacyProducer {
                 }
             }
         }
+        drop(missing);
         // Allocation may have awaited while a newer heartbeat replaced the retained sample.
-        for candidate in state.registry.legacy_candidates() {
+        let candidates = if allocated {
+            state.registry.legacy_candidates()
+        } else {
+            candidates
+        };
+        for candidate in candidates {
             let Some(current) = self.published.get_mut(&candidate.address) else {
                 continue;
             };
@@ -209,6 +217,7 @@ mod tests {
         let state = crate::archipelago::build_state(
             Settings::for_tests(),
             shared,
+            std::sync::Arc::new(crate::interfaces::test_support::RecordedLogins::default()),
             &crate::jobs::Jobs::new(),
         )
         .await

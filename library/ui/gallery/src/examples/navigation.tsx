@@ -1,20 +1,29 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Button,
+  Footer,
+  FooterChevron,
   GeneralAudio,
+  GeneralExit,
   GeneralControls,
   GeneralFilters,
   GeneralGraphics,
   MenusDelete,
+  MenusPlayer,
+  MenusQuitIconOutline,
   MenusNotifications,
   MenusTranslate,
   NavBar,
   NavCreditsBalance,
   NavMenuItem,
+  NavArrow,
+  TextArrow,
   NavMenuTab,
   NavNotificationsButton,
   NavProfileButton,
   SearchBar,
+  SectionSubnav,
+  sectionField,
   ShopCart,
   Tabs,
   TabsBar,
@@ -224,7 +233,7 @@ function stay(event: MouseEvent) {
   if ((event.target as Element).closest('a')) event.preventDefault()
 }
 
-function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'pill' }) {
+function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'plain' | 'pill' }) {
   const [selected, setSelected] = useState('wearables')
   return (
     <TabsBar label={`${variant} tabs`} variant={variant}>
@@ -237,6 +246,28 @@ function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'pill
           onClick={() => setSelected(id)}
         />
       ))}
+    </TabsBar>
+  )
+}
+
+function PillIconTabsDemo() {
+  const [selected, setSelected] = useState('unique')
+  return (
+    <TabsBar label="NAMEs" variant="pillIcon">
+      <Tabs
+        variant="pillIcon"
+        icon={<GeneralFilters size={24} aria-hidden="true" />}
+        label="Unique NAME"
+        selected={selected === 'unique'}
+        onClick={() => setSelected('unique')}
+      />
+      <Tabs
+        variant="pillIcon"
+        icon={<GeneralGraphics size={24} aria-hidden="true" />}
+        label="Resale NAME"
+        selected={selected === 'resale'}
+        onClick={() => setSelected('resale')}
+      />
     </TabsBar>
   )
 }
@@ -303,6 +334,24 @@ function RouteTabsBarDemo({
   )
 }
 
+function SectionSubnavDemo({ washed }: { washed: boolean }) {
+  const [activeId, setActiveId] = useState('collections')
+  return (
+    <div className={`${layout.sectionField} ${sectionField}`} onClick={stay}>
+      <SectionSubnav pageField={false} washed={washed}>
+        <TabsBar
+          mode="navigation"
+          page="create"
+          label="Section tabs"
+          items={routeItems}
+          activeId={activeId}
+          onSelect={setActiveId}
+        />
+      </SectionSubnav>
+    </div>
+  )
+}
+
 const routeItems = [
   { id: 'overview', label: 'Overview', href: '#overview' },
   { id: 'collections', label: 'Collections', href: '#collections' },
@@ -310,6 +359,55 @@ const routeItems = [
 ]
 
 export const navigationEntries: GalleryEntry[] = [
+  {
+    name: 'Footer',
+    group: 'Navigation',
+    summary:
+      'The web footer. Below 991px the link columns become an accordion with one section open at a time, so compare widths.',
+    components: ['Footer', 'FooterChevron'],
+    examples: [
+      {
+        id: 'default',
+        title: 'Columns, social links, legal links and the slots',
+        render: () => (
+          <Footer
+            logo={<strong style={{ color: 'white', fontSize: 32 }}>Decentraland</strong>}
+            newsletter={<p style={{ color: 'white' }}>Newsletter slot</p>}
+            columns={[
+              {
+                id: 'start',
+                title: 'Getting started',
+                links: [
+                  { label: 'Download', href: '#download' },
+                  { label: 'Contact support', href: '#help' }
+                ]
+              },
+              {
+                id: 'resources',
+                title: 'Resources',
+                links: [
+                  { label: 'Blog', href: '#blog' },
+                  { label: 'Docs', href: 'https://docs.decentraland.org' }
+                ]
+              }
+            ]}
+            menuLabel="Menu"
+            connectLabel="Connect"
+            legal={[
+              { label: 'Privacy Policy', href: '#privacy' },
+              { label: 'Terms of Use', href: '#terms' }
+            ]}
+            language={
+              <span style={{ color: 'white' }}>
+                English <FooterChevron />
+              </span>
+            }
+            copyright="© 2026 Decentraland"
+          />
+        )
+      }
+    ]
+  },
   {
     name: 'NavBar',
     group: 'Navigation',
@@ -452,11 +550,11 @@ export const navigationEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'variants',
-        title: 'Underline, compact and pill',
+        title: 'Underline, compact, plain and pill',
         note: 'Click or use the arrow keys to select a tab.',
         render: () => (
           <div className={layout.stack}>
-            {(['underline', 'compact', 'pill'] as const).map((variant) => (
+            {(['underline', 'compact', 'plain', 'pill'] as const).map((variant) => (
               <TabsVariantDemo key={variant} variant={variant} />
             ))}
           </div>
@@ -523,6 +621,12 @@ export const navigationEntries: GalleryEntry[] = [
       { id: 'compact', title: 'Panel, compact', render: () => <PanelTabsDemo variant="compact" /> },
       { id: 'pill', title: 'Panel, pill', render: () => <PanelTabsDemo variant="pill" /> },
       {
+        id: 'pill-icon',
+        title: 'Panel, pill with an icon',
+        note: "The design system's pill-icon-text (product=web, md), as the Shop's NAMEs pills draw it.",
+        render: () => <PillIconTabsDemo />
+      },
+      {
         id: 'vertical',
         title: 'Panel, pill, vertical',
         note: 'A column from 1024px, where Up and Down also move between the tabs; narrower, the tabs wrap onto rows that keep Left and Right only.',
@@ -551,6 +655,22 @@ export const navigationEntries: GalleryEntry[] = [
           />
         )
       }
+    ]
+  },
+  {
+    name: 'SectionSubnav',
+    group: 'Navigation',
+    summary:
+      "A section's sub nav under the Sites top bar, shared by the Shop and Create, over the section's violet field.",
+    components: ['SectionSubnav'],
+    examples: [
+      {
+        id: 'washed',
+        title: 'Washed, at rest',
+        note: 'The wash deepens once the page scrolls past 24px. On a page, pageField paints the field behind the whole layout.',
+        render: () => <SectionSubnavDemo washed />
+      },
+      { id: 'plain', title: 'Without the wash', render: () => <SectionSubnavDemo washed={false} /> }
     ]
   },
   {
@@ -615,12 +735,45 @@ export const navigationEntries: GalleryEntry[] = [
               { kind: 'header', name: 'Aria', tag: '#a3f1', address: '0x1234567890abcdef1234' },
               { kind: 'separator' },
               { label: 'View profile' },
+              {
+                label: 'Make owner',
+                disabledReason: 'Ownership can only be transferred to users who own a NAME.'
+              },
               { kind: 'toggle', label: 'Mute', checked: true },
               { kind: 'title', label: 'Sort by' },
               { kind: 'option', label: 'Newest', checked: true },
               { kind: 'option', label: 'Oldest', checked: false },
               { kind: 'separator' },
               { label: 'Block', danger: true }
+            ]}
+          />
+        )
+      },
+      {
+        id: 'profile',
+        title:
+          "The player's own menu, as the Explorer Annex's me-panel draws it: the profile header and the panel surface",
+        render: () => (
+          <ContextMenu
+            aria-label="Profile menu"
+            surface="panel"
+            width={270}
+            items={[
+              {
+                kind: 'header',
+                type: 'profile',
+                name: 'Mojito',
+                verified: true,
+                nameColor: '#5cc7c7',
+                address: '0x10e7f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6ca7a92',
+                inviteLink:
+                  'https://decentraland.org/invite/0x10e7f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6ca7a92'
+              },
+              { kind: 'separator' },
+              { label: 'Profile', icon: <MenusPlayer size={20} /> },
+              { kind: 'separator' },
+              { label: 'Sign Out', icon: <MenusQuitIconOutline size={20} /> },
+              { label: 'Exit', icon: <GeneralExit size={20} />, danger: true }
             ]}
           />
         )
@@ -743,7 +896,7 @@ export const navigationEntries: GalleryEntry[] = [
     name: 'PagedRail',
     group: 'Navigation',
     summary:
-      'A row of cards paged a whole page at a time, with arrows on hover or focus and a dot per page.',
+      "A row of cards paged a whole page at a time, with the HUD's arrows on hover or focus and a dot per page, or Figma's pagination-carrousel.",
     components: ['PagedRail'],
     examples: [
       {
@@ -773,6 +926,24 @@ export const navigationEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'carrousel',
+        title: "Figma's pagination-carrousel: dots, controls, then reveal",
+        note: 'With dots, a NavArrow sits over each edge of the cards from 768px up and hides at its end. With controls, the NavArrows sit beside the dots in one pill and turn disabled at their ends. Reveal, the in-world Shop’s, draws the dots alone and turns them into the controls while the row is hovered or holds focus, and always on a screen with no hover. All page as many cards as fit.',
+        render: () => (
+          <div className={`${layout.railRoom} ${layout.rows}`}>
+            <PagedRail pagination="dots" perPage="fit" gap={8}>
+              {railCards(8)}
+            </PagedRail>
+            <PagedRail pagination="controls" perPage="fit" gap={8}>
+              {railCards(8)}
+            </PagedRail>
+            <PagedRail pagination="reveal" perPage="fit" gap={8}>
+              {railCards(8)}
+            </PagedRail>
+          </div>
+        )
+      },
+      {
         id: 'fits',
         title: 'Every card fits: no arrows and no dots',
         render: () => (
@@ -786,6 +957,47 @@ export const navigationEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'NavArrow',
+    group: 'Navigation',
+    summary:
+      'The round previous and next arrow a carousel or a rail draws over or beside its cards.',
+    components: ['NavArrow'],
+    examples: [
+      {
+        id: 'variants',
+        title: 'Filled and transparent, on desktop, on mobile and responsive',
+        note: 'The rail decides when an arrow shows and where it sits; disabled keeps the native button behavior. The responsive row is the mobile arrow below 768px and the desktop one from 768px up: change the canvas width to see it.',
+        render: () => <NavArrowExample />
+      }
+    ]
+  },
+  {
+    name: 'TextArrow',
+    group: 'Navigation',
+    summary: 'A text link with a chevron: a section\'s "See all" or a page\'s "Back".',
+    components: ['TextArrow'],
+    examples: (['desktop', 'mobile', 'responsive'] as const).map((viewport) => ({
+      id: viewport,
+      title: viewport === 'desktop' ? 'Desktop' : viewport === 'mobile' ? 'Mobile' : 'Responsive',
+      note:
+        viewport === 'desktop'
+          ? 'Hover a link to see its hover state.'
+          : viewport === 'mobile'
+            ? 'The mobile link is taller and has no hover state.'
+            : 'The mobile height below 768px and the desktop one from 768px up: change the canvas width to see it.',
+      render: () => (
+        <div className={layout.stack}>
+          {(['sm', 'lg'] as const).map((size) => (
+            <div key={size} className={layout.row}>
+              <TextArrow href="#" label="See all" size={size} viewport={viewport} />
+              <TextArrow href="#" label="Back" arrow="start" size={size} viewport={viewport} />
+            </div>
+          ))}
+        </div>
+      )
+    }))
+  },
+  {
     name: 'Pager',
     group: 'Navigation',
     summary: 'Previous and next arrows around a window of page numbers.',
@@ -793,8 +1005,14 @@ export const navigationEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'variants',
-        title: 'The two variants, on the third of nine pages',
+        title: 'The two HUD variants, on the third of nine pages',
         render: () => <PagerExample />
+      },
+      {
+        id: 'catalogue',
+        title: 'The web catalogue, on the first of twelve pages',
+        note: 'It shows seven page slots where they fit, then five, then a counter between the mobile arrows: narrow the canvas to see each.',
+        render: () => <CataloguePagerExample />
       }
     ]
   },
@@ -806,8 +1024,9 @@ export const navigationEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'appearances',
-        title: 'The two appearances, on the second of four pages',
-        note: 'Press a dot to move the current page. The plain look is the one decentraland.org draws under its carousels.',
+        title:
+          'The default and plain appearances, and the yellow tone, on the second of four pages',
+        note: "Press a dot to move the current page. The plain look is the one decentraland.org draws under its carousels. The yellow tone is the Explorer loading screen's.",
         render: () => <PaginationDotsExample />
       }
     ]
@@ -838,6 +1057,49 @@ function PaginationDotsExample() {
           label="Plain pages"
         />
       </div>
+      <div className={layout.strip}>
+        <PaginationDots
+          appearance="lobby"
+          tone="yellow"
+          count={4}
+          current={page}
+          onSelect={setPage}
+          label="Yellow pages"
+        />
+      </div>
+    </div>
+  )
+}
+
+function NavArrowExample() {
+  return (
+    <div className={layout.rows}>
+      {(['desktop', 'mobile', 'responsive'] as const).map((viewport) => (
+        <div key={viewport} className={layout.strip}>
+          {(['filled', 'none'] as const).map((appearance) => (
+            <span key={appearance} style={{ display: 'inline-flex', gap: 8 }}>
+              <NavArrow
+                direction="left"
+                appearance={appearance}
+                viewport={viewport}
+                aria-label={`Previous, ${appearance}, ${viewport}`}
+              />
+              <NavArrow
+                direction="right"
+                appearance={appearance}
+                viewport={viewport}
+                aria-label={`Next, ${appearance}, ${viewport}`}
+              />
+            </span>
+          ))}
+          <NavArrow
+            direction="right"
+            viewport={viewport}
+            disabled
+            aria-label={`Next, disabled, ${viewport}`}
+          />
+        </div>
+      ))}
     </div>
   )
 }
@@ -854,4 +1116,10 @@ function PagerExample() {
       </div>
     </div>
   )
+}
+
+function CataloguePagerExample() {
+  const [page, setPage] = useState(0)
+  // Not a strip: the pager takes the canvas's width, which picks its layout.
+  return <Pager variant="catalogue" page={page} count={12} onChange={setPage} />
 }

@@ -155,9 +155,11 @@
   padding: 24px 16px 16px;
   border: 0;
   border-radius: 24px;
-  background: rgba(21, 21, 21, 0.4);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  /* Figma's credits-card (platform=web, size=lg): Transparencies/Black 20 under a 25px backdrop blur, inside a 2px
+     Gradients/Light Rainbow border. */
+  background: var(--dcl-transparencies-black-20, rgba(0, 0, 0, 0.2));
+  -webkit-backdrop-filter: blur(12.5px);
+  backdrop-filter: blur(12.5px);
   color: var(--sc-white);
   font: inherit;
   cursor: pointer;
@@ -182,7 +184,7 @@
 }
 
 .shop-credits__pack::before {
-  padding: 1px;
+  padding: 2px;
   background: var(--sc-flare);
 }
 
@@ -220,28 +222,15 @@
 }
 
 .shop-credits__badge {
+  /* The library's featured Tag (Figma's featured-tag), centred on the card's top edge as credits-card draws its
+     Recommended. */
   position: absolute;
-  top: -18px;
+  top: -15px;
   left: 50%;
-  transform: translateX(-50%);
   z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 12px 6px 8px;
-  border-radius: 50px;
-  background: var(--sc-flare);
-  font-size: 20px;
-  font-weight: 500;
-  line-height: 24px;
-  color: var(--sc-white);
+  padding: 0 var(--dcl-space-8, 8px);
+  transform: translateX(-50%);
   white-space: nowrap;
-}
-
-.shop-credits__star {
-  width: 24px;
-  height: 24px;
-  flex: none;
 }
 
 .shop-credits__pack-top {
@@ -250,7 +239,6 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  padding-top: 32px;
 }
 
 .shop-credits__pack-heading {
@@ -314,10 +302,10 @@
   justify-content: center;
   margin-top: auto;
   width: 100%;
-  height: 56px;
+  height: 48px;
   padding: 0 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--dcl-bg-hover, rgba(255, 255, 255, 0.1));
   font-size: 15px;
   font-weight: 700;
   line-height: 24px;
@@ -921,15 +909,10 @@
     padding: 8px;
     border-radius: 16px;
   }
+  /* featured-tag is 24px high on mobile. */
   .shop-credits__badge {
-    top: -9px;
-    padding: 4px 8px;
-    font-size: 12px;
-    line-height: 18px;
-  }
-  .shop-credits__star {
-    width: 18px;
-    height: 18px;
+    top: -12px;
+    height: 24px;
   }
   .shop-credits__pack-top {
     padding-top: 24px;

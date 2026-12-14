@@ -190,10 +190,18 @@ pub fn canonical_message_id(id: &str) -> Option<String> {
     Some(chat_message_id(sender.as_h160()?, timestamp))
 }
 
+/// Only a reaction accepted from local input carries conversation participation.
+#[derive(Clone, Copy, Debug)]
+pub enum ReactionOrigin {
+    Local { participated: Option<bool> },
+    Received,
+}
+
 /// A reaction added or removed, by the local user or a peer. `channel` is "Nearby" or the DM
 /// partner's wallet.
 #[derive(Event, Debug, Clone)]
 pub struct ChatReactionEvent {
+    pub origin: ReactionOrigin,
     pub channel: String,
     pub message_id: String,
     pub emoji: String,

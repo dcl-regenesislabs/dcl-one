@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, fireEvent, render } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ScrollThumb } from './ScrollThumb'
+import { ScrollThumb, type ScrollThumbProps } from './ScrollThumb'
 
 // jsdom lays nothing out: the scroller's heights are set by hand, as a browser would measure them.
 function sized(el: HTMLElement, view: number, content: number): void {
@@ -20,6 +22,23 @@ function Scroller({ swap }: { swap: { current: (long: boolean) => void } }) {
       <ScrollThumb target={ref} length={50} />
     </div>
   )
+}
+
+function Plain({ tone }: Pick<ScrollThumbProps, 'tone'>) {
+  const ref = useRef<HTMLDivElement>(null)
+  return (
+    <div>
+      <div ref={ref} data-testid="scroller" />
+      <ScrollThumb target={ref} length={50} tone={tone} />
+    </div>
+  )
+}
+
+/** A 50px pill on a 100px track over 400px of content, 100px of it in view. */
+function overflowing(scroller: HTMLElement, track: HTMLElement): void {
+  sized(scroller, 100, 400)
+  Object.defineProperty(track, 'clientHeight', { configurable: true, value: 100 })
+  fireEvent.scroll(scroller)
 }
 
 /** Records what is observed, and lets a test report a resize. */
@@ -153,5 +172,94 @@ describe('ScrollThumb', () => {
     await act(async () => swap.current(false))
     await act(async () => {})
     expect(observer!.targets.has(list)).toBe(false)
+  })
+
+  it('draws the web and dark tones with their own classes and keeps the outline as the base', () => {
+    for (const tone of ['web', 'dark', 'solid'] as const) {
+      const { container, unmount } = render(<Plain tone={tone} />)
+      const track = container.querySelector('[aria-hidden="true"]') as HTMLElement
+      expect(track).toHaveAttribute('data-tone', tone)
+      expect(track.classList.contains(tone)).toBe(true)
+      unmount()
+    }
+    const { container } = render(<Plain />)
+    const track = container.querySelector('[aria-hidden="true"]') as HTMLElement
+    expect(['web', 'dark', 'solid', 'outline'].filter((tone) => track.classList.contains(tone))).toEqual([])
+  })
+
+  it('moves the pill with a scroll that does not come from it, such as the keyboard', () => {
+    const { getByTestId, container } = render(<Plain tone="web" />)
+    const scroller = getByTestId('scroller')
+    const thumb = container.querySelector('[aria-hidden="true"] > span') as HTMLElement
+    overflowing(scroller, thumb.parentElement!)
+    expect(thumb.style.transform).toBe('translateY(0px)')
+    scroller.scrollTop = 300
+    fireEvent.scroll(scroller)
+    expect(thumb.style.transform).toBe('translateY(50px)')
+    scroller.scrollTop = 150
+    fireEvent.scroll(scroller)
+    expect(thumb.style.transform).toBe('translateY(25px)')
+  })
+
+  it('ignores a press that is not the main button and a move of another pointer', () => {
+    const { getByTestId, container } = render(<Plain tone="web" />)
+    const scroller = getByTestId('scroller')
+    const thumb = container.querySelector('[aria-hidden="true"] > span') as HTMLElement
+    const track = thumb.parentElement!
+    overflowing(scroller, track)
+
+    fireEvent.pointerDown(track, { button: 2, pointerId: 1, clientY: 90 })
+    fireEvent.pointerMove(track, { pointerId: 1, clientY: 95 })
+    expect(scroller.scrollTop).toBe(0)
+
+    fireEvent.pointerDown(thumb, { button: 0, pointerId: 1, clientY: 10 })
+    fireEvent.pointerMove(track, { pointerId: 2, clientY: 40 })
+    expect(scroller.scrollTop).toBe(0)
+    fireEvent.pointerCancel(track, { pointerId: 1 })
+    fireEvent.pointerMove(track, { pointerId: 1, clientY: 40 })
+    expect(scroller.scrollTop).toBe(0)
+  })
+
+  it('takes no press and stays hidden while everything fits', () => {
+    const { getByTestId, container } = render(<Plain tone="web" />)
+    const scroller = getByTestId('scroller')
+    const thumb = container.querySelector('[aria-hidden="true"] > span') as HTMLElement
+    const track = thumb.parentElement!
+    sized(scroller, 100, 100)
+    Object.defineProperty(track, 'clientHeight', { configurable: true, value: 100 })
+    fireEvent.scroll(scroller)
+    expect(thumb.style.visibility).toBe('hidden')
+    expect(track.hasAttribute('data-scrolls')).toBe(false)
+    fireEvent.pointerDown(track, { button: 0, pointerId: 1, clientY: 90 })
+    fireEvent.pointerMove(track, { pointerId: 1, clientY: 95 })
+    expect(scroller.scrollTop).toBe(0)
+  })
+
+  it('stops following the scroller once it unmounts', () => {
+    const { getByTestId, container, unmount } = render(<Plain tone="web" />)
+    const scroller = getByTestId('scroller')
+    const thumb = container.querySelector('[aria-hidden="true"] > span') as HTMLElement
+    overflowing(scroller, thumb.parentElement!)
+    unmount()
+    scroller.scrollTop = 300
+    expect(() => fireEvent.scroll(scroller)).not.toThrow()
+    expect(thumb.style.transform).toBe('translateY(0px)')
+  })
+})
+
+describe('ScrollThumb stylesheet', () => {
+  // A bundle can carry this stylesheet again after a host's, so its default inset must lose to any host class.
+  const css = readFileSync(join(process.cwd(), 'components/ScrollThumb/ScrollThumb.module.css'), 'utf8')
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`)
+    return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+  }
+
+  it('should keep the default top and bottom inset out of the class selector', () => {
+    expect(block('.root')).not.toMatch(/\b(top|bottom)\s*:/)
+  })
+
+  it('should give the default inset no specificity', () => {
+    expect(block(':where(.root)')).toMatch(/top: 0;[\s\S]*bottom: 0;/)
   })
 })

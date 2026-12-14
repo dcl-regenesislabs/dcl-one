@@ -61,6 +61,12 @@ pub fn normalized_point(x: f32, y: f32) -> Result<Vec2, String> {
     }
 }
 
+/// A three-number flag (`--position X Y Z`, declared with `num_args = 3`, so clap has given it
+/// exactly three) as a point, or `None` when the flag is not given.
+pub fn point_flag(values: &Option<Vec<f32>>) -> Option<[f32; 3]> {
+    values.as_deref().map(|v| [v[0], v[1], v[2]])
+}
+
 /// Hundredths, finer than anything a click or a scene can tell, so replies stay short.
 pub fn round(v: f32) -> f64 {
     (f64::from(v) * 100.0).round() / 100.0

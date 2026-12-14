@@ -8,6 +8,9 @@
 //! collection it covers (the collections mirror), and the manager is asked
 //! at creation whether it accepts the coupon contract, at which signature
 //! indexes it stands and what the coupon's slot already holds.
+//! The `coupon-sync` job ([`sync`], `COUPONS_SYNC_UPSTREAM_URL`) stores the
+//! coupons creators signed on another marketplace through the same checks,
+//! the signature standing in for the signed fetch.
 //! `shop.coupon_state` is the manager's answer as last read: the
 //! `coupon-state-refresh` job re-reads the live and upcoming coupons every
 //! `MARKETPLACE_COUPON_REFRESH_INTERVAL_SECS` over `TRADE_RPC_URLS` (the
@@ -28,6 +31,7 @@ pub mod favorites;
 pub mod merkle;
 pub mod schema;
 pub mod signature;
+pub mod sync;
 pub mod types;
 
 #[cfg(test)]
@@ -44,7 +48,7 @@ use chrono::Utc;
 use serde::Serialize;
 
 pub use chain::{ChainReadError, CouponChainReader, RpcCouponChainReader};
-pub use component::{CouponsComponent, to_coupon, validate_creation};
+pub use component::{CouponsComponent, JobAdmission, Prepared, to_coupon, validate_creation};
 pub use contracts::{CouponContracts, CouponMarketplace, coupon_contracts, find_coupon_contracts};
 pub use errors::CouponError;
 pub use schema::validate_creation_schema;
@@ -102,7 +106,7 @@ fn coupon_error_response(e: CouponError) -> Response {
             );
             response
         }
-        CouponError::Db(_) | CouponError::Internal(_) => {
+        CouponError::Db(_) | CouponError::Internal(_) | CouponError::Fenced(_) => {
             tracing::error!(error = %message, "coupon request failed");
             error_response(500, COULD_NOT_CREATE.to_string())
         }
@@ -237,16 +241,20 @@ pub async fn get_coupon(State(state): State<SharedState>, Path(id): Path<String>
     }
 }
 
-/// Attaches `coupon-state-refresh` when an RPC endpoint serves a coupon
-/// chain: one bounded batch of the due coupons per tick.
-pub fn spawn_job(state: &Arc<MarketplaceState>, jobs: &Jobs) {
-    let served = state
+/// Whether a `TRADE_RPC_URLS` entry serves a chain that has coupon contracts.
+pub(crate) fn serves_a_coupon_chain(state: &MarketplaceState) -> bool {
+    state
         .settings
         .market
         .trade_rpc_urls
         .iter()
-        .any(|(chain, _)| !coupon_contracts(chain).is_empty());
-    if !served {
+        .any(|(chain, _)| !coupon_contracts(chain).is_empty())
+}
+
+/// Attaches `coupon-state-refresh` when an RPC endpoint serves a coupon
+/// chain: one bounded batch of the due coupons per tick.
+pub fn spawn_job(state: &Arc<MarketplaceState>, jobs: &Jobs) {
+    if !serves_a_coupon_chain(state) {
         tracing::info!(
             "no TRADE_RPC_URLS entry serves a coupon chain: coupon-state-refresh is off; stored coupon states stay as last read"
         );

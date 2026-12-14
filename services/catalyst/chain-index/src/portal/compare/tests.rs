@@ -535,3 +535,57 @@ async fn a_stop_keeps_the_complete_pages_already_read() {
     assert_eq!(f.stopped, Some(Stop::Irreducible));
     assert_eq!(f.common_upper, None);
 }
+
+#[tokio::test]
+async fn a_single_address_retries_a_size_rejection_by_splitting_topic_alternatives() {
+    let (origin, seen) = fake(vec![
+        status(413, "", "{\"error\":\"too large\"}"),
+        ok_ndjson(&[
+            json!({"header": header_line(110), "logs": [log_line(0, A, &[T0, T0])]}),
+            json!({"header": header_line(150)}),
+        ]),
+        ok_ndjson(&[
+            json!({"header": header_line(110), "logs": [log_line(1, A, &[T0, T1])]}),
+            json!({"header": header_line(150)}),
+        ]),
+    ])
+    .await;
+    let reader = PortalReader::new(&origin, "polygon-mainnet", None, 100.0).unwrap();
+    let groups = [group(&[A], json!([T0, [T0, T1]]))];
+    let f = fetch(&reader, 101, 150, &filters(&groups).unwrap(), 0).await;
+    assert_eq!(f.stopped, None);
+    assert_eq!(f.common_upper, Some(150));
+    assert_eq!(f.logs.len(), 2);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    let original: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(
+        original["logs"],
+        json!([{"address":[A],"topic0":[T0],"topic1":[T0,T1]}])
+    );
+    for (sent, topic) in seen[1..].iter().zip([T0, T1]) {
+        let body: serde_json::Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(
+            body["logs"],
+            json!([{"address":[A],"topic0":[T0],"topic1":[topic]}])
+        );
+    }
+}
+
+#[tokio::test]
+async fn persistent_size_rejections_stop_at_the_split_depth() {
+    let responses = (0..=MAX_SPLIT_DEPTH)
+        .map(|_| status(413, "", "too large"))
+        .collect();
+    let (origin, seen) = fake(responses).await;
+    let reader = PortalReader::new(&origin, "polygon-mainnet", None, 100.0).unwrap();
+    let alternatives: Vec<_> = (0..(2 << MAX_SPLIT_DEPTH)).map(h).collect();
+    let groups = [group(&[A], json!([alternatives]))];
+    let fetched = fetch(&reader, 101, 150, &filters(&groups).unwrap(), 0).await;
+    assert_eq!(fetched.stopped, Some(Stop::Irreducible));
+    assert_eq!(fetched.common_upper, None);
+    let sends = reader.sends();
+    assert_eq!(sends.pages, 1);
+    assert_eq!(sends.retries, MAX_SPLIT_DEPTH as usize);
+    assert_eq!(seen.lock().unwrap().len(), 1 + MAX_SPLIT_DEPTH as usize);
+}

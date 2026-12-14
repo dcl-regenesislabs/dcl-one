@@ -116,13 +116,41 @@ fn packing_respects_every_limit_and_splitting_halves_the_batch() {
             .iter()
             .all(|b| b.len() <= MAX_LOG_REQUESTS)
     );
-    // Halving: the batch by requests, one request by its addresses, then irreducible.
+    // Halving: split by requests first, then by the largest address or topic list.
     let (l, r) = split(&many[..4]).unwrap();
     assert_eq!((l.len(), r.len()), (2, 2));
     let one = &f.requests(4)[..1];
     let (l, r) = split(one).unwrap();
     assert_eq!((l[0].address.len(), r[0].address.len()), (2, 2));
     assert!(split(&many[..1]).is_none());
+}
+
+#[test]
+fn bisection_preserves_wildcards_and_stops_at_singletons() {
+    let request = LogRequest {
+        address: vec!["a".into(), "b".into(), "c".into()],
+        topic0: Some(vec![T0.into()]),
+        topic1: None,
+        topic2: Some(vec![T0.into(), T1.into()]),
+        topic3: None,
+    };
+    let (left, right) = request.bisect().unwrap();
+    assert_eq!(left.address, ["a"]);
+    assert_eq!(right.address, ["b", "c"]);
+    let (first, second) = left.bisect().unwrap();
+    for (half, topic) in [(first, T0), (second, T1)] {
+        assert_eq!(
+            half,
+            LogRequest {
+                address: vec!["a".into()],
+                topic2: Some(vec![topic.into()]),
+                ..request.clone()
+            }
+        );
+        assert!(half.bisect().is_none());
+    }
+    // Address and topic2 now both have two values.
+    assert_eq!(right.bisect().unwrap().0.address, right.address);
 }
 
 #[test]

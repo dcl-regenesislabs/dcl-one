@@ -71,6 +71,23 @@ reports. The spec's realm fails the files' first GETs.
 `bin/`, `node_modules/` and the other build outputs are ignored. The `.glb`, `.png`, `.jpg` and
 `.webm` assets are in Git LFS.
 
+## Placed colliders
+
+`placed-colliders`, parcel `0,30`, spawn at `(8, 0, 2)`: the cases of a player that is inside a
+collider without having walked into it, in the workspace but not in `SCENES`, so without a
+reference. Seven tiles in a row at z = 5 each start a case on the stage at `(8, 0, 11)` when the
+player stands on them: `level` (x 1.5, a mound with a sloping side built around the feet 0.5 s
+after `movePlayerTo` resolves), `step` (x 3.7, a box 0.28 m high built the same way), `seat`
+(x 5.9, the player moved into a seat), `pooled` (x 8.1, a mound moved around the feet in the tick of the
+`movePlayerTo`), `floor` (x 10.3, the player moved 5 cm into a slab), `platform` (x 12.5, a rising
+platform that puts its `MeshCollider` again every tick) and `cancel` (x 14.7, a 6 s `movePlayerTo`
+into a mound, cancelled with a movement key). None may launch the player. It logs
+`placed-colliders ready`, then `placed-colliders case=<name> start` and, 10 s later or when the
+next case starts, `placed-colliders case=<name> peakY=<m> finalY=<m>`, the player's highest and
+last height. Walking off the stage, `level`, `pooled` and `cancel` peak at 0.4 or less, `step` at
+0.28 and `seat` at 0.9 or less; `floor` peaks and ends at 0.2 and `platform` at 3.2. Drive it with
+`pnpm run drive --scene scenes/placed-colliders`, `/walk_player_to` and `/scene_logs`.
+
 ## Environment components
 
 [`environment`](environment/README.md), parcel `0,24`, authors the root Skybox, Sun and
@@ -96,7 +113,7 @@ values left to right. Boards 7 and 8 also use boxes, planes, cylinders, cones an
 | 5 | albedo alpha under blend, unset and opaque modes; `alphaTest` thresholds; every transparency mode on a texture with alpha; blend over other values; the deprecated PBR `alphaTexture`. A black and a white tile sit behind every sphere |
 | 6 | albedo texture and tint, `bumpTexture`, wrap, tiling, offset and filter modes, unlit colour, texture and `alphaTexture`, `castShadows`, a sphere without a Material and one with an empty PBR material |
 | 7 | which way up a texture sits on each shape; wrap and filter modes on images used by one cell each; `bumpTexture` on each shape; the emissive rules (texture without a colour, a black colour, a colour over an albedo texture, an empty `src`); lit and unlit grey ramps |
-| 8 | `bumpTexture` on planes, a sphere and a box rolled about the board's normal, which brings each axis of the normal map under the sun; a glTF cube as it is and with SDK materials put on it through `GltfNodeModifiers`; glTF cubes with emissive materials of their own |
+| 8 | `bumpTexture` on planes, a sphere and a box rolled about the board's normal, which brings each axis of the normal map under the sun; a glTF cube as it is and with SDK materials put on it through `GltfNodeModifiers`; glTF cubes with emissive materials of their own; two glTF quads that reference one image file, one with a repeat sampler and one with a clamp sampler |
 
 Each board has a virtual camera on its normal, 11.5 m out, so two clients at the same board
 render the same frame. The scene starts at board 1; E goes to the next board and F to the
@@ -109,7 +126,8 @@ no light, so the sun and sky of each client at the fixed noon light the boards.
 `assets/checker-*.png` files are 16 px checkers with one dark corner cell. The
 `assets/cube-*.glb` files are generated unit cubes with normals and uvs and no tangents: one
 plain, and six black ones whose material emits (a factor of 0.25, 0.5 and 1, orange, the lava
-texture, and `KHR_materials_emissive_strength` 4).
+texture, and `KHR_materials_emissive_strength` 4). The `assets/quad-*.gltf` files are unit quads with uvs
+from 0 to 2 that reference `assets/orientation.png` by uri and differ only in their sampler.
 
 To compare clients, build it (`pnpm run build-scenes material-fidelity`) and deploy the folder
 to a world, adding the world's name to a copy of `scene.json`.

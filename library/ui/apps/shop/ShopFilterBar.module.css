@@ -1,18 +1,20 @@
+/* The design's shop-results-bar (New Shop 2026): the count in body/sm text/secondary, the active filters as
+   filter-chips space/8 apart, "Clear all" in body/sm-strong System/Blue Light 1, then the 240px search (show-search)
+   and Sort by (dropdown-secondary), space/12 apart, space/16 over the grid. */
 @layer dcl.components {
   .root {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 20px;
+    gap: var(--dcl-space-12);
+    margin-bottom: var(--dcl-space-16);
   }
   .count {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
     order: 1;
     margin: 0;
-    color: var(--dcl-text-primary);
-    font-weight: 400;
-    font-size: 14px;
-    line-height: 1.43;
+    color: var(--dcl-text-secondary);
+    line-height: 20px;
     white-space: nowrap;
   }
   .shimmer {
@@ -27,38 +29,38 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--dcl-space-8);
   }
   .clear:focus-visible {
-    outline: 2px solid var(--dcl-brand-purple);
+    outline: 2px solid var(--dcl-system-blue-light-1);
     outline-offset: 2px;
   }
+  /* space/12 after the last chip: the chips' space/8 and 4px more. */
   .clear {
-    padding: 0 4px;
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    margin-inline-start: var(--dcl-space-4);
+    padding: 0;
     border: 0;
+    border-radius: 2px;
     background: none;
-    color: var(--dcl-text-secondary);
-    font: inherit;
-    font-weight: 500;
-    font-size: 12px;
-    line-height: 1.43;
-    text-decoration: underline;
+    color: var(--dcl-system-blue-light-1);
     white-space: nowrap;
     cursor: pointer;
   }
   .clear:hover {
-    color: var(--dcl-text-primary);
+    text-decoration: underline;
   }
   .right {
     order: 4;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--dcl-space-12);
     margin-left: auto;
   }
 
+  /* Sort by (dropdown-secondary) hugs its label and value. */
   .sort {
-    width: 144px;
+    flex: none;
     max-width: 100%;
   }
   .mobileFilter:not([data-inline]) {
@@ -66,8 +68,8 @@
     margin-bottom: 20px;
   }
   .search {
-    flex: 0 1 405px;
-    min-width: 200px;
+    flex: 0 0 240px;
+    min-width: 0;
   }
 
   @media (max-width: 900px) {
@@ -75,7 +77,6 @@
       flex: 0 0 auto;
       font-size: 12px;
       line-height: 1;
-      color: var(--dcl-text-secondary);
     }
     .chips {
       order: 4;
@@ -93,9 +94,6 @@
       flex: 1 1 auto;
       min-width: 130px;
       margin-right: 0;
-    }
-    .sort {
-      width: 108px;
     }
     .mobileFilter {
       display: block;

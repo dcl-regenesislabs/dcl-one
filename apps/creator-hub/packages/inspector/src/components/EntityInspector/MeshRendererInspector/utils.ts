@@ -18,8 +18,15 @@ export const fromMeshRenderer = (value: PBMeshRenderer): MeshRendererInput => {
     case 'plane':
       return { mesh: MeshType.MT_PLANE, uvs: getUvs(value.mesh.plane) };
     case 'box':
+      return { mesh: MeshType.MT_BOX, uvs: getUvs(value.mesh.box) };
+    case 'gltf':
+      return {
+        mesh: MeshType.MT_GLTF,
+        gltfSrc: value.mesh.gltf.gltfSrc,
+        name: value.mesh.gltf.name,
+      };
     default:
-      return { mesh: MeshType.MT_BOX, uvs: getUvs(value.mesh?.box) };
+      return { mesh: MeshType.MT_BOX, uvs: getUvs(undefined) };
   }
 };
 
@@ -44,6 +51,13 @@ export const toMeshRenderer = (value: MeshRendererInput): PBMeshRenderer => {
           plane: { uvs: [] },
         },
       };
+    case MeshType.MT_GLTF:
+      return {
+        mesh: {
+          $case: MeshType.MT_GLTF,
+          gltf: { gltfSrc: value.gltfSrc ?? '', name: value.name ?? '' },
+        },
+      };
     case MeshType.MT_BOX:
     default:
       return {
@@ -59,7 +73,11 @@ export function isValidInput(): boolean {
   return true;
 }
 
-export const SHAPES = mapSelectFieldOptions(MeshType);
+// A glTF mesh has no editor: the shape is listed only for an entity that already has one.
+export const GLTF_SHAPE = { value: MeshType.MT_GLTF, label: 'Gltf' };
+export const SHAPES = mapSelectFieldOptions(MeshType).filter(
+  shape => shape.value !== MeshType.MT_GLTF,
+);
 
 function getUvs(value?: Record<string, unknown> & { uvs?: number[] }) {
   return (value?.uvs || []).join(',');

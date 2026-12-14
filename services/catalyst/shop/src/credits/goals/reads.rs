@@ -33,8 +33,8 @@ async fn enroll_with_clock(
             "User must be subscribed to notifications with a valid email",
         ));
     }
-    sqlx::query("INSERT INTO credits.wallets(address,has_started_program) VALUES($1,true) ON CONFLICT(address) DO UPDATE SET has_started_program=true")
-        .bind(address).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO credits.wallets(address,has_started_program,enrolled_at) VALUES($1,true,$2) ON CONFLICT(address) DO UPDATE SET has_started_program=true,enrolled_at=COALESCE(credits.wallets.enrolled_at,EXCLUDED.enrolled_at)")
+        .bind(address).bind(clock()).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM credits.program_opt_outs WHERE address=$1")
         .bind(address)
         .execute(&mut *tx)

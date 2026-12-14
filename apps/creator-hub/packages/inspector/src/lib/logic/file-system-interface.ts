@@ -26,6 +26,10 @@ export function createFileSystemInterface(storage: Storage): FileSystemInterface
     async readFile(filePath: string): Promise<Buffer> {
       return storage.readFile(normalizePath(filePath));
     },
+    readFileRange: storage.readFileRange
+      ? (filePath: string, offset: number, length: number) =>
+          storage.readFileRange!(normalizePath(filePath), offset, length)
+      : undefined,
     async writeFile(filePath: string, content: Buffer): Promise<void> {
       return storage.writeFile(normalizePath(filePath), content);
     },

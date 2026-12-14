@@ -1,0 +1,144 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  /* The heights come from Button's size table (`--button-height`), so both follow one source. */
+  .root {
+    composes: sized from '../Button/buttonSize.module.css';
+    --toggle-icon: 20px;
+    --toggle-padding: var(--dcl-space-12);
+    --toggle-fill: var(--dcl-transparencies-white-10);
+    --toggle-hover: var(--dcl-transparencies-white-20);
+    /* Figma's bg/pressed, white at 5 %, has no token. */
+    --toggle-pressed: rgb(255 255 255 / 5%);
+    --toggle-color: var(--dcl-neutrals-snow);
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dcl-space-8);
+    min-height: var(--button-height);
+    max-width: 100%;
+    margin: 0;
+    padding: 0 var(--toggle-padding);
+    border: 0;
+    border-radius: var(--dcl-radius-md);
+    background: var(--toggle-fill);
+    color: var(--toggle-color);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-md-strong);
+    font-weight: 600;
+    line-height: 1.25;
+    /* Figma: button labels are always upper case, in every product and size. */
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 100ms ease-out,
+      color 100ms ease-out;
+  }
+
+  .root[data-size='xl'] {
+    --toggle-icon: 24px;
+    --toggle-padding: var(--dcl-space-24);
+  }
+
+  .root[data-size='lg'] {
+    --toggle-icon: 24px;
+    --toggle-padding: var(--dcl-space-16);
+  }
+
+  .root[data-size='sm'] {
+    --toggle-padding: var(--dcl-space-8);
+    font-size: var(--dcl-font-size-body-sm);
+  }
+
+  .root[data-product='web'][aria-pressed='true'] {
+    --toggle-fill: var(--dcl-neutrals-snow);
+    --toggle-hover: var(--dcl-neutrals-pearl);
+    --toggle-pressed: var(--dcl-neutrals-gray);
+    --toggle-color: var(--dcl-neutrals-shadow);
+  }
+
+  /* White on action/secondary is 2.69:1: accessibility exception toggleicontextbutton-selected-contrast in
+     docs/ui-standards.md. */
+  .root[data-product='explorer'][aria-pressed='true'] {
+    --toggle-fill: var(--dcl-action-secondary);
+    --toggle-hover: var(--dcl-action-secondary-hover);
+    --toggle-pressed: var(--dcl-action-secondary-hover);
+    --toggle-color: var(--dcl-neutrals-white);
+  }
+
+  /* The mobile button has no hover state; the responsive one takes it from 768px up. `:where` keeps these
+     below the pressed rule, which follows them. */
+  @media (hover: hover) {
+    .root:where([data-viewport='desktop']):enabled:hover {
+      background: var(--toggle-hover);
+    }
+  }
+
+  @media (hover: hover) and (min-width: 768px) {
+    .root:where([data-viewport='responsive']):enabled:hover {
+      background: var(--toggle-hover);
+    }
+  }
+
+  .root:enabled:active {
+    background: var(--toggle-pressed);
+  }
+
+  .root:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .root:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  .icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--toggle-icon);
+    height: var(--toggle-icon);
+  }
+
+  .icon > svg {
+    flex-shrink: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      border: 1px solid CanvasText;
+    }
+
+    .root[aria-pressed='true'] {
+      position: relative;
+    }
+
+    .root[aria-pressed='true']::after {
+      content: '';
+      position: absolute;
+      inset: 1px;
+      border: 2px solid CanvasText;
+      border-radius: inherit;
+      pointer-events: none;
+    }
+
+    .root:focus-visible {
+      outline-color: Highlight;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .root {
+      transition: none;
+    }
+  }
+}

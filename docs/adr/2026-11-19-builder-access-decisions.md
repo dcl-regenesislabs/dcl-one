@@ -1,6 +1,7 @@
 # ADR: The builder decides access in one module and reads the current committee
 
-- Status: Accepted
+- Status: Accepted; amended by [The builder reads the curation committee from the node's committee index](2026-12-04-builder-committee-from-the-committee-index.md)
+  and [The builder reads the third-party registry from the node's registry index](2026-12-04-builder-registry-from-the-registry-index.md)
 - Date: 2026-11-19
 
 ## Context

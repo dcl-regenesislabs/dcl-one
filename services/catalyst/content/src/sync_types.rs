@@ -266,6 +266,17 @@ impl From<crate::storage::StorageError> for SyncError {
 mod tests {
     use super::*;
 
+    /// A store that could not keep its stored blob fails the deployment as a retried error,
+    /// never a refusal.
+    #[test]
+    fn a_stored_blob_that_could_not_be_kept_is_retried() {
+        let error = SyncError::from(crate::storage::StorageError::NotRefreshed(
+            std::io::ErrorKind::PermissionDenied.into(),
+        ));
+        assert!(matches!(error, SyncError::Storage(_)), "{error:?}");
+        assert_eq!(error.failure_reason(), FailureReason::DeploymentError);
+    }
+
     #[test]
     fn a_snapshot_line_parses_integer_and_float_timestamps() {
         let line = r#"{"entityId":"bafy","entityType":"scene","pointers":["0,0"],"authChain":[{"type":"SIGNER","payload":"0xabc"}],"entityTimestamp":1.7e12}"#;

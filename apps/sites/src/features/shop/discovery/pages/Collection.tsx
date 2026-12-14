@@ -7,12 +7,11 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { Button, EmptyState, ShopBrowseLayout as BrowseLayout, ShopCollectionHero, ShopFilterBar as FilterBar, ShopIndexNotice as IndexNotice, ShopLoadMore as LoadMore, ShopSkeletonCards, type ShopFilterChip as FilterChip, useInfiniteShopQuery, useShopQuery } from "@dcl/one-ui";
+import { Button, EmptyState, ShopBrowseLayout as BrowseLayout, ShopCollectionHero, ShopFilterBar as FilterBar, ShopIndexNotice as IndexNotice, ShopLoadMore as LoadMore, ShopSkeletonCards, type ShopFilterChip as FilterChip, useInfiniteShopQuery, useShopQuery, ShopCatalogueFilters as Filters } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
-import Filters from "../components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
@@ -105,6 +104,7 @@ export default function Collection() {
       <BrowseLayout
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
+        sidebarWidth={291}
         sidebarTop={<CreatorCard address={creator} />}
         sidebar={
           <Filters

@@ -125,12 +125,19 @@ pub fn get() -> &'static str {
 pub fn decentraland_domain(url: &str) -> Option<&'static str> {
     let url = url::Url::parse(url).ok()?;
     let host = url.host_str()?;
-    DECENTRALAND_DOMAINS.into_iter().find(|domain| {
-        host == *domain
-            || host
-                .strip_suffix(domain)
-                .is_some_and(|sub| sub.ends_with('.'))
-    })
+    DECENTRALAND_DOMAINS
+        .into_iter()
+        .find(|domain| within_domain(host, domain))
+}
+
+/// Whether `host` is `domain` itself or a host below it. Every rule that places a host under a
+/// domain asks here, so `evil-decentraland.org` and `decentraland.org.evil.example` are outside
+/// for all of them.
+pub fn within_domain(host: &str, domain: &str) -> bool {
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|below| below.ends_with('.'))
 }
 
 /// The Decentraland deployment a url runs on, when that url may be given this installation's

@@ -26,8 +26,7 @@
 //!   five minutes before it ([`super::onchain`]), as for a local deploy; item
 //!   ownership leaves out the items the reference never asks about (a v2
 //!   item on L1, a v1 item on L2, a third-party item whose NFT chain is not
-//!   a listed network) and the escrow lease overlay, which knows only the
-//!   leases active now, and counts a collection URN naming no item as owned
+//!   a listed network), and counts a collection URN naming no item as owned
 //!   (the reference skips URNs it cannot parse). Its item caps are wider than
 //!   a local deploy's and past them the entity is undecided, never refused
 //!   (the reference has no cap). A source unset or failing, or a node without
@@ -117,8 +116,7 @@ impl ExternalCalls for Synced<'_> {
 }
 
 /// Every access question goes to the chain at the entity timestamp, as for a
-/// local deploy; item ownership without the escrow lease overlay, which only
-/// knows the leases active now.
+/// local deploy.
 #[async_trait]
 impl BlockchainChecker for Synced<'_> {
     async fn check_land_access(
@@ -420,7 +418,6 @@ mod tests {
             .await
             .unwrap();
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,
@@ -607,7 +604,6 @@ mod tests {
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-block").await;
         let asks = std::sync::Arc::new(AsksAt::default());
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             Some(asks.clone()),
@@ -688,7 +684,6 @@ mod tests {
     async fn a_synced_contract_wallet_accepted_at_latest_needs_no_l1_rpc() {
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-latest").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             Some(std::sync::Arc::new(SignsAtLatest)),
@@ -746,7 +741,6 @@ mod tests {
     async fn a_synced_contract_wallet_refused_at_latest_without_l1_is_undecided() {
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-no-l1").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             Some(std::sync::Arc::new(RefusesAtLatest)),
@@ -803,7 +797,6 @@ mod tests {
         let chain = fake_chain::serve(|q, _| panic!("unexpected question {q:?}")).await;
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-deadline").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             Some(std::sync::Arc::new(Stalled)),
@@ -933,7 +926,6 @@ mod tests {
 
         let (storage, tmp) = crate::sync_test_support::temp_storage("bench").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,
@@ -1013,11 +1005,9 @@ mod tests {
             files: &files,
             auth_chain: &chain,
         };
-        // Neither check reads the database: without the escrow-lease opt-in
-        // the local check reads no lease either.
+        // Neither check reads the database.
         let (storage, tmp) = crate::sync_test_support::temp_storage("malformed-urn").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,
@@ -1056,7 +1046,6 @@ mod tests {
         .await;
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-caps").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,
@@ -1094,7 +1083,6 @@ mod tests {
         let chain = fake_chain::serve(|q, _| panic!("unexpected question {q:?}")).await;
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-overflow").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,
@@ -1140,7 +1128,6 @@ mod tests {
         .await;
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-skips").await;
         let sources = Sources::new(
-            sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
             storage,
             crate::http::Outbound::for_tests(),
             None,

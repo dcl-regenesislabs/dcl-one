@@ -9,7 +9,7 @@ import { postToShell } from '@explorer-core/lib/shell'
 import { enterAsGuest, renderSession } from '../harness'
 import { setAskBeforeLeaving } from '../../features/settings/askBeforeLeaving'
 
-vi.mock('@explorer-core/lib/shell', () => ({ inShell: true, postToShell: vi.fn(), shellRequest: vi.fn(async () => null) }))
+vi.mock('@explorer-core/lib/shell', () => ({ inShell: true, postToShell: vi.fn(), shellRequest: vi.fn(async () => null), onShellMessage: vi.fn(() => () => {}) }))
 
 const inWorldPosts = (): unknown[] => vi.mocked(postToShell).mock.calls.map(([m]) => m).filter((m) => m.type === 'bevy-shell:in-world')
 const sessionPosts = (): unknown[] => vi.mocked(postToShell).mock.calls.map(([m]) => m).filter((m) => m.type === 'bevy-shell:session')

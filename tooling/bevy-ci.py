@@ -42,9 +42,16 @@ PATCH_TOOL = 'tooling/patched-sources.py'
 # The in-tree exact-bytes crates and the tools that prove them against their public repositories.
 PROVENANCE_INPUTS = ('rendering/bevy-explorer/vendor', 'tooling/vendor-provenance.py', 'tooling/enet-provenance.py')
 TOOLS_INPUTS = ('flake.nix', 'flake.lock', 'infra/packages/default.nix', 'infra/packages/tools.nix', '.github/actions/bevy-explorer-tools')
-INPUTS = ('rendering/bevy-explorer/source', PATCHES + '/bevy', 'rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'tooling/dev-regressions*', 'library/protocol/proto', 'apps/bevy-explorer',
-          'infra/gateway', *GATEWAY_HUD_INPUTS, *TOOLS_INPUTS,
-          'tooling/bevy-ci.py', 'tooling/bevy-dead-code-check.py', 'tooling/hud_shared_inputs.py', 'tooling/ci_paths.py', 'tooling/bevy-mtimes.py', 'tooling/bevy-target-cache.py', PATCH_TOOL, 'tooling/play-artifact.py', 'tooling/tests/test_play_*.py',
+# What scenes run in (rendering/bevy-explorer/scene-runtime) is built from that folder, the
+# protocol and the SDK: tooling/play-artifact.py lists the inputs, and the folder also holds the
+# scenes and tools the container's tests play.
+SCENE_RUNTIME = _artifact.RUNTIME.rstrip('/')
+SCENE_RUNTIME_INPUTS = tuple(path for path in _artifact.SCENE_RUNTIME
+                             if not path.startswith((_artifact.RUNTIME, _artifact.SOURCE, _artifact.PROTO, 'apps/')))
+INPUTS = ('rendering/bevy-explorer/source', PATCHES + '/bevy', 'rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'library/vendor/basisu', 'library/dcl-satellite-tiles', 'tooling/dev-regressions*', 'library/protocol/proto', 'apps/bevy-explorer',
+          SCENE_RUNTIME, *SCENE_RUNTIME_INPUTS,
+          _artifact.COMMERCE_WIRE, _artifact.TRUSTED_REALM_CASES, 'infra/gateway', *GATEWAY_HUD_INPUTS, *TOOLS_INPUTS,
+          'tooling/bevy-ci.py', 'tooling/hud_shared_inputs.py', 'tooling/ci_paths.py', 'tooling/bevy-mtimes.py', 'tooling/bevy-target-cache.py', 'tooling/bevy-test-bin.py', PATCH_TOOL, 'tooling/play-artifact.py', 'tooling/tests/test_play_*.py',
           'library/hashing', 'tooling/check-local-hashing.mjs', 'apps/creator-hub/packages/zip-extract',
           'rendering/avatar-preview',
           'tooling/tests/test_bevy_*.py', 'tooling/tests/test_hud_shared_inputs.py', 'tooling/tests/hud_manifest_fixture.py', 'tooling/tests/hud_manifest_invalid_cases.json', 'tooling/tests/check_hud_manifest_nix.py', WORKFLOW, SCENES_WORKFLOW,
@@ -63,13 +70,16 @@ IMAGES_INPUTS = (
     'flake.*',
     'rendering/bevy-explorer/source/**',
     'rendering/bevy-explorer/vendor/**',
+    'rendering/bevy-explorer/scene-runtime/**',
     # Sites serves the avatar preview from the same Explorer build (infra/packages/sites.nix), so a
     # change to its page or crate alone has to rebuild the image too.
     'rendering/avatar-preview/**',
     'apps/bevy-explorer/build-web.py',
+    'apps/bevy-explorer/build-scene-runtime.py',
     'apps/bevy-explorer/install-*',
     '.github/workflows/bevy-explorer-ci.yml',
     '.github/actions/bevy-explorer-tools/**',
+    '.github/actions/bevy-explorer-scene-runtime/**',
     'tooling/fetch-play.py',
     'tooling/bevy-ci.py',
     'tooling/play-artifact.py',
@@ -121,11 +131,16 @@ IMAGES_PACKAGING = (
 )
 IMAGES_JOBS = {'APIs + Sites / build (amd64, ubuntu-26.04)',
                'APIs + Sites / build (arm64, ubuntu-26.04-arm)'}
+# Main's packaging matrix builds the Linux ARM64 engine; the headless image takes it from there.
+HEADLESS_ARM64_JOB = 'Headless packages / build (linux-arm64, linux-arm64, ubuntu-22.04-arm, aarch64-unknown-linux-gnu)'
 HEADLESS_JOBS = {
     'Headless packages / build (macos-arm64, darwin-arm64, macos-15, aarch64-apple-darwin)',
     'Headless packages / build (macos-amd64, darwin-x64, macos-15, x86_64-apple-darwin)',
     'Headless packages / build (windows-amd64, win32-x64, windows-2025, x86_64-pc-windows-msvc)',
 }
+# Not required until it has passed on main once (then move it into HEADLESS_JOBS): its failure
+# blocks neither the npm release nor the AMD64 headless image.
+HEADLESS_OPTIONAL_JOBS = {HEADLESS_ARM64_JOB}
 # What the browser test of the relay wake (job "Relay wake in the browser") compiles and runs with:
 # its crate and every path dependency it reaches, in the workspace or vendored (the selection tests
 # derive this list from Cargo.lock), the protocol that dcl_component's build script compiles, the
@@ -153,6 +168,9 @@ APP_INPUTS = {
     'Makefile': ('web', 'headless'),
     # Each producer has its own build script; web edits must not rebuild headless.
     'build-web.py': ('web',),
+    # What scenes run in: the web package carries it, the headless engine runs scenes in it and
+    # the Test Suite holds it to V8.
+    'build-scene-runtime.py': ('test', 'headless', 'web', 'scenes'),
     'install-web-tools.py': ('web',),
     'build-headless.py': ('headless',),
     'install-linux-deps.py': (*LANES, 'scenes'),
@@ -239,6 +257,14 @@ def produced_artifacts(jobs):
     return products
 
 
+def headless_arm64(jobs):
+    """The headless image gets its ARM64 variant only from a passed ARM64 package job."""
+    arm64 = [job for job in jobs if job['name'] == HEADLESS_ARM64_JOB]
+    if len(arm64) > 1:
+        raise ValueError('Duplicate Linux ARM64 headless package job')
+    return bool(arm64) and arm64[0]['status'] == 'completed' and arm64[0]['conclusion'] == 'success'
+
+
 def run_jobs(repo, run_id):
     data = api(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100')
     if data['total_count'] != len(data['jobs']):
@@ -288,7 +314,8 @@ def ensure_commit(sha):
 
 
 def full_selection(reason):
-    return {**dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), True), 'reason': reason}
+    return {**dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), True),
+            'benchmark': False, 'reason': reason}
 
 
 def platform_input(path):
@@ -334,6 +361,7 @@ def select(base, head):
     shared_paths = set(shared) | set(previous)
     paths = changed_inputs(base, head, (*INPUTS, *(':(literal)' + path for path in sorted(shared_paths | set(HARNESS_WEB_READS)))))
     selected = dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), False)
+    benchmark = False
     if bootstrap:
         selected['web'] = True
     for path in paths:
@@ -348,6 +376,8 @@ def select(base, head):
             affected = ('web', 'headless')
         elif path in ('tooling/play-artifact.py', 'tooling/hud_shared_inputs.py'):
             affected = ('web',)
+        elif path == 'tooling/bevy-test-bin.py':
+            affected = ('test',)
         elif path.startswith(('library/hashing/', 'apps/creator-hub/packages/zip-extract/')) or path == 'tooling/check-local-hashing.mjs':
             # The bridge scene's SDK commands load library/hashing and its install copies
             # Creator Hub's zip-extract (pnpm-workspace.yaml); play-artifact.py fingerprints
@@ -372,11 +402,21 @@ def select(base, head):
             # Gateway inputs select the Test Suite; shared or Explorer source paths select the web
             # lane too.
             affected = ('test', 'web') if path in shared_paths or path.startswith(SOURCE) else ('test',)
+        elif path.startswith(SCENE_RUNTIME + '/') or path.startswith(SCENE_RUNTIME_INPUTS):
+            # The scene runtime is wasm and text, the same on every system: Linux builds it once
+            # for the web package, the headless engine, the container's tests and the scene tests.
+            affected = ('test', 'headless', 'web', 'scenes')
         elif path in HARNESS_WEB_READS:
             # The web lane builds and tests these files; the Test Suite runs the harness tests,
             # which read them (the sender the benchmark runner's receiver must accept, the guest's
             # root-key name its reset page keeps, the HUD commands the web driver gives real input).
             affected = ('web', 'test')
+        elif path == _artifact.COMMERCE_WIRE:
+            affected = (*LANES, 'scenes')
+        elif path == _artifact.TRUSTED_REALM_CASES:
+            # The HUD imports the cases and `common`'s tests include them (trusted_realm.rs), so a
+            # change checks both rules; no engine build compiles them.
+            affected = ('test', 'clippy', 'web')
         elif path in shared_paths and not path.startswith(SOURCE):
             # Shared library inputs are web-only; owned source keeps its existing lane rules.
             affected = ('web',)
@@ -396,7 +436,7 @@ def select(base, head):
             affected = ('web',)
         elif path.startswith('rendering/bevy-explorer/source/deploy/headless/'):
             # Launcher/package assembly cannot affect web or graphical/native tests.
-            # Keep the headless build/smoke; main also packages all four platforms.
+            # Keep the headless build/smoke; main also packages all five platforms.
             affected = ('headless',)
         elif path.startswith('apps/bevy-explorer/e2e/'):
             # The end-to-end suite drives a built client; its own workflow (bevy-explorer-e2e.yml)
@@ -419,12 +459,15 @@ def select(base, head):
             affected = (*LANES, 'native-matrix', 'scenes')
         for lane in affected:
             selected[lane] = True
+        # A fallback web build or removal of prose can validate CI without using a laptop.
+        if 'web' in affected and not path.lower().endswith('.md'):
+            benchmark = True
         if path.startswith(RELAY_WAKE_INPUTS):
             selected['relay-wake'] = True
         if path.startswith(MOVEMENT_SCENE_INPUTS):
             selected['movement-scene'] = True
     names = [name for name, enabled in selected.items() if enabled]
-    return {**selected, 'base': base,
+    return {**selected, 'benchmark': benchmark, 'base': base,
             'reason': 'Selected: ' + ', '.join(names) if names else 'Inputs unchanged; integrity checks only'}
 
 
@@ -568,20 +611,26 @@ def scene_summary(suite, outcome, log):
     return text + '. Only the full suite establishes graphical acceptance; see the scene-test log artifact.\n'
 
 
-def image_matrix(products):
+def image_matrix(products, with_headless_arm64=False):
     return {'include': [
         {'product': product, 'arch': arch, 'runner': 'ubuntu-26.04' + ('-arm' if arch == 'arm64' else '')}
-        for product in products for arch in (('amd64', 'arm64') if product == 'web' else ('amd64',))]}
+        for product in products
+        for arch in (('amd64', 'arm64') if product == 'web' or (product == 'headless' and with_headless_arm64)
+                     else ('amd64',))]}
 
 
 def consumer_ready(jobs, consumer):
     expected = IMAGES_JOBS if consumer == 'images' else HEADLESS_JOBS
+    optional = set() if consumer == 'images' else HEADLESS_OPTIONAL_JOBS
     prefix = 'APIs + Sites / build (' if consumer == 'images' else 'Headless packages / build ('
     selected = [job for job in jobs if job['name'].startswith(prefix)]
     if not selected or all(job['conclusion'] == 'skipped' for job in selected):
         return False
-    if {job['name'] for job in selected} != expected or len(selected) != len(expected):
+    names = [job['name'] for job in selected]
+    if len(set(names)) != len(names) or not expected <= set(names) <= expected | optional:
         raise ValueError(f'Incomplete or duplicate {consumer} build matrix')
+    # an optional platform's result never decides publication
+    selected = [job for job in selected if job['name'] in expected]
     if consumer == 'headless':
         selected += [job for job in jobs if job['name'] == PRODUCERS['headless']]
         if len(selected) != len(expected) + 1:
@@ -635,9 +684,13 @@ def consumer_source(run, repo, consumer):
         else:
             names = {f'bevy-headless-{platform}-{run["head_sha"]}' for platform in
                      ('linux-x64', 'darwin-x64', 'darwin-arm64', 'win32-x64')}
+        # the optional ARM64 package ships when it was built, never holds the others back
+        optional = set() if consumer == 'images' else {f'bevy-headless-linux-arm64-{run["head_sha"]}'}
         data = api(f'repos/{repo}/actions/runs/{run["id"]}/artifacts?per_page=100')
-        found = [row['name'] for row in data['artifacts'] if row['name'] in names and not row['expired']]
-        if data['total_count'] != len(data['artifacts']) or set(found) != names or len(found) != len(names):
+        found = [row['name'] for row in data['artifacts']
+                 if row['name'] in names | optional and not row['expired']]
+        if (data['total_count'] != len(data['artifacts']) or not names <= set(found)
+                or len(found) != len(set(found))):
             raise ValueError(f'Missing, expired or duplicate {consumer} artifacts')
     return {'sha': run['head_sha'], 'run_id': str(run['id']), 'attempt': str(run['run_attempt']), 'build': ready,
             'reason': f'{consumer} builds passed' if ready else f'{consumer} builds were not selected'}
@@ -701,9 +754,11 @@ def main():
         if args.consumer:
             write_outputs(consumer_source(run, repo, args.consumer))
             return
-        products = produced_artifacts(run_jobs(repo, run_id))
-        write_outputs({'sha': run['head_sha'], 'run_id': run_id, 'build': bool(products),
-                       'products': products, 'build-matrix': image_matrix(products),
+        jobs = run_jobs(repo, run_id)
+        products = produced_artifacts(jobs)
+        values = {'sha': run['head_sha'], 'run_id': run_id, 'build': bool(products), 'products': products,
+                  'headless-arm64': 'headless' in products and headless_arm64(jobs)}
+        write_outputs({**values, 'build-matrix': image_matrix(products, values['headless-arm64']),
                        'reason': 'Build images from successful producers: ' + ', '.join(products) if products else
                        'Both producers explicitly skipped; image tags stay unchanged'})
 

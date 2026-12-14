@@ -139,7 +139,11 @@ Never blind-update. A baseline refresh in a PR must be reviewed image-by-image.
     the new owned-grid + assign-to-slot are exercised, not just the 10 base emotes.
 - **Captures are viewport-sized, hover-free.** A scrolling panel is pinned only above the fold: the
   `passport` baseline shows About Me + the Equipped Wearables grid; Equipped Emotes, Badges, the
-  About → Equipped → Badges order and the SHOP-link rule are tier-1 (`profile.passport.test.tsx`).
+  About → Equipped → Badges order, the VIEW and BUY rule and the sale lookup are tier-1
+  (`profile.passport.test.tsx`); a lifted card's panel shows on hover or keyboard focus, neither of
+  which a capture holds, so it is looked at by hand. The equipped items' sale state is a request to
+  the catalogue (`/v3/catalog/items?urn=…`), which a capture stubs so that a ribbon cannot come and go
+  between runs.
 
 ---
 
@@ -184,8 +188,10 @@ logout via the profile chip.
 The 3D nametags, the pointer-lock crosshair, and projected proximity tips are drawn **in the engine**
 (the nametags by `crates/avatar/src/nametag`, the rest by the bridge scene), not the DOM, so `?mock=1`
 can't show them and screenshots can't be deterministic. Verify these by hand (or have an agent drive
-the Chrome extension against a live world) after any change to `crates/avatar/src/nametag` or
-`bridge-scene/src/domains/{pointer,proximity,avatarPointer}.*`. `/nametag_state` reports every shown
+the Chrome extension against a live world) after any change to `crates/avatar/src/nametag`,
+`bridge-scene/src/domains/{pointer,proximity,avatarPointer,passportPreview}.*`,
+`apps/bevy-explorer/src/play/shell/shop/purchaseAvatar.*`, `library/ui/apps/hud/features/profile/PassportAvatar.tsx`
+or `library/ui/apps/hud/features/shop/ShellPurchasePreview.tsx`. `/nametag_state` reports every shown
 tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test bubble:
 
 - [ ] **Nametags** appear above every avatar's head, follow them while walking, and **face the camera**.
@@ -207,6 +213,9 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       Your **own** tag shows above your head in third person and is hidden in first person.
 - [ ] **Crosshair** shows when the camera is locked (mouse hidden) and hides when the cursor is free.
 - [ ] **Hover / proximity prompts** ("Press E…") show on interactables and sit on the right entity.
+      An entry whose hover text is empty shows none, under the cursor or in range, and an entity
+      with no other entry leaves the reticle in its idle state; one with no hover text reads
+      "Interact" (`src/test/bridgePointerPrompts.test.ts`).
 - [ ] **`/goto` and `/goto-local`**: `/goto x,y` teleports inside the realm the player is in, Genesis City or a
       world, within that realm's bounds; `/goto world` and `world/x,y` travel; `genesis` and `main` are Genesis City, at Genesis Plaza when no parcel is named;
       `random` and `crowd` are Genesis City places from any realm; `/goto-local x,y` never changes realm. Each answers once in chat when the
@@ -223,6 +232,10 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       whether the scene had it). Tests: `library/ui/apps/hud/test/hosted/chatGoto.test.tsx` (the
       session), `library/explorer-core/features/chat/chatCommands.test.ts` (the destinations),
       `src/test/bridgeTravel.test.ts` (the bridge).
+- [ ] **`/reload` and the minimap's Reload Scene**: away from a scene's spawn point, either one
+      answers `Reloading <scene>…` in chat, starts the scene again and, once it has loaded, puts
+      the player on the scene's spawn point. In a scene preview the scene starts again and the
+      player stays where they are. Tests: `src/test/bridgeTravel.test.ts` (the bridge).
 - [ ] **Chat bubbles**: a message opens its author's tag into a bubble with a tail for 5 s (a new
       message restarts it); a long message wraps and is cut at 100 characters with an ellipsis; a message that @-mentions you has a pink-to-purple
       ring. A message said in a **community** chat by a player standing nearby shows the community's
@@ -253,7 +266,19 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       crossfades to the engine's 3D stage: backdrop, floor dissolving into it, podium, props, mist,
       dust and vignette around the live avatar, which waves, plays an idle emote every 8–20 s and
       turns when dragged. Settings → Lobby, in the full page or the lobby's compact Settings, switches
-      the look at once (Halloween 2026, Game World).
+      the look at once. It lists the looks the `alfa-lobby-backgrounds` feature flag offers, the
+      flag's default first; without the flag (a local page) Game World, Halloween 2026 and Holidays
+      2026, Game World being the default. A stored look that is not on offer shows the default, and
+      comes back when it is offered again. Reset shows the default and clears the stored look, so
+      a later default is followed. No stage is drawn until the engine has read its flags;
+      a first start shows the stand-in without a backdrop picture until then, and Settings → Lobby
+      says the backgrounds are loading in place of its list. Holidays 2026: snow
+      falls only in the painted window, the hearth and the six candles burn, and their light on the
+      props and the avatar flickers.
+      On a window wider than about 1.89:1 (a maximised browser) the Holidays props keep their
+      places over the backdrop: the fireplace stays clear of the left curtain, and the props stand
+      as far below the top of the window, and as large, as in a taller window of the same width.
+      The other looks' props and the camera do not change with the window's shape.
       Customize opens the Backpack modal: the lobby around it keeps the stage's last frame, the
       preview stays the Backpack's purple until the engine reports `avatarPreviewReady`, then shows
       the avatar on its podium, with nothing of the lobby stage or the world in between and nothing
@@ -264,12 +289,36 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       player's, shows a spinner in its left column, then the live avatar fading in and waving once,
       on the panel's own background with no edge where the column meets the rest of the panel, at
       any window size. A left drag turns it with the rotate cursor in the pointer's place and it
-      coasts to a stop; the wheel and
-      a right drag do nothing. Badges hides it; back on another tab it faces front and does not wave
-      again. A click on an equipped emote's tile plays that emote. Nothing under the passport shows
-      in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop, the
-      lobby and another passport (the Photos tab's people), and close it: what was under it draws
+      coasts to a stop; the wheel and a right drag do nothing here (the stage zooms only for the
+      purchase dialog's avatar, below). Badges hides it; back on another tab it faces front and does
+      not wave again. A click on an equipped emote's tile plays that emote. Nothing under the passport
+      shows in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop,
+      the lobby and another passport (the Photos tab's people), and close it: what was under it draws
       again. With no engine (`?mock=1`) the column shows the profile's picture at once.
+- [ ] **Purchase dialog avatar** (`apps/bevy-explorer/src/play/shell/shop/purchaseAvatar.tsx`,
+      `library/ui/apps/hud/features/shop/ShellPurchasePreview.tsx`, on the passport's stage): BUY on
+      one wearable or emote in the in-world Shop opens the dialog with a spinner in the avatar's
+      window, then the buyer wearing the item, on the dialog's own colour, with no edge at the
+      window's rounded corners; a cart or a NAME shows no window. "Drag to rotate · Scroll to zoom"
+      sits at the avatar's feet until the first drag or wheel. A left drag turns the avatar (a press
+      on the hint too) and the wheel zooms toward the pointer, both only inside the window; outside
+      it the dialog scrolls as before. An emote plays at once, with STOP (then PLAY) at the window's
+      foot and the hint just above it, each on its own rounded see-through pill with the avatar showing
+      right around it (no dark box behind either). A passport opened over the dialog takes the avatar and the window
+      closes, empty; once the passport closes the avatar is drawn anew at the whole body and the
+      wheel starts over. A passport open under the dialog shows its picture until the dialog closes,
+      then gets its avatar back, its spinner up until the engine draws it anew. STOP / PLAY shows a
+      ring inside its own box when Tab reaches it; with the keyboard on it when the avatar goes (a
+      passport takes the stage), the focus moves to CANCEL, where Tab and Escape keep working, and STOP
+      back does not take it. An avatar that can't be drawn, or no answer from
+      the engine within 15 seconds (the app's deadline; the shell gives up after 20 if the app itself
+      never answers, its frame reloaded), leaves the window closed and empty; the purchase still
+      works. Covered by `apps/bevy-explorer/src/play/test/purchaseAvatar.test.tsx` and
+      `apps/bevy-explorer/src/play/test/browser/purchaseAvatar.browser.test.ts` (the cut, real presses,
+      drags, the wheel, STOP's focus ring, Enter and its focus handed to CANCEL in Chrome), and by `library/ui/apps/hud/test/hosted/shellPurchasePreview.test.tsx`
+      and `passportAvatar.test.tsx` (the stage shared with the passport). No visual baseline: the dialog
+      is drawn by the `/play` shell, not by `?mock=1`; the browser test checks its paint instead (what is
+      under the window shows at the corners of STOP's and the hint's boxes, at HUD scales 1 and 0.75).
 - [ ] **Minimap Camera style** (`bridge-scene/src/domains/minimap.tsx`, map region): picking Camera in
       Minimap settings, expanding the minimap in that style and entering a World each show the map
       square black until the engine reports `minimapReady`, then the top-down view, with nothing of
@@ -287,6 +336,8 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       A place card opens its detail: Set as Home presses at once and the landing card follows; a
       Genesis City place offers start navigation, which turns to exit navigation, and the route
       shows on the map once in the world; a World offers no navigation.
+- [ ] **Places grid actions**: in Discover → Places, hover a public place or tab to its title. Verify that the title opens details and Jump In travels directly from the card. With a signed-in account, toggle Like, Dislike and Favorite and check the pressed states. Open Share and, where available, use Set as Home and check the Lobby landing card.
+- [ ] **World entry from the grid**: with an invited account, Jump In opens the World. With an uninvited account, the same restricted card displays Invited only. For a password-protected World, Enter Password opens the prompt and cancelling keeps the grid open. In the destination picker, selecting a card chooses the destination without showing the voting controls.
 - [ ] **Sign-in stage** (`avatarPreview.tsx`, signin region): a new account's look and name screens
       show its avatar on the golden podium at the right, over the sign-in background (vignette and
       drifting logo pattern) drawn by the engine across the whole screen. The page's background fades
@@ -301,10 +352,19 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
 - [ ] **Shop NAMEs nametag** (`avatarPreview.tsx`, the engine's `SetAvatarShapeNametag` and nametag
       shader): on the Shop's NAMEs pages the Explorer's own nametag stands over the avatar's head
       and what it wears, at the design's size: the typed NAME (claimed, its badge), or the silver
-      "YourName" while nothing is typed; on RESALE NAME the player's own name. Put on a tall hat:
+      "YourName" while nothing is typed; on RESALE NAME the player's own name until a NAME is
+      picked, then the picked NAME (claimed), back to their own once its panel closes or the tab,
+      page or section changes. A picked NAME the registrar wouldn't take as listed (other than 2-15
+      letters or digits, or padded) keeps the player's own name. Put on a tall hat:
       the tag rises over it. Turn the avatar, zoom and resize the window: the tag stays over the
       head, the same size on screen. Leaving NAMEs, or closing the Shop, takes it away. It never
       shows in the world view. Mock has no engine, so there is no tag.
+- [ ] **Shop Lands without the avatar** (`avatarPreview.tsx`, the Shop's `EngineViewport`): with the
+      Marketplace's rollout on and a self-custody wallet, the Shop's Lands page draws no avatar and
+      no cutout in the backdrop, and its LAND grid takes the avatar's column. Going back to Wearables
+      or Emotes brings the avatar back at the catalogue's framing, and to NAMEs at the NAMEs framing,
+      not the Backpack's, also after a round trip through the lobby. Mock has no engine, so there is
+      no avatar either way.
 - [ ] **Full-screen view entrance** (`features/menu/MainMenuShell`): opening Map, Backpack or any other
       menu page from the world darkens the world to black, then reveals the page, in 0.2 s; the
       Backpack's engine-drawn avatar appears only after the black frame. Switching between menu pages
@@ -409,6 +469,25 @@ from HUD-side key matching. The rules:
 - Key **labels** come from `bindingLabels` (`keyHintFor`/`labelForInput`), never hardcoded
   letters — they follow the user's rebinds and keyboard layout.
 
+## Scene ban
+
+A scene or world that refuses the signed-in player as banned leaves its parcel empty and turns
+nearby voice off. The engine says which ban refuses the scene the player stands in
+(`bridge-scene/src/domains/sceneBan.ts`); a platform ban is not one and keeps its own notice.
+Expectations:
+
+- **Stream**: the engine's `sceneBan` message (`getSceneBanStream`), sent on subscribe and on every
+  change, with `scope` `scene`, `world` or null. The bridge sends the last one again on `hello`.
+- **Minimap**: the header shows an image named `Banned from this scene` (or `world`) while the
+  scope is set, beside the `Scene restrictions` image when the scene also turns something off. Its
+  tooltip is the notice below. A scene that only turns nearby voice off shows no ban mark.
+- **Notice**: once the world shows, a toast says why for 10 s, whether or not the minimap is
+  shown: each time the mark appears, not again while it stands (scenes loading nearby raise the
+  loader). An admission, a move to another scene or a sign-out takes the mark and the notice
+  down.
+- Tests: `library/ui/apps/hud/test/hosted/sceneBan.test.tsx`,
+  `library/ui/apps/hud/test/hosted/minimap.render.test.tsx`, `src/test/bridgeSceneBan.test.ts`.
+
 ## Portables
 
 A portable experience runs beside the scene the player stands in: a smart wearable's scene
@@ -504,28 +583,53 @@ back as `analyticsSession`). Expectations:
   it); a new account (AVATAR_NAMING) picks a starting look and a name, deploys on JUMP IN and goes
   straight in, AUTH_DEPLOY_SUCCESS. LOGIN OR SIGNUP opens the methods screen: Google,
   MetaMask and More options leave for the sign-in page with `?loginMethod=` (SIGN_IN, AUTH_BROWSER_OPEN
-  {method}); an email code is sent and checked in the HUD (the web shell or the bridge scene makes
+  {method}). Where the shell's origin has no sign-in page (its `/auth/login` answers 404: a build
+  on the package CDN, as a pull request's preview is; Decentraland's own sites are not asked), the
+  shell signs in with the browser wallet on its own page instead
+  (`@explorer-core/shell/walletLogin`): MetaMask and Coinbase ask that extension, and no other
+  wallet in its place, to sign a new key for a day. The shell checks the signature is the connected
+  account's, keeps the identity in `sessionStorage` (that origin's `localStorage` is read by every
+  page it serves) and loads the page again as a return from sign-in, so the sign-in holds for that
+  tab and no other. There SIGN_IN and AUTH_BROWSER_OPEN {method} mark the request though no browser
+  opens. The other methods, the email code's hand-over to the sign-in page, a wallet that is not
+  there, a declined or failed request and one the wallet leaves unanswered for 3 minutes leave the
+  methods screen up with a toast saying which, AUTH_ERROR {error: `wallet sign-in: <code>`}. An
+  email code is sent and checked in the HUD (the web shell or the bridge scene makes
   the thirdweb calls) and its account signs in as fully_registered. COMEBACK (after a failed stored
   sign-in), ACCOUNT_GUEST_CREATE, AUTH_BROWSER_OPEN, AUTH_SUCCESS {login_type}, AUTH_ERROR
   {error}. `Guest Wallet Creation` wraps the
   thirdweb guest step (`features/auth/guestWalletEvent.ts`). A stored sign-in with a day or less
   left is forgotten at startup (`getStoredLogin`), so the player gets the first screen and the auth
-  site asks for a new sign-in; a run already going keeps its sign-in until it expires.
+  site asks for a new sign-in; a run already going keeps its sign-in until it expires. Verify that
+  fresh and cached sign-ins take their respective Unity analytics paths once per welcome answer,
+  and that Explorer OTP events carry no email, verification code or authentication proof. A code
+  Thirdweb accepts counts as verified when wallet signing falls back to the browser. The browser
+  continues the same login request, and login success waits for engine acceptance.
 - **Welcome / lobby**: WELCOME or AVATAR_NAMING, AUTH_DEPLOY_SUCCESS; click LETS_GO (JUMP IN on the
   name screen); LOBBY, PLACES_PICKER; clicks JUMP_IN {kind, place_id|event_id}, CUSTOMIZE,
-  NOTIFICATIONS, CLOSE (`LobbyHome.tsx`). The lobby's own events, named as the Unity explorer
+  NOTIFICATIONS, SHOP, CLOSE (`LobbyHome.tsx`). The lobby's own events, named as the Unity explorer
   reports them so both clients' lobby data reads alike (`features/lobby/lobbyAnalytics.ts`):
   `lobby_opened` and `lobby_closed` {source,
-  is_startup, duration_sec}; `place_card_clicked` and `place_jumped_in` {place_id, place_name,
-  place_coords, highlighted, from_section}; `event_card_clicked` and `event_jumped_in` {event_id,
+  is_startup, duration_sec}; `event_card_clicked` and `event_jumped_in` {event_id,
   event_name, event_coords, highlighted, from_section}; `jump_to_friend_clicked` {receiver_id,
-  friend_position}; `places_section_opened`, `events_section_opened`.
+  friend_position}; `places_section_opened`, `events_section_opened`. The SHOP click counts both the
+  external store and the in-world Shop. `shop_section_opened` with `source=lobby` counts only
+  the in-world panel opening from the lobby.
+- **Places analytics** covers the lobby rails and the full and compact Places browser.
+  `place_card_clicked` and `place_jumped_in` carry `place_id`, `place_name`, `place_coords`,
+  `highlighted`, `source`, `from_section` and `is_startup`. The lobby's recent visits rail uses
+  `from_section='recent'`, and the compact Places Recent pill uses `from_section='places_recent'`.
+  The full Places page uses `source='explore'`.
 - **Loading**: the engine's, not the page's. LOADING_START {position, realm, when}, LOADING_END
   {position, status} and LOADING_TIMEOUT after 90 s follow its own loading screen
   (`crates/analytics/src/loading.rs`), the one `sceneLoading` mirrors here.
-- **Social**: Friend Request, Friend Accept, Unfriend, Block User on the action.
+- **Social**: Friend Request, Friend Accept, Unfriend, Block User on the action. The corresponding
+  snake-case friend and block events report confirmed operations once per local request and omit
+  the target wallet.
 - **Nearby voice**: `nearby_voice_user_mute` {wallet_id, is_muted} on the profile menu's Hush or
   Hear; not for the mutes read from the saved list, nor for a Hush or Hear the list already has.
+- **Ban notifications**: clicking a ban warning in the panel or toast opens Support and emits
+  `open_support` once. Rechecking an active ban or reading a restored-access notice emits none.
 - **In world**: the engine's First Move In World (an `analytics` message over the bridge, which
   relays the engine's own Segment events by name; a metre walked since logging in), once per page load, with the terms accepted (the welcome
   flow's answer, or the engine's persisted config), posts `bevy-shell:in-world` {login_type,
@@ -540,7 +644,10 @@ back as `analyticsSession`). Expectations:
   none)}: the GA4 export's `user_pseudo_id` / `ga_session_id` on the Segment session, taken at the
   conversion (`shell/googleTag.ts` `onInWorld`, `listenForGoogleTag` over `lib/shell.ts`
   `onShellMessage`).
-- Tests: `library/explorer-core/test/analytics.test.ts` (stamping, the handoff, the rejected send, `Google Tag Linked`),
+- The page marks events restored from its saved queue with `restored: true`, including after a
+  sign-in redirect that keeps the engine session. Those events omit the dcl.dev deployment label.
+- Tests: `library/explorer-core/test/analytics.test.ts` (stamping, the handoff, restored events,
+  the rejected send, `Google Tag Linked`),
   `library/explorer-core/test/analytics.boot.test.ts` (the boot events, `Install Attribution`),
   `library/ui/apps/hud/test/hosted/analytics.session.test.tsx` (the sequences above), `engineDriver.test.ts` (the session
   id at launch), `entryParams.test.ts` (campaign params).
@@ -624,6 +731,47 @@ applies the gates. Expectations:
   `apps/bevy-explorer/src/play/test/inWorldShopNames.test.tsx` (the Shop opening on the section); the
   engine's gates and verdicts in `crates/restricted_actions/src/explorer_ui.rs`.
 
+## Passport-opened Shop
+
+The passport's VIEW (an equipped item's, a creation's) opens the in-world Shop on that item
+(`session.shop.openItem`, offered only where the host has the in-world Shop and the scene editor does not hold the
+HUD); its BUY opens the purchase dialog over the passport (`session.shop.buyItem`), and the Shop on the item only
+where that dialog won't open. Expectations:
+
+- **BUY or VIEW by sale state.** An item on primary sale wears the ON SALE ribbon and its lifted card shows its
+  Credits price (when it has one), BUY and a square link to its web page; any other listed item shows VIEW. A
+  creation's state comes with the catalogue row; the equipped items' comes from one catalogue request for the listed
+  urns (`fetchCatalogItemsByUrn`), and while it loads or when it fails every card stays on VIEW. An item with no
+  listing has no action and does not lift.
+
+- **The item travels with the Shop's state** (`session.shop.item`, a new object per ask, so the same item asked again
+  is a new ask) and is cleared when the Shop closes. `openItem` opens the Shop outright (`showShop`), never as a toggle.
+- **The passport goes first.** Unsaved profile edits ask "Discard changes?" before the Shop opens; Keep editing opens
+  nothing.
+- **BUY buys over the passport**, which stays until the purchase's Go to backpack (asked first with unsaved edits,
+  as the Shop is), and the Backpack opens. Another purchase holding the dialog opens nothing. An earlier purchase
+  holding the item (alone, or as one of a cart's lines) and still settling opens nothing new: the shell shows its
+  dialog again over the passport, and the passport follows the operation the shell answered with, so its Go to
+  backpack goes where BUY's would, while the Shop's page, if mounted, still lets go of what the cart bought. A
+  checkout of several parts says Go to backpack on its last part only: the passport hears it when the item is in that
+  part, and otherwise the Shop's page takes it if mounted (with only the passport, the dialog just closes). The host refusing the purchase opens the Shop on the item, as VIEW does,
+  unless the passport closed or another popup opened over it while the shell answered. A purchase started again from
+  the dialog (TRY AGAIN, a changed price) is followed on to its Go to backpack; one cancelled or failed, or a passport
+  closed, is no longer followed, and its Go to backpack, if any, is the Shop's.
+- **Only Polygon collection items** (`inWorldShopItem`: a collections-v2 urn with a 20-byte contract) open in the
+  in-world Shop; any other listed item's BUY or VIEW is its web link.
+- **The Shop takes it while rendering**, on its catalogue (Wearables, or Emotes for an emote), reads the urn's own
+  catalogue row (`fetchCatalogItemByUrn`), and opens its panel tried on: an emote at once, a wearable once the look is
+  known, or without the try-on after `ASKED_LOOK_WAIT_MS`. An item it cannot find says so in a toast. The player's own
+  choice (a pick, a try-on, an outfit, a section, a typed search) or closing the Shop drops an ask not opened yet.
+- Tests: `library/ui/apps/hud/test/hosted/shopRequest.test.tsx` (the session contract);
+  `library/ui/apps/hud/test/hosted/passport.container.test.tsx` (the discard confirm, BUY over the passport and its
+  fallback); `profile.passport` and `profile.passportCreations` (the tiles' action);
+  `apps/bevy-explorer/src/play/test/inWorldShop.test.tsx` ("opened on an item");
+  `apps/bevy-explorer/src/play/test/scenePurchase.test.ts` (what BUY opens and follows);
+  `apps/bevy-explorer/src/play/test/inWorldShopCart.test.tsx` (a cart purchase BUY showed again, with the Shop
+  mounted).
+
 ## Preview texture optimization
 
 A scene preview served by `dcl-scene-cli start` reports its background texture import on the
@@ -690,10 +838,39 @@ Expectations:
   which opens in the file manager on a click (once per toast); web has no such link. Share on X on native asks the
   bridge scene to open the post in the user's browser (`openExternalUrl`, `https:` only); on web
   it opens a tab.
+- **Selecting** (your own Gallery, the full page and the lobby's compact one; never the passport):
+  SELECT in the header turns each thumbnail into a checkbox (the whole tile is its target, a photo
+  whose thumbnail failed to load can still be picked, and a picked tile keeps the grid's accent
+  outline, on a dark plate so it reads on a bright photo); the header then shows the count,
+  SELECT ALL, DOWNLOAD, DELETE (both disabled at 0) and CANCEL, and the `Gallery` heading and
+  storage meter stay. SELECT ALL reads DESELECT ALL once every photo is picked and none is left to
+  load, and then clears the picks. The picks are photo ids, so they survive scrolling and new pages. Escape still closes the page; leaving the Gallery clears the selection.
+  SELECT ALL first reads every remaining page (`useReelList.loadAll`); if a page fails nothing is
+  selected and the grid's RETRY row shows. Leaving the Gallery (or the lobby's unmounting) during it
+  ends the read quietly, with no failure message; it is disabled while a batch runs, and a page
+  that holds only photos a batch is deleting waits for the batch rather than being asked again. DELETE asks once (`N photos`), then the photos leave the
+  grid and the storage meter at once (`removeMany`) while up to 4 deletes run through the bridge
+  (`reelBatch.ts`), with a "Deleting n of N" toast. The batch runs on after the Gallery closes. The
+  photos whose delete failed come back where they were, selected, with a toast offering Try again
+  (which reruns only those, with no second question; the toast goes when the Gallery closes, and a batch
+  that ends after that reports its failures with no Try again); the storage meter shows the lowest
+  count the service answered, and, while a batch is out, the reel's total less the photos being
+  deleted, also after the Gallery is reopened. DOWNLOAD of one photo is the single download; of 2 or more it reads the full
+  images 4 at a time into one store-only zip, `decentraland-photos-YYYY-MM-DD.zip` (`zipStore.ts`,
+  no library), each entry ending in an extension (the image's type, else `.jpg`) even when its
+  link has none, leaving out photos it cannot read ("n photos downloaded, m skipped") and asking
+  first over 300 photos. The zip goes through the same download path as one photo, so on native the CEF
+  handler saves it to `Downloads` and the toast names the folder; `download_photo` is sent once
+  for each photo in a saved zip. Download and Delete wait while a batch runs. A photo already
+  deleted on another device shows as a failed delete until the Gallery is reopened. `?mock=1`
+  accepts `mockreel=flaky` (every fifth photo's delete is refused) and `mockphotos=<n>` (the reel's
+  size, up to 1000).
 - Tests: in `library/ui/apps/hud/test/`, `hosted/gallery.test.tsx` (the session calls),
-  `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions),
-  `profile.passport.test.tsx` (passport photos) and `reelGrid.test.tsx` (rows, virtualization, menu
-  placement); here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
+  `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions, selecting),
+  `profile.passport.test.tsx` (passport photos), `reelGrid.test.tsx` (rows, virtualization, menu
+  placement, selection mode), `reelList.test.tsx` (batch removal and Select all), `reelBatch.test.ts`
+  (the batch delete and zip download) and `zipStore.test.ts` (the zip writer);
+  here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
 
 ## Chat menus
 
@@ -706,6 +883,89 @@ Notification Ping page and Left back, Space toggles Auto-Translate, Cancel gives
 the ⋮ and Tab closes the menu and moves on from it (§7). A pointer click leaves no focus, and a press
 inside a menu never focuses the chat input. Tests: `library/ui/test/hud-menus.browser.build.test.ts`
 (real browser) and `library/ui/apps/hud/test/hosted/communityChat.render.test.tsx`.
+
+Every message (another user's, the local user's, a system line) has its options
+(`features/chat/MessageMenu.tsx`): the dots in the bubble's top right corner, shown while the
+message is hovered, the dots hold the keyboard's focus or their menu is open. The menu is Copy, which
+takes the words the bubble shows (the translation while it is shown) and says nothing, and then
+Translate, or See Original on a message showing its translation; a message with nothing to translate
+(emoji, numbers or punctuation alone) has Copy only, and no icon by its time. It opens beside the
+bubble with its top at the bubble's, on the bubble's other side when it would pass the window's
+right edge, follows the message while the list scrolls and closes once the message leaves the list's
+view. The keyboard and focus rules are the conversation options'. The icon by a message's time is also the one-click
+Translate on a message of another user or a system line with no translation; it and the icon of a
+translation set aside show only while the message is hovered or the icon is focused, as does every
+state but a waiting one on the local user's message and in a conversation that translates by itself.
+Tests: `library/ui/apps/hud/test/hosted/chatTranslation.test.tsx` ("message options"). The menu's
+placement needs a look in `?mock=1`.
+
+## UI sounds
+
+The HUD's controls and surfaces sound through one place each, and the page only names a sound
+(`UiSound`): the bridge scene plays its clip (`bridge-scene/src/domains/uiSound.ts`, the clips in
+`bridge-scene/sounds/`), at the engine's System volume.
+
+- **Controls** (`library/ui/apps/hud/features/sound/uiSounds.ts`, on `UiSoundRoot` around the HUD
+  in `App.tsx`, popups and toasts included): a button, a `role="button"`, a tab, an option, a
+  menu's toggle row or a checkbox highlights (`buttonHover`) as the pointer comes onto it and
+  presses (`buttonPress`) on a click. A button named "Close…" or "Dismiss…" presses softer
+  (`buttonClose`); a tab plays `tabSelect`, and nothing while it is the selected one; a switch or
+  checkbox plays `toggleOn` or `toggleOff` and has no highlight; a button with
+  `aria-haspopup="menu"` plays `contextMenuOpen`; a dropdown's field and options press without a
+  highlight; a slider plays `sliderStep` as it moves. A disabled control is silent.
+- **A control that needs another sound** says so with `data-ui-sound`: `soft`, `press` (no
+  highlight, for a dense grid, and for the emotes wheel's centre, which the pointer crosses between
+  slots), `tab` (a button that selects a page, as the menu's page list),
+  `menu` (a button that opens a menu and has no `aria-haspopup`), `equip` or `unequip` (a button
+  that puts an item on or takes it off: `backpackEquip` and `backpackUnequip`, on the item card's
+  EQUIP and UNEQUIP, a slot's unequip and an outfit's EQUIP), `map` (the map's markers and the
+  minimap: `mapHover` and `mapClick`), `hover` (a highlight alone, where the feature plays the
+  press: the map's zoom buttons), or `off`, which silences it and everything under it (the debug
+  panel's controls, the scene editor's home, an empty emote slot). A new control needs nothing
+  unless one of these applies; a new close button needs an accessible name that begins with
+  "Close" or "Dismiss", or `soft`. No other sound is read from a name, which may be a player's or
+  a creator's text.
+- **Search fields** carry `data-ui-sound="typing"` (`design/SearchField.tsx` and the map's search
+  bar) and play `searchInput` as their text changes. A new search field built on `SearchField`
+  has it already.
+- **The backpack** (`features/backpack/BackpackPage.tsx`) plays `backpackEquip` itself where no
+  button does: a double click on an item or an emote that puts it on, and an emote put in a slot
+  by its number key (once for a held key, and not for an emote that slot already holds).
+- **The map** plays `mapClick` for a click that picks a parcel (`features/map/MapCanvas.tsx`) and
+  `mapZoomIn` or `mapZoomOut` as a zoom step starts (`useMapCamera`'s `onZoom`), from the buttons
+  or the wheel; a zoom refused at either end, or while a step runs, is silent.
+- **Toasts**: a notification's toast plays its sound once as it shows
+  (`toastSound` in `features/notifications/NotificationToast.tsx`): a friend request
+  `toastFriendRequest`, an accepted one `toastFriendAccepted`, a badge or a completed Credits goal
+  `toastReward`, a gift `toastGift`; the others are silent. A friend coming online plays
+  `toastFriendOnline` with their pill (`features/friends/FriendOnlineToasts.tsx`), which sits at the
+  screen's bottom right: 10 units from both edges, growing to the left and, for several friends,
+  upward, 5 s each; a name too long for the screen ends in an ellipsis and a
+  stack too tall is cut at the top (`test/friendOnlineToasts.test.tsx`; the position is checked in
+  `?mock=1`).
+- **Surfaces** (`features/sound/usePanelSounds.ts`): the full-screen pages play `menuOpen` as the
+  first opens and `menuClose` as the last closes, the emotes wheel `emoteWheelOpen` and
+  `emoteWheelClose`, the friends panel `friendsOpen` and `friendsClose`. They follow the
+  session's state, so a key sounds as the button does.
+- **The session** (`playUiSound` in `useEngineSession.ts`) drops a sound from before the bridge
+  scene answers, and lets `sliderStep`, `chatInput` and `searchInput` repeat at most every
+  100 ms; `toastFriendOnline`, which the session plays itself, has the same floor. A highlight
+  has no such floor: the pointer crossing the rail sounds every button. What a control shows
+  changing under a still pointer (a selected page's icon) is not a second highlight.
+- Not sounded: a toggle row or a dropdown option taken from the keyboard (no click reaches the
+  page's root), links, and the mock bridge (`?mock=1` drops `playUiSound`), so hearing a sound
+  needs the engine.
+- Tests: `library/ui/apps/hud/features/sound/*.test.ts*`,
+  `library/ui/apps/hud/test/hosted/uiSoundRoot.test.tsx`, `chat.clicks.test.tsx`,
+  `backpack.clicks.test.tsx`, `map.page.test.tsx`, `notifications.toast.test.tsx`;
+  `src/test/bridgeUiSound.test.ts` (every sound has its clip in the scene's content).
+- By ear, with the engine: cross and click the rail's buttons, open a page and change page from
+  its list, close it, switch a tab and a toggle in Settings, drag a volume slider, open the emotes
+  wheel and the friends panel, open a friend's ⋮ menu, close a popup. In the backpack equip and
+  unequip an item from its card, by a double click and from its slot, and type in the search
+  field. On the map cross and click a marker, click a parcel, zoom with the buttons and the wheel
+  to both ends. Receive a friend request, a gift and a badge, and have a friend come online. Each
+  sounds once.
 
 ## Credits
 
@@ -725,18 +985,31 @@ Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a 
 - **What the read costs the shell:** the lobby reads at every start, so before the Shop's code is loaded the shell
   answers `shop.balance` without it (`apps/bevy-explorer/src/play/shell/shop/balance.ts`: no purchase code, dialog or wallet),
   and nobody and a guest get their answer with nothing loaded at all (`shell/mount.ts`). Once the Shop is loaded it
-  answers, with the same read.
+  answers, with the same read. The Credits counter, the lobby and the Shop header's Credits ask for the Credits alone
+  (`{ mana: false }`), so none of them waits on the chain. The Shop header's MANA is its own read (`{ mana: true }`,
+  no Credits read, so neither waits on nor fails with the other), which loads the Shop's code if it isn't yet; a HUD
+  from before these params asks with none and gets the Polygon MANA only where MANA pays in the Shop
+  (`dapps-shop-mana-in-world`).
+- **The Shop header's MANA** (`ManaPill`, beside the Credits): for a self-custody wallet, whether or not MANA pays in
+  the Shop, read from the chain on Polygon and on Ethereum. One pill at a time: Ethereum MANA, its mark in
+  the text colour like Polygon's, on Names and Lands (what they are priced in); Polygon MANA everywhere else, and on Names and Lands
+  too while no Ethereum figure was read (a read that failed or was late). A balance under a hundredth of a MANA shows no
+  pill. It is read again with the Credits, and after a NAME registered for real (not a rehearsal).
 - **BUY CREDITS** (the Shop panel's button, the lobby's Credits): the host's own dialog where this session can
   buy there (`credits.canBuy`, asked once per account, so the press itself knows), else the credits page of the
   site in a new tab (`useBuyCredits`, `openCreditsPage`). The mock host cannot buy, so `?mock=1` opens the page.
-  Neither reports a click: no event name for it has been checked against mobile's.
+  The hosted dialog emits `credits_topup_opened` with `source='hud'` when it opens from the HUD.
 - **The Buy Credits panel** (`features/credits/CreditsTopUpPanel.tsx`) is drawn by the `/play` shell
   (`apps/bevy-explorer/src/play/shell/credits`), which lists the packs, opens the payment page in another tab and watches the
-  order. BUY on a pack answers only `ARM_MS` (500 ms) after the packs appear (`design/ArmedButton`). While waiting it
-  links to the payment page; CLOSE takes the panel away and stops nothing.
+  order. Each pack is the design system's credits-card (explorer, md): its Credits, its picture (the catalogue's, else
+  the web Buy Credits page's, the largest pack getting the chest) and its price on the button that buys it; the pack the
+  catalogue recommends carries the featured tag "Recommended". A pack is drawn selected while its button has the
+  keyboard's focus or is pressed. The price's button answers only `ARM_MS` (500 ms) after the packs appear
+  (`design/ArmedButton`). While waiting it links to the payment page; CLOSE takes the panel away and stops nothing.
 - Tests: `library/ui/apps/hud/test/credits.test.tsx`, `creditsTopUpPanel.test.tsx`, `shopPanel.test.tsx`; the `/play`
-  side in `apps/bevy-explorer/src/play/test/creditsHost.test.ts`, `creditsTopUp.test.ts`, `shellBalance.test.ts` and
-  `shellMount.test.ts`. Both balance surfaces show in `?mock=1`, whose guest is shown the fixed balance all the
+  side in `apps/bevy-explorer/src/play/test/creditsHost.test.ts`, `creditsTopUp.test.ts`, `shellBalance.test.ts`,
+  `shellMount.test.ts`, `shellShopMana.test.ts` (the MANA rules per request) and `inWorldShopBuy.test.tsx` (the header's
+  pills). Both balance surfaces show in `?mock=1`, whose guest is shown the fixed balance all the
   same; the panel is drawn by the `/play` shell, so it has no visual baseline.
 
 ## Map
@@ -751,6 +1024,12 @@ Expectations:
   with `failed`. The points-of-interest list, the connected players and the parcel grid's age
   (`/v2/tiles/info` on `mapApi`) are plain fetches; `?mock=1` answers all three from fixed data
   (`fixMapPublicReads`) and reads none of them.
+- **Satellite images** use a separate public manifest. The full map and minimap share a one-minute
+  refresh deadline on JPEG hosts and pause polling while the tab is hidden. Classic hosts read
+  the manifest once on success and use the engine's KTX2 reader. A temporary manifest error
+  preserves decoded imagery, and the atlas covers missing tiles. The `?mock=1` fixtures in
+  `fixMapPublicReads` do not supply a satellite manifest. Stub the selected host's manifest and
+  tile reads separately when checking the imagery offline.
 - **Age label:** the Parcels view shows "Updated N min ago" beside the zoom controls when the map
   API's `checkedAt` is over five minutes old, measured on the server's clock (the answer's `serverNow`,
   else its `Date`, which a cross-origin read may not expose); only the map API's own 503 envelope
@@ -860,8 +1139,8 @@ Expectations:
   `sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`, with `item` (the item's urn, not the token's), `sender`,
   `receiver` and `item_type` (`wearable` or `emote`, the picker's tab). The picker says what the gift is as it hands the
   token over; a transfer of a token it did not hand over reports nothing. Closing on the confirm step reports nothing.
-- **Sound:** the `giftPopup` UI sound (`bridge-scene/src/domains/uiSound.ts`) plays once when a gift is sent, once
-  as the gift toast shows and once as the gift-received popup shows.
+- **Sound:** the `giftPopup` UI sound (`bridge-scene/src/domains/uiSound.ts`) plays once when a gift is sent and
+  once as the gift-received popup shows; the gift toast plays `toastGift` once as it shows.
 - Tests: `library/ui/apps/hud/test/hosted/gift*.test.tsx`, `library/explorer-core/test/gift*.test.ts`,
   `src/test/bridgeGifting.test.ts`; the shell's side in `apps/bevy-explorer/src/play/test/giftShell.test.ts`, `giftGuard.test.ts`
   and `giftProtocol.test.ts`. The picker shows in `?mock=1`; the transfer panels are drawn by the `/play` shell.

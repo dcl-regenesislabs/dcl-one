@@ -1,0 +1,1 @@
+Daasync function(L0){await F0.receiveMessages();for(const L1 of F1.getSystems()){const L2=L1.fn(L0);F2(L2,`A system (${L1.name||`anonymous`}) returned a thenable. Systems cannot be async functions. Documentation: https://dcl.gg/sdk/sync-systems`)}const L3=F1.entityContainer.releaseRemovedEntities();await F0.sendMessages(L3)}

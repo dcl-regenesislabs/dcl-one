@@ -1,5 +1,5 @@
 // The hold on a split sale whose outcome is unknown (Credits and MANA paying one item together), shared by every surface
-// that sends one: the web Shop's dialog (detail/components/CombinedBuy.tsx) and the in-world Shop. It is kept per account
+// that sends one: the web Shop's Buy now (detail/components/CombinedBuy.tsx) and the in-world Shop. It is kept per account
 // and item, whatever listing the sale went through, in the storage every tab of this browser shares, so it outlives a tab
 // and a restart, and a second sale of the same item waits on it whichever surface sent the first and whichever listing
 // the second would go through.

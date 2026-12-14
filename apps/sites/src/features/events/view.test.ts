@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Event } from "@/data/lib/catalyst/places/events";
 
 import { scheduleLine } from "../components/event-schedule";
-import { eventRecord, placeRecord } from "./fixtures";
+import { eventRecord } from "./fixtures";
 import {
   bucketByDay,
   closedHref,
@@ -13,7 +13,6 @@ import {
   eventHref,
   eventImage,
   eventPageShareUrl,
-  GENESIS_PLAZA,
   legacyEventsHref,
   liveNowItems,
   placeCreator,
@@ -28,177 +27,35 @@ const NOW = Date.parse("2099-06-01T12:00:00Z");
 describe("liveNowItems", () => {
   let data: Parameters<typeof liveNowItems>[0];
 
-  describe("when a live event is at a busy place and another place is busy", () => {
-    beforeEach(() => {
-      data = {
-        events: [eventRecord({ id: "live", live: true, x: 1, y: 95 })],
-        places: [
-          placeRecord({ id: "mall", positions: ["1,95"], user_count: 18 }),
-          placeRecord({ id: "plaza", positions: ["0,0"], user_count: 6 }),
-        ],
-      };
-    });
+  beforeEach(() => {
+    data = {
+      events: [
+        eventRecord({ id: "unknown", live: true }),
+        eventRecord({ id: "quiet", live: true, connected_addresses: [] }),
+        eventRecord({ id: "busy", live: true, connected_addresses: ["0xA", "0xa", "0xB", "0xc", "0xd", "0xe"] }),
+      ],
+    };
+  });
 
-    it("should show the live event with the place's players, then the other busy places", () => {
-      expect(liveNowItems(data).map((item) => [item.kind, item.users])).toEqual([
-        ["event", 18],
-        ["place", 6],
+  describe("when the default minimum applies", () => {
+    it("should require five distinct connected players", () => {
+      expect(liveNowItems(data).map(({ event, users }) => [event.id, users])).toEqual([["busy", 5]]);
+    });
+  });
+
+  describe("when the minimum is zero", () => {
+    it("should show known zero separately from unknown presence and sort the busiest first", () => {
+      expect(liveNowItems(data, 0).map(({ event, users }) => [event.id, users])).toEqual([
+        ["busy", 5],
+        ["quiet", 0],
+        ["unknown", undefined],
       ]);
     });
   });
 
-  describe("when the live event's scene and the places are below the player threshold", () => {
-    beforeEach(() => {
-      data = {
-        events: [eventRecord({ id: "quiet-event", live: true, x: 5, y: 5 })],
-        places: [placeRecord({ id: "quiet", positions: ["5,5"], user_count: 4 })],
-      };
-    });
-
-    it("should leave out the live event and the quiet places", () => {
-      expect(liveNowItems(data).map((item) => (item.kind === "event" ? item.event.id : item.place.id))).toEqual(["genesis-plaza"]);
-    });
-  });
-
-  describe("when no place reaches the player threshold", () => {
-    describe("and the feed has Genesis Plaza on parcel 0,0", () => {
-      let plaza: ReturnType<typeof placeRecord>;
-
-      beforeEach(() => {
-        plaza = placeRecord({ id: "plaza", title: "Genesis Plaza", positions: ["0,0"], user_count: 0 });
-        data = {
-          events: [eventRecord({ live: true, x: 5, y: 5 })],
-          places: [placeRecord({ id: "quiet", positions: ["5,5"], user_count: 2 }), plaza],
-        };
-      });
-
-      it("should still open the rail with it, with its real player count", () => {
-        expect(liveNowItems(data)).toEqual([{ kind: "place", place: plaza, users: 0, fallback: true }]);
-      });
-    });
-
-    describe("and the scene on parcel 0,0 has another title", () => {
-      beforeEach(() => {
-        data = { events: [], places: [placeRecord({ id: "spawn", title: "Spawn", positions: ["0,0", "0,1"], user_count: 1 })] };
-      });
-
-      it("should find Genesis Plaza by its parcel", () => {
-        expect(liveNowItems(data).map((item) => item.kind === "place" && item.place.id)).toEqual(["spawn"]);
-      });
-    });
-
-    describe("and another scene's title names Genesis Plaza", () => {
-      beforeEach(() => {
-        data = {
-          events: [],
-          places: [
-            placeRecord({ id: "afterparty", title: "Genesis Plaza Afterparty", positions: ["40,40"], user_count: 0 }),
-            placeRecord({ id: "spawn", title: "Spawn", positions: ["0,0"], user_count: 1 }),
-          ],
-        };
-      });
-
-      it("should take the scene on parcel 0,0", () => {
-        expect(liveNowItems(data).map((item) => item.kind === "place" && item.place.id)).toEqual(["spawn"]);
-      });
-    });
-
-    describe("and no scene covers parcel 0,0", () => {
-      beforeEach(() => {
-        data = { events: [], places: [placeRecord({ id: "plaza", title: "Genesis Plaza", positions: ["1,1"], user_count: 0 })] };
-      });
-
-      it("should find Genesis Plaza by its title", () => {
-        expect(liveNowItems(data).map((item) => item.kind === "place" && item.place.id)).toEqual(["plaza"]);
-      });
-    });
-
-    describe("and a World is on 0,0", () => {
-      beforeEach(() => {
-        data = { events: [], places: [placeRecord({ id: "world", world: true, world_name: "brai.dcl.eth", positions: ["0,0"], user_count: 0 })] };
-      });
-
-      it("should not take the World for Genesis Plaza", () => {
-        expect(liveNowItems(data)).toEqual([{ kind: "place", place: GENESIS_PLAZA, users: 0, fallback: true }]);
-      });
-    });
-
-    describe("and the feed has no Genesis Plaza", () => {
-      beforeEach(() => {
-        data = { events: [], places: [placeRecord({ id: "quiet", positions: ["5,5"], user_count: 2 })] };
-      });
-
-      it("should open the rail with the stand-in and no players", () => {
-        expect(liveNowItems(data)).toEqual([{ kind: "place", place: GENESIS_PLAZA, users: 0, fallback: true }]);
-      });
-
-      it("should make the stand-in the Foundation's Genesis Plaza on parcel 0,0", () => {
-        expect(GENESIS_PLAZA).toMatchObject({
-          id: "genesis-plaza",
-          title: "Genesis Plaza",
-          base_position: "0,0",
-          world: false,
-          contact_name: "Decentraland Foundation",
-          owner: null,
-        });
-        expect(GENESIS_PLAZA.image).toMatch(/genesis-plaza.*\.webp$/);
-      });
-    });
-
-    describe("and the feed is empty", () => {
-      beforeEach(() => {
-        data = { events: [], places: [] };
-      });
-
-      it("should open the rail with Genesis Plaza", () => {
-        expect(liveNowItems(data)).toEqual([{ kind: "place", place: GENESIS_PLAZA, users: 0, fallback: true }]);
-      });
-    });
-  });
-
-  describe("when a busy place fills the rail", () => {
-    beforeEach(() => {
-      data = {
-        events: [],
-        places: [
-          placeRecord({ id: "busy", positions: ["9,9"], user_count: 30 }),
-          placeRecord({ id: "plaza", title: "Genesis Plaza", positions: ["0,0"], user_count: 0 }),
-        ],
-      };
-    });
-
-    it("should not add Genesis Plaza", () => {
-      expect(liveNowItems(data).map((item) => item.kind === "place" && item.place.id)).toEqual(["busy"]);
-    });
-
-    it("should not mark the live item as a fallback", () => {
-      expect(liveNowItems(data)).toEqual([expect.not.objectContaining({ fallback: true })]);
-    });
-  });
-
-  describe("when the page URL sets a lower threshold", () => {
-    beforeEach(() => {
-      data = { events: [], places: [placeRecord({ user_count: 1 })] };
-    });
-
-    it("should honour it", () => {
-      expect(liveNowItems(data, 1)).toHaveLength(1);
-    });
-  });
-
-  describe("when a live World event shares coordinates with a Genesis City parcel", () => {
-    beforeEach(() => {
-      data = {
-        events: [eventRecord({ live: true, world: true, server: "brai.dcl.eth", x: 0, y: 0 })],
-        places: [
-          placeRecord({ id: "genesis", positions: ["0,0"], user_count: 9 }),
-          placeRecord({ id: "world", world: true, world_name: "brai.dcl.eth", positions: ["0,0"], user_count: 7 }),
-        ],
-      };
-    });
-
-    it("should match the event to its World, not to the parcel", () => {
-      expect(liveNowItems(data).map((item) => (item.kind === "event" ? "event" : item.place.id))).toEqual(["event", "genesis"]);
+  describe("when the minimum exceeds the distinct connected count", () => {
+    it("should exclude the events", () => {
+      expect(liveNowItems(data, 6)).toEqual([]);
     });
   });
 });
@@ -225,6 +82,26 @@ describe("bucketByDay", () => {
           next_finish_at: "2099-06-01T14:00:00Z",
         }),
       ];
+    });
+
+    describe("and the event carries a year of hourly dates", () => {
+      afterEach(() => vi.restoreAllMocks());
+
+      it("should format only the dates around the visible days, with one formatter", () => {
+        const hourly = Array.from({ length: 1000 }, (_, i) => new Date(Date.parse("2099-06-01T00:00:00Z") + i * 3_600_000).toISOString());
+        const Real = Intl.DateTimeFormat;
+        let formatted = 0;
+        // A zone no other test formats in, so the formatter is built here.
+        const make = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...args: ConstructorParameters<typeof Real>) {
+          const real = new Real(...args);
+          return { format: (instant?: Date | number) => (formatted++, real.format(instant)) } as Intl.DateTimeFormat;
+        } as unknown as typeof Real);
+        const buckets = bucketByDay([eventRecord({ id: "hourly", recurrent: true, recurrent_dates: hourly })], days, NOW, "Pacific/Kiritimati");
+        expect(buckets.flat().length).toBeGreaterThan(0);
+        // Five days of hours at most (the three days and a day either side), not the thousand.
+        expect(formatted).toBeLessThanOrEqual(5 * 24);
+        expect(make).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("should place each occurrence in its own day, in start order", () => {

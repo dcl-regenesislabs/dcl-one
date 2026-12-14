@@ -153,8 +153,14 @@ named error enum; the caller does not re-derive failures. Cancellation tokens pa
 outer layers unchanged, and the `select!` sits at the one await that can hang. Anything the
 scene loader reads is an asset load. [Async work](code-style.md#async-work)
 
-**R14. `Drop` · P1.** One blocking operation per `Drop`. A lock is released before another is
-taken or file IO starts; multi-step cleanup has an explicit completion path.
+**R14. `Drop` · P1.** A `Drop` releases what the value owns and signals the work's owner: set a
+flag, send on a channel without blocking (unbounded or `try_send`), abort a task, release a lock.
+Beyond those, it makes no call into another library or system (an SDK object such as a LiveKit
+track, an async runtime, the network, file IO) and spawns nothing: it runs wherever the last owner
+lets go, for a component on the main thread during a command flush. That holds for the fields it
+releases too: a field whose own drop reaches an SDK or a runtime is handed to its owner, not
+dropped in place. It takes at most one lock. Cleanup that needs more is done by the task or
+system that owns it, on that signal, or in an explicit completion path.
 [The diff](contributing.md#the-diff)
 
 **R15. Significant frame cost is filtered or measured · P1.** Per-frame work that might be

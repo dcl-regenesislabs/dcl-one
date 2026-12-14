@@ -1,0 +1,38 @@
+For the flavour `oldest` (flavours.tsv), applied to a copy of ui-compare/src.
+
+An SDK from before 7.10.4 exports no `Tags`, and a bundle is not built of a module that
+imports a name its SDK has not got. The two cases that use it look for it as the scene runs
+instead, and get nothing.
+
+--- a/cases/store-queries.ts
++++ b/cases/store-queries.ts
+@@ -1,3 +1,5 @@
++import * as wholeSdk from '@dcl/sdk/ecs'
++const Tags: any = (wholeSdk as any)['Ta' + 'gs']
+ // `engine.getEntitiesWith` of more than one component: of the scene's own, of the engine's,
+ // of a grow-only one (which the native core has no store for, first and not first), of values
+ // that are a list and a number; what a row is made of; components changed as the query goes;
+@@ -21,7 +23,6 @@
+   PBPointerEventsResult,
+   PointerEventType,
+   PointerEventsResult,
+-  Tags,
+   Transform,
+   engine
+ } from '@dcl/sdk/ecs'
+--- a/cases/store-which.ts
++++ b/cases/store-which.ts
+@@ -1,3 +1,5 @@
++import * as wholeSdk from '@dcl/sdk/ecs'
++const Tags: any = (wholeSdk as any)['Ta' + 'gs']
+ // Which queries the native core answers itself. Not compared: V8 has no core, and what a
+ // query answers with is compared by every other store case, whoever answers it. This is for
+ // what those cannot tell: that the core does answer, where it is meant to. A query it wrongly
+@@ -10,7 +12,6 @@
+   Billboard,
+   Name,
+   PointerEventsResult,
+-  Tags,
+   Transform,
+   TweenState,
+   UiTransform,

@@ -52,8 +52,30 @@ export interface SpawnAreasBridgeOptions {
     isHidden(name: string): boolean;
     onChange(cb: () => void): () => void;
   };
+  /**
+   * The spawn point selected in the tree or the viewport. Its camera target is
+   * the only one drawn, and only while the Player entity is selected too, which is
+   * when the tree highlights it: the Babylon editor enables a camera-target cube
+   * only for the selected spawn point. Optional (tests) → no camera target drawn.
+   */
+  selection?: {
+    getSelectedIndex(): number | null;
+    onChange(cb: () => void): () => void;
+  };
+  /**
+   * Whether the markers are drawn: only while the scene is stopped. The agent
+   * still gets the areas while they are hidden, for the Stop teleport to the
+   * default spawn. Call `refresh()` after it changes. Optional (tests) → shown.
+   */
+  isShown?: () => boolean;
   /** Test seam: the channel to post on. Defaults to a real BroadcastChannel. */
   channel?: Channel;
+}
+
+export interface SpawnAreasBridge {
+  /** Re-post after `isShown()` changes. */
+  refresh(): void;
+  disconnect(): void;
 }
 
 /** The axis midpoint: the single value, or the middle of the range. */
@@ -97,8 +119,8 @@ export function toSpawnAreas(spawnPoints: SpawnPoint[] | undefined): SpawnArea[]
   });
 }
 
-export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): () => void {
-  const { context, visibility } = options;
+export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): SpawnAreasBridge {
+  const { context, visibility, selection, isShown = () => true } = options;
   const channel = options.channel ?? (new BroadcastChannel(EDITOR_BUS_CHANNEL) as Channel);
   const RootEntity = context.engine.RootEntity;
   // Read spawn points from the SceneMetadata version the DATA-LAYER actually uses
@@ -113,17 +135,31 @@ export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): () => 
       .filter((id): id is number => id !== undefined),
   );
 
+  const Selection = context.editorComponents.Selection;
+
   let lastPosted: string | undefined;
+  let disconnected = false;
+
+  const selectedSpawnIndex = (): number | null => {
+    if (!selection || !Selection.has(context.engine.PlayerEntity)) return null;
+    return selection.getSelectedIndex();
+  };
 
   const post = (force = false) => {
-    const spawnPoints = activeScene().getOrNull(RootEntity)?.spawnPoints;
-    // Omit spawn points hidden via the tree's eye toggle (matches Babylon, which
-    // setEnabled(false)s the hidden spawn point's visuals).
-    const visible = visibility
-      ? (spawnPoints ?? []).filter(sp => !visibility.isHidden(sp.name ?? ''))
-      : spawnPoints;
-    const areas = toSpawnAreas(visible);
-    const msg: PageToScene = { kind: 'set-spawn-areas', areas };
+    if (disconnected) return;
+    const spawnPoints = activeScene().getOrNull(RootEntity)?.spawnPoints ?? [];
+    const selectedIndex = selectedSpawnIndex();
+    // Map before filtering so each area keeps its index in the metadata, which a
+    // viewport pick reports back. Omit spawn points hidden via the tree's eye
+    // toggle (matches Babylon, which setEnabled(false)s their visuals).
+    const areas = toSpawnAreas(spawnPoints)
+      .filter(area => !visibility?.isHidden(spawnPoints[area.index].name ?? ''))
+      .map(area => {
+        if (area.index === selectedIndex || !area.cameraTarget) return area;
+        const { cameraTarget: _hidden, ...rest } = area;
+        return rest;
+      });
+    const msg: PageToScene = { kind: 'set-spawn-areas', areas, shown: isShown() };
     const serialized = JSON.stringify(msg);
     // Dedupe unrelated Scene edits — but a forced post (agent (re)boot) must send
     // even an unchanged set, since the agent lost its state and needs it again.
@@ -136,8 +172,16 @@ export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): () => 
   // The Scene component carries the spawn points; any change to it may add/move/
   // remove a spawn point (the settings form rewrites Scene). The value-dedupe in
   // post() drops the changes that didn't touch spawnPoints.
+  // Selection decides whether the Player entity is selected, so it also decides
+  // which camera target is drawn.
   const off = context.onChange((_entity, _op, component) => {
-    if (!component || !sceneComponentIds.has(component.componentId)) return;
+    if (!component) return;
+    if (
+      !sceneComponentIds.has(component.componentId) &&
+      component.componentId !== Selection.componentId
+    ) {
+      return;
+    }
     post();
   });
 
@@ -145,6 +189,7 @@ export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): () => 
   // posted markers changes without the Scene metadata changing, so onChange won't
   // catch it — this does.
   const offVisibility = visibility?.onChange(() => post());
+  const offSelection = selection?.onChange(() => post());
 
   // The agent posts `editor-ready` once its bus listener is up (and after an
   // engine reboot, which restarts it). A one-shot `set-spawn-areas` sent before
@@ -162,10 +207,15 @@ export function createSpawnAreasBridge(options: SpawnAreasBridgeOptions): () => 
   // mounted (then editor-ready won't fire again). Deduped against the ready post.
   post();
 
-  return () => {
-    channel.onmessage = null;
-    off();
-    offVisibility?.();
-    channel.close();
+  return {
+    refresh: () => post(),
+    disconnect: () => {
+      disconnected = true;
+      channel.onmessage = null;
+      off();
+      offVisibility?.();
+      offSelection?.();
+      channel.close();
+    },
   };
 }

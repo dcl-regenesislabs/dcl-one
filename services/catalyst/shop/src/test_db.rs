@@ -10,6 +10,7 @@ pub(crate) struct OwnDatabase {
     pub(crate) pool: PgPool,
     admin: PgPool,
     name: String,
+    url: String,
 }
 
 impl OwnDatabase {
@@ -38,7 +39,26 @@ impl OwnDatabase {
         )
         .await
         .unwrap();
-        Some(Self { pool, admin, name })
+        Some(Self {
+            pool,
+            admin,
+            name,
+            url: own.into(),
+        })
+    }
+
+    /// Another pool on this database, with its own connections, sessions and
+    /// locks, as a second process opens one. [`Self::drop`] ends its sessions.
+    pub(crate) async fn another_pool(&self, max_connections: u32) -> PgPool {
+        crate::db::connect_pool(
+            &self.url,
+            &crate::db::PoolSettings {
+                max_connections,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
     }
 
     pub(crate) async fn drop(self) {

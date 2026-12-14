@@ -38,7 +38,7 @@ export function buildAssigneeReply(assignee: string | null, assigneeName?: strin
 
 const CONFLICT = 409
 
-// The server checks publication against the subgraph, which can lag behind the sync that triggered the post.
+// The server checks publication against its chain copy, which can lag behind the sync that triggered the post.
 // Nothing else is retried: the server opens the topic before saving its link, so a retried 5xx or timeout could
 // open a second one. Recovery covers those instead.
 const isNotPublishedYet = (error: unknown) =>

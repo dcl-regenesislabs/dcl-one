@@ -205,10 +205,11 @@ describe('Switch', () => {
       expect(onCheckedChange).not.toHaveBeenCalled()
     })
 
-    it('should not add the size or surface classes to the default appearance', () => {
+    it('should apply the specified size without the HUD surface classes', () => {
       render(<Switch size="sm" surface="light" label="Notifications" />)
       const root = screen.getByRole('switch', { name: 'Notifications' }).closest('label') as HTMLElement
-      expect(root.className).not.toMatch(/hud|sm|onLight/)
+      expect(root).toHaveAttribute('data-size', 'sm')
+      expect(root.className).not.toMatch(/hud|onLight/)
     })
   })
 })

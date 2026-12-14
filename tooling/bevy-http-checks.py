@@ -38,6 +38,7 @@ REQUIRED = {
         "a_hash_mismatch_is_asked_for_again_after_the_retry_window",
         "a_download_that_matches_its_hash_is_read_and_cached",
         "a_name_the_hash_check_cannot_verify_is_read_and_not_cached",
+        "only_a_url_download_leaves_the_browser_cache_out",
     },
     "platform": {
         "grant_is_held_through_body_read_and_released_on_cancellation",

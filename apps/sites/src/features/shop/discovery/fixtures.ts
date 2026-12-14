@@ -7,6 +7,7 @@
 // (the 503 unavailable envelope) and `loading` (never answers).
 
 import { createElement, useState, type ReactNode } from "react";
+import type { Campaign } from "@catalyst-api/market/Campaign";
 import { MemoryRouter, Route, Routes } from "react-router";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
@@ -20,7 +21,7 @@ import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
 import { BOOK, ITEM, TOKEN } from "@shop/payment/fixtures";
 import type { UnifiedListingRaw } from "@shop/discovery/api";
-import { resetShopQueries } from "@shop/discovery/queryCache";
+import { primeShopQuery, resetShopQueries } from "@shop/discovery/queryCache";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import type { RawCollectionItem } from "@shop/discovery/lib/catalogItem";
 import { setShopClient } from "@play/shop/api";
@@ -255,6 +256,7 @@ export function defaultAnswers(): Record<string, (url: URL) => unknown> {
       return { data: rows, total: rows.length };
     },
     "/v3/catalog/shop": () => ({ data: [PRIMARY_WEARABLE], total: 1 }),
+    "/v1/campaigns/active": () => ({ ok: true, data: null }),
     "/v3/catalog/items": (url) => {
       const onSale = url.searchParams.get("isOnSale");
       const rows = [PRIMARY_WEARABLE, STORE_EMOTE, L1_MINT].map((r) => catalogRow(r, onSale !== "false"));
@@ -344,15 +346,18 @@ export type HarnessProps = {
   /** The feature-flags service's answer (lib/remoteFlags.ts); every rollout flag is off unless named here. Null
    * leaves it unanswered, so the page reads the service (a test stubs it). */
   remoteFlags?: Record<string, boolean> | null;
+  /** Answers in the Shop's query cache as the page mounts, each with the time it was read: what a server primes. */
+  primed?: ReadonlyArray<readonly [readonly unknown[], unknown, number]>;
 };
 
 /**
  * Mounts a Shop page the way a host does: its route inside a memory router, the wallet seam, the offer
  * seam and the document's Shop client (installed before the first render). Stories and tests share it.
  */
-export function ShopHarness({ children, path = "*", entry = "/", session = "signedOut", scenario = "ok", overrides, client, offers = missingOfferRoute, host, cart, remoteFlags = {} }: HarnessProps) {
+export function ShopHarness({ children, path = "*", entry = "/", session = "signedOut", scenario = "ok", overrides, client, offers = missingOfferRoute, host, cart, remoteFlags = {}, primed = [] }: HarnessProps) {
   const [installed] = useState(() => {
     resetShopQueries();
+    for (const [key, data, at] of primed) primeShopQuery(key, data, at);
     primeRemoteFlags(remoteFlags);
     setShopClient(client ?? catalogClient(scenario, overrides));
     return true;
@@ -364,4 +369,36 @@ export function ShopHarness({ children, path = "*", entry = "/", session = "sign
   const withOffers = createElement(ShopServicesProvider, { value: { offerSource: offers }, children: routes });
   const withWallet = createElement(ShopWalletProvider, { host: walletHost, cart: store, children: withOffers });
   return createElement(MemoryRouter, { initialEntries: [entry] }, withWallet);
+}
+
+const ART = "a".repeat(64);
+const ART_ES = "b".repeat(64);
+
+/** An active campaign as shop-api answers it: one collection, one single item, art in English and Spanish. */
+export function campaignFixture(overrides: Partial<Campaign> = {}): Campaign {
+  return {
+    id: "jollydays-2026",
+    name: "JollyDays 2026",
+    label: { en: "JollyDays", es: "Días Felices" },
+    tabName: "JollyDays",
+    theme: "holidays",
+    mainTag: "jollydays",
+    tags: ["jollydays"],
+    startsAt: null,
+    endsAt: null,
+    enabled: true,
+    active: true,
+    banner: {
+      images: { en: { desktop: ART, mobile: ART_ES }, es: { desktop: ART_ES } },
+      alt: { en: "JollyDays: get your backpack ready", es: "JollyDays: ¡prepara tu mochila!" },
+      cta: { label: { en: "Explore collection", es: "Explora la colección" }, target: "event" },
+      ctaSide: "right",
+      background: null,
+    },
+    accent: { from: "#ff3355", to: "#33ff99" },
+    collections: [{ tag: "jollydays", network: "matic", contractAddress: COLLECTION }],
+    items: [{ network: "matic", contractAddress: COLLECTION, itemId: ITEM_ID }],
+    updatedAt: 1,
+    ...overrides,
+  };
 }

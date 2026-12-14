@@ -45,15 +45,32 @@ export async function getUpdateDependenciesStrategy() {
   return DEFAULT_DEPENDENCY_UPDATE_STRATEGY;
 }
 
+// Set once and never cleared. A copy of the settings read before one was set must not clear it:
+// a promotion would then run again and undo the creator's later choice.
+const ONE_TIME_MARKERS = [
+  'debugConsolePromoted',
+  'bevyRendererPromoted',
+  'aiAssistantPromoted',
+  'scenesPathPromoted',
+  'optimizerConsentAcknowledged',
+  'recordingConsentAcknowledged',
+] as const satisfies readonly (keyof AppSettings)[];
+
 /**
  * Writes the app settings, except the AI sharing keys and the Analytics watchlist: those are
  * written only by `updateAiSharingSettings` and `setAnalyticsWatchlist`, so a screen holding an
  * older copy of the settings can't bring back a decision or pins the creator has since changed.
+ * One-time markers already set on disk stay set.
  */
 export async function updateAppSettings(settings: AppSettings) {
   await setConfig(config => {
-    const { aiDataSharing, aiSharingPending, analyticsWatchlist } = config.settings ?? {};
-    config.settings = { ...settings, aiDataSharing, aiSharingPending, analyticsWatchlist };
+    const stored = config.settings ?? {};
+    const { aiDataSharing, aiSharingPending, analyticsWatchlist } = stored;
+    const next: AppSettings = { ...settings, aiDataSharing, aiSharingPending, analyticsWatchlist };
+    for (const marker of ONE_TIME_MARKERS) {
+      if (stored[marker] === true) next[marker] = true;
+    }
+    config.settings = next;
   });
 }
 

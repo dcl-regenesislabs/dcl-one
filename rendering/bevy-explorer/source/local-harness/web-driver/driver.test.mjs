@@ -13,9 +13,10 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import * as nodeModule from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -127,6 +128,20 @@ describe('findChrome', () => {
   test('takes CHROME_PATH when a file is there, and nothing when it is not', () => {
     assert.equal(findChrome({ CHROME_PATH: process.execPath }), process.execPath);
     assert.equal(findChrome({ CHROME_PATH: path.join(HERE, 'no-such-chrome') }), null);
+  });
+
+  // Only Linux looks through PATH, and root can read every directory.
+  const noClosedDirectory = process.platform !== 'linux' || process.getuid() === 0;
+  test('skips a PATH directory it cannot read', { skip: noClosedDirectory }, () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), 'web-driver-path-'));
+    const closed = path.join(scratch, 'closed');
+    mkdirSync(closed, { mode: 0o000 });
+    try {
+      assert.equal(findChrome({ PATH: closed }), null);
+    } finally {
+      chmodSync(closed, 0o700);
+      rmSync(scratch, { recursive: true });
+    }
   });
 });
 

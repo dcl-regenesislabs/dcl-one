@@ -10,8 +10,11 @@ import { nextRequestId } from '@explorer-core/engine/requestIds'
 import { calendarRange, dayRange, startOfDay, sameDay } from './eventFormat'
 import { emptyEventsStore, eventsReducer, placeIds, type EventsQuery, type EventsStore } from './eventsStore'
 
-/** How long a request waits for the bridge's answer before it counts as failed. An answer that
- *  arrives later still applies, unless a newer request took its place. */
+/** How long a request waits for the bridge's answer before it counts as failed. A late answer
+ *  still applies, except to what lays out the calendar and the day grid (their events and the
+ *  highlighted ones): Retry is on screen by then, and a layout that changes under the pointer
+ *  would move it or put a card where the click meant for it lands. For the same reason the
+ *  highlighted ones answered after the calendar failed are read as none. */
 export const EVENTS_REPLY_TIMEOUT_MS = 10_000
 export const HIGHLIGHTED_EVENTS_LIMIT = 10
 
@@ -39,6 +42,8 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
   const storeRef = useRef(store)
   storeRef.current = store
   const waiting = useRef<Partial<Record<EventsQuery, Pending>>>({})
+  // the calendar's error is on screen until its next read: a carousel arriving now would move its Retry
+  const rangeFailed = useRef(false)
   // a reminder in flight outlives the page that sent it, which can drop its event from the store
   const reminderTimers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; event: EventData }>())
   // reminders that ran out of time: the service may still confirm them
@@ -47,6 +52,7 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
   onReminderSetRef.current = onReminderSet
 
   const fail = useCallback((query: EventsQuery): void => {
+    if (query === 'range') rangeFailed.current = true
     dispatch({ type: 'failed', query })
     // the banner is optional: without it the calendar shows one more day
     if (query === 'range' || query === 'day') showToast(LOAD_ERROR, { tone: 'error' })
@@ -62,10 +68,12 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
   const read = useCallback(
     (query: EventsQuery, params: Omit<GetEventsRequest, 'kind' | 'request'>): void => {
       stop(query)
+      if (query === 'range') rangeFailed.current = false
       const request = nextRequestId()
       const pending: Pending = { request, timer: null }
       pending.timer = setTimeout(() => {
         pending.timer = null
+        if (query === 'range' || query === 'day' || query === 'highlighted') delete waiting.current[query]
         fail(query)
       }, EVENTS_REPLY_TIMEOUT_MS)
       waiting.current[query] = pending
@@ -128,6 +136,7 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
 
   const clear = useCallback((): void => {
     for (const query of Object.keys(waiting.current) as EventsQuery[]) if (query !== 'lobby') stop(query)
+    rangeFailed.current = false
     dispatch({ type: 'reset' })
   }, [stop])
   const dispose = useCallback((): void => {
@@ -135,6 +144,7 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
     reminderTimers.current.forEach(({ timer }) => clearTimeout(timer))
     reminderTimers.current.clear()
     reminderLate.current.clear()
+    rangeFailed.current = false
   }, [stop])
   const resetAll = useCallback((): void => {
     dispose()
@@ -155,8 +165,9 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
           if (!timedOut) fail(query)
           return
         }
-        dispatch({ type: 'loaded', query, events: msg.events })
-        const unknown = placeIds(msg.events).filter((id) => storeRef.current.places[id] == null)
+        const events = query === 'highlighted' && rangeFailed.current ? [] : msg.events
+        dispatch({ type: 'loaded', query, events })
+        const unknown = placeIds(events).filter((id) => storeRef.current.places[id] == null)
         if (unknown.length > 0) driverRef.current?.send({ kind: 'getEventPlaces', request: nextRequestId(), placeIds: unknown })
       } else if (msg.kind === 'eventAttending') {
         settleReminder(msg.eventId, msg.attending, msg.failed === true)

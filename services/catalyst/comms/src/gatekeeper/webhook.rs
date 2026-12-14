@@ -86,6 +86,8 @@ pub(in crate::gatekeeper) struct ParticipantEvent {
     pub(in crate::gatekeeper) sid: String,
     #[serde(default)]
     pub(in crate::gatekeeper) joined_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::gatekeeper) world_admission_grant: Option<uuid::Uuid>,
     pub(in crate::gatekeeper) identity: String,
     pub(in crate::gatekeeper) room: String,
     pub(in crate::gatekeeper) current_key: String,
@@ -168,6 +170,9 @@ impl ValidatedEvent {
                     ));
                 };
                 let participant = ParticipantEvent {
+                    world_admission_grant: event
+                        .get("participant")
+                        .and_then(crate::shared::livekit::world_admission_grant),
                     joined_at_ms: lifecycle_ms(
                         event.get("participant"),
                         "joined_at_ms",
@@ -346,20 +351,24 @@ async fn process_event(state: &CommsState, id: &str) -> Result<(), ApiError> {
     let Some(receipt) = durable::claim(&state.pool, id).await? else {
         return Err(ApiError::http(503, "Webhook is being processed"));
     };
+    process_receipt(state, &receipt).await
+}
+
+async fn process_receipt(state: &CommsState, receipt: &durable::Receipt) -> Result<(), ApiError> {
     if receipt.completed {
         return Ok(());
     }
     let result = tokio::time::timeout(durable::PROCESS_DEADLINE, async {
-        let effects = process_effects(state, &receipt).await;
+        let effects = process_effects(state, receipt).await;
         // Required independent stores can progress even while media is down.
-        let handoff = handoff_event(state, &receipt).await;
+        let handoff = handoff_event(state, receipt).await;
         effects?;
         handoff
     })
     .await
     .map_err(|_| ApiError::http(503, "Webhook effects timed out"))
     .and_then(|r| r);
-    durable::release(&state.pool, &receipt, result.is_ok()).await?;
+    durable::release(&state.pool, receipt, result.is_ok()).await?;
     result
 }
 
@@ -367,6 +376,17 @@ async fn process_effects(state: &CommsState, receipt: &durable::Receipt) -> Resu
     let event = &receipt.event;
     if let Some(room) = &event.room {
         state.presence.invalidate_room(room);
+    }
+    // A signed join or leave records a matching World session after the grant
+    // was issued. The room, wallet, grant id and session start fence replay.
+    if let Some(p) = event.participant()
+        && let (Some(grant), Some(joined)) = (p.world_admission_grant, p.joined_at_ms)
+    {
+        super::admission::world_capacity::observe(
+            &state.pool,
+            &[(p.room.as_str(), p.identity.as_str(), grant, joined)],
+        )
+        .await?;
     }
     if receipt.superseded {
         if let EventKind::ParticipantJoined(p) = &event.kind
@@ -539,33 +559,50 @@ async fn handoff_event(state: &CommsState, receipt: &durable::Receipt) -> Result
 }
 
 pub(super) fn spawn_recovery(state: &SharedState, jobs: &crate::jobs::Jobs) {
-    let cleanup_state = state.clone();
+    let pool = state.pool.clone();
+    let cadence = crate::jobs::PeriodicCfg::every(std::time::Duration::from_secs(5));
+    let compact = move |ctx: crate::jobs::JobContext| {
+        let pool = pool.clone();
+        async move { durable::compact_pass(&pool, ctx.fence()).await }
+    };
+    if jobs.leases().is_some() {
+        jobs.spawn_periodic_leased_with_delay(
+            super::WEBHOOK_COMPACTION_JOB,
+            cadence.clone(),
+            compact,
+        );
+    } else {
+        // Unleased reader-only deployments still need to reclaim their admission budget.
+        jobs.spawn_periodic(super::WEBHOOK_COMPACTION_JOB, cadence.clone(), move |ctx| {
+            let pass = compact(ctx);
+            async move { pass.await.map(drop) }
+        });
+    }
+    let pool = state.pool.clone();
     jobs.spawn_periodic(
-        "comms-webhook-compaction",
-        crate::jobs::PeriodicCfg::every(std::time::Duration::from_secs(5)),
+        "comms-webhook-budget-sample",
+        cadence.clone(),
         move |_ctx| {
-            let state = cleanup_state.clone();
-            async move {
-                let compacted = durable::compact_pass(&state.pool).await;
-                let sampled = durable::sample_budget(&state.pool).await;
-                compacted?;
-                sampled?;
-                Ok(())
-            }
+            let pool = pool.clone();
+            async move { Ok(durable::sample_budget(&pool).await?) }
         },
     );
     let state = state.clone();
     jobs.spawn_periodic(
         "comms-webhook-recovery",
-        crate::jobs::PeriodicCfg::every(std::time::Duration::from_secs(5)),
+        cadence,
         move |_ctx| {
             let state = state.clone();
             async move {
-                for id in durable::due(&state.pool).await? {
-                    if let Err(error) = process_event(&state, &id).await {
-                        tracing::warn!(event_id=id,%error,"webhook recovery remains pending");
+                let mut failures = 0;
+                for _ in 0..8 {
+                    let Some(receipt) = durable::claim_due(&state.pool).await? else { break };
+                    if let Err(error) = process_receipt(&state, &receipt).await {
+                        failures += 1;
+                        tracing::warn!(event_id=receipt.event.id,%error,"webhook recovery remains pending");
                     }
                 }
+                anyhow::ensure!(failures == 0, "{failures} webhook deliveries remain pending");
                 Ok(())
             }
         },

@@ -6,12 +6,15 @@
 //! `/scene_loading_state`.
 
 use bevy::prelude::*;
-use common::structs::{Arrivals, OutOfWorld, PrimaryUser};
+use common::{
+    runtime_analytics::RuntimeAnalytics,
+    structs::{Arrivals, OutOfWorld, PrimaryUser},
+};
 use serde_json::{json, Value};
 use web_time::Instant;
 
 use crate::{
-    initialize_scene::{NoParcelScene, RequiredScenes, SceneHash, SceneLoading},
+    initialize_scene::{NoParcelScene, PortableScenes, RequiredScenes, SceneHash, SceneLoading},
     renderer_context::{RendererSceneContext, FROZEN_BLOCK, STARTUP_TICKS},
     ring_parcels,
     update_world::gltf_container::GLTF_LOADING,
@@ -114,6 +117,7 @@ pub fn report_scene_load_times(
     player: Query<(Entity, &GlobalTransform, Has<OutOfWorld>), With<PrimaryUser>>,
     arrivals: Res<Arrivals>,
     containing_scene: ContainingScene,
+    portables: Res<PortableScenes>,
     required: Res<RequiredScenes>,
     scenes: Query<(
         Entity,
@@ -124,6 +128,7 @@ pub fn report_scene_load_times(
         Has<ReadyLogged>,
     )>,
     mut timing: ResMut<FirstRingTiming>,
+    mut analytics: EventWriter<RuntimeAnalytics>,
 ) {
     let Ok((player, player_transform, out_of_world)) = player.single() else {
         return;
@@ -170,15 +175,31 @@ pub fn report_scene_load_times(
             continue;
         }
         let ring = context.map(|context| ring_of(player_parcel, context.parcels.iter().copied()));
+        let elapsed = now.duration_since(spawned.0);
         info!(
             target: LOG_TARGET,
             "scene ready {} ms after spawn: {} ring {} tick {}{}",
-            now.duration_since(spawned.0).as_millis(),
+            elapsed.as_millis(),
             hash.0,
             ring.map(|r| r.to_string()).unwrap_or_else(|| "?".to_owned()),
             context.map(|c| c.tick_number).unwrap_or(0),
             if failed { " (failed)" } else { "" }
         );
+        // A portable may fail before its renderer context exists.
+        let portable = context.map_or_else(
+            || portables.contains_key(&hash.0),
+            |scene| scene.is_portable,
+        );
+        let broken = context.is_some_and(RendererSceneContext::broken);
+        let started = context
+            .is_some_and(|context| !context.inspected && context.tick_number >= STARTUP_TICKS);
+        if !portable && (failed || broken || started) {
+            analytics.write(RuntimeAnalytics::SceneLoadFinished {
+                scene_hash: hash.0.clone(),
+                elapsed,
+                success: !failed && !broken,
+            });
+        }
         commands.entity(entity).try_insert(ReadyLogged);
     }
 

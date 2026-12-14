@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "ab_glyph"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "owned_ttf_parser",
+]
+
+[[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "accesskit"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -71,7 +87,16 @@ version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1b5d307320b3181d6d7954e663bd7c774a838b8220fe0593c86d9fb09f498b4b"
 dependencies = [
- "gimli",
+ "gimli 0.32.3",
+]
+
+[[package]]
+name = "addr2line"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59317f77929f0e679d39364702289274de2f0f0b22cbf50b2b8cff2169a0b27a"
+dependencies = [
+ "gimli 0.33.0",
 ]
 
 [[package]]
@@ -357,7 +382,7 @@ dependencies = [
  "fixed-cache",
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "itoa",
  "k256",
  "keccak-asm",
@@ -540,7 +565,7 @@ dependencies = [
  "alloy-sol-macro-input",
  "const-hex",
  "heck 0.5.0",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "proc-macro-error3",
  "proc-macro2",
  "quote",
@@ -690,10 +715,12 @@ dependencies = [
  "chrono",
  "clap",
  "common",
+ "comms",
  "console 0.1.0",
  "js-sys",
  "serde",
  "serde_json",
+ "sysinfo",
  "system_bridge",
  "uuid",
  "wallet",
@@ -1266,7 +1293,7 @@ checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1465,11 +1492,11 @@ version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb531853791a215d7c62a30daf0dde835f381ab5de4589cfe7c649d2cbe92bd6"
 dependencies = [
- "addr2line",
+ "addr2line 0.25.1",
  "cfg-if",
  "libc",
  "miniz_oxide",
- "object",
+ "object 0.37.3",
  "rustc-demangle",
  "windows-link",
 ]
@@ -1610,7 +1637,7 @@ dependencies = [
 [[package]]
 name = "bevy"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_internal",
  "tracing",
@@ -1619,7 +1646,7 @@ dependencies = [
 [[package]]
 name = "bevy_a11y"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "accesskit",
  "bevy_app",
@@ -1632,7 +1659,7 @@ dependencies = [
 [[package]]
 name = "bevy_animation"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1665,7 +1692,7 @@ dependencies = [
 [[package]]
 name = "bevy_app"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_derive",
  "bevy_ecs",
@@ -1688,7 +1715,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "async-broadcast",
  "async-fs",
@@ -1730,9 +1757,9 @@ dependencies = [
 [[package]]
 name = "bevy_asset_macros"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1763,7 +1790,7 @@ dependencies = [
 [[package]]
 name = "bevy_color"
 version = "0.16.2"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_math",
  "bevy_reflect",
@@ -1803,7 +1830,7 @@ dependencies = [
 [[package]]
 name = "bevy_core_pipeline"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1832,9 +1859,9 @@ dependencies = [
 [[package]]
 name = "bevy_derive"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1843,7 +1870,7 @@ dependencies = [
 [[package]]
 name = "bevy_diagnostic"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1870,7 +1897,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "arrayvec",
  "bevy_ecs_macros",
@@ -1885,7 +1912,7 @@ dependencies = [
  "derive_more 1.0.0",
  "disqualified",
  "fixedbitset 0.5.7",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "nonmax",
  "serde",
@@ -1898,9 +1925,9 @@ dependencies = [
 [[package]]
 name = "bevy_ecs_macros"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1922,16 +1949,16 @@ dependencies = [
 [[package]]
 name = "bevy_encase_derive"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "encase_derive_impl",
 ]
 
 [[package]]
 name = "bevy_gilrs"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1947,7 +1974,7 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1971,9 +1998,9 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos_macros"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1982,7 +2009,7 @@ dependencies = [
 [[package]]
 name = "bevy_gltf"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "base64 0.22.1",
  "bevy_animation",
@@ -2017,7 +2044,7 @@ dependencies = [
 [[package]]
 name = "bevy_image"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2045,7 +2072,7 @@ dependencies = [
 [[package]]
 name = "bevy_input"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -2063,7 +2090,7 @@ dependencies = [
 [[package]]
 name = "bevy_input_focus"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -2078,7 +2105,7 @@ dependencies = [
 [[package]]
 name = "bevy_internal"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_a11y",
  "bevy_animation",
@@ -2139,7 +2166,7 @@ dependencies = [
 [[package]]
 name = "bevy_log"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "android_log-sys",
  "bevy_app",
@@ -2170,7 +2197,7 @@ dependencies = [
 [[package]]
 name = "bevy_macro_utils"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "parking_lot",
  "proc-macro2",
@@ -2182,7 +2209,7 @@ dependencies = [
 [[package]]
 name = "bevy_math"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "approx",
  "bevy_reflect",
@@ -2201,7 +2228,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_asset",
  "bevy_derive",
@@ -2225,7 +2252,7 @@ dependencies = [
 [[package]]
 name = "bevy_mikktspace"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "glam 0.29.3",
 ]
@@ -2233,7 +2260,7 @@ dependencies = [
 [[package]]
 name = "bevy_pbr"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2266,7 +2293,7 @@ dependencies = [
 [[package]]
 name = "bevy_picking"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2290,7 +2317,7 @@ dependencies = [
 [[package]]
 name = "bevy_platform"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "cfg-if",
  "critical-section",
@@ -2307,12 +2334,12 @@ dependencies = [
 [[package]]
 name = "bevy_ptr"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 
 [[package]]
 name = "bevy_reflect"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "assert_type_match",
  "bevy_platform",
@@ -2338,9 +2365,9 @@ dependencies = [
 [[package]]
 name = "bevy_reflect_derive"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -2350,7 +2377,7 @@ dependencies = [
 [[package]]
 name = "bevy_remote"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -2372,7 +2399,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "async-channel 2.5.0",
  "bevy_app",
@@ -2402,7 +2429,7 @@ dependencies = [
  "fixedbitset 0.5.7",
  "futures-lite",
  "image",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "js-sys",
  "ktx2",
  "naga",
@@ -2427,9 +2454,9 @@ dependencies = [
 [[package]]
 name = "bevy_render_macros"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -2438,7 +2465,7 @@ dependencies = [
 [[package]]
 name = "bevy_scene"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2469,7 +2496,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2496,7 +2523,7 @@ dependencies = [
 [[package]]
 name = "bevy_state"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -2511,9 +2538,9 @@ dependencies = [
 [[package]]
 name = "bevy_state_macros"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
- "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196)",
+ "bevy_macro_utils 0.16.1 (git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc)",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -2522,7 +2549,7 @@ dependencies = [
 [[package]]
 name = "bevy_tasks"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "async-channel 2.5.0",
  "async-executor",
@@ -2545,7 +2572,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2574,7 +2601,7 @@ dependencies = [
 [[package]]
 name = "bevy_time"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -2588,7 +2615,7 @@ dependencies = [
 [[package]]
 name = "bevy_transform"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -2605,7 +2632,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -2640,7 +2667,7 @@ dependencies = [
 [[package]]
 name = "bevy_utils"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "bevy_platform",
  "thread_local",
@@ -2649,7 +2676,7 @@ dependencies = [
 [[package]]
 name = "bevy_window"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "android-activity",
  "bevy_app",
@@ -2668,7 +2695,7 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.16.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=20efb877c79578ee591581660321fe0866926196#20efb877c79578ee591581660321fe0866926196"
+source = "git+https://github.com/decentraland/dcl-one?rev=6895661db2d18f1cded7647204a4f0563ebb66bc#6895661db2d18f1cded7647204a4f0563ebb66bc"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2984,7 +3011,7 @@ dependencies = [
 [[package]]
 name = "boimp"
 version = "0.1.1"
-source = "git+https://github.com/decentraland/dcl-one?rev=fb8df51cf64664a8e3987b0ae585f68d80f4b3ff#fb8df51cf64664a8e3987b0ae585f68d80f4b3ff"
+source = "git+https://github.com/decentraland/dcl-one?rev=bb5f22c848ccbb10d87c02dacaf586f447da9586#bb5f22c848ccbb10d87c02dacaf586f447da9586"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -3096,6 +3123,9 @@ name = "bumpalo"
 version = "3.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+dependencies = [
+ "allocator-api2",
+]
 
 [[package]]
 name = "byte-slice-cast"
@@ -3203,6 +3233,18 @@ dependencies = [
  "rustix 1.1.4",
  "slab",
  "tracing",
+]
+
+[[package]]
+name = "calloop-wayland-source"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95a66a987056935f7efce4ab5668920b5d0dac4a7c99991a67395f13702ddd20"
+dependencies = [
+ "calloop 0.13.0",
+ "rustix 0.38.44",
+ "wayland-backend",
+ "wayland-client",
 ]
 
 [[package]]
@@ -3437,7 +3479,7 @@ dependencies = [
  "heck 0.5.0",
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3469,6 +3511,15 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "codespan-reporting"
@@ -3538,10 +3589,12 @@ dependencies = [
  "alloy-core",
  "anyhow",
  "async-compat",
+ "base64 0.22.1",
  "bevy",
  "bevy_kira_audio",
  "dcl_component",
  "futures-lite",
+ "half",
  "hex",
  "image",
  "itertools 0.14.0",
@@ -3551,6 +3604,7 @@ dependencies = [
  "reqwest",
  "rmp-serde",
  "serde",
+ "serde_bytes",
  "serde_json",
  "serde_repr",
  "smallvec",
@@ -3577,6 +3631,7 @@ dependencies = [
  "bevy_kira_audio",
  "bimap",
  "bitflags 2.13.1",
+ "chrono",
  "cid",
  "clap",
  "common",
@@ -3797,7 +3852,7 @@ dependencies = [
  "cookie",
  "document-features",
  "idna",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "serde",
  "serde_derive",
@@ -3809,7 +3864,7 @@ dependencies = [
 [[package]]
 name = "copypwasmta"
 version = "0.1.0"
-source = "git+https://github.com/decentraland/dcl-one?rev=b56757323a5f73eb4a373fef69c4e840f76f98f2#b56757323a5f73eb4a373fef69c4e840f76f98f2"
+source = "git+https://github.com/decentraland/dcl-one?rev=b12a199f1848ee22054d4e0aa7b5dd33a3c60cf7#b12a199f1848ee22054d4e0aa7b5dd33a3c60cf7"
 dependencies = [
  "async-trait",
  "clipboard-win",
@@ -3948,7 +4003,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "libc",
- "mach2",
+ "mach2 0.4.3",
  "ndk 0.8.0",
  "ndk-context",
  "oboe",
@@ -3956,6 +4011,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows 0.54.0",
+]
+
+[[package]]
+name = "cpp_demangle"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0667304c32ea56cb4cd6d2d7c0cfe9a2f8041229db8c033af7f8d69492429def"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -3975,6 +4039,153 @@ checksum = "8b2a41393f66f16b0823bb79094d54ac5fbd34ab292ddafb9a0456ac9f87d201"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "cranelift-assembler-x64"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f38bf5d4505bbdbb7b5703a5a9fe33479f1de3bfe5784848df0851c1d8e8964a"
+dependencies = [
+ "cranelift-assembler-x64-meta",
+]
+
+[[package]]
+name = "cranelift-assembler-x64-meta"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2306010ef312ac5b75914520f48f530ec1f9b2e5cde66535c99777e96b3b7ef"
+dependencies = [
+ "cranelift-srcgen",
+]
+
+[[package]]
+name = "cranelift-bforest"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2d5f61872f4d70c6b01c6daba211bdd13868ee0b037303f770d26a8c0f7ad2a"
+dependencies = [
+ "cranelift-entity",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-bitset"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "978c27ac4fc70edb3125e93822eeda4ddda09762004f3241d39d919bb4bde1ce"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-codegen"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3debb84e4a6d8799134b546cf2f6d7e23dad13e87cd590a8bd583c59bab9677f"
+dependencies = [
+ "bumpalo",
+ "cranelift-assembler-x64",
+ "cranelift-bforest",
+ "cranelift-bitset",
+ "cranelift-codegen-meta",
+ "cranelift-codegen-shared",
+ "cranelift-control",
+ "cranelift-entity",
+ "cranelift-isle",
+ "gimli 0.33.0",
+ "hashbrown 0.17.1",
+ "libm",
+ "log",
+ "postcard",
+ "pulley-interpreter",
+ "regalloc2",
+ "rustc-hash 2.1.1",
+ "serde",
+ "serde_derive",
+ "sha2",
+ "smallvec",
+ "target-lexicon",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-codegen-meta"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ba5da58e6613818d80a7df8f3db8a4a92660385071a01ecc81a94393132f9ca"
+dependencies = [
+ "cranelift-assembler-x64-meta",
+ "cranelift-codegen-shared",
+ "cranelift-srcgen",
+ "heck 0.5.0",
+ "pulley-interpreter",
+]
+
+[[package]]
+name = "cranelift-codegen-shared"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d551c69e6c47a3dcf7eb14311b33536cada4d77ada4b5c051f6691ff09f44e9c"
+
+[[package]]
+name = "cranelift-control"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a86cc0d0b3efcbc0b58f32b42e4a62fb7407564c5e73044afae9201670442cbb"
+dependencies = [
+ "arbitrary",
+]
+
+[[package]]
+name = "cranelift-entity"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0198d1cbae8035d2c6b819bfcd76d8b70b48f9c576d8635ab68bbce47cf8015d"
+dependencies = [
+ "cranelift-bitset",
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-frontend"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a702f06f1c2ca8bf9f2d793a12353232f29c918ef894c053638d3bf096e66b54"
+dependencies = [
+ "cranelift-codegen",
+ "hashbrown 0.17.1",
+ "log",
+ "smallvec",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-isle"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5f395540ba008ebd90dcee392cf056cc7013af0e83e910a8cdf10efb1f2c70e"
+
+[[package]]
+name = "cranelift-native"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a210a586bb6acdc3cca81e9b85f1f7fec52644d6b6225ac15eb49f1bb8f0ed0"
+dependencies = [
+ "cranelift-codegen",
+ "libc",
+ "mach2 0.6.0",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-srcgen"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b83f46d2bed8db39aaca16b85570e4da8f1e4b6ecf7df77bd18cf4452b42b014"
 
 [[package]]
 name = "crc"
@@ -4171,7 +4382,7 @@ checksum = "b0f4697d190a142477b16aef7da8a99bfdc41e7e8b1687583c0d23a79c7afc1e"
 dependencies = [
  "cc",
  "codespan-reporting 0.13.1",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "proc-macro2",
  "quote",
  "scratch",
@@ -4186,7 +4397,7 @@ checksum = "d0956799fa8678d4c50eed028f2de1c0552ae183c76e976cf7ca8c4e36a7c328"
 dependencies = [
  "clap",
  "codespan-reporting 0.13.1",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -4204,7 +4415,7 @@ version = "1.0.194"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6acc6b5822b9526adfb4fc377b67128fdd60aac757cc4a741a6278603f763cf"
 dependencies = [
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -4337,6 +4548,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcl-satellite-tiles"
+version = "0.1.0"
+dependencies = [
+ "basisu",
+ "image",
+]
+
+[[package]]
 name = "dcl_component"
 version = "0.1.0"
 dependencies = [
@@ -4404,20 +4623,24 @@ dependencies = [
  "dcl_deno",
  "dcl_js",
  "dcl_types",
+ "dcl_wasmtime",
  "fastrand",
  "futures-util",
  "http 1.5.0",
  "interprocess",
+ "libc",
  "mimalloc",
  "multihash-codetable",
  "once_cell",
  "platform",
  "reqwest",
  "rmp-serde",
+ "scene_host_sandbox",
  "serde",
  "serde_json",
  "system_bridge",
  "tokio",
+ "tungstenite 0.21.0",
 ]
 
 [[package]]
@@ -4426,18 +4649,30 @@ version = "0.1.0"
 dependencies = [
  "alloy-rpc-client",
  "anyhow",
+ "async-std",
  "bevy",
+ "bytes",
  "common",
  "dcl_component",
  "dcl_types",
  "deno_core",
  "futures-lite",
+ "futures-util",
+ "http 1.5.0",
+ "native-tls",
+ "platform",
+ "prost 0.11.9",
+ "prost-build 0.11.9",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
  "strum 0.27.2",
  "system_bridge",
  "tokio",
+ "tokio-native-tls",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]
@@ -4500,6 +4735,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcl_wasmtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bevy",
+ "common",
+ "dcl_component",
+ "dcl_deno",
+ "dcl_js",
+ "dcl_types",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http 1.5.0",
+ "intl_host",
+ "libc",
+ "multihash-codetable",
+ "once_cell",
+ "platform",
+ "prost 0.11.9",
+ "reqwest",
+ "serde_json",
+ "system_bridge",
+ "tokio",
+ "tokio-tungstenite",
+ "wasmtime",
+]
+
+[[package]]
 name = "ddsfile"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4552,7 +4816,6 @@ dependencies = [
  "copypwasmta",
  "crc",
  "dcl_component",
- "dcl_deno",
  "dcl_deno_ipc",
  "dcl_types",
  "dcl_wasm",
@@ -4595,6 +4858,10 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-appender",
+ "tracing-error",
+ "tracing-log",
+ "tracing-tracy",
+ "tracing-wasm",
  "tween",
  "ui_core",
  "url",
@@ -4606,12 +4873,13 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "wayland-client",
  "web-fs",
  "web-sys",
  "web-time",
  "wgpu",
  "windows 0.58.0",
- "world_ui",
+ "winit",
  "zip",
 ]
 
@@ -4635,7 +4903,7 @@ dependencies = [
  "deno_unsync",
  "deno_v8",
  "futures",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "inventory",
  "libc",
  "num-bigint",
@@ -4694,7 +4962,7 @@ version = "0.289.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa9d0b78c77e9484b52d356e9a5519e11e0cf5bad56f469f05d7752e89031640"
 dependencies = [
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "proc-macro2",
  "quote",
  "stringcase",
@@ -4900,7 +5168,7 @@ dependencies = [
  "diplomat_core",
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4920,7 +5188,7 @@ dependencies = [
  "serde",
  "smallvec",
  "strck",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -5165,6 +5433,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
 name = "emojis"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5258,6 +5538,26 @@ dependencies = [
  "num-traits",
  "quote",
  "syn 1.0.109",
+]
+
+[[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
@@ -5568,6 +5868,17 @@ dependencies = [
  "rand 0.8.8",
  "rustc-hex",
  "static_assertions",
+]
+
+[[package]]
+name = "fixed_decimal"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae"
+dependencies = [
+ "displaydoc",
+ "smallvec",
+ "writeable",
 ]
 
 [[package]]
@@ -5887,6 +6198,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42012b0f064e01aa58b545fe3727f90f7dd4020f4a3ea735b50344965f5a57e9"
 
 [[package]]
+name = "fxprof-processed-profile"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25234f20a3ec0a962a61770cfe39ecf03cb529a6e474ad8cff025ed497eda557"
+dependencies = [
+ "bitflags 2.13.1",
+ "debugid",
+ "rustc-hash 2.1.1",
+ "serde",
+ "serde_derive",
+ "serde_json",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6024,6 +6349,18 @@ name = "gimli"
 version = "0.32.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e629b9b98ef3dd8afe6ca2bd0f89306cec16d43d907889945bc5d6687f2f13c7"
+
+[[package]]
+name = "gimli"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bf7f043f89559805f8c7cacc432749b2fa0d0a0a9ee46ce47164ed5ba7f126c"
+dependencies = [
+ "fnv",
+ "hashbrown 0.16.1",
+ "indexmap 2.14.2",
+ "stable_deref_trait",
+]
 
 [[package]]
 name = "gl_generator"
@@ -6387,7 +6724,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http 1.5.0",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "slab",
  "tokio",
  "tokio-util",
@@ -6768,37 +7105,241 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_calendar"
-version = "2.4.0"
+name = "icu"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a68ffb801cc7acb8dcae62da7c692c47934698d2dd4f479ddee1eb442763dea1"
+checksum = "00380f83691e089bcfa4aeb03a2d96a910b1c9ea406d6f822fc19dfb8b58d1ec"
+dependencies = [
+ "icu_calendar",
+ "icu_casemap",
+ "icu_collator",
+ "icu_collections",
+ "icu_datetime",
+ "icu_decimal",
+ "icu_experimental",
+ "icu_list",
+ "icu_locale",
+ "icu_normalizer",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_properties",
+ "icu_provider",
+ "icu_segmenter",
+ "icu_time",
+]
+
+[[package]]
+name = "icu_calendar"
+version = "2.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2b2acc6263f494f1df50685b53ff8e57869e47d5c6fe39c23d518ae9a4f3e45"
 dependencies = [
  "calendrical_calculations",
  "displaydoc",
  "icu_calendar_data",
+ "icu_locale",
  "icu_locale_core",
- "icu_locale_fallback",
  "icu_provider",
+ "ixdtf",
+ "serde",
  "tinystr",
  "zerovec",
 ]
 
 [[package]]
 name = "icu_calendar_data"
-version = "2.4.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "514da54e79efa36b5976232d5b3d1d8ee1b47b19ab658f1b1ebe39221696c2d8"
+checksum = "118577bcf3a0fa7c6ac0a7d6e951814da84ee56b9b1f68fb4d8d10b08cefaf4d"
+
+[[package]]
+name = "icu_casemap"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "070f98b5b82798fcb93654bf96ed9f40064fc44c86f51a09ea711092cd5cc5be"
+dependencies = [
+ "icu_casemap_data",
+ "icu_collections",
+ "icu_locale_core",
+ "icu_properties",
+ "icu_provider",
+ "potential_utf",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_casemap_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "846b0857ca091204be3c874bc93daaf89d4777e8d2d20b0d3ffe8f671d98014b"
+
+[[package]]
+name = "icu_collator"
+version = "2.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bbdf98e5e0aa827770acee171ebb568aaab975a36b56afdb5fd0e2f525750bb"
+dependencies = [
+ "icu_collator_data",
+ "icu_collections",
+ "icu_locale",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_properties",
+ "icu_provider",
+ "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_collator_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "038ed8e5817f2059c2f3efb0945ba78d060d3d25e8f1a1bea5139f821a21a2f0"
 
 [[package]]
 name = "icu_collections"
-version = "2.1.1"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c6b649701667bbe825c3b7e6388cb521c23d88644678e83c0c4d0a621a34b43"
+checksum = "2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c"
 dependencies = [
  "displaydoc",
  "potential_utf",
+ "serde",
+ "utf8_iter",
  "yoke",
  "zerofrom",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_datetime"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "989d56ea5bbc43ae2b4e0388874b002884eaf4ed3a76c84a6c8c5ad575e04d72"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_calendar",
+ "icu_datetime_data",
+ "icu_decimal",
+ "icu_locale",
+ "icu_locale_core",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_provider",
+ "icu_time",
+ "potential_utf",
+ "tinystr",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_datetime_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40d3cc1b690d9703202bc319692ac8a1f3a6390686f0930ff40542450fa34f0b"
+
+[[package]]
+name = "icu_decimal"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "288247df2e32aa776ac54fdd64de552149ac43cb840f2761811f0e8d09719dd4"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_decimal_data",
+ "icu_locale",
+ "icu_locale_core",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_provider",
+ "serde",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_decimal_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f14a5ca9e8af29eef62064f269078424283d90dbaffeac5225addf62aaabc22"
+
+[[package]]
+name = "icu_experimental"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a881116e620fd635f564fd9cb9bc36c256b9da2221df8b3f55643d8ef32140f"
+dependencies = [
+ "displaydoc",
+ "either",
+ "fixed_decimal",
+ "icu_casemap",
+ "icu_collections",
+ "icu_decimal",
+ "icu_experimental_data",
+ "icu_list",
+ "icu_locale",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_properties",
+ "icu_provider",
+ "litemap",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "potential_utf",
+ "smallvec",
+ "tinystr",
+ "writeable",
+ "zerotrie",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_experimental_data"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f72090d4f08a2bc94565cb02de6d5b87939424e462d9927d73a34f6f8e5d1232"
+
+[[package]]
+name = "icu_list"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeeaf517689324395bed4767f7c65504f5455942ed4c14ee54c2087ca00b816e"
+dependencies = [
+ "icu_list_data",
+ "icu_locale",
+ "icu_provider",
+ "regex-automata",
+ "serde",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_list_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed62dbf114db9a4163481ed071509c4cd52cbcef9cb85979eba08a95549d73f3"
+
+[[package]]
+name = "icu_locale"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5a396343c7208121dc86e35623d3dfe19814a7613cfd14964994cdc9c9a2e26"
+dependencies = [
+ "icu_collections",
+ "icu_locale_core",
+ "icu_locale_data",
+ "icu_provider",
+ "potential_utf",
+ "tinystr",
  "zerovec",
 ]
 
@@ -6817,64 +7358,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_locale_fallback"
-version = "2.4.0"
+name = "icu_locale_data"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c"
-dependencies = [
- "icu_locale_core",
- "icu_locale_fallback_data",
- "icu_provider",
- "potential_utf",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_fallback_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c"
+checksum = "d5fdcc9ac77c6d74ff5cf6e65ef3181d6af32003b16fce3a77fb451d2f695993"
 
 [[package]]
 name = "icu_normalizer"
-version = "2.1.1"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f6c8828b67bf8908d82127b2054ea1b4427ff0230ee9141c54251934ab1b599"
+checksum = "c56e5ee99d6e3d33bd91c5d85458b6005a22140021cc324cea84dd0e72cff3b4"
 dependencies = [
  "icu_collections",
  "icu_normalizer_data",
  "icu_properties",
  "icu_provider",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec",
 ]
 
 [[package]]
 name = "icu_normalizer_data"
-version = "2.1.1"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aedcccd01fc5fe81e6b489c15b247b8b0690feb23304303a9e560f37efc560a"
+checksum = "da3be0ae77ea334f4da67c12f149704f19f81d1adf7c51cf482943e84a2bad38"
+
+[[package]]
+name = "icu_pattern"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c4c568054ffe735398a9f4c55aec37ad7c768844553cc0978f09cc9b933a1fb"
+dependencies = [
+ "displaydoc",
+ "either",
+ "serde",
+ "writeable",
+ "yoke",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_plurals"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a50023f1d49ad5c4333380328a0d4a19e4b9d6d842ec06639affd5ba47c8103"
+dependencies = [
+ "fixed_decimal",
+ "icu_locale",
+ "icu_plurals_data",
+ "icu_provider",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_plurals_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8485497155dc865f901decb93ecc20d3e467df67bfeceb91e3ba34e2b11e8e1d"
 
 [[package]]
 name = "icu_properties"
-version = "2.1.2"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "020bfc02fe870ec3a66d93e677ccca0562506e5872c650f893269e08615d74ec"
+checksum = "bee3b67d0ea5c2cca5003417989af8996f8604e34fb9ddf96208a033901e70de"
 dependencies = [
  "icu_collections",
  "icu_locale_core",
  "icu_properties_data",
  "icu_provider",
+ "serde",
  "zerotrie",
  "zerovec",
 ]
 
 [[package]]
 name = "icu_properties_data"
-version = "2.1.2"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "616c294cf8d725c6afcd8f55abc17c56464ef6211f9ed59cccffe534129c77af"
+checksum = "8e2bbb201e0c04f7b4b3e14382af113e17ba4f63e2c9d2ee626b720cbce54a14"
 
 [[package]]
 name = "icu_provider"
@@ -6892,6 +7456,52 @@ dependencies = [
  "zerotrie",
  "zerovec",
 ]
+
+[[package]]
+name = "icu_segmenter"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c0794db0b1a86193ac9c48768d0e6c52c54448e0870ad87907d456ee0dac964"
+dependencies = [
+ "core_maths",
+ "icu_collections",
+ "icu_locale",
+ "icu_provider",
+ "icu_segmenter_data",
+ "potential_utf",
+ "utf8_iter",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_segmenter_data"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4a2c462a4d927d512f5f882a033ddd62f33a05bb9f230d98f736ac3dc85938f"
+
+[[package]]
+name = "icu_time"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec3af0c141da0a61d4f6970cd1d5f4b388b17ea22f8124f8f6049d3d5147586a"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_calendar",
+ "icu_locale_core",
+ "icu_provider",
+ "icu_time_data",
+ "ixdtf",
+ "serde",
+ "zerotrie",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_time_data"
+version = "2.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e0ee79a0bb29772465234bfbad6ea04fbc5220bef9fa4f318cc53eb8897070e"
 
 [[package]]
 name = "id-arena"
@@ -6991,6 +7601,7 @@ dependencies = [
  "clap",
  "common",
  "console 0.1.0",
+ "dcl-satellite-tiles",
  "ddsfile",
  "draco-oxide-core",
  "draco-oxide-decoder",
@@ -7103,12 +7714,12 @@ dependencies = [
 
 [[package]]
 name = "indexmap"
-version = "2.13.0"
+version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7714e70437a7dc3ac8eb7e6f8df75fd8eb422675fc7678aff7364301092b1017"
+checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "serde",
  "serde_core",
 ]
@@ -7199,6 +7810,19 @@ dependencies = [
  "tokio",
  "widestring",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "intl_host"
+version = "0.1.0"
+dependencies = [
+ "fixed_decimal",
+ "icu",
+ "icu_provider",
+ "jiff",
+ "serde",
+ "serde_json",
+ "writeable",
 ]
 
 [[package]]
@@ -7293,10 +7917,82 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "ittapi"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b996fe614c41395cdaedf3cf408a9534851090959d90d54a535f675550b64b1"
+dependencies = [
+ "anyhow",
+ "ittapi-sys",
+ "log",
+]
+
+[[package]]
+name = "ittapi-sys"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52f5385394064fa2c886205dba02598013ce83d3e92d33dbdc0c52fe0e7bf4fc"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "ixdtf"
 version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
+
+[[package]]
+name = "jiff"
+version = "0.2.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26699905cc795a23e3949585cc7ba3ee8ade090872a27e4316304a777297894a"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb-platform",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffe6854081f5ac0a3046a9b223729ccd7a20b1e0e8277e44dc0660eedf67dfe2"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b4ff49b2887190c760b86207b55cdcaabbdecaf7a0660d68aa2ed6f652abf0a"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+dependencies = [
+ "jiff-tzdb",
+]
 
 [[package]]
 name = "jni"
@@ -7553,6 +8249,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cca98e95f35b29d469dade6724c6f96cec9236640f745a0e99b0334ec320ab1"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7798,7 +8505,7 @@ dependencies = [
  "bytes",
  "from_variants",
  "futures-core",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "livekit-protocol",
  "log",
  "rand 0.9.3",
@@ -7983,6 +8690,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "macro-string"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8069,9 +8782,18 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.0"
+version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
+checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "memfd"
+version = "0.6.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
+dependencies = [
+ "rustix 1.1.4",
+]
 
 [[package]]
 name = "memmap2"
@@ -8271,7 +8993,7 @@ dependencies = [
  "cfg_aliases",
  "codespan-reporting 0.11.1",
  "hexf-parse",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "pp-rs",
  "rustc-hash 1.1.0",
@@ -8290,7 +9012,7 @@ dependencies = [
  "bit-set 0.5.3",
  "codespan-reporting 0.11.1",
  "data-encoding",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "naga",
  "once_cell",
  "regex",
@@ -8426,10 +9148,15 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nft"
 version = "0.1.0"
 dependencies = [
+ "av",
  "bevy",
+ "bevy_console",
+ "clap",
  "common",
+ "console 0.1.0",
  "dcl_component",
  "dcl_types",
+ "image",
  "ipfs",
  "num",
  "once_cell",
@@ -9100,6 +9827,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
+dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.2",
+ "memchr",
+]
+
+[[package]]
 name = "oboe"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9262,6 +10001,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
+name = "owned_ttf_parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+dependencies = [
+ "ttf-parser 0.25.1",
+]
+
+[[package]]
 name = "parity-scale-codec"
 version = "3.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9354,6 +10102,8 @@ dependencies = [
  "common",
  "console 0.1.0",
  "dcl_component",
+ "naga_oil",
+ "pipeline_test",
  "rand 0.8.8",
  "scene_runner",
  "serde_json",
@@ -9449,7 +10199,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
 dependencies = [
  "fixedbitset 0.4.2",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
 ]
 
 [[package]]
@@ -9459,7 +10209,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3672b37090dbd86368a4145bc067582552b29c27377cad4e0a306c97f9bd7772"
 dependencies = [
  "fixedbitset 0.5.7",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "serde",
  "serde_derive",
 ]
@@ -9472,7 +10222,7 @@ checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
 dependencies = [
  "fixedbitset 0.5.7",
  "hashbrown 0.15.5",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
 ]
 
 [[package]]
@@ -9739,6 +10489,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "091397be61a01d4be58e7841595bd4bfedb15f1cd54977d79b8271e94ed799a3"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "postcard"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]
@@ -10026,6 +10788,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f94967dc7688f3054c7fac87473ffae4cc4c3904800e2d9f5b857246d8963b0a"
 dependencies = [
  "prost 0.14.4",
+]
+
+[[package]]
+name = "pulley-interpreter"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b873aa99d158ccb3dda25ee63f58ecf6eacf9a2aade8a0fca5c19c3bad643e7b"
+dependencies = [
+ "cranelift-bitset",
+ "log",
+ "pulley-macros",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "pulley-macros"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0286e22b76b83345337f67713ab8e027968405edbb72de2fabfe36a61c6e0a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -10471,6 +11256,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "regalloc2"
+version = "0.15.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "757712e8e61590d6d4f5d563483755538b5aa13467837a3b41cd9832509a7f85"
+dependencies = [
+ "allocator-api2",
+ "bumpalo",
+ "hashbrown 0.17.1",
+ "log",
+ "rustc-hash 2.1.1",
+ "serde",
+ "smallvec",
+]
+
+[[package]]
 name = "regex"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10507,7 +11307,7 @@ checksum = "2b297d1baead74bf76361e49ed016060bd829633361b68500d2e7ea3e66ab6a4"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -11003,6 +11803,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "scene_host_sandbox"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "landlock",
+ "libc",
+ "seccompiler",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "scene_inspector"
 version = "0.1.0"
 dependencies = [
@@ -11033,6 +11845,7 @@ dependencies = [
  "bevy",
  "boimp",
  "common",
+ "half",
  "naga_oil",
  "nonmax",
  "pipeline_test",
@@ -11042,6 +11855,7 @@ dependencies = [
 name = "scene_runner"
 version = "0.1.0"
 dependencies = [
+ "alloy-core",
  "analytics",
  "anyhow",
  "async-std",
@@ -11049,6 +11863,7 @@ dependencies = [
  "bevy",
  "bevy_console",
  "bevy_dui",
+ "bevy_kira_audio",
  "bimap",
  "boimp",
  "clap",
@@ -11065,13 +11880,14 @@ dependencies = [
  "futures-lite",
  "getrandom 0.3.4",
  "image",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "input_manager",
  "ipfs",
  "itertools 0.14.0",
  "multihash-codetable",
  "nalgebra",
  "petgraph 0.7.1",
+ "pipeline_test",
  "platform",
  "prost 0.11.9",
  "rand 0.8.8",
@@ -11080,9 +11896,11 @@ dependencies = [
  "scene_material",
  "serde",
  "serde_json",
+ "sha2",
  "spin_sleep",
  "swash",
  "system_bridge",
+ "taffy",
  "test_logging",
  "tokio",
  "ttf-parser 0.21.1",
@@ -11146,6 +11964,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d68f2ec51b097e4c1a75b681a8bec621909b5e91f15bb7b840c4f2f7b01148b2"
 
 [[package]]
+name = "sctk-adwaita"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6277f0217056f77f1d8f49f2950ac6c278c0d607c45f5ee99328d792ede24ec"
+dependencies = [
+ "ab_glyph",
+ "log",
+ "memmap2",
+ "smithay-client-toolkit 0.19.2",
+ "tiny-skia",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11158,6 +11989,15 @@ dependencies = [
  "serdect",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -11244,6 +12084,10 @@ name = "semver"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d767eb0aabc880b29956c35734170f26ed551a859dbd361d140cdbeca61ab1e2"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "semver-parser"
@@ -11268,9 +12112,9 @@ checksum = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -11288,23 +12132,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_core"
-version = "1.0.229"
+name = "serde_bytes"
+version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
+name = "serde_core"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -11313,7 +12167,7 @@ version = "1.0.151"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
 dependencies = [
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "itoa",
  "memchr",
  "serde",
@@ -11329,7 +12183,7 @@ checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -11369,7 +12223,7 @@ dependencies = [
  "chrono",
  "hex",
  "indexmap 1.9.3",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "schemars 0.9.0",
  "schemars 1.2.1",
  "serde_core",
@@ -11594,13 +12448,38 @@ dependencies = [
 
 [[package]]
 name = "smithay-client-toolkit"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3457dea1f0eb631b4034d61d4d8c32074caa6cd1ab2d59f2327bd8461e2c0016"
+dependencies = [
+ "bitflags 2.13.1",
+ "calloop 0.13.0",
+ "calloop-wayland-source 0.3.0",
+ "cursor-icon",
+ "libc",
+ "log",
+ "memmap2",
+ "rustix 0.38.44",
+ "thiserror 1.0.69",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-csd-frame",
+ "wayland-cursor",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+ "xkeysym",
+]
+
+[[package]]
+name = "smithay-client-toolkit"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0512da38f5e2b31201a93524adb8d3136276fa4fe4aafab4e1f727a82b534cc0"
 dependencies = [
  "bitflags 2.13.1",
  "calloop 0.14.4",
- "calloop-wayland-source",
+ "calloop-wayland-source 0.4.1",
  "cursor-icon",
  "libc",
  "log",
@@ -11626,7 +12505,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71704c03f739f7745053bde45fa203a46c58d25bc5c4efba1d9a60e9dba81226"
 dependencies = [
  "libc",
- "smithay-client-toolkit",
+ "smithay-client-toolkit 0.20.0",
  "wayland-backend",
 ]
 
@@ -12083,9 +12962,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.3"
+version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53e9bae58849f64dfa4f5d5ae372c8341f7305f82a3868709269343628b659a3"
+checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -12143,7 +13022,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -12269,14 +13148,12 @@ dependencies = [
  "uuid",
  "wallet",
  "web-time",
- "world_ui",
 ]
 
 [[package]]
 name = "taffy"
 version = "0.7.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab4f4d046dd956a47a7e1a2947083d7ac3e6aa3cfaaead36173ceaa5ab11878c"
+source = "git+https://github.com/decentraland/dcl-one?rev=51faa58a6162f96cbd773cfcf5c4bb29dd3d38d5#51faa58a6162f96cbd773cfcf5c4bb29dd3d38d5"
 dependencies = [
  "arrayvec",
  "grid",
@@ -12300,6 +13177,12 @@ dependencies = [
  "libc",
  "xattr",
 ]
+
+[[package]]
+name = "target-lexicon"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "tempfile"
@@ -12658,7 +13541,7 @@ version = "0.22.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
 dependencies = [
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "toml_datetime 0.6.11",
  "winnow 0.7.15",
 ]
@@ -12669,7 +13552,7 @@ version = "0.25.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16bff38f1d86c47f9ff0647e6838d7bb362522bdf44006c7068c2b1e606f1f3c"
 dependencies = [
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "toml_datetime 1.1.0+spec-1.1.0",
  "toml_parser",
  "winnow 1.0.0",
@@ -12939,6 +13822,12 @@ checksum = "5be21190ff5d38e8b4a2d3b6a3ae57f612cc39c96e83cedeaf7abc338a8bac4a"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tungstenite"
@@ -13316,6 +14205,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
 
 [[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13332,6 +14230,12 @@ name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+
+[[package]]
+name = "utf_types"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
@@ -13438,6 +14342,7 @@ dependencies = [
  "bevy",
  "bevy_atmosphere",
  "bevy_console",
+ "boimp",
  "clap",
  "common",
  "console 0.1.0",
@@ -13641,7 +14546,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
 dependencies = [
  "leb128fmt",
- "wasmparser",
+ "wasmparser 0.244.0",
+]
+
+[[package]]
+name = "wasm-encoder"
+version = "0.261.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2608e8bb6d67fd68f5a8d0eb1363d6e7bcbc1f8ded5a0bd3a1e382462b876b22"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.261.0",
+]
+
+[[package]]
+name = "wasm-encoder"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]
@@ -13651,9 +14576,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb0e353e6a2fbdc176932bbaab493762eb1255a7900fe0fea1a2f96c296cc909"
 dependencies = [
  "anyhow",
- "indexmap 2.13.0",
- "wasm-encoder",
- "wasmparser",
+ "indexmap 2.14.2",
+ "wasm-encoder 0.244.0",
+ "wasmparser 0.244.0",
 ]
 
 [[package]]
@@ -13687,8 +14612,218 @@ checksum = "47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe"
 dependencies = [
  "bitflags 2.13.1",
  "hashbrown 0.15.5",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "semver 1.0.27",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.261.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f20f20e44f7e8aeb6744823ea9d869ede51e51be4fdaedede2852282e54d2d8"
+dependencies = [
+ "bitflags 2.13.1",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.2",
+ "semver 1.0.27",
+ "serde",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f5fa0a054ae153606df820eb0a84213e28cda41bbe04ba2628e71b6ba100fcb"
+dependencies = [
+ "bitflags 2.13.1",
+ "indexmap 2.14.2",
+ "semver 1.0.27",
+]
+
+[[package]]
+name = "wasmprinter"
+version = "0.261.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a21c9e3325655ba02de3e645bc8357a8b3651a2e3ada25b6dbc37560deb9b7"
+dependencies = [
+ "anyhow",
+ "termcolor",
+ "wasmparser 0.261.0",
+]
+
+[[package]]
+name = "wasmtime"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3734a35a03318ab6d39220039e5cc754de6322241efa34247ce23034298e41e7"
+dependencies = [
+ "addr2line 0.26.1",
+ "async-trait",
+ "bitflags 2.13.1",
+ "bumpalo",
+ "cc",
+ "futures",
+ "fxprof-processed-profile",
+ "ittapi",
+ "libc",
+ "log",
+ "mach2 0.6.0",
+ "memfd",
+ "object 0.40.0",
+ "once_cell",
+ "postcard",
+ "pulley-interpreter",
+ "rustix 1.1.4",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "smallvec",
+ "target-lexicon",
+ "wasmparser 0.261.0",
+ "wasmtime-environ",
+ "wasmtime-internal-core",
+ "wasmtime-internal-cranelift",
+ "wasmtime-internal-fiber",
+ "wasmtime-internal-jit-debug",
+ "wasmtime-internal-jit-icache-coherence",
+ "wasmtime-internal-unwinder",
+ "wasmtime-internal-versioned-export-macros",
+ "wat",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-environ"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b01f0cafa0c74744447476886ca1c0baa99c07d2002369140f5832fbef6fb1a5"
+dependencies = [
+ "anyhow",
+ "cpp_demangle",
+ "cranelift-bforest",
+ "cranelift-bitset",
+ "cranelift-entity",
+ "gimli 0.33.0",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.2",
+ "log",
+ "object 0.40.0",
+ "postcard",
+ "rustc-demangle",
+ "semver 1.0.27",
+ "serde",
+ "serde_derive",
+ "smallvec",
+ "target-lexicon",
+ "wasm-encoder 0.261.0",
+ "wasmparser 0.261.0",
+ "wasmprinter",
+ "wasmtime-internal-component-util",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "wasmtime-internal-component-util"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37825b5597cb8e708468dcb3529b421e1de90eed8cc2e61448c6df210294bfb3"
+
+[[package]]
+name = "wasmtime-internal-core"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50c48d3a7d53cd72b149ef54031783c7b66cbdf9fc4bc3b264e63992fb4051d9"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.1",
+ "libm",
+ "serde",
+]
+
+[[package]]
+name = "wasmtime-internal-cranelift"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5e555b7c6bcd18267698e51d4e713b2a51c599502f3d1988fbc4dbef8a7dbd1"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-entity",
+ "cranelift-frontend",
+ "cranelift-native",
+ "gimli 0.33.0",
+ "itertools 0.14.0",
+ "log",
+ "object 0.40.0",
+ "pulley-interpreter",
+ "smallvec",
+ "target-lexicon",
+ "thiserror 2.0.18",
+ "wasmparser 0.261.0",
+ "wasmtime-environ",
+ "wasmtime-internal-core",
+ "wasmtime-internal-unwinder",
+ "wasmtime-internal-versioned-export-macros",
+]
+
+[[package]]
+name = "wasmtime-internal-fiber"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fd76f217ab62fe7058bf13adb41596662f8dce3020768a86996032ac35b235"
+dependencies = [
+ "cc",
+ "libc",
+ "rustix 1.1.4",
+ "wasmtime-environ",
+ "wasmtime-internal-versioned-export-macros",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-debug"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9d6ff8c3cdd29e7021429bb09a5952d37866a7ed9c1ad0929252c374000c44c"
+dependencies = [
+ "cc",
+ "object 0.40.0",
+ "rustix 1.1.4",
+ "wasmtime-internal-versioned-export-macros",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-icache-coherence"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d8175e665e809047c26c5cb1b8b077c3f10cc450adcef5d845ed1a6b708885a"
+dependencies = [
+ "libc",
+ "wasmtime-internal-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-internal-unwinder"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8990417ef2011a2155be1884af6f5f2f9f2773e2e11be3e88592c85cc74f84a2"
+dependencies = [
+ "cranelift-codegen",
+ "log",
+ "object 0.40.0",
+ "wasmtime-environ",
+]
+
+[[package]]
+name = "wasmtime-internal-versioned-export-macros"
+version = "50.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc87bd20576bd108d1496af1c1f6fdbb3cc6a57a0a98a1c3c54352b93e38362f"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -13703,6 +14838,28 @@ dependencies = [
  "pin-utils",
  "slab",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "wast"
+version = "263.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7"
+dependencies = [
+ "bumpalo",
+ "leb128fmt",
+ "memchr",
+ "unicode-width 0.2.2",
+ "wasm-encoder 0.263.0",
+]
+
+[[package]]
+name = "wat"
+version = "1.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbc9c5aca783b3f1838be89f3f9937c528b90ec5faa6fb62d809726c16a7d8f7"
+dependencies = [
+ "wast",
 ]
 
 [[package]]
@@ -13783,6 +14940,19 @@ name = "wayland-protocols-misc"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "429b99200febaf95d4f4e46deff6fe4382bcff3280ee16a41cf887b3c3364984"
+dependencies = [
+ "bitflags 2.13.1",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-plasma"
+version = "0.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d392fc283a87774afc9beefcd6f931582bb97fe0e6ced0b306a62cb1d026527c"
 dependencies = [
  "bitflags 2.13.1",
  "wayland-backend",
@@ -13947,7 +15117,7 @@ dependencies = [
  "bitflags 2.13.1",
  "cfg_aliases",
  "document-features",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "naga",
  "once_cell",
@@ -14499,6 +15669,7 @@ name = "winit"
 version = "0.30.12"
 source = "git+https://github.com/decentraland/dcl-one?rev=ee0414e120eb9837c1f5892a325791dddb586cc2#ee0414e120eb9837c1f5892a325791dddb586cc2"
 dependencies = [
+ "ahash",
  "android-activity",
  "atomic-waker",
  "bitflags 2.13.1",
@@ -14513,6 +15684,7 @@ dependencies = [
  "dpi",
  "js-sys",
  "libc",
+ "memmap2",
  "ndk 0.9.0",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
@@ -14524,11 +15696,17 @@ dependencies = [
  "raw-window-handle",
  "redox_syscall 0.4.1",
  "rustix 0.38.44",
+ "sctk-adwaita",
+ "smithay-client-toolkit 0.19.2",
  "smol_str",
  "tracing",
  "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-plasma",
  "web-sys",
  "web-time",
  "windows-sys 0.52.0",
@@ -14599,7 +15777,7 @@ checksum = "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
 dependencies = [
  "anyhow",
  "heck 0.5.0",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "prettyplease 0.2.37",
  "syn 2.0.117",
  "wasm-metadata",
@@ -14630,14 +15808,14 @@ checksum = "9d66ea20e9553b30172b5e831994e35fbde2d165325bec84fc43dbf6f4eb9cb2"
 dependencies = [
  "anyhow",
  "bitflags 2.13.1",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "serde",
  "serde_derive",
  "serde_json",
- "wasm-encoder",
+ "wasm-encoder 0.244.0",
  "wasm-metadata",
- "wasmparser",
+ "wasmparser 0.244.0",
  "wit-parser",
 ]
 
@@ -14649,14 +15827,14 @@ checksum = "ecc8ac4bc1dc3381b7f59c34f00b67e18f910c2c0f50015669dde7def656a736"
 dependencies = [
  "anyhow",
  "id-arena",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "log",
  "semver 1.0.27",
  "serde",
  "serde_derive",
  "serde_json",
  "unicode-xid",
- "wasmparser",
+ "wasmparser 0.244.0",
 ]
 
 [[package]]
@@ -14664,16 +15842,22 @@ name = "world_ui"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "boimp",
- "common",
- "scene_material",
 ]
+
+[[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
 
 [[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+dependencies = [
+ "either",
+]
 
 [[package]]
 name = "ws_stream_wasm"
@@ -14823,7 +16007,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
  "synstructure 0.14.0",
 ]
 
@@ -14926,7 +16110,7 @@ checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.3",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -14938,7 +16122,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "getrandom 0.4.2",
- "indexmap 2.13.0",
+ "indexmap 2.14.2",
  "memchr",
  "nix 0.31.3",
  "typed-path",

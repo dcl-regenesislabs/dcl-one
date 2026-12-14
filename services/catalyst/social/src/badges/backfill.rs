@@ -695,23 +695,6 @@ pub fn validate(user: &UserState, def: &Def) -> Vec<String> {
     errors
 }
 
-/// The database is out of reach, not refusing this statement.
-fn connection_lost(error: &sqlx::Error) -> bool {
-    match error {
-        sqlx::Error::Io(_)
-        | sqlx::Error::Tls(_)
-        | sqlx::Error::Protocol(_)
-        | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed
-        | sqlx::Error::WorkerCrashed => true,
-        // 08 connection exception; 57P01-03 shutdown or not accepting
-        sqlx::Error::Database(e) => e.code().is_some_and(|c| {
-            c.starts_with("08") || matches!(c.as_ref(), "57P01" | "57P02" | "57P03")
-        }),
-        _ => false,
-    }
-}
-
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Failure {
     pub address: String,
@@ -951,7 +934,7 @@ pub async fn backfill_badge(
                     address: address.into_string(),
                     errors: vec!["could not write the progress".into()],
                 });
-                if connection_lost(&error) {
+                if crate::shared::postgres::session_lost(&error) {
                     failures.extend(wallets.by_ref().map(|(raw, _)| Failure {
                         address:
                             Address::parse(raw).map_or_else(|_| raw.clone(), Address::into_string),

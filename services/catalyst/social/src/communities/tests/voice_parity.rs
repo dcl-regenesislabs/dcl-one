@@ -20,6 +20,35 @@ impl super::super::VoiceEviction for ConfiguredVoice {
 }
 
 #[tokio::test]
+async fn active_room_totals_count_the_returned_page() {
+    let _voice = VOICE_ROWS.lock().await;
+    let Some(rig) = Rig::new(Settings::for_tests()).await else {
+        return;
+    };
+    let owner = wallet();
+    let search = Uuid::new_v4().simple().to_string();
+    for suffix in ["A", "B"] {
+        let id = rig.community(&owner, false).await;
+        sqlx::query("UPDATE social.communities SET name=$2 WHERE id=$1")
+            .bind(id)
+            .bind(format!("{search}{suffix}"))
+            .execute(&rig.pool)
+            .await
+            .unwrap();
+        rig.voice(id, &owner, "connected", true).await;
+    }
+    for (offset, expected) in [(0, 1), (1, 1), (2, 0)] {
+        let path = format!(
+            "/v2/communities?search={search}&onlyWithActiveVoiceChat=true&limit=1&offset={offset}"
+        );
+        let (status, body) = hit(&rig.app, Case::new("get", path)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["total"], expected);
+        assert_eq!(body["data"]["results"].as_array().unwrap().len(), expected);
+    }
+}
+
+#[tokio::test]
 async fn configured_comms_presence_drives_detail_lists_requests_and_active_handler() {
     let _voice = VOICE_ROWS.lock().await;
     let Some(rig) = Rig::new(Settings::for_tests()).await else {

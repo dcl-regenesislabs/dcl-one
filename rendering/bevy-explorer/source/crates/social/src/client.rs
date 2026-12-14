@@ -1411,7 +1411,7 @@ async fn run_one_connection(
         while let Some(update) = private_voice_updates.next().await {
             debug!(
                 "[social] Received private voice update: {}",
-                common::util::redact_access_token(&format!("{update:?}"))
+                common::scrub::credentials(&format!("{update:?}"))
             );
             match voice::rpc::private_update(update) {
                 StreamMessage::Update(update) => sx_private_voice

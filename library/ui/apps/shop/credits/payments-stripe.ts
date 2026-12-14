@@ -3,13 +3,14 @@
 // browser goes to (Stripe returns to `/shop/credits?order=<id>`, or `&canceled=1`), and GET
 // /shop-api/v1/pack-orders/{orderId} is polled until the verified webhook grants the credits. The
 // buyer's IANA zone rides on the order request (coarse, identifies nobody). A 404 right after the return
-// is read-replica lag, not a failure: the poll keeps waiting, and a paid order that never shows up in the
-// window reads as 'pending' ("on the way"), never as an error.
+// can be read-replica lag, so the poll keeps waiting. At the deadline it distinguishes confirmed payment
+// awaiting Credits from a timeout with no payment confirmation.
 
+import { cardLimitMessage, newAccountCardLimit } from "@shop/model/card-limits";
 import { isShopApiError } from "@shop/api/client";
 import type { ShopClient } from "@shop/api/shop";
-import type { CheckoutSession, OrderStatus, PackOrderSource } from "./payments";
 import type { ReviewToken } from "@shop/model/review";
+import type { CheckoutSession, CreditGrantPollOptions, OrderStatus, PackOrderSource } from "./payments";
 
 function buyerTimezone(): string | undefined {
   try {
@@ -22,12 +23,20 @@ function buyerTimezone(): string | undefined {
 /** `review`, when given, is read after the order request is signed and right before it is sent (the Shop client). */
 export async function createPackCheckoutReal(packId: string, client: ShopClient, source: PackOrderSource = "website", review?: ReviewToken): Promise<CheckoutSession> {
   const timezone = buyerTimezone();
-  const { orderId, url } = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source }, review ? { review } : undefined);
+  let checkout: Awaited<ReturnType<typeof client.packs.order>>;
+  try {
+    checkout = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source }, review ? { review } : undefined);
+  } catch (error) {
+    const limit = isShopApiError(error) ? newAccountCardLimit(error.body) : null;
+    if (limit && error instanceof Error) error.message = cardLimitMessage(limit);
+    throw error;
+  }
+  const { orderId, url } = checkout;
   if (!orderId) throw new Error("Checkout did not return an order");
   return { orderId, ...(url ? { url } : {}), mock: false };
 }
 
-/** Statuses the poll keeps waiting on: money in without the grant, a return that beat the webhook, or an order not found yet. */
+/** Statuses the poll keeps waiting on, including an order whose payment state is still unknown. */
 function stillWaiting(status: OrderStatus["status"]): boolean {
   return status === "processing" || status === "crediting" || status === "initiated" || status === "missing";
 }
@@ -75,7 +84,7 @@ async function fetchOrderStatus(orderId: string, client: ShopClient, signal?: Ab
 
 export async function pollCreditGrantReal(
   orderId: string,
-  opts: { intervalMs?: number; timeoutMs?: number; missingGraceMs?: number; signal?: AbortSignal; now?: () => number } = {},
+  opts: CreditGrantPollOptions = {},
   client: ShopClient,
 ): Promise<OrderStatus> {
   const { intervalMs = 1500, timeoutMs = 60_000, missingGraceMs = 15_000, signal } = opts;
@@ -86,12 +95,20 @@ export async function pollCreditGrantReal(
   // in between is neither, so it can neither prove the order exists nor that it does not.
   let notFound = false;
   let heard = false;
+  let paymentConfirmed = false;
   for (;;) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const polled = await fetchOrderStatus(orderId, client, signal);
     const status = polled.status;
     if (status.status === "missing") notFound = true;
-    else if (polled.heard) heard = true;
+    else if (polled.heard) {
+      heard = true;
+      // The node also reports "processing" for unpaid orders. Only explicit "crediting" confirms payment.
+      if (status.status === "crediting" && !paymentConfirmed) {
+        paymentConfirmed = true;
+        opts.onPaymentConfirmed?.();
+      }
+    }
     const missing = notFound && !heard;
     if (!stillWaiting(status.status)) return status;
     // The node writes the order before its checkout opens, so a return normally finds it at once; the grace is a margin,
@@ -99,9 +116,9 @@ export async function pollCreditGrantReal(
     if (missing && now() - started > missingGraceMs) return { status: "missing" };
     if (now() > deadline) {
       if (missing) return { status: "missing" };
-      // Still 'initiated': nobody paid, so nothing is on its way. Anything else is money in.
+      if (paymentConfirmed) return { status: "pending" };
       if (status.status === "initiated") return status;
-      return { status: "pending" };
+      return { status: "poll_timeout" };
     }
     await delay(intervalMs, signal);
   }

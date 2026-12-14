@@ -111,7 +111,8 @@ export type Params = {
     }[];
   };
   [Method.NOTIFY_SCENE_BUILD]: SceneBuildEvent;
-  [Method.NOTIFY_ASSETS_CHANGED]: Record<string, never>;
+  /** `paths`: the changed files, relative to the project; omitted when unknown. */
+  [Method.NOTIFY_ASSETS_CHANGED]: { paths?: string[] };
   [Method.CREATE_ENTITY]: { name?: string; parent?: number };
   [Method.REMOVE_ENTITY]: { entity: number };
   [Method.SET_PARENT]: { entity: number; parent: number };
@@ -327,8 +328,8 @@ export class SceneRpcClient extends RPC<Method, Params, Result> {
     return this.request('notify_scene_build', event);
   };
 
-  notifyAssetsChanged = () => {
-    return this.request('notify_assets_changed', {} as Record<string, never>);
+  notifyAssetsChanged = (paths?: string[]) => {
+    return this.request('notify_assets_changed', { paths });
   };
 
   createEntity = (name?: string, parent?: number) => {

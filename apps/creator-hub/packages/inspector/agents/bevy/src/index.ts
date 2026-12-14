@@ -25,6 +25,7 @@ import {
 } from './gizmo';
 import { getDefaultSpawnWorld, redrawSpawnAreas, setSpawnAreas } from './spawn-areas';
 import { redrawBrokenAssets, setBrokenAssets } from './broken-assets';
+import { redrawAvatarHitboxes, setAvatarHitboxes } from './avatar-hitboxes';
 import { nextSceneOffset } from './scene-origin';
 import type { ParcelCoords } from './scene-origin';
 import { createSceneUiVisibility, sceneUiVisibleAfter } from './scene-ui-visibility';
@@ -74,6 +75,7 @@ function applySceneOrigin(): void {
   if (!next.changed) return;
   redrawSpawnAreas();
   redrawBrokenAssets();
+  redrawAvatarHitboxes();
 }
 
 /** The inspected scene's UI: hidden while stopped, shown from Play on (a Pause
@@ -160,11 +162,15 @@ export function main(): void {
     }
     // Draw the scene's spawn areas (translucent boxes; #1374).
     if (msg.kind === 'set-spawn-areas') {
-      setSpawnAreas(msg.areas);
+      setSpawnAreas(msg.areas, msg.shown);
       return;
     }
     if (msg.kind === 'set-broken-assets') {
       setBrokenAssets(msg.assets);
+      return;
+    }
+    if (msg.kind === 'set-avatar-hitboxes') {
+      setAvatarHitboxes(msg.hitboxes);
       return;
     }
     // Freeze (static) or run the inspected scene (the toolbar's run/freeze toggle).
@@ -174,8 +180,8 @@ export function main(): void {
       return;
     }
     // Stop/reset: restart the inspected scene to its initial state (toolbar Stop).
-    if (msg.kind === 'reset-scene') {
-      void resetScene();
+    if (msg.kind === 'reset-scene' || msg.kind === 'reload-scene') {
+      void resetScene(msg.kind);
       return;
     }
     // Fly-camera keys held on the host, which swallows them on the engine window
@@ -238,23 +244,33 @@ async function reportSceneErrors(): Promise<void> {
   } catch {
     return; // no pinned scene yet / command failed — nothing to report
   }
-  // Each entry is `[<ts>] <Level>: <message>`. SceneError = a scene-side throw the
-  // SDK caught and console.error'd (prefixed "ERROR "); SystemError = an engine-level
-  // failure. Report either — both mean the scene is broken.
+  // Each entry is `<seq> [<ts>] [scene] <severity> <message>` after a header line; a
+  // scene-side throw the SDK caught and console.error'd (prefixed "ERROR ") and an
+  // engine-level failure are both `error`, and both mean the scene is broken.
   for (const line of reply.split('\n')) {
-    const match = line.match(/^\[[\d.]+\]\s+(SceneError|SystemError):\s*(.*)$/);
-    if (!match) continue;
-    if (reportedErrors.has(line)) continue;
-    reportedErrors.add(line);
+    const error = sceneError(line);
+    if (!error) continue;
+    if (reportedErrors.has(error.key)) continue;
+    reportedErrors.add(error.key);
     // Skip benign DEV WARNINGS: React (and react-ecs) log warnings via console.error,
     // so they arrive as SceneError entries (e.g. "ERROR Warning: Each child in a list
     // should have a unique key prop"). These aren't fatal — the scene keeps running —
     // so they must NOT trigger the "runtime error, can't run" toast + stop the scene.
     // A real error never carries the framework's "Warning:" tag.
-    const stripped = match[2].replace(/^ERROR\s+/, '').trim();
+    const stripped = error.message.replace(/^ERROR\s+/, '').trim();
     if (/^Warning:/i.test(stripped)) continue;
-    bus.postToPage({ kind: 'scene-error', message: cleanErrorMessage(match[2]) });
+    bus.postToPage({ kind: 'scene-error', message: cleanErrorMessage(error.message) });
   }
+}
+
+/** A scene error in a `/scene_logs` line, keyed on its seq. An engine without the log
+ * cursor writes `[<ts>] SceneError|SystemError: <message>` with no seq; that entry is
+ * keyed on the whole line. `s`: a message may carry a `\r`, which `.` alone does not match. */
+function sceneError(line: string): { key: string; message: string } | undefined {
+  const entry = line.match(/^(\d+) \[[\d.]+\] \[scene\] error (.*)$/s);
+  if (entry) return { key: entry[1], message: entry[2] };
+  const older = line.match(/^\[[\d.]+\]\s+(?:SceneError|SystemError):\s*(.*)$/s);
+  return older ? { key: line, message: older[1] } : undefined;
 }
 
 /** Turn a raw log message into a short, single-line summary for the toast, or '' if
@@ -432,7 +448,7 @@ async function pinSkyboxTime(): Promise<void> {
  * we must re-freeze to land paused (the editor default). Re-pin + re-freeze here,
  * with retries since the new scene entity takes a beat to resolve after reload.
  */
-async function resetScene(): Promise<void> {
+async function resetScene(kind: 'reset-scene' | 'reload-scene'): Promise<void> {
   const api = getBevyApi();
   if (!api || !pinnedSceneHash) return;
   const hash = pinnedSceneHash;
@@ -453,7 +469,7 @@ async function resetScene(): Promise<void> {
   // up stuck inside terrain — from which "play as player" is unusable. Teleport it
   // back to the default spawn (world coords) so Stop always lands the player at a
   // valid start. Best-effort: no spawn known / command fails → just skip.
-  await teleportPlayerToSpawn();
+  if (kind === 'reset-scene') await teleportPlayerToSpawn();
   // Re-pin the reloaded scene (its ActiveInspectionScene Entity was invalidated by
   // the reload), retrying until the new instance resolves. With the engine's editor
   // auto-freeze (#1015) the reloaded instance freezes itself the same way the initial

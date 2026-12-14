@@ -35,6 +35,7 @@ pub struct ApiError {
     pub error_label: Option<String>,
     pub is_internal: bool,
     pub is_middleware: bool,
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -45,6 +46,7 @@ impl ApiError {
             error_label: None,
             is_internal: false,
             is_middleware: false,
+            retry_after: None,
         }
     }
 
@@ -55,6 +57,7 @@ impl ApiError {
             error_label: Some(label.into()),
             is_internal: false,
             is_middleware: false,
+            retry_after: None,
         }
     }
 
@@ -66,6 +69,22 @@ impl ApiError {
             error_label: None,
             is_internal: false,
             is_middleware: true,
+            retry_after: None,
+        }
+    }
+
+    pub fn too_many(message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::http(429, message)
+        }
+    }
+
+    /// 503 with a `Retry-After` of `retry_after` seconds.
+    pub fn retry_later(message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::http(503, message)
         }
     }
 
@@ -84,6 +103,7 @@ impl ApiError {
             error_label: None,
             is_internal: true,
             is_middleware: false,
+            retry_after: None,
         }
     }
 }
@@ -140,7 +160,9 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut headers = HeaderMap::new();
-        if status == StatusCode::SERVICE_UNAVAILABLE {
+        if let Some(seconds) = self.retry_after {
+            headers.insert(RETRY_AFTER, HeaderValue::from(seconds));
+        } else if status == StatusCode::SERVICE_UNAVAILABLE {
             headers.insert(RETRY_AFTER, HeaderValue::from_static("1"));
         }
         if self.is_middleware {
@@ -252,6 +274,14 @@ mod tests {
                 .headers()
                 .contains_key(RETRY_AFTER)
         );
+    }
+
+    #[test]
+    fn a_retry_later_answers_its_own_wait() {
+        let response = ApiError::retry_later("busy", catalyst_storage::REFRESH_RETRY_AFTER_SECS)
+            .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[RETRY_AFTER], "5");
     }
 
     #[tokio::test]

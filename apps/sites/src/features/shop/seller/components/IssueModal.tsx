@@ -13,11 +13,22 @@ import { isIssueValid, isValidIssueAddress, totalToIssue, type IssueEntry } from
 import { issueTokens } from "../lib/issue";
 import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 
-export function IssueForm({ item, chainId = settlementChainId(), onClose }: { item: PublishableItem; chainId?: ChainId; onClose: () => void }) {
+export function IssueForm({
+  item,
+  chainId = settlementChainId(),
+  initialRecipients,
+  onClose,
+}: {
+  item: PublishableItem;
+  chainId?: ChainId;
+  /** One copy each, as the store's "reward your top owners" hands them over; the rows stay editable. */
+  initialRecipients?: string[];
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const provider = useShopProvider();
   const block = useWalletBlock("Issuing copies");
-  const [rows, setRows] = useState<IssueEntry[]>([{ address: "", amount: 1 }]);
+  const [rows, setRows] = useState<IssueEntry[]>(() => (initialRecipients?.length ? initialRecipients.map((address) => ({ address, amount: 1 })) : [{ address: "", amount: 1 }]));
   const write = useWrite();
   const total = totalToIssue(rows);
   const valid = isIssueValid(rows, item.remainingSupply);

@@ -1,0 +1,22 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -10333,6 +10333,19 @@
+                 if (p->class_id == JS_CLASS_ARRAY ||
+                     p->class_id == JS_CLASS_ARGUMENTS ||
+                     p->class_id == JS_CLASS_MAPPED_ARGUMENTS) {
++                    /* dcl: an array's last entry is dropped from the row it keeps its
++                       entries in, which stays a row: `splice` deletes from the last
++                       entry down, and an array that had one entry spliced out of it was
++                       kept as properties from then on, every read of an entry a lookup.
++                       (Its length is the caller's to set, as it was.) */
++                    if (p->class_id == JS_CLASS_ARRAY && idx == p->u.array.count - 1) {
++                        JSValue last = p->u.array.u.values[idx];
++
++                        p->u.array.u.values[idx] = JS_UNDEFINED;
++                        p->u.array.count = idx;
++                        JS_FreeValue(ctx, last);
++                        return true;
++                    }
+                     if (convert_fast_array_to_array(ctx, p))
+                         return -1;
+                     goto redo;

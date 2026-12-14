@@ -40,20 +40,21 @@ use crate::credits::studio_grants::{
 use crate::credits::studios::{
     StudioError, USD_CENTS_PER_CREDIT, parse_idempotency_key, parse_studio_id,
 };
-use crate::shared::limits::{RateLimitDecision, RateLimiter};
+use crate::shared::fleet_limit::FleetLimiter;
+use crate::shared::limits::RateLimitDenial;
 use crate::shared::routing::{get, post};
 use crate::shared::signed_fetch::{PayloadPolicy, SignedPath, require_signer_at};
 
 /// Grants one operator wallet may ask for in a window (credits-server's
 /// `STUDIO_GRANT_RATE_LIMIT` and `STUDIO_GRANT_RATE_WINDOW_SECONDS` defaults),
-/// per process. Each grant notifies its player, so this paces a flood of
+/// one budget for the node. Each grant notifies its player, so this paces a flood of
 /// small grants; the budget is what bounds the money. Only a wallet that acts
 /// for the studio is counted, so other wallets cannot fill the limiter.
 pub const GRANTS_PER_WINDOW: u32 = 60;
 pub const GRANT_WINDOW: Duration = Duration::from_secs(60);
 
-static GRANTS: LazyLock<RateLimiter> =
-    LazyLock::new(|| RateLimiter::new(GRANTS_PER_WINDOW, GRANT_WINDOW));
+static GRANTS: LazyLock<FleetLimiter> =
+    LazyLock::new(|| FleetLimiter::new("shop.studio_grants", GRANTS_PER_WINDOW, GRANT_WINDOW));
 
 /// The same paths in the credits router and the canonical `/shop-api` one.
 pub fn router() -> Router<SharedState> {
@@ -183,8 +184,10 @@ async fn get_operator_studio(
 }
 
 /// credits-server's answer past the rate limit.
-fn too_many_grants() -> Response {
-    let wait = GRANT_WINDOW.as_secs();
+fn too_many_grants(wait: Duration) -> Response {
+    // Whole seconds, rounded up: a client that waits them finds a grant.
+    let wait = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    let wait = wait.clamp(1, GRANT_WINDOW.as_secs());
     (
         StatusCode::TOO_MANY_REQUESTS,
         [(header::RETRY_AFTER, wait.to_string())],
@@ -245,8 +248,11 @@ async fn grant_studio_credits(
     {
         return Err(StudioError::NotFound);
     }
-    if GRANTS.check(&operator) == RateLimitDecision::Deny {
-        return Ok(too_many_grants());
+    // The receipt is dropped: an admitted grant keeps its charge.
+    match GRANTS.reserve(&state.credits.pool, &operator, 1).await {
+        Ok(_) => {}
+        Err(RateLimitDenial::RetryAfter(wait)) => return Ok(too_many_grants(wait)),
+        Err(RateLimitDenial::CostExceedsCapacity) => return Ok(too_many_grants(GRANT_WINDOW)),
     }
     let grant = state.credits.grant_from_studio(req).await?;
     tracing::info!(

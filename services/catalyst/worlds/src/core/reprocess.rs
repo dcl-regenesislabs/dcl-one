@@ -40,6 +40,9 @@ use super::http::ApiError;
 
 /// The platforms abgen converts a scene for (its conversion lambda's default
 /// `windows,mac`).
+///
+/// The order is relied on: the node's asset-bundle result check (`src/abgen/cdn.rs`) reads the
+/// last platform's manifest first, because the converter publishes the platforms in this order.
 pub const PLATFORMS: [&str; 2] = ["windows", "mac"];
 
 /// How long one manifest hand-off waits for abgen. A conversion still running

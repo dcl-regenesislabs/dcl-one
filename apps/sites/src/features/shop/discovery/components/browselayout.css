@@ -1,12 +1,15 @@
+/* The Shop's one card grid (My Items' is library/ui ShopMyItemsView.module.css, the rails' rail.css): the design
+   system's shop-card is responsive from 220px to 420px wide, so columns of 220px at least share the row (the card
+   stops at 420px, ShopCard.module.css); two columns 12px apart on a phone. */
 .shop-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
 }
 @media (max-width: 720px) {
   .shop-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
 }
 .shop-page {

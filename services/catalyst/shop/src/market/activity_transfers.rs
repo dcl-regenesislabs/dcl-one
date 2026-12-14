@@ -212,9 +212,24 @@ fn land_rows_sql() -> String {
     )
 }
 
+/// The oldest transfer still without its sender or transaction, if any.
+///
+/// The read walks `authz_event_transfer_unrepaired_idx` in order and stops
+/// at its first entry: once the repair is done, that is an empty index. The
+/// planner cannot tell how few rows match. Every other kind leaves the
+/// sender and hash NULL, and it takes those NULLs as independent of the kind,
+/// so it expects about two fifths of the log to match. An `EXISTS` is planned
+/// for its first match and would scan the table expecting an early hit;
+/// Postgres drops an `ORDER BY` and `LIMIT` inside an `EXISTS`, so the
+/// ordered read has to stand on its own.
+const UNREPAIRED_TRANSFER: &str = "SELECT block_number FROM land_authz.authz_event \
+     WHERE kind = 'transfer' AND (from_address IS NULL OR tx_hash IS NULL) \
+     ORDER BY block_number LIMIT 1";
+
 /// Whether the land-authz log may answer on this snapshot: its index of the
 /// node's registries is ready ([`crate::land_authz::indexer::observation_ready`])
-/// and every transfer it holds has its sender and transaction.
+/// and every transfer it holds has its sender and transaction
+/// ([`UNREPAIRED_TRANSFER`]).
 async fn land_ready(
     conn: &mut sqlx::PgConnection,
     land: crate::land_authz::LandNetwork,
@@ -231,13 +246,10 @@ async fn land_ready(
     if !ready {
         return Ok(false);
     }
-    let unrepaired: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM land_authz.authz_event \
-                        WHERE kind = 'transfer' AND (from_address IS NULL OR tx_hash IS NULL))",
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    Ok(!unrepaired)
+    let unrepaired: Option<i64> = sqlx::query_scalar(UNREPAIRED_TRANSFER)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(unrepaired.is_none())
 }
 
 /// Why a network is left out.
@@ -1061,6 +1073,85 @@ mod tests {
             unavailable(&transfers_of_address(&state, ME, 500).await),
             vec!["land-authz-index"]
         );
+        db.drop().await;
+    }
+
+    /// The readiness probe reads the unrepaired transfers' index, not the
+    /// log. On the log's real mix (other kinds with no sender or hash, every
+    /// transfer repaired), the planner expects about two fifths of the rows
+    /// to match, and the probe still reads a few buffers. Once a transfer
+    /// lacks its sender or hash, the probe answers the oldest such transfer.
+    #[tokio::test]
+    async fn the_readiness_probe_reads_the_unrepaired_index_not_the_log() {
+        let Some(db) = OwnDb::create("activity_land_probe").await else {
+            return;
+        };
+        let pool = &db.pool;
+        // Five in eight rows are repaired transfers, the rest estate and
+        // operator events, as in a mainnet log.
+        sqlx::query(
+            "INSERT INTO land_authz.authz_event (block_number, log_index, block_time, token_address, kind, \
+                 token_id, estate_id, account, operator, from_address, tx_hash) \
+             SELECT g, 0, 1700000000 + g, $1, \
+                    CASE WHEN g % 8 < 5 THEN 'transfer' WHEN g % 8 = 5 THEN 'add_land' ELSE 'update_operator' END, \
+                    g::numeric, CASE WHEN g % 8 = 5 THEN 1 END, $2, \
+                    CASE WHEN g % 8 > 5 THEN $3 END, \
+                    CASE WHEN g % 8 < 5 THEN $3 END, \
+                    CASE WHEN g % 8 < 5 THEN '0x' || lpad(to_hex(g), 64, '0') END \
+             FROM generate_series(1, 32000) g",
+        )
+        .bind(LAND)
+        .bind(ME)
+        .bind(OTHER)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql("VACUUM ANALYZE land_authz.authz_event")
+            .execute(pool)
+            .await
+            .unwrap();
+        let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {UNREPAIRED_TRANSFER}"
+        )))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let root = &plan[0]["Plan"];
+        // Both counters must be in the plan: a missing one is not a zero.
+        let counter = |name: &str| {
+            root[name]
+                .as_u64()
+                .unwrap_or_else(|| panic!("the plan reports {name}: {plan}"))
+        };
+        let buffers = counter("Shared Hit Blocks") + counter("Shared Read Blocks");
+        assert!(
+            buffers <= 12,
+            "a probe over 32,000 events reads the empty index: {buffers} buffers, {plan}"
+        );
+        assert!(
+            plan.to_string()
+                .contains("\"authz_event_transfer_unrepaired_idx\""),
+            "{plan}"
+        );
+        let probe = || async {
+            sqlx::query_scalar::<_, i64>(UNREPAIRED_TRANSFER)
+                .fetch_optional(pool)
+                .await
+                .unwrap()
+        };
+        assert_eq!(probe().await, None);
+
+        // A transfer without its hash, then an older one without its sender.
+        for (block, column) in [(30_000, "tx_hash"), (20_000, "from_address")] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE land_authz.authz_event SET {column} = NULL WHERE block_number = $1"
+            )))
+            .bind(block)
+            .execute(pool)
+            .await
+            .unwrap();
+            assert_eq!(probe().await, Some(block), "{column}");
+        }
         db.drop().await;
     }
 }

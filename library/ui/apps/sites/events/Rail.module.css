@@ -1,55 +1,5 @@
-.layer {
-  position: relative;
-}
-
-.track {
-  display: flex;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  scrollbar-width: none;
-}
-
-.track::-webkit-scrollbar {
-  display: none;
-}
-
-/* The previous and next controls sit over the rail's edges, from tablet up. */
-.chevron {
-  position: absolute;
-  top: 50%;
-  z-index: 2;
-  display: none;
-  transform: translateY(-50%);
-}
-
-/* The arrow is its button's only content: as a block it sits in the middle, not on a text baseline. */
-.chevronIcon {
-  display: block;
-}
-
-.previous {
-  left: var(--dcl-space-8);
-}
-
-.next {
-  right: var(--dcl-space-8);
-}
-
-@media (min-width: 768px) {
-  .chevron {
-    display: flex;
-  }
-}
-
 /* The dots sit 24px under the cards, with 8px below them. */
 .dots {
   margin-top: var(--dcl-space-24);
   margin-bottom: var(--dcl-space-8);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .track {
-    scroll-behavior: auto;
-  }
 }

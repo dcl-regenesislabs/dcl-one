@@ -26,6 +26,20 @@
   scroll-margin-top: 96px;
 }
 
+/* The title or the views, with the host's filters at the end of the row. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--dcl-space-16);
+}
+
+.controls {
+  display: flex;
+  margin-left: auto;
+}
+
 /* Source's pill tabs: 16px apart, 28px above the panel; centred on phones. */
 .tabs {
   margin-bottom: 28px;
@@ -36,9 +50,20 @@
     scroll-margin-top: 72px;
   }
 
-  .tabs {
-    justify-content: center;
+  .header {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--dcl-space-8);
     margin-bottom: var(--dcl-space-16);
+  }
+
+  .header .tabs,
+  .header .title {
+    margin-bottom: 0;
+  }
+
+  .header .tabs {
+    gap: var(--dcl-space-8);
   }
 }
 
@@ -89,6 +114,76 @@
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: var(--dcl-space-16);
+}
+
+.dayColumn {
+  position: relative;
+  min-width: 0;
+}
+
+/* Before hydration the server only knows the user agent. The viewport selects the real list
+   or columns until Sites measures the section and renders just the matching presentation. */
+.narrowList {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .narrowList {
+    display: block;
+  }
+
+  .narrowList + .columns,
+  [data-layout='responsive'] .dateLabel ~ .dateLabel {
+    display: none;
+  }
+}
+
+/* The thumb runs between the column's 24px corners, so it never crosses the rounded edge. A column too short for
+   that keeps a 48px track, room for the 40px thumb to move. */
+.columnThumb {
+  top: clamp(0px, calc(50% - 24px), var(--dcl-space-24));
+  right: var(--dcl-space-4);
+  bottom: clamp(0px, calc(50% - 24px), var(--dcl-space-24));
+}
+
+/* Days and list cards are keyed: a page turn or a change in the column count mounts new ones, which fade in over
+   200ms (= HUD --dur-pop, on --ease-outcubic), sliding from the side the visitor paged to. */
+@media (prefers-reduced-motion: no-preference) {
+  .dayColumn,
+  .dateLabel,
+  .list > li {
+    animation: dayEnter 200ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+  }
+  [data-direction='next'] > .dayColumn,
+  [data-direction='next'] > .dateLabel,
+  .list[data-direction='next'] > li {
+    animation-name: dayEnterFromEnd;
+  }
+  [data-direction='previous'] > .dayColumn,
+  [data-direction='previous'] > .dateLabel,
+  .list[data-direction='previous'] > li {
+    animation-name: dayEnterFromStart;
+  }
+}
+
+@keyframes dayEnter {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dayEnterFromEnd {
+  from {
+    opacity: 0;
+    transform: translateX(var(--dcl-space-16));
+  }
+}
+
+@keyframes dayEnterFromStart {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--dcl-space-16)));
+  }
 }
 
 .column {

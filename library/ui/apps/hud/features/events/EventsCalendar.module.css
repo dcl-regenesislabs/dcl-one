@@ -202,32 +202,10 @@
   right: 20px;
   bottom: 10px;
   left: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
   height: 34px;
-}
-.dot {
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  background: var(--events-dot);
-  cursor: pointer;
-  border-radius: var(--r-pill);
-  transition: width var(--dur-mid) var(--ease-outcubic);
-}
-.dotSelected {
-  width: 40px;
-  background: var(--brand);
-}
-.dot:focus-visible {
-  outline: 2px solid var(--text);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dot,
   .more,
   .columnThumb {
     transition: none;

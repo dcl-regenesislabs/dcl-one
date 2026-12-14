@@ -1,3 +1,5 @@
+import { Font } from '@dcl/ecs';
+
 // Color options
 import { COLORS } from '../../../ui/ColorField/utils';
 
@@ -12,7 +14,7 @@ import { MeshType } from '../../MeshRendererInspector/types';
 import { COLLISION_LAYERS } from '../../GltfInspector/utils';
 
 // Action options - these are defined as const arrays in the components
-import { EMOTE_OPTIONS } from '../../ActionInspector/PlayDefaultEmoteAction/types';
+import { BUILT_IN_EMOTES } from '../../../../lib/logic/emotes';
 
 // Proximity Layer options
 import { LayerOptions } from '../../ActionInspector/TriggerProximityAction/types';
@@ -41,7 +43,7 @@ export const DATA_SOURCES = {
   COLLISION_LAYERS,
   MeshType,
   FONTS,
-  EMOTE_OPTIONS,
+  BUILT_IN_EMOTES,
   SOUND_PLAY_MODE_OPTIONS,
   ANIMATION_PLAY_MODE_OPTIONS,
   LayerOptions,
@@ -55,6 +57,17 @@ export const DATA_SOURCES = {
   INPUT_ACTIONS,
   POINTER_EVENTS_TYPES,
 } as const;
+
+// The value a component falls back to while the field is unset, for data sources whose dropdown
+// would otherwise show nothing selected.
+export function getDataSourceDefault(kind?: string): string | number | undefined {
+  switch (kind) {
+    case 'fonts':
+      return Font.F_SANS_SERIF;
+    default:
+      return undefined;
+  }
+}
 
 // Helper function to get options by data source kind
 export function getDataSourceOptions(kind?: string): Array<{ value: any; label: string }> {
@@ -70,7 +83,7 @@ export function getDataSourceOptions(kind?: string): Array<{ value: any; label: 
     case 'fonts':
       return FONTS;
     case 'emotes':
-      return EMOTE_OPTIONS;
+      return BUILT_IN_EMOTES;
     case 'soundPlayModes':
       return SOUND_PLAY_MODE_OPTIONS;
     case 'animationPlayModes':

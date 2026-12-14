@@ -7,8 +7,8 @@ notes = """
 Imports outfits and their thumbnail records, the "notify me when available"
 waitlist, and the treasury ledger and refill intents. See MAPPING.md.
 
-Prerequisite, out of scope for a DB import: the bytes of every
-outfit_thumbnails row must be in the ONE blob store and recorded in
+Prerequisite: run `blobs shop-server` to copy outfit_thumbnails.bytes into
+the ONE blob store and record each picture in
 dcl_migration.blob_inventory (source 'shop-server', object_key = the sha256
 hex, hash = the blob cid, size); outfit_thumbnail stops on a missing or
 mis-sized entry. Run the treasury steps at cutover, with upstream's refill
@@ -16,7 +16,7 @@ job stopped: treasury_guard refuses unresolved refill intents.
 
 Not migrated: treasury_proceeds_reconciliation (audit snapshots of the
 proceeds-to-treasury flow, which the node does not run; no target),
-outfit_thumbnails.bytes (blobs), pgmigrations. Left to the node:
+pgmigrations. Left to the node:
 item_notify_outbox (upstream's delivery hop was SQS, nothing durable to
 copy), item_availability_watch (the watcher's first observation is its
 baseline), treasury_drift_checks (no upstream equivalent; the reconciliation

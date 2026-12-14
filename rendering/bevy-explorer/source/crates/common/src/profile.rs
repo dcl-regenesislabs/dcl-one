@@ -168,12 +168,7 @@ impl From<&SerializedProfile> for CompactProfile {
             name: profile.name.clone(),
             has_claimed_name: profile.has_claimed_name,
             name_color: profile.name_color,
-            thumbnail_url: profile
-                .avatar
-                .snapshots
-                .as_ref()
-                .map(|snapshots| snapshots.face256.clone())
-                .unwrap_or_default(),
+            thumbnail_url: profile.face_url().to_owned(),
         }
     }
 }
@@ -197,6 +192,16 @@ pub struct SerializedProfile {
     pub name_color: Option<Color3>,
     #[serde(flatten)]
     pub extra_fields: HashMap<String, serde_json::Value>,
+}
+
+impl SerializedProfile {
+    /// The face snapshot's url; empty when the profile has none
+    pub fn face_url(&self) -> &str {
+        self.avatar
+            .snapshots
+            .as_ref()
+            .map_or("", |snapshots| snapshots.face256.as_str())
+    }
 }
 
 impl Default for SerializedProfile {

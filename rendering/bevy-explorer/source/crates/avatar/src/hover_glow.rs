@@ -2,8 +2,8 @@
 //! shared highlight pass (`scene_material::highlight`), fading in and out over a tenth of a second.
 //! The glow is a `Propagate<Highlight>` on the player container, which the highlight plugin's
 //! hierarchy propagation carries to the avatar's meshes, a rebuilt avatar's new ones included. A
-//! mesh that never glows carries `PropagateOver<Highlight>`; the nametag and the ghost stop the
-//! glow with `PropagateStop<Highlight>`.
+//! mesh that never glows carries `PropagateOver<Highlight>`; the nametag, the ghost and an
+//! emote's props stop the glow with `PropagateStop<Highlight>`.
 //!
 //! Only the explorer (`colliders`) drives the glow; the renderer alone still marks the meshes.
 

@@ -1,11 +1,10 @@
 //! The broker reconciler: a `jobs::spawn_periodic` pass over the unsettled
-//! rows of the three ledgers (bounded, durable sweeps in `id` order,
-//! `LIMIT 100`, older than two minutes as of the pass clock) that reads
-//! their receipts and moves them to the status the receipt implies. Escrow
-//! actions and NAME transfers recorded with their signed bytes are re-sent
-//! from them first, and released once they provably can never mine
-//! (`super::recorded`). Keyless escrow actions left `pending` with nothing
-//! recorded, which no claim can take over, are marked `error`.
+//! rows of the two NAME ledgers on the NAMEs chain (bounded, durable sweeps
+//! in `id` order, `LIMIT 100`, older than two minutes as of the pass clock)
+//! that reads their receipts and moves them to the status the receipt
+//! implies. NAME transfers recorded with their signed bytes are re-sent from
+//! them first, and released once they provably can never mine
+//! (`super::recorded`).
 
 use std::sync::Arc;
 
@@ -13,7 +12,6 @@ use chrono::NaiveDateTime;
 use sqlx::Row;
 
 use super::calls::PurchaseMode;
-use super::claims::RECORDED_PENDING_TAKEOVER_SECS;
 use super::recorded::{self, Ledger, Recheck};
 use crate::evm::signer::{DirectSigner, ReceiptOutcome};
 use crate::evm::{State, now};
@@ -22,29 +20,12 @@ use crate::jobs::JobContext;
 const DUE_BATCH: i64 = 100;
 const SETTLE_GRACE_SECS: i64 = 120;
 
-pub fn next_broker_status(
-    current: &str,
-    mode: PurchaseMode,
-    outcome: ReceiptOutcome,
-) -> Option<&'static str> {
+/// The status a NAME buy's receipt moves it to: a buy is one transaction,
+/// so a `sent` buy is `confirmed` or `reverted` by its receipt.
+pub fn next_broker_status(current: &str, outcome: ReceiptOutcome) -> Option<&'static str> {
     match (current, outcome) {
-        ("sent", ReceiptOutcome::Confirmed) if mode.has_forward_leg() => Some("bought"),
         ("sent", ReceiptOutcome::Confirmed) => Some("confirmed"),
         ("sent", ReceiptOutcome::Reverted) => Some("reverted"),
-        ("forwarding", ReceiptOutcome::Confirmed) => Some("confirmed"),
-        ("forwarding", ReceiptOutcome::Reverted) => Some("reverted"),
-        _ => None,
-    }
-}
-
-fn pollable_hash(
-    status: &str,
-    tx_hash: Option<&str>,
-    forward_tx_hash: Option<&str>,
-) -> Option<String> {
-    match status {
-        "sent" => tx_hash.map(str::to_string),
-        "forwarding" => forward_tx_hash.map(str::to_string),
         _ => None,
     }
 }
@@ -62,14 +43,10 @@ async fn receipt_batch(
 ) -> sqlx::Result<Vec<sqlx::postgres::PgRow>> {
     let (columns, predicate) = match ledger {
         "broker_purchases" => (
-            "id, idempotency_key, status, mode, tx_hash, forward_tx_hash",
-            "status IN ('sent', 'forwarding')",
+            "id, idempotency_key, status, mode, tx_hash",
+            "status = 'sent'",
         ),
         "name_transfers" => ("id, tx_hash, signed_tx", "status = 'sent'"),
-        "escrow_actions" => (
-            "id, tx_hash, signed_tx",
-            "status = 'sent' AND tx_hash IS NOT NULL",
-        ),
         _ => unreachable!("receipt ledger is a local constant"),
     };
     let mut sweep = crate::worker_progress::Sweep::begin(pool, ledger, chain).await?;
@@ -115,14 +92,12 @@ pub async fn reconcile_once(
         let status: String = r.get("status");
         let mode_raw: String = r.get("mode");
         let tx_hash: Option<String> = r.get("tx_hash");
-        let forward_tx_hash: Option<String> = r.get("forward_tx_hash");
         let Some(key) = key else { continue };
-        let Some(mode) = PurchaseMode::from_db_str(&mode_raw) else {
-            tracing::warn!(idempotency_key = %key, mode = %mode_raw, "reconcile: unknown purchase mode; skipping row");
+        if PurchaseMode::from_db_str(&mode_raw).is_none() {
+            tracing::warn!(idempotency_key = %key, mode = %mode_raw, "reconcile: not a NAME buy; skipping row");
             continue;
-        };
-        let Some(hash) = pollable_hash(&status, tx_hash.as_deref(), forward_tx_hash.as_deref())
-        else {
+        }
+        let Some(hash) = tx_hash.clone() else {
             continue;
         };
         let outcome = match signer.await_receipt(&hash).await {
@@ -132,16 +107,8 @@ pub async fn reconcile_once(
                 continue;
             }
         };
-        if let Some(new_status) = next_broker_status(&status, mode, outcome)
-            && advance_broker(
-                &state.pool,
-                &key,
-                &status,
-                new_status,
-                tx_hash.as_deref(),
-                forward_tx_hash.as_deref(),
-            )
-            .await?
+        if let Some(new_status) = next_broker_status(&status, outcome)
+            && advance_broker(&state.pool, &key, &status, new_status, tx_hash.as_deref()).await?
         {
             advanced += 1;
             tracing::info!(idempotency_key = %key, from = %status, to = %new_status, tx_hash = %hash, "reconcile: broker buy advanced from receipt");
@@ -150,30 +117,26 @@ pub async fn reconcile_once(
     Ok(advanced)
 }
 
-/// Moves a broker buy from the status this pass read to the one its receipt
-/// implies, only while the row still names the transactions the receipt was
+/// Moves a NAME buy from the status this pass read to the one its receipt
+/// implies, only while the row still names the transaction the receipt was
 /// read for. A buy released as dead and sent again under the same key holds a
-/// new transaction in the same status: the old one's receipt (a revert, which
-/// would open a refund beside the live buy) is not its outcome. `false` when
-/// the row moved on.
+/// new transaction in the same status: the old one's receipt is not its
+/// outcome. `false` when the row moved on.
 async fn advance_broker(
     pool: &sqlx::PgPool,
     key: &str,
     from: &str,
     to: &str,
     tx_hash: Option<&str>,
-    forward_tx_hash: Option<&str>,
 ) -> sqlx::Result<bool> {
     let moved = sqlx::query(
         "UPDATE shop.broker_purchases SET status = $2, updated_at = timezone('UTC', now()) \
-         WHERE idempotency_key = $1 AND status = $3 \
-           AND tx_hash IS NOT DISTINCT FROM $4 AND forward_tx_hash IS NOT DISTINCT FROM $5",
+         WHERE idempotency_key = $1 AND status = $3 AND tx_hash IS NOT DISTINCT FROM $4",
     )
     .bind(key)
     .bind(to)
     .bind(from)
     .bind(tx_hash)
-    .bind(forward_tx_hash)
     .execute(pool)
     .await?;
     Ok(moved.rows_affected() > 0)
@@ -187,65 +150,9 @@ pub async fn reconcile_name_transfers_once(
     reconcile_recorded_once(state, signer, Ledger::NameTransfers, pass_clock).await
 }
 
-pub async fn reconcile_escrow_actions_once(
-    state: &State,
-    signer: &DirectSigner,
-    pass_clock: NaiveDateTime,
-) -> Result<u64, sqlx::Error> {
-    let chain = crate::types::chain_id_column(signer.chain_id())?;
-    // A failure here only delays the sweep to the next pass; the receipt
-    // reconciliation below still runs.
-    let failed = fail_stale_keyless_escrow_actions(&state.pool, chain)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "reconcile: stale keyless escrow sweep failed; will retry next tick");
-            0
-        });
-    Ok(failed + reconcile_recorded_once(state, signer, Ledger::EscrowActions, pass_clock).await?)
-}
-
-/// Marks `error` the keyless escrow actions (`idempotency_key IS NULL`) left
-/// `pending` with no recorded transaction for longer than
-/// [`RECORDED_PENDING_TAKEOVER_SECS`] on the database clock, which stamped
-/// their insert: their caller stopped
-/// before recording, so nothing was sent, and with no key no claim can ever
-/// take them over. Only `write_ahead` rows: one kept from before that rule may
-/// have been sent before its record. Fenced like the record, so a caller
-/// still signing then records and sends nothing. At most [`DUE_BATCH`] rows
-/// per pass, through `escrow_actions_keyless_pending_idx`.
-async fn fail_stale_keyless_escrow_actions(
-    pool: &sqlx::PgPool,
-    chain: i64,
-) -> Result<u64, sqlx::Error> {
-    let failed = sqlx::query(
-        "UPDATE shop.escrow_actions SET status = 'error', updated_at = timezone('UTC', now()) \
-         WHERE id IN (\
-           SELECT id FROM shop.escrow_actions \
-           WHERE status = 'pending' AND idempotency_key IS NULL AND write_ahead AND tx_hash IS NULL \
-             AND chain_id = $1 AND updated_at < timezone('UTC', now()) - make_interval(secs => $2) \
-           ORDER BY id LIMIT $3) \
-           AND status = 'pending' AND idempotency_key IS NULL AND write_ahead AND tx_hash IS NULL \
-           AND updated_at < timezone('UTC', now()) - make_interval(secs => $2)",
-    )
-    .bind(chain)
-    .bind(f64::from(RECORDED_PENDING_TAKEOVER_SECS))
-    .bind(DUE_BATCH)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if failed > 0 {
-        tracing::warn!(
-            failed,
-            "reconcile: keyless escrow actions left pending with nothing recorded marked 'error'"
-        );
-    }
-    Ok(failed)
-}
-
 /// Settles the due `sent` rows of a one-leg ledger. A row recorded with its
 /// signed bytes is first re-sent from them ([`recorded::recheck`]): one that
-/// can never mine is released after two dead looks (for an escrow release,
-/// with its usage grant put back to `active` so it is released again). Every
+/// can never mine is released after two dead looks. Every
 /// transition is fenced on the row still holding the transaction this pass
 /// read, so an overlapping pass or a re-armed claim is never overwritten.
 async fn reconcile_recorded_once(
@@ -256,7 +163,6 @@ async fn reconcile_recorded_once(
 ) -> Result<u64, sqlx::Error> {
     let name = match ledger {
         Ledger::NameTransfers => "name_transfers",
-        Ledger::EscrowActions => "escrow_actions",
     };
     let rows = receipt_batch(
         &state.pool,
@@ -309,15 +215,11 @@ async fn reconcile_recorded_once(
     Ok(advanced)
 }
 
-/// One pass of the `broker-reconcile` job: the Polygon signer settles buys
-/// and escrow actions, the Ethereum signer settles NAME buys and transfers.
+/// One pass of the `broker-reconcile` job: the NAMEs chain signer settles
+/// the NAME buys and transfers.
 pub async fn run_pass(state: &Arc<State>, ctx: &JobContext) -> anyhow::Result<()> {
     let pass_clock = now();
     let mut advanced = 0u64;
-    if let Some(signer) = state.transaction.direct_signer() {
-        advanced += reconcile_once(state, signer, pass_clock).await?;
-        advanced += reconcile_escrow_actions_once(state, signer, pass_clock).await?;
-    }
     if let Some(signer) = state.eth_signer.as_ref() {
         advanced += reconcile_once(state, signer, pass_clock).await?;
         advanced += reconcile_name_transfers_once(state, signer, pass_clock).await?;
@@ -343,9 +245,8 @@ mod tests {
         };
         sqlx::query(
             "INSERT INTO shop.broker_purchases \
-             (idempotency_key, collection, escrow_address, price_wei, chain_id, mode, status, tx_hash, forward_tx_hash) VALUES \
-             ('buy', '0x00', '0x00', 0, 137, 'primary', 'sent', '0xnew', NULL), \
-             ('forward', '0x00', '0x00', 0, 137, 'primary', 'forwarding', '0xbuy', '0xnew-forward')",
+             (idempotency_key, collection, escrow_address, price_wei, chain_id, mode, status, tx_hash) VALUES \
+             ('buy', '0x00', '0x00', 0, 1, 'name-mint', 'sent', '0xnew')",
         )
         .execute(&db.pool)
         .await
@@ -359,42 +260,84 @@ mod tests {
             .await
             .unwrap()
         };
-        let advance = async |key: &str, from: &str, to: &str, tx: &str, forward: Option<&str>| {
-            advance_broker(&db.pool, key, from, to, Some(tx), forward)
+        let advance = async |key: &str, from: &str, to: &str, tx: &str| {
+            advance_broker(&db.pool, key, from, to, Some(tx))
                 .await
                 .unwrap()
         };
 
-        assert!(!advance("buy", "sent", "reverted", "0xold", None).await);
+        assert!(!advance("buy", "sent", "reverted", "0xold").await);
         assert_eq!(status("buy").await, "sent");
-        assert!(advance("buy", "sent", "confirmed", "0xnew", None).await);
+        assert!(advance("buy", "sent", "confirmed", "0xnew").await);
         assert_eq!(status("buy").await, "confirmed");
         // The status moved on: the same receipt read by an overlapping pass.
-        assert!(!advance("buy", "sent", "confirmed", "0xnew", None).await);
+        assert!(!advance("buy", "sent", "confirmed", "0xnew").await);
+        db.drop().await;
+    }
 
-        assert!(
-            !advance(
-                "forward",
-                "forwarding",
-                "reverted",
-                "0xbuy",
-                Some("0xold-forward")
-            )
+    /// A row left by a retired purchase mode (`primary`, `secondary` or
+    /// `trade`) is logged and skipped: it keeps its status, and the NAME buy
+    /// after it in the same sweep still settles from its receipt.
+    #[tokio::test]
+    async fn a_row_of_a_retired_mode_is_skipped_and_the_sweep_goes_on() {
+        use alloy_primitives::{Address, Bytes};
+        use alloy_signer_local::PrivateKeySigner;
+        use std::time::Duration;
+
+        let Some(db) = crate::test_db::OwnDatabase::create("broker_retired_mode").await else {
+            return;
+        };
+        let (_chain, url) = crate::evm::fake_chain::FakeChain::new(137).spawn().await;
+        let rpc = Arc::new(crate::evm::chain::ChainComponent::new(
+            crate::http::Outbound::for_tests(),
+            &url,
+            Duration::from_secs(5),
+        ));
+        let signer = DirectSigner::new(
+            rpc,
+            &hex::encode(PrivateKeySigner::random().to_bytes()),
+            137,
+            1_000_000,
+            Duration::from_millis(10),
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        let mined = signer
+            .send_direct_call(Address::repeat_byte(0x11), Bytes::from_static(&[1]))
             .await
-        );
-        assert!(!advance("forward", "forwarding", "reverted", "0xbuy", None).await);
-        assert_eq!(status("forward").await, "forwarding");
-        assert!(
-            advance(
-                "forward",
-                "forwarding",
-                "confirmed",
-                "0xbuy",
-                Some("0xnew-forward")
+            .unwrap();
+        for (key, mode) in [("left-over", "primary"), ("name", "name-mint")] {
+            sqlx::query(
+                "INSERT INTO shop.broker_purchases \
+                 (idempotency_key, collection, escrow_address, price_wei, chain_id, mode, status, tx_hash, updated_at) VALUES \
+                 ($1, '0x00', '0x00', 0, 137, $2, 'sent', $3, timezone('UTC', now()) - interval '1 hour')",
             )
+            .bind(key)
+            .bind(mode)
+            .bind(&mined)
+            .execute(&db.pool)
             .await
-        );
-        assert_eq!(status("forward").await, "confirmed");
+            .unwrap();
+        }
+        let state = State::new(
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::evm::Settings::for_tests(),
+        )
+        .unwrap();
+
+        assert_eq!(reconcile_once(&state, &signer, now()).await.unwrap(), 1);
+        let status = async |key: &str| -> String {
+            sqlx::query_scalar(
+                "SELECT status FROM shop.broker_purchases WHERE idempotency_key = $1",
+            )
+            .bind(key)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(status("left-over").await, "sent");
+        assert_eq!(status("name").await, "confirmed");
         db.drop().await;
     }
 
@@ -407,15 +350,11 @@ mod tests {
         for (ledger, insert) in [
             (
                 "broker_purchases",
-                "INSERT INTO shop.broker_purchases (collection, escrow_address, price_wei, chain_id, mode, updated_at) SELECT '0x00', '0x00', 0, 137, 'primary', timezone('UTC', now()) - interval '1 hour' FROM generate_series(1, 101)",
+                "INSERT INTO shop.broker_purchases (collection, escrow_address, price_wei, chain_id, mode, status, updated_at) SELECT '0x00', '0x00', 0, 137, 'name-mint', 'sent', timezone('UTC', now()) - interval '1 hour' FROM generate_series(1, 101)",
             ),
             (
                 "name_transfers",
                 "INSERT INTO shop.name_transfers (idempotency_key, registrar, token_id, from_address, to_address, chain_id, status, updated_at) SELECT 'transfer-' || n, '0x00', n::text, '0x00', '0x00', 137, 'sent', timezone('UTC', now()) - interval '1 hour' FROM generate_series(1, 101) n",
-            ),
-            (
-                "escrow_actions",
-                "INSERT INTO shop.escrow_actions (action, chain_id, tx_hash, updated_at) SELECT 'release', 137, 'pending-' || n, timezone('UTC', now()) - interval '1 hour' FROM generate_series(1, 101) n",
             ),
         ] {
             sqlx::query(sqlx::AssertSqlSafe(insert))
@@ -472,75 +411,20 @@ mod tests {
     }
 
     #[test]
-    fn status_transitions_are_correct() {
-        use PurchaseMode::{Primary, Secondary};
+    fn a_name_buy_settles_from_its_one_receipt() {
         assert_eq!(
-            next_broker_status("sent", Secondary, ReceiptOutcome::Confirmed),
-            Some("bought")
-        );
-        assert_eq!(
-            next_broker_status("sent", Primary, ReceiptOutcome::Reverted),
-            Some("reverted")
-        );
-        assert_eq!(
-            next_broker_status("forwarding", Primary, ReceiptOutcome::Confirmed),
+            next_broker_status("sent", ReceiptOutcome::Confirmed),
             Some("confirmed")
         );
         assert_eq!(
-            next_broker_status("forwarding", Secondary, ReceiptOutcome::Reverted),
+            next_broker_status("sent", ReceiptOutcome::Reverted),
             Some("reverted")
         );
+        assert_eq!(next_broker_status("sent", ReceiptOutcome::Pending), None);
         assert_eq!(
-            next_broker_status("sent", Primary, ReceiptOutcome::Pending),
+            next_broker_status("confirmed", ReceiptOutcome::Confirmed),
             None
         );
-        assert_eq!(
-            next_broker_status("forwarding", Secondary, ReceiptOutcome::Pending),
-            None
-        );
-        assert_eq!(
-            next_broker_status("confirmed", Secondary, ReceiptOutcome::Confirmed),
-            None
-        );
-        assert_eq!(
-            next_broker_status("bought", Primary, ReceiptOutcome::Confirmed),
-            None
-        );
-    }
-
-    #[test]
-    fn name_modes_confirm_straight_from_sent() {
-        use PurchaseMode::{NameMint, NameSecondary};
-        assert_eq!(
-            next_broker_status("sent", NameMint, ReceiptOutcome::Confirmed),
-            Some("confirmed")
-        );
-        assert_eq!(
-            next_broker_status("sent", NameSecondary, ReceiptOutcome::Confirmed),
-            Some("confirmed")
-        );
-        assert_eq!(
-            next_broker_status("sent", NameMint, ReceiptOutcome::Reverted),
-            Some("reverted")
-        );
-        assert_eq!(
-            next_broker_status("sent", NameSecondary, ReceiptOutcome::Pending),
-            None
-        );
-    }
-
-    #[test]
-    fn pollable_hash_picks_the_right_tx() {
-        assert_eq!(
-            pollable_hash("sent", Some("0xbuy"), Some("0xfwd")),
-            Some("0xbuy".to_string())
-        );
-        assert_eq!(
-            pollable_hash("forwarding", Some("0xbuy"), Some("0xfwd")),
-            Some("0xfwd".to_string())
-        );
-        assert_eq!(pollable_hash("sent", None, Some("0xfwd")), None);
-        assert_eq!(pollable_hash("bought", Some("0xbuy"), None), None);
     }
 
     #[test]

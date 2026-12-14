@@ -159,7 +159,10 @@ describe('startProjectWatcher', () => {
         },
         { timeout: 10_000, interval: 500 },
       );
-      expect(send).toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, { path: project });
+      expect(send).toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, {
+        path: project,
+        files: ['assets/models/tree.glb'],
+      });
     });
   });
 

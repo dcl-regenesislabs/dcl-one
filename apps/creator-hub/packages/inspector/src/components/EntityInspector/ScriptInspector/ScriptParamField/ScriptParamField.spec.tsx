@@ -222,10 +222,12 @@ describe('when a string nested in an object list names a missing file', () => {
 });
 
 describe('when rendering a colour param', () => {
-  const pickColor = (container: HTMLElement, hex: string) =>
-    fireEvent.change(container.querySelector('input[type="color"]') as HTMLInputElement, {
-      target: { value: hex },
-    });
+  const field = (container: HTMLElement) =>
+    container.querySelector('.ColorPickerTextField input') as HTMLInputElement;
+  const pickColor = (container: HTMLElement, hex: string) => {
+    fireEvent.click(field(container));
+    fireEvent.change(screen.getByLabelText('Hex colour'), { target: { value: hex } });
+  };
 
   describe('and it holds a custom Color3', () => {
     const tint: ScriptParamColor = { type: 'color', value: { r: 0.2, g: 0.4, b: 0.6 } };
@@ -238,8 +240,7 @@ describe('when rendering a colour param', () => {
           onUpdate={vi.fn()}
         />,
       );
-      const picker = container.querySelector('input[type="color"]') as HTMLInputElement;
-      expect(picker.value).toBe('#336699');
+      expect(field(container).value).toBe('336699');
     });
 
     it('should emit the picked colour as a Color3', () => {
@@ -270,7 +271,7 @@ describe('when rendering a colour param', () => {
     });
 
     it('should show only the colour picker, with no colour list to choose from', () => {
-      expect(container.querySelector('input[type="color"]')).not.toBeNull();
+      expect(field(container)).not.toBeNull();
       expect(container.querySelector('.Dropdown')).toBeNull();
     });
 
@@ -296,8 +297,7 @@ describe('when rendering a colour param', () => {
           onUpdate={vi.fn()}
         />,
       );
-      const preview = container.querySelector('.ColorPickerTextField input') as HTMLInputElement;
-      expect(preview.value.toLowerCase()).toBe('#ff0000');
+      expect(field(container).value).toBe('FF0000');
     });
   });
 

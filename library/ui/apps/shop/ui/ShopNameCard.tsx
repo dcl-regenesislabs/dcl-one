@@ -1,7 +1,8 @@
 // ShopNameCard — a NAME's tile in the Shop's RESALE NAME grid: the design system's shop card in its NAMEs
 // variant. Its art is drawn, not a picture: the NAME's mark, "Name" and "DCL.ETH" on Brand/Purple under a
 // warm and a cool glow, with the corner flap holding the claimed badge. Below it, the NAME, "Decentraland
-// Name" and its price. Hovered or focused it takes the shop card's ring; clicking it is the page's to say.
+// Name" and its price. Hovered or focused it takes the shop card's ring; clicking it is the page's to say. Selected, it
+// keeps the ring. Disabled (a page's card still on screen while the next one loads), it takes no press and no ring.
 
 import type { ShopCardLinkComponent } from '@dcl/one-ui'
 import nameIcon from '../assets/names/card/name-icon.svg'
@@ -23,6 +24,10 @@ export interface ShopNameCardProps {
   price?: React.ReactNode
   /** Without it the tile isn't clickable. */
   onSelect?: () => void
+  /** The tile the player picked: it keeps its ring. */
+  selected?: boolean
+  /** It can't be picked now: its button is disabled, and it shows no ring. */
+  disabled?: boolean
 }
 
 export function ShopNameCard({
@@ -30,13 +35,15 @@ export function ShopNameCard({
   networkLabel,
   price,
   onSelect,
+  selected = false,
+  disabled = false,
   href,
   linkLabel,
   linkComponent
 }: ShopNameCardProps): React.JSX.Element {
   const Anchor = linkComponent ?? 'a'
   return (
-    <div className={styles.card}>
+    <div className={styles.card} data-selected={selected || undefined} data-disabled={disabled || undefined}>
       {href ? (
         <Anchor className={styles.hit} href={href} aria-label={linkLabel ?? `${name}.dcl.eth`} />
       ) : (
@@ -45,6 +52,8 @@ export function ShopNameCard({
             type="button"
             className={styles.hit}
             aria-label={`${name}.dcl.eth`}
+            aria-pressed={selected}
+            disabled={disabled}
             onClick={onSelect}
           />
         )

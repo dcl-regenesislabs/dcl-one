@@ -33,7 +33,8 @@
   flex-direction: column;
 }
 
-[data-site-layout]:has(.shop-rk) { background: #32134c; }
+/* Under the holiday lights the page takes the campaign's night field, as every other Shop page does. */
+[data-site-layout]:has(.shop-rk):not(:has([data-holiday-lights])) { background: #32134c; }
 [data-site-layout]:has(.shop-rk)::before { display: none; }
 
 .shop-rk .shop-rk-head {

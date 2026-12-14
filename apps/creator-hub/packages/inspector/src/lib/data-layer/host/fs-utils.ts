@@ -44,6 +44,21 @@ export async function getFilesInDirectory(
   }
 }
 
+/**
+ * Up to `length` bytes of `filePath` from `offset`. Uses the file system's partial read when it
+ * has one, so a large file is not read whole; a file system without one reads the file and
+ * slices it.
+ */
+export async function readFileRange(
+  fs: FileSystemInterface,
+  filePath: string,
+  offset: number,
+  length: number,
+): Promise<Buffer> {
+  if (fs.readFileRange) return fs.readFileRange(filePath, offset, length);
+  return (await fs.readFile(filePath)).subarray(offset, offset + length);
+}
+
 export const DIRECTORY = {
   ASSETS: 'assets',
   SCENE: 'scene',

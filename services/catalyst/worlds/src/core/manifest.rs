@@ -6,13 +6,13 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde_json::{Value, json};
 
-use super::{CoreState, SharedState};
 use super::http::{ApiError, QueryPairs, authorized_deployer, pagination, query_param};
 use super::permissions::parse_world;
 use super::settings_policy::text_len;
 use super::store::{
     self, OrderDirection, WorldInfoRow, WorldsListFilters, WorldsListOptions, WorldsOrderBy,
 };
+use super::{CoreState, SharedState};
 
 pub async fn get_world_manifest(
     State(state): State<SharedState>,
@@ -82,7 +82,9 @@ pub async fn registry_layout(
         .into_iter()
         .filter(|entity_id| !crate::content::queries::non_denylisted(entity_id, denylist))
         .collect();
-    Ok(Some(store::local_world_manifest(&state.pool, &world, &denied).await?))
+    Ok(Some(
+        store::local_world_manifest(&state.pool, &world, &denied).await?,
+    ))
 }
 
 const MAX_SEARCH_TERM_LENGTH: usize = 64;

@@ -17,7 +17,7 @@ import {
   reportIntentSubmission,
 } from "@shop/credits/credits";
 import { nextBalancePoll } from "@shop/credits/balance-query";
-import { CREDIT_PACKS, offerablePacks, packBonus, fetchCreditPacks, creditsForUsd, usdForCredits } from "@shop/credits/packs";
+import { CREDIT_PACKS, offerablePacks, packBonus, fetchCreditPacks, creditsForUsd, recommendedPackId, usdForCredits } from "@shop/credits/packs";
 import { createPackCheckout, pollCreditGrant } from "@dcl/one-ui/apps/shop/credits/payments";
 import { ORDER_NOT_FOUND, pollCreditGrantReal } from "@dcl/one-ui/apps/shop/credits/payments-stripe";
 import { parseSseChunk } from "./program";
@@ -39,7 +39,7 @@ describe("the credits account", () => {
     });
     expect(decodeUsdBalance(null)).toEqual({ balanceCents: 0, credits: 0 });
     const shop = createFakeShop({ userCredits: () => ({ credits: [], totalCredits: 0, totals: { expiring: 0, nonExpiring: 0 }, usd: { balanceCents: 1234 } }) });
-    expect(await getUsdBalance("0xABC", shop.client)).toEqual({ balanceCents: 1234, credits: 123 });
+    expect(await getUsdBalance("0xABC", shop.client)).toEqual({ balanceCents: 1234, credits: 123, cardPurchases: "open" });
     expect(shop.log[0]!.req.url).toBe("https://node.test/shop-api/v1/users/0xabc/credits");
     expect(shop.log[0]!.req.signed).toBe(true);
   });
@@ -94,7 +94,9 @@ describe("the credits account", () => {
   it("resuming a pack checkout says four different things", async () => {
     const answer = (status: number, body: unknown) => createFakeShop({ resumePackOrder: () => ({ status, body }) }).client;
     expect(await resumeCreditOrder("o", answer(200, { url: "https://checkout.stripe.com/x" }))).toEqual({ kind: "url", url: "https://checkout.stripe.com/x" });
-    expect(await resumeCreditOrder("o", answer(409, { status: "processing" }))).toEqual({ kind: "paid" });
+    expect(await resumeCreditOrder("o", answer(409, { status: "processing" }))).toEqual({ kind: "unavailable" });
+    expect(await resumeCreditOrder("o", answer(409, { status: "crediting" }))).toEqual({ kind: "paid" });
+    expect(await resumeCreditOrder("o", answer(409, { status: "credited" }))).toEqual({ kind: "paid" });
     expect(await resumeCreditOrder("o", answer(409, { status: "abandoned" }))).toEqual({ kind: "expired" });
     expect(await resumeCreditOrder("o", answer(502, { error: "stripe" }))).toEqual({ kind: "unavailable" });
   });
@@ -134,6 +136,16 @@ describe("packs", () => {
     expect(huge.packs).toHaveLength(4);
   });
 
+  it("recommends the flagged pack, else the second in order, and never a lone pack", () => {
+    const plain = CREDIT_PACKS.map(({ id, usd, credits }) => ({ id, usd, credits }));
+    expect(recommendedPackId(CREDIT_PACKS)).toBe("pack_10");
+    expect(recommendedPackId([{ ...plain[0]!, bestValue: true }, ...plain.slice(1)])).toBe("pack_5");
+    expect(recommendedPackId(plain)).toBe("pack_10");
+    expect(recommendedPackId(plain.slice(0, 1))).toBeNull();
+    expect(recommendedPackId([{ ...plain[0]!, bestValue: true }])).toBeNull();
+    expect(recommendedPackId([])).toBeNull();
+  });
+
   it("states a bonus only against the entry pack's real rate", () => {
     expect(packBonus(CREDIT_PACKS[0]!, CREDIT_PACKS)).toBeNull();
     expect(packBonus(CREDIT_PACKS[1]!, CREDIT_PACKS)).toEqual({ baseline: 80, bonus: 20 });
@@ -163,7 +175,7 @@ describe("packs", () => {
     expect(ORDER_NOT_FOUND).toBe("order not found");
   });
 
-  it("the grant poll: a 404 right after the return is lag, money in past the deadline is 'pending', unpaid stays 'initiated'", async () => {
+  it("reports confirmed crediting as pending, ambiguous processing as a timeout, and explicitly unpaid as initiated", async () => {
     let calls = 0;
     const lagging = createFakeShop({
       packOrder: () => {
@@ -174,8 +186,11 @@ describe("packs", () => {
     expect(await pollCreditGrantReal("o", { intervalMs: 1 }, lagging.client)).toMatchObject({ status: "credited", creditsGranted: 100 });
     let t = 0;
     const now = () => (t += 1000);
+    const crediting = createFakeShop({ packOrder: () => ({ status: "crediting" }) });
+    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 2500, now }, crediting.client)).toEqual({ status: "pending" });
+    t = 0;
     const processing = createFakeShop({ packOrder: () => ({ status: "processing" }) });
-    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 2500, now }, processing.client)).toEqual({ status: "pending" });
+    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 2500, now }, processing.client)).toEqual({ status: "poll_timeout" });
     t = 0;
     const unpaid = createFakeShop({ packOrder: () => ({ status: "initiated" }) });
     expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 2500, now }, unpaid.client)).toEqual({ status: "initiated" });
@@ -195,6 +210,15 @@ describe("packs", () => {
     expect(shop.log.length).toBe(asked);
   });
 
+  it("reports explicit payment confirmation before the same poll returns a failure", async () => {
+    let reads = 0;
+    const shop = createFakeShop({ packOrder: () => (++reads === 1 ? { status: "crediting" } : { status: "failed" }) });
+    const onPaymentConfirmed = vi.fn();
+    const result = await pollCreditGrantReal("o", { intervalMs: 1, onPaymentConfirmed }, shop.client);
+    expect(result).toEqual({ status: "failed" });
+    expect(onPaymentConfirmed).toHaveBeenCalledOnce();
+  });
+
   it("an order the server never finds is missing past the grace a lagging replica needs; one it saw stays pending at the deadline", async () => {
     let t = 0;
     const now = () => (t += 1000);
@@ -207,7 +231,10 @@ describe("packs", () => {
     // A 404 that is not the node's own (a gateway's route during a deploy) says nothing about the order: it waits on.
     t = 0;
     const gateway = createFakeShop({ packOrder: () => ({ status: 404, body: "Not Found" }) });
-    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 20_000, missingGraceMs: 5000, now }, gateway.client)).toEqual({ status: "pending" });
+    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 20_000, missingGraceMs: 5000, now }, gateway.client)).toEqual({ status: "poll_timeout" });
+    t = 0;
+    const empty = createFakeShop({ packOrder: () => null });
+    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 2500, now }, empty.client)).toEqual({ status: "poll_timeout" });
     // A gateway's 404 in between is not the node's word: it neither shows the order exists nor turns "missing" off.
     t = 0;
     let hops = 0;
@@ -223,11 +250,11 @@ describe("packs", () => {
     t = 0;
     let after = 0;
     const known = createFakeShop({ packOrder: () => (++after === 1 ? { status: "processing" } : { status: 404, body: "Not Found" }) });
-    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 20_000, missingGraceMs: 5000, now }, known.client)).toEqual({ status: "pending" });
+    expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 20_000, missingGraceMs: 5000, now }, known.client)).toEqual({ status: "poll_timeout" });
     // Seen once (money in), then a 404 at the deadline: not "missing", the payment may still land.
     t = 0;
     let calls = 0;
-    const flaky = createFakeShop({ packOrder: () => (++calls === 1 ? { status: "processing" } : NODE_NOT_FOUND) });
+    const flaky = createFakeShop({ packOrder: () => (++calls === 1 ? { status: "crediting" } : NODE_NOT_FOUND) });
     expect(await pollCreditGrantReal("o", { intervalMs: 1, timeoutMs: 20_000, missingGraceMs: 5000, now }, flaky.client)).toEqual({ status: "pending" });
   });
 });

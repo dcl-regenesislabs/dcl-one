@@ -1,9 +1,20 @@
-import { useContext, useRef, useState } from 'react'
+import { useContext, useRef, useState, type ComponentProps } from 'react'
 import {
+  GeneralEthereum,
+  GeneralVerified,
+  Alert,
+  type AlertTone,
   Button,
   ConnectionStatus,
   CountBadge,
+  CurrencyTip,
+  CurrencyTips,
+  EventEntry,
+  eventEntryBadge,
+  FriendEntry,
   ItemLabel,
+  ItemThumb,
+  ManaAmount,
   Modal,
   ModalActions,
   ModalBackdrop,
@@ -12,8 +23,13 @@ import {
   ModalTitle,
   ProfilePic,
   ProgressBar,
+  RarityTag,
+  ResultsAssetEntry,
+  type RarityTagRarity,
   Skeleton,
   Spinner,
+  Table,
+  type TableColumn,
   Tag,
   Toast,
   Tooltip,
@@ -28,6 +44,8 @@ import {
   DclLogo,
   MaskIcon,
   ScrollThumb,
+  type ScrollThumbProps,
+  ShopCredits,
   StarWalletIcon,
   textClasses
 } from '@dcl/one-ui'
@@ -37,6 +55,18 @@ import { covers, people } from './data'
 import layout from './layout.module.css'
 
 const picSizes: ProfilePicSize[] = [76, 72, 60, 48, 40, 32, 28, 24, 20]
+const rarityTagRarities: RarityTagRarity[] = [
+  'base',
+  'common',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+  'exotic',
+  'mythic',
+  'unique'
+]
+
 const tagVariants: TagVariant[] = [
   'live',
   'online',
@@ -51,12 +81,53 @@ const tagVariants: TagVariant[] = [
   'restricted'
 ]
 const toastVariants: ToastVariant[] = ['text', 'confirmation', 'error']
+const alertTones: AlertTone[] = ['warning', 'error', 'info', 'success']
 
 type ModalDemoProps = Omit<ModalProps, 'onClose' | 'actions'> & {
   open?: boolean
   trigger: string
   /** Action labels, the main one last; each closes the dialog. */
   actions?: readonly string[]
+}
+
+type TableSale = { id: string; buyer: string; type: string; price: string }
+
+const tableSales: TableSale[] = [
+  { id: '1', buyer: '0x1a2b…9f3c', type: 'Listing', price: '1,200 MANA' },
+  { id: '2', buyer: 'genesis.dcl.eth', type: 'Bid', price: '85 MANA' },
+  { id: '3', buyer: '0x77de…04ab', type: 'Mint', price: '10 MANA' }
+]
+
+const tableColumns = (buyerCell: TableColumn<TableSale>['cell']): TableColumn<TableSale>[] => [
+  { id: 'buyer', header: 'Buyer', cell: buyerCell, rowHeader: true },
+  { id: 'type', header: 'Type', cell: (row) => row.type },
+  { id: 'price', header: 'Price', cell: (row) => row.price, align: 'end' }
+]
+
+function TableExample() {
+  const [picked, setPicked] = useState<string | null>(null)
+  return (
+    <Table
+      label="Sales"
+      columns={tableColumns((row) => (
+        <Button
+          variant="inline"
+          onClick={(event) => {
+            event.stopPropagation()
+            setPicked(row.buyer)
+          }}
+        >
+          {row.buyer}
+        </Button>
+      ))}
+      rows={tableSales}
+      rowKey={(row) => row.id}
+      empty="No sales yet"
+      minWidth={480}
+      onRowClick={(row) => setPicked(row.buyer)}
+      footer={picked ? `Picked ${picked}` : 'Click a row'}
+    />
+  )
 }
 
 // A dialog is rendered only while it is open; the trigger opens it again after it closes. Inside the Showcase it
@@ -178,7 +249,295 @@ function ToastDemo({ variant }: { variant: ToastVariant }) {
   )
 }
 
+// A Sites host passes its router's link; the gallery stays on the page.
+function ProfileLink({ to, ...link }: { to: string } & Omit<ComponentProps<'a'>, 'href'>) {
+  return <a href={to} {...link} />
+}
+
 export const feedbackEntries: GalleryEntry[] = [
+  {
+    name: 'ResultsAssetEntry',
+    group: 'Feedback',
+    components: ['ResultsAssetEntry'],
+    summary:
+      'One asset row of a search suggestion list: the item image on its rarity colour, the name with the query in bold, and the creator.',
+    examples: [
+      {
+        id: 'white',
+        title: 'White, on the Explorer light panel',
+        render: () => (
+          <div
+            style={{
+              display: 'grid',
+              inlineSize: '100%',
+              maxInlineSize: 348,
+              boxSizing: 'border-box',
+              padding: 8,
+              background: 'var(--dcl-neutrals-snow)'
+            }}
+          >
+            <ResultsAssetEntry
+              name="Shark Backpack"
+              match={[
+                { text: 'Shark', match: true },
+                { text: ' Backpack', match: false }
+              ]}
+              creator="By OHDE"
+              image={covers.wearable}
+              rarity="epic"
+            />
+            <ResultsAssetEntry
+              name="Lil Shark Earrings"
+              match={[
+                { text: 'Lil ', match: false },
+                { text: 'Shark', match: true },
+                { text: ' Earrings', match: false }
+              ]}
+              creator="By bumbo"
+              image={covers.emote}
+              rarity="mythic"
+            />
+            <ResultsAssetEntry
+              name="BlockBite Shark"
+              match={[
+                { text: 'BlockBite ', match: false },
+                { text: 'Shark', match: true }
+              ]}
+              creator="By Rizk"
+              image={covers.wearable}
+              rarity="rare"
+            />
+          </div>
+        )
+      },
+      {
+        id: 'semi-transparent',
+        title: 'Semi-transparent, in the search results container',
+        render: () => (
+          // Figma's results-shop list (searchbar-semi-transparent): bg/surface-overlay with elevation/menu-blur, 12px corners.
+          <div
+            style={{
+              display: 'grid',
+              inlineSize: '100%',
+              maxInlineSize: 364,
+              boxSizing: 'border-box',
+              padding: 'var(--dcl-space-8)',
+              borderRadius: 'var(--dcl-radius-md)',
+              background: 'var(--dcl-bg-surface-overlay)',
+              backdropFilter: 'blur(25px)',
+              boxShadow: '0 4px 8px var(--dcl-transparencies-black-40)'
+            }}
+          >
+            <ResultsAssetEntry
+              product="semiTransparent"
+              name="Shark Suit"
+              match={[
+                { text: 'Shark', match: true },
+                { text: ' Suit', match: false }
+              ]}
+              creator="By Eyethentic"
+              image={covers.wearable}
+              rarity="legendary"
+            />
+          </div>
+        )
+      },
+      {
+        id: 'edge',
+        title: 'Missing image, no creator and a long name',
+        render: () => (
+          <div
+            style={{
+              display: 'grid',
+              inlineSize: '100%',
+              maxInlineSize: 348,
+              boxSizing: 'border-box',
+              padding: 8,
+              background: 'var(--dcl-neutrals-snow)'
+            }}
+          >
+            <ResultsAssetEntry
+              name="Roustan Sparkle Shark Head with a name long enough to be cut"
+              match={[
+                { text: 'Roustan Sparkle ', match: false },
+                { text: 'Shark', match: true },
+                { text: ' Head with a name long enough to be cut', match: false }
+              ]}
+              image={null}
+              rarity="uncommon"
+            />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'ItemThumb',
+    group: 'Feedback',
+    components: ['ItemThumb'],
+    summary:
+      "An item's image on its rarity's glow, as Figma's small item-card draws it: the search row's 56px thumbnail and the product page's 32px collection picture.",
+    examples: [
+      {
+        id: 'rarities',
+        title: 'Every rarity, at 56px and 32px',
+        render: () => (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {[56, 32].map((size) => (
+              <div
+                key={size}
+                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}
+              >
+                {(
+                  [
+                    undefined,
+                    'common',
+                    'uncommon',
+                    'rare',
+                    'epic',
+                    'legendary',
+                    'exotic',
+                    'mythic',
+                    'unique'
+                  ] as const
+                ).map((rarity) => (
+                  <ItemThumb
+                    key={rarity ?? 'base'}
+                    image={covers.wearable}
+                    rarity={rarity}
+                    size={size}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        )
+      },
+      {
+        id: 'missing',
+        title: 'Without an image',
+        render: () => <ItemThumb image={null} rarity="rare" />
+      }
+    ]
+  },
+  {
+    name: 'FriendEntry',
+    group: 'Feedback',
+    components: ['FriendEntry'],
+    summary: 'A social list row for a friend in the Explorer HUD or a Sites profile.',
+    examples: [
+      {
+        id: 'hud',
+        title: 'Explorer HUD friend',
+        render: () => (
+          <FriendEntry
+            appearance="hud"
+            avatar={<ProfilePic name="PlayerName" size={40} />}
+            name="PlayerName"
+            onOpen={() => {}}
+            onAvatarMenu={() => {}}
+            actions={<button type="button">Chat</button>}
+          />
+        )
+      },
+      {
+        id: 'hud-request',
+        title: 'Explorer HUD request with a message and a date',
+        render: () => (
+          <div style={{ maxInlineSize: 382 }}>
+            <FriendEntry
+              appearance="hud"
+              avatar={<ProfilePic name="PlayerName" size={40} />}
+              name="PlayerName"
+              description="Hi! Do you want to explore?"
+              aside="JAN 12"
+              onOpen={() => {}}
+              onAvatarMenu={() => {}}
+              actions={
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <Button appearance="hud" variant="secondary" size="row">
+                    Delete
+                  </Button>
+                  <Button appearance="hud" variant="primary" size="row">
+                    Accept
+                  </Button>
+                </div>
+              }
+            />
+          </div>
+        )
+      },
+      {
+        id: 'web',
+        title: 'Sites profile friend',
+        render: () => (
+          <div style={{ maxInlineSize: 459 }}>
+            <FriendEntry
+              appearance="web"
+              href="#profile"
+              linkComponent={ProfileLink}
+              avatar={<ProfilePic name="PlayerName" size={40} />}
+              name="PlayerName"
+              description="0x0000000000000000000000000000000000000001"
+            />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'EventEntry',
+    group: 'Feedback',
+    components: ['EventEntry'],
+    summary:
+      'An event notification with Web panel, Explorer panel and floating Explorer appearances.',
+    examples: [
+      {
+        id: 'web',
+        title: 'Unread Web notification',
+        render: () => (
+          <EventEntry
+            variant="web"
+            title="The Art Bazaar is live!"
+            description="The community event has started."
+            time="Now"
+            unread
+            badge={eventEntryBadge('events_started')}
+          />
+        )
+      },
+      {
+        id: 'explorer',
+        title: 'Read Explorer notification',
+        render: () => (
+          <EventEntry
+            variant="explorer"
+            title="The Art Bazaar is live!"
+            description="The community event has started."
+            time="Now"
+            unread={false}
+            badge={eventEntryBadge('events_started')}
+          />
+        )
+      },
+      {
+        id: 'floating',
+        title: 'Floating Explorer notification',
+        render: () => (
+          <EventEntry
+            variant="floating"
+            title="The Art Bazaar is live!"
+            description="The community event has started."
+            time="Now"
+            badge={eventEntryBadge('events_started')}
+            openLabel="The Art Bazaar is live!. The community event has started."
+            onOpen={() => undefined}
+            onDismiss={() => undefined}
+          />
+        )
+      }
+    ]
+  },
   {
     name: 'ModalCard',
     group: 'Feedback',
@@ -324,12 +683,96 @@ export const feedbackEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'titled',
+        title: 'Titled layout: the web modal with its title bar (Figma web-modal)',
+        render: () => (
+          <ModalDemo
+            trigger="Open titled dialog"
+            layout="titled"
+            title="Buy MANA"
+            actions={['Close', 'Continue']}
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              MANA is Decentraland&apos;s cryptocurrency, used to purchase LAND, NAMEs and other
+              items in the Shop.
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'titled-subtitle',
+        title: 'Titled layout with a subtitle line in the bar (the balance)',
+        render: () => (
+          <ModalDemo
+            trigger="Open titled dialog with a subtitle"
+            layout="titled"
+            title="Buy pepeargento.dcl.eth"
+            subtitle="My Credits Balance: 9 Credits"
+            actions={['Cancel', 'Continue']}
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              Please confirm your NAME.
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'purchase',
+        title:
+          'Purchase layout: the shop purchase modal with its header (Figma shop-purchase-modal)',
+        render: () => (
+          <ModalDemo
+            trigger="Open purchase dialog"
+            layout="purchase"
+            title="Purchase complete!"
+            titleIcon={<GeneralVerified size={32} />}
+            subtitle="My Credits Balance: 3 Credits"
+            actions={['My items', 'Assign to avatar']}
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              pepeargento.dcl.eth is yours.
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'purchase-busy',
+        title: 'Purchase layout without actions: 32px under the content',
+        render: () => (
+          <ModalDemo
+            trigger="Open busy purchase dialog"
+            layout="purchase"
+            title="Buy NAME"
+            closeButton={false}
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              Completing transaction...
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
         id: 'detail',
         title: 'Detail layout: an 880px card under an edge-to-edge cover',
         render: () => (
           <ModalDemo
             trigger="Open detail dialog"
             layout="detail"
+            title="Sunset party"
+            image={<DetailCover title="Sunset party" src={covers.festival} />}
+          >
+            <DetailBody />
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'mobile-event-detail',
+        title: 'Event detail with mobile back navigation',
+        render: () => (
+          <ModalDemo
+            trigger="Open routed event detail"
+            layout="detail"
+            mobileBackLabel="Back to Events"
             title="Sunset party"
             image={<DetailCover title="Sunset party" src={covers.festival} />}
           >
@@ -458,6 +901,32 @@ export const feedbackEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'dark-bold',
+        title: 'Dark bold surface with a rounded pointer, kept on the anchor near the window edge',
+        render: () => (
+          <div className={`${layout.row} ${layout.tooltipRoom}`}>
+            {(['top', 'right', 'bottom', 'left'] as const).map((side) => (
+              <Tooltip key={side} portal label={`On the ${side}`} side={side} surface="dark-bold">
+                <Button size="md" variant="secondary">
+                  {side}
+                </Button>
+              </Tooltip>
+            ))}
+            <Tooltip
+              keepInViewport
+              side="top"
+              maxWidth={240}
+              surface="dark-bold"
+              label="Shifted inside the window, its pointer stays on the anchor."
+            >
+              <Button size="md" variant="secondary">
+                edge
+              </Button>
+            </Tooltip>
+          </div>
+        )
+      },
+      {
         id: 'rich',
         title: 'Rich content in a portal',
         render: () => (
@@ -523,6 +992,11 @@ export const feedbackEntries: GalleryEntry[] = [
     examples: [
       { id: 'light', title: 'Light (dark surface)', render: () => <Spinner variant="light" /> },
       {
+        id: 'light-64',
+        title: 'Light, 64px (a processing modal)',
+        render: () => <Spinner variant="light" size={64} />
+      },
+      {
         id: 'thin',
         title: 'Thin, sized (Explorer HUD)',
         render: () => <Spinner variant="thin" size={26} />
@@ -587,12 +1061,54 @@ export const feedbackEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'Table',
+    group: 'Feedback',
+    summary:
+      'A native table in a dark rounded frame: an uppercase header row, striped rows and an empty row.',
+    components: ['Table'],
+    examples: [
+      {
+        id: 'rows',
+        title: 'Rows with a row header, an end-aligned column, clickable rows and a footer',
+        render: () => <TableExample />
+      },
+      {
+        id: 'empty',
+        title: 'No rows: the empty content spans every column',
+        render: () => (
+          <Table
+            label="Sales"
+            columns={tableColumns((row) => row.buyer)}
+            rows={[]}
+            rowKey={(row) => row.id}
+            empty="No sales yet"
+            minWidth={480}
+          />
+        )
+      }
+    ]
+  },
+  {
     name: 'EmptyState',
     group: 'Feedback',
     summary:
       'A centred icon, title and subtitle with optional actions, for an empty or failed surface.',
     components: ['EmptyState'],
     examples: [
+      {
+        id: 'large',
+        title: "The design system's large empty state: a 96px icon wash and a 48px action",
+        render: () => (
+          <EmptyState
+            size="lg"
+            iconWash
+            icon={<span aria-hidden="true">♡</span>}
+            title="Nothing saved yet"
+            subtitle="Tap the heart on any item to save it here and find it later."
+            actions={[{ label: 'EXPLORE THE SHOP', onClick: () => {} }]}
+          />
+        )
+      },
       {
         id: 'variants',
         title: 'Inline, an error with an action, and a card with two actions',
@@ -752,16 +1268,112 @@ export const feedbackEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'tones',
-        title: 'Outline, dark and solid, beside a list that scrolls',
+        title: 'Outline, dark, solid and web, beside a list that scrolls',
         render: () => (
           <div className={layout.row}>
             <ScrollThumbExample tone="outline" />
             <ScrollThumbExample tone="dark" />
             <ScrollThumbExample tone="solid" />
+            <ScrollThumbExample tone="web" />
           </div>
         )
       }
     ]
+  },
+  {
+    name: 'ManaAmount',
+    group: 'Feedback',
+    summary: 'A MANA amount with its network mark: Ethereum or Polygon.',
+    components: ['ManaAmount'],
+    examples: [
+      {
+        id: 'networks',
+        title: 'Ethereum and Polygon, the unit hidden and shown',
+        render: () => (
+          <div className={layout.stack}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+            </div>
+            <div className={layout.row}>
+              <ManaAmount amount="12.00" unit="visible" />
+              <ManaAmount amount="12.00" network="polygon" unit="visible" iconSize={24} />
+            </div>
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'CurrencyTip',
+    group: 'Feedback',
+    summary:
+      "A currency mark's name on hover, drawn only under a host's CurrencyTips; the pointer opens it, never focus.",
+    components: ['CurrencyTip', 'CurrencyTips'],
+    examples: [
+      {
+        id: 'hover',
+        title: 'Credits and MANA on each network, named on hover under CurrencyTips',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+              <span className={layout.row}>
+                <CurrencyTip currency="credits">
+                  {(ref) => <ShopCredits ref={ref} size={20} aria-hidden="true" />}
+                </CurrencyTip>
+                <span>1,250 Credits</span>
+              </span>
+            </div>
+          </CurrencyTips>
+        )
+      },
+      {
+        id: 'off',
+        title: 'Off below CurrencyTips on={false}, as inside a card: the marks draw no tip',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <CurrencyTips on={false}>
+              <div className={layout.row}>
+                <ManaAmount amount="12.00" />
+                <ManaAmount amount="12.00" network="polygon" />
+              </div>
+            </CurrencyTips>
+          </CurrencyTips>
+        )
+      }
+    ]
+  },
+  {
+    name: 'RarityTag',
+    group: 'Feedback',
+    summary: 'A static rarity label with optional minted and total supply.',
+    components: ['RarityTag'],
+    examples: (['desktop', 'mobile'] as const).flatMap((viewport) =>
+      (['solid', 'semi-transparent'] as const).map((appearance) => ({
+        id: `${viewport}-${appearance}`,
+        title: `${viewport === 'desktop' ? 'Desktop' : 'Mobile'} · ${appearance}`,
+        render: () => (
+          <div className={layout.stack}>
+            {[false, true].map((withCount) => (
+              <div key={String(withCount)} className={layout.row}>
+                {rarityTagRarities.map((rarity) => (
+                  <RarityTag
+                    key={rarity}
+                    rarity={rarity}
+                    label={rarity}
+                    viewport={viewport}
+                    appearance={appearance}
+                    count={withCount ? { minted: 35, total: 1000 } : undefined}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        )
+      }))
+    )
   },
   {
     name: 'Tag',
@@ -769,6 +1381,21 @@ export const feedbackEntries: GalleryEntry[] = [
     summary: 'A short status or attribute label; some variants take a count.',
     components: ['Tag'],
     examples: [
+      {
+        id: 'label',
+        title: 'Label: the generic tag on the light, dark and no surface',
+        render: () => (
+          <div className={layout.row}>
+            <Tag variant="label">Processing</Tag>
+            <Tag variant="label" container="dark">
+              Processing
+            </Tag>
+            <Tag variant="label" container="none" emphasis="secondary">
+              Pending
+            </Tag>
+          </div>
+        )
+      },
       {
         id: 'defaults',
         title: 'Variants with their default text',
@@ -791,6 +1418,12 @@ export const feedbackEntries: GalleryEntry[] = [
               main
             </Tag>
             <Tag variant="location">Genesis Plaza</Tag>
+            <Tag variant="location" appearance="overlay">
+              134, -95
+            </Tag>
+            <Tag variant="item" icon={<GeneralEthereum />}>
+              Ethereum
+            </Tag>
             <Tag variant="role">Member</Tag>
             <Tag variant="role" appearance="emphasized">
               Owner
@@ -845,6 +1478,63 @@ export const feedbackEntries: GalleryEntry[] = [
             <ItemLabel variant="new" />
             <ItemLabel variant="smart" />
             <ItemLabel variant="amount">x2</ItemLabel>
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'Alert',
+    group: 'Feedback',
+    summary:
+      'An inline message inside content, in a tone; an error interrupts (role alert), the others wait (status).',
+    components: ['Alert'],
+    examples: [
+      {
+        id: 'tones',
+        title: 'Warning (drawn), error, info and success',
+        render: () => (
+          <div className={layout.purchaseSurface}>
+            {alertTones.map((tone) => (
+              <Alert key={tone} tone={tone}>
+                {tone === 'warning'
+                  ? 'Insufficient Funds. You will need to buy 95 Credits to purchase this NAME.'
+                  : `A ${tone} message.`}
+              </Alert>
+            ))}
+          </div>
+        )
+      },
+      {
+        id: 'title-action',
+        title: 'With a title and an action ending the message',
+        render: () => (
+          <div className={layout.purchaseSurface}>
+            <Alert
+              tone="warning"
+              title="Insufficient funds"
+              action={<a href="#credits">Learn more</a>}
+            >
+              You will need to buy 95 Credits to purchase this NAME.
+            </Alert>
+          </div>
+        )
+      },
+      {
+        id: 'control',
+        title: 'With a button at its end',
+        render: () => (
+          <div className={layout.purchaseSurface}>
+            <Alert
+              tone="warning"
+              control={
+                <Button size="sm" variant="secondary">
+                  Buy ETH
+                </Button>
+              }
+            >
+              You need more ETH for the new fee.
+            </Alert>
           </div>
         )
       }
@@ -1003,7 +1693,7 @@ export const feedbackEntries: GalleryEntry[] = [
 const MASK_EXAMPLE =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M12 2l3 7 7 .6-5.3 4.6 1.6 7L12 17.5 5.7 21.2l1.6-7L2 9.6l7-.6z'/%3E%3C/svg%3E"
 
-function ScrollThumbExample({ tone }: { tone: 'outline' | 'dark' | 'solid' }) {
+function ScrollThumbExample({ tone }: { tone: NonNullable<ScrollThumbProps['tone']> }) {
   const scroller = useRef<HTMLDivElement>(null)
   return (
     <div style={{ position: 'relative', width: 140, height: 120 }}>

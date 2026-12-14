@@ -253,6 +253,16 @@ impl ContractsComponent {
         Ok(Catalogued::Known(row.get("found")))
     }
 
+    /// Whether `address` is a catalogued collection running recorded
+    /// Decentraland code; an address only on the allowlist is not.
+    pub async fn is_collection(&self, address: &str) -> Result<bool, ApiError> {
+        let addr = address.trim().to_lowercase();
+        Ok(matches!(
+            self.mirror_membership(&addr).await?,
+            Catalogued::Known(true)
+        ) && self.runs_collection_code(&addr).await?)
+    }
+
     /// Whether a mirrored collection is a factory proxy over recorded
     /// Decentraland code (always, without a chain: see the module doc). An
     /// RPC failure is a 503, never a verdict about the address.
@@ -286,6 +296,7 @@ impl ContractsComponent {
             anchor = %anchor.map(|a| format!("{a:#x}")).unwrap_or_else(|| "not a proxy".into()),
             "economy: the collections mirror lists an address that does not run Decentraland collection code"
         );
+        super::metrics::validation("untrusted_collection_code");
         Ok(false)
     }
 
@@ -303,6 +314,12 @@ impl ContractsComponent {
     }
 
     async fn fetch_whitelist(&self) -> Result<Arc<Vec<String>>, ApiError> {
+        let result = self.read_whitelist().await;
+        super::metrics::refresh("address_list", result.is_ok());
+        result
+    }
+
+    async fn read_whitelist(&self) -> Result<Arc<Vec<String>>, ApiError> {
         let Some(url) = self.addresses_url.as_deref() else {
             let json: Value = serde_json::from_slice(ADDRESSES_JSON)
                 .map_err(|e| ApiError::Internal(format!("addresses.json: {e}")))?;

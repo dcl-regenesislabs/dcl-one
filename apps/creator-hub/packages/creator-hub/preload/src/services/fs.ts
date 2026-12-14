@@ -20,6 +20,23 @@ export async function readFile(path: string) {
   return fs.readFile(path);
 }
 
+/** Up to `length` bytes of the file from `offset`, read without loading the rest of it. */
+export async function readFileRange(path: string, offset: number, length: number) {
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) {
+    throw new Error(`Invalid byte range: ${offset}+${length}`);
+  }
+  const file = await fs.open(path, 'r');
+  try {
+    // Never allocate past the end of the file, whatever length was asked for.
+    const count = Math.max(0, Math.min(length, (await file.stat()).size - offset));
+    const buffer = Buffer.alloc(count);
+    const { bytesRead } = await file.read(buffer, 0, count, offset);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
 export async function writeFile(path: string, content: WriteFileData, options?: WriteFileOptions) {
   await fs.mkdir(nodePath.dirname(path), { recursive: true });
   await fs.writeFile(path, content, options);

@@ -1,0 +1,1 @@
+E(L0){return L0===void 0&&(L0=new F0),L0.x=-this.x,L0.y=-this.y,L0.z=-this.z,L0.w=this.w,L0}

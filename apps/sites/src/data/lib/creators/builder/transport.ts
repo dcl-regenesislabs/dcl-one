@@ -80,7 +80,7 @@ export const baseUrl = (host = typeof window === 'undefined' ? '' : window.locat
 
 /**
  * Whether the builder-api of this page is upstream builder-server rather than the node's.
- * @returns true on a Decentraland host, where a 401 also means a signer the subgraph has not caught up with; on
+ * @returns true on a Decentraland host, where a 401 also means a signer the chain copy has not caught up with; on
  *   the node a 401 only means the identity is unknown
  */
 export const servedByUpstream = (host = typeof window === 'undefined' ? '' : window.location.host) =>

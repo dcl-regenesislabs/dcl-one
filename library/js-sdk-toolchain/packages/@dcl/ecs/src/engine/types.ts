@@ -1,7 +1,7 @@
 import type { ISchema } from '../schemas/ISchema'
 import type { MapResult, Spec } from '../schemas/Map'
 import type { OnChangeFunction } from '../systems/crdt'
-import type { Transport } from '../systems/crdt/types'
+import type { NativeCore, Transport } from '../systems/crdt/types'
 import type {
   ComponentDefinition,
   GrowOnlyValueSetComponentDefinition,
@@ -66,6 +66,10 @@ export type PreEngine = Pick<
   | 'getEntitiesByTag'
 > & {
   getSystems: () => SystemItem[]
+  /** Offer the host's native core to every component, those defined later included. */
+  useNativeCore: (core: NativeCore) => void
+  /** A number that is another whenever a component has been defined or taken away. */
+  componentsVersion: () => number
 }
 
 /**

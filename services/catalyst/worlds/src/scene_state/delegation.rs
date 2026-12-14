@@ -132,60 +132,7 @@ pub fn parse_storage_delegation(encoded: &str) -> Option<StorageDelegation> {
     })
 }
 
-/// The claim text the authoritative signer signs.
-pub fn claim_payload(
-    ephemeral_address: &str,
-    world: &str,
-    scene_id: &str,
-    parcel: &str,
-    expiration: DateTime<Utc>,
-) -> String {
-    format!(
-        "{STORAGE_DELEGATION_PREFIX}\nEphemeral: {ephemeral_address}\nWorld: {world}\nSceneId: {scene_id}\nParcel: {parcel}\nExpiration: {}",
-        expiration.to_rfc3339()
-    )
-}
-
-/// The old minter's envelope for `scope`, signed by `authoritative` and
-/// valid for `ttl` from `now`.
-pub fn mint_envelope(
-    authoritative: &Wallet,
-    scope: &DelegationScope,
-    ttl: std::time::Duration,
-    now: DateTime<Utc>,
-) -> Result<String> {
-    let ephemeral = Wallet::random().context("generating the ephemeral key")?;
-    let expiration =
-        now + chrono::Duration::seconds(crate::shared::casts::saturating_i64(ttl.as_secs()));
-    let payload = claim_payload(
-        &ephemeral.address(),
-        &scope.world,
-        &scope.scene_id,
-        &scope.parcel,
-        expiration,
-    );
-    let signature = authoritative
-        .sign_message(payload.as_bytes())
-        .context("signing the delegation claim")?;
-    let envelope = serde_json::json!({
-        "v": 1,
-        "ephemeral": {
-            "privateKey": ephemeral.private_key_hex(),
-            "publicKey": ephemeral.public_key_hex(),
-            "address": ephemeral.address(),
-        },
-        "scope": { "payload": payload, "signature": signature },
-    });
-    Ok(BASE64.encode(envelope.to_string()))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DelegationScope {
-    /// The storage realm, lowercase.
-    pub world: String,
-    pub scene_id: String,
-    pub parcel: String,
-}
+pub use crate::shared::authoritative_delegation::{DelegationScope, claim_payload, mint_envelope};
 
 /// Who mints a scene's delegation.
 pub enum DelegationMinter {

@@ -4,11 +4,10 @@
 //! The backend answers under [`PREFIX`]. The marketplace-server paths keep
 //! their subpaths there and answer again under `/marketplace-api`. The
 //! credits paths take resource names ([`ALIASES`]: a pack purchase is a
-//! `pack-order`, a merchandise purchase a `checkout`, a credit signature a
-//! `credit-authorization`, a price read a `credit-quote`, the user reads
-//! live under `/v1/users/{address}`) and keep their old paths under
-//! `/credits`. The relay, broker and payments routes answer at the root and
-//! under `/transactions-api`, the rentals store at the root and under
+//! `pack-order`, a credit signature a `credit-authorization`, a price read a
+//! `credit-quote`, the user reads live under `/v1/users/{address}`) and keep
+//! their old paths under `/credits`. The relay, NAME custody and payments
+//! routes answer at the root and under `/transactions-api`, the rentals store at the root and under
 //! `/signatures-api`. Operator routes live under `/shop-api/admin`,
 //! development mocks under `/shop-api/dev`, and a path the UI calls that no
 //! handler serves yet answers the unavailable envelope
@@ -28,11 +27,10 @@ pub const PREFIX: &str = "/shop-api";
 /// Every renamed Shop route and every route outside the marketplace surface,
 /// one per row: `METHOD canonical legacy...`. The rest of the marketplace
 /// surface answers under `/marketplace-api` with the same subpath.
-/// `POST /credits/credits/checkout` is credits-server's pack purchase and
-/// `POST /credits/checkout` the merchandise checkout; the canonical tree never
-/// says a bare "checkout". Only at their old paths: `GET /credits/packs` (the
-/// web `PackOut` shape), `GET /credits/wallet/{address}/balance` and
-/// `POST /v1/payments/verify`.
+/// `POST /credits/credits/checkout` is credits-server's pack purchase; the
+/// canonical tree never says a bare "checkout". Only at their old paths:
+/// `GET /credits/packs` (the web `PackOut` shape),
+/// `GET /credits/wallet/{address}/balance` and `POST /v1/payments/verify`.
 pub const ALIASES: &[&str] = &[
     "GET /shop-api/v1/rates/mana-usd /marketplace-api/v1/rates/mana-usd",
     "POST /shop-api/v1/users /credits/users",
@@ -65,11 +63,6 @@ pub const ALIASES: &[&str] = &[
     "GET /shop-api/v1/credit-topups/mana/balance/{address} /v1/payments/balance/{address} /transactions-api/v1/payments/balance/{address}",
     // Both old webhook paths stay registered with Stripe until rotated.
     "POST /shop-api/v1/stripe/webhook /credits/stripe/webhook /credits/webhook",
-    "GET /shop-api/v1/cart /credits/cart",
-    "POST /shop-api/v1/cart/items /credits/cart/items",
-    "DELETE /shop-api/v1/cart/items/{collection}/{item_id} /credits/cart/items/{collection}/{item_id}",
-    "POST /shop-api/v1/checkouts /credits/checkout",
-    "GET /shop-api/v1/checkouts/{id} /credits/checkout/{id}",
     "POST /shop-api/v1/credit-quotes /credits/prices/quote",
     "GET /shop-api/v1/credit-program/seasons /credits/seasons",
     "GET /shop-api/v1/credit-program/season /credits/season",
@@ -85,16 +78,11 @@ pub const ALIASES: &[&str] = &[
     "PUT /shop-api/admin/packs/{sku} /credits/admin/packs/{sku}",
     "DELETE /shop-api/admin/packs/{sku} /credits/admin/packs/{sku}",
     "GET /shop-api/admin/purchases /credits/admin/purchases",
-    "GET /shop-api/admin/checkouts /credits/admin/checkouts",
     "GET /shop-api/admin/credits/ledger /credits/admin/ledger",
     "GET /shop-api/admin/credits /credits/credits",
     "GET /shop-api/admin/credit-reasons /credits/credit-reasons",
     "GET /shop-api/admin/ledger-stats /credits/admin/ledger-stats",
     "GET /shop-api/admin/purchase-audit /credits/admin/purchase-audit",
-    "POST /shop-api/admin/checkouts/{id}/refund /credits/admin/checkouts/{id}/refund",
-    "POST /shop-api/admin/checkouts/{id}/force-fulfill /credits/admin/checkouts/{id}/force-fulfill",
-    "POST /shop-api/admin/grants/{escrow_ref}/reclaim /credits/admin/grants/{escrow_ref}/reclaim",
-    "POST /shop-api/admin/grants/{escrow_ref}/release /credits/admin/grants/{escrow_ref}/release",
     "GET /shop-api/admin/credits/reconcile /credits/admin/reconcile",
     "GET /shop-api/admin/studios /credits/admin/studios",
     "POST /shop-api/admin/studios /credits/admin/studios",
@@ -107,7 +95,6 @@ pub const ALIASES: &[&str] = &[
     "GET /shop-api/operator/studios/{studio_id} /credits/operator/studios/{studio_id}",
     "POST /shop-api/operator/studios/{studio_id}/grants /credits/operator/studios/{studio_id}/grants",
     "POST /shop-api/admin/credits/test-purchase-email /credits/admin/test-purchase-email",
-    "POST /shop-api/admin/broker/approve-mana /v1/admin/collections/approve-mana /transactions-api/v1/admin/collections/approve-mana",
     "POST /shop-api/admin/names/approve-mana /v1/admin/names/approve-mana /transactions-api/v1/admin/names/approve-mana",
     "GET /shop-api/admin/moderation/flags /marketplace-api/v1/admin/moderation/flags",
     "POST /shop-api/admin/moderation/{kind}/{hash}/flag /marketplace-api/v1/admin/moderation/{kind}/{hash}/flag",
@@ -120,6 +107,7 @@ pub const ALIASES: &[&str] = &[
     "PUT /shop-api/admin/campaigns/{id} /marketplace-api/v1/admin/campaigns/{id}",
     "DELETE /shop-api/admin/campaigns/{id} /marketplace-api/v1/admin/campaigns/{id}",
     "PUT /shop-api/admin/campaigns/{id}/collections /marketplace-api/v1/admin/campaigns/{id}/collections",
+    "PUT /shop-api/admin/campaigns/{id}/items /marketplace-api/v1/admin/campaigns/{id}/items",
     "GET /shop-api/v1/rentals-listings /v1/rentals-listings /signatures-api/v1/rentals-listings",
     "POST /shop-api/v1/rentals-listings /v1/rentals-listings /signatures-api/v1/rentals-listings",
     "PATCH /shop-api/v1/rentals-listings/{id} /v1/rentals-listings/{id} /signatures-api/v1/rentals-listings/{id}",
@@ -152,9 +140,7 @@ const CATALOG_FEED: &str = "guards::catalog::credit_price: no credit price on a 
 
 /// Every path through which credits could be spent on LAND or a resale, or
 /// pay a resale seller. A refusal is one wire shape, `guards::Refused`, and
-/// never re-routes a line to another payment method; the
-/// `credits-fulfillment` job runs `guard_spend` again on every line it
-/// settles, admin force-fulfil included.
+/// never re-routes a line to another payment method.
 pub const CREDIT_PATHS: &[CreditPath] = &[
     credit(
         "POST",
@@ -165,24 +151,6 @@ pub const CREDIT_PATHS: &[CreditPath] = &[
         "POST",
         &["/shop-api/v1/credit-quotes", "/credits/prices/quote"],
         "guards::credits::Line::guard_quote: policy::guard_method(Credits)",
-    ),
-    credit(
-        "POST",
-        &["/shop-api/v1/cart/items", "/credits/cart/items"],
-        "guards::credits::Line::guard_spend with LedgerBroker",
-    ),
-    credit(
-        "POST",
-        &["/shop-api/v1/checkouts", "/credits/checkout"],
-        "guards::credits::Line::guard_spend with LedgerBroker",
-    ),
-    credit(
-        "POST",
-        &[
-            "/shop-api/admin/checkouts/{id}/force-fulfill",
-            "/credits/admin/checkouts/{id}/force-fulfill",
-        ],
-        "guards::credits::Line::guard_spend with LedgerBroker, in the job it re-arms",
     ),
     credit(
         "POST",
@@ -215,11 +183,6 @@ pub const CREDIT_PATHS: &[CreditPath] = &[
             "/marketplace-api/v1/import-checks",
         ],
         "policy::guard_credit_spend with CreditListing (import)",
-    ),
-    credit(
-        "POST",
-        &["/v1/broker/buy", "/transactions-api/v1/broker/buy"],
-        "guards::broker::guard_buy with LedgerBroker",
     ),
     credit(
         "POST",
@@ -383,6 +346,7 @@ pub(crate) mod tests {
             subscriptions::Settings {
                 shop_base_url: String::new(),
                 delivery_interval: std::time::Duration::from_secs(60),
+                skip_delivery: false,
                 watch_interval: std::time::Duration::from_secs(60),
                 writes_enabled: true,
             },
@@ -408,6 +372,10 @@ pub(crate) mod tests {
             .nest(
                 PREFIX,
                 crate::router(crate::States {
+                    campaign_images: Arc::new(crate::campaigns::images::ImageState {
+                        market: market.clone(),
+                        storage: outfits.storage.clone(),
+                    }),
                     market: market.clone(),
                     credits: credits.clone(),
                     economy: economy.clone(),

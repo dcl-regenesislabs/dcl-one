@@ -60,10 +60,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'rendering/bevy-explorer/source'
 # The tracked sources of the path dependencies Cargo judges by file time (tooling/bevy-mtimes.py).
-VENDORED = ('rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet',
-            'rendering/bevy-explorer/source/vendor/basisu')
-# What the workspace crates compile from: their own tree and the protocol definitions (tooling/bevy-mtimes.py).
-MEMBERS = ('rendering/bevy-explorer/source', 'library/protocol/proto')
+VENDORED = ('rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'library/vendor/basisu',
+            'library/dcl-satellite-tiles', 'rendering/bevy-explorer/scene-runtime/scene_rewrite')
+# The sources compiled into workspace crates (tooling/bevy-mtimes.py).
+MEMBERS = ('rendering/bevy-explorer/source', 'library/protocol/proto', 'library/explorer-core/features/shop/commerceWire.json',
+           'library/explorer-core/lib/trustedRealmCases.json')
 SOURCE_FILES = ('Cargo.lock', 'Cargo.toml', '.cargo/config.toml')
 # What build scripts record with rerun-if-env-changed and the tool steps export (CC and CXX by
 # install-clang.sh, PKG_CONFIG_PATH by install-tools.sh, CEF_PATH by the CEF export, LIBCLANG_PATH

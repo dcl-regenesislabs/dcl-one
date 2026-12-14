@@ -73,6 +73,7 @@ use uuid::Uuid;
 
 use crate::chain_index::third_parties::Provider;
 use crate::chain_state::{self, DecisionView};
+use crate::committee;
 use crate::curation::ITEM_CURATED;
 use crate::http::{ApiError, Subject};
 use crate::items::urn::ThirdPartyItemUrn;
@@ -113,7 +114,6 @@ pub struct CollectionEdit {
     at: DateTime<Utc>,
     provider: Option<String>,
     registry: Option<Registry>,
-    own_content: bool,
 }
 
 /// May read the item; `full` also reads what only its owner's side sees.
@@ -131,7 +131,6 @@ pub struct ItemSave {
     collection: Option<Uuid>,
     at: DateTime<Utc>,
     registry: Option<Registry>,
-    own_content: bool,
 }
 
 /// May delete the item or upload its files.
@@ -400,9 +399,6 @@ impl CollectionEdit {
     }
     pub fn signer(&self) -> &str {
         &self.signer
-    }
-    pub fn own_content(&self) -> bool {
-        self.own_content
     }
 }
 
@@ -1018,7 +1014,45 @@ pub async fn collection_items(
         Ok(id) => registry_for(state, Since::read(), &[id], &[]).await?,
         Err(_) => None,
     };
-    let (mut conn, view) = decision(state).await?;
+    let invalid_status = || {
+        status
+            .filter(|s| !CURATION_STATUSES.contains(s))
+            .map(|status| {
+                ApiError::bad_request("Invalid Status provided")
+                    .with_data(json!({ "id": raw, "status": status }))
+            })
+    };
+    let chain = state.items.network.chain_id;
+    let mut conn = state.items.pool().acquire().await?;
+    let view = match chain_state::for_decision(&mut conn, &state.items.clock, chain).await {
+        Ok(view) => view,
+        // The owner lists its own draft's items from a stale copy, as it reads the draft itself.
+        Err(stale) => {
+            let Ok(id) = Uuid::parse_str(raw) else {
+                return Err(stale);
+            };
+            return match own_draft_while_stale(
+                &mut conn,
+                &state.items.clock,
+                chain,
+                signer,
+                id,
+                providers(&registry),
+            )
+            .await?
+            {
+                Some(programmatic) => invalid_status().map_or(
+                    Ok(CollectionRead {
+                        id,
+                        full: true,
+                        programmatic,
+                    }),
+                    Err,
+                ),
+                None => Err(stale),
+            };
+        }
+    };
     let id = match Uuid::parse_str(raw) {
         Ok(id) => id,
         Err(_) if dcl_auth::is_eth_address(raw) => {
@@ -1045,9 +1079,8 @@ pub async fn collection_items(
         .await?
         .ok_or_else(|| not_found(id, COLLECTIONS))?;
     drop(conn);
-    if let Some(status) = status.filter(|s| !CURATION_STATUSES.contains(s)) {
-        return Err(ApiError::bad_request("Invalid Status provided")
-            .with_data(json!({ "id": raw, "status": status })));
+    if let Some(invalid) = invalid_status() {
+        return Err(invalid);
     }
     let s = signer.as_str();
     collection_read(state, &c, id, s)
@@ -1089,9 +1122,7 @@ pub async fn read_item(
     }
     let public = match &parent {
         Some(c) if c.published && (i.minted || (c.third_party && i.published)) => Ok(true),
-        Some(c) if c.published && c.third_party => {
-            served(&mut conn, id, state.content_sync.is_own_content_authority()).await
-        }
+        Some(c) if c.published && c.third_party => served(&mut conn, id).await,
         _ => Ok(false),
     };
     drop(conn);
@@ -1109,11 +1140,8 @@ pub async fn read_item(
     Err(ApiError::forbidden("Unauthorized").with_data(json!({ "id": raw, "eth_address": s })))
 }
 
-/// Whether this node's content serves item `id` at its URN, told as the
-/// save's URN check tells a taken URN ([`urn_taken`]): when the content
-/// lacks it, 503 unless the node can tell a URN it lacks from one it hasn't
-/// synced ([`content_knows_items`]).
-async fn served(conn: &mut PgConnection, id: Uuid, own_content: bool) -> Result<bool, ApiError> {
+/// Whether this node's content serves item `id` at its URN.
+async fn served(conn: &mut PgConnection, id: Uuid) -> Result<bool, ApiError> {
     let urn: Option<String> =
         sqlx::query_scalar("SELECT urn_suffix FROM builder.items WHERE id = $1")
             .bind(id)
@@ -1123,10 +1151,6 @@ async fn served(conn: &mut PgConnection, id: Uuid, own_content: bool) -> Result<
     let Some(urn) = urn else {
         return Ok(false);
     };
-    if urn_deployed(conn, &urn).await? {
-        return Ok(true);
-    }
-    content_knows_items(conn, own_content).await?;
     urn_deployed(conn, &urn).await
 }
 
@@ -1152,7 +1176,6 @@ pub async fn edit_collection(
         at: state.now(),
         provider: provider.map(str::to_string),
         registry,
-        own_content: state.content_sync.is_own_content_authority(),
     };
     let (mut conn, view) = decision(state).await?;
     confirm_collection_edit(&mut conn, &view, &edit).await?;
@@ -1240,7 +1263,6 @@ pub async fn save_item(
         collection: intent.collection,
         at: state.now(),
         registry,
-        own_content: state.content_sync.is_own_content_authority(),
     };
     let (mut conn, view) = decision(state).await?;
     confirm_item_save(&mut conn, &view, &save, intent).await?;
@@ -1351,51 +1373,6 @@ async fn urn_deployed(conn: &mut PgConnection, urn: &str) -> Result<bool, ApiErr
     .await?)
 }
 
-/// Whether the third-party URN `urn` a save claims (item part `item` of
-/// `third_party_id`) is taken: another item of the provider holds it, or
-/// this node's content holds an entity at it. A URN the content lacks is
-/// free only where the node can tell: it is its own content authority, or
-/// its wearable and emote history is covered (read before the content, so
-/// the coverage holds for what is read after it); else 503.
-async fn urn_taken(
-    conn: &mut PgConnection,
-    save: &ItemSave,
-    third_party_id: &str,
-    item: &str,
-    urn: &str,
-) -> Result<bool, ApiError> {
-    if urn_in_use(conn, save.id, third_party_id, item).await? || urn_deployed(conn, urn).await? {
-        return Ok(true);
-    }
-    content_knows_items(conn, save.own_content).await?;
-    urn_deployed(conn, urn).await
-}
-
-/// 503 unless this node can tell an item URN its content lacks from one it
-/// hasn't synced yet: it is its own content authority (`own_content`), or
-/// its wearable and emote history is covered. Read before the content, so
-/// the coverage holds for what is read after it.
-pub(crate) async fn content_knows_items(
-    conn: &mut PgConnection,
-    own_content: bool,
-) -> Result<(), ApiError> {
-    if own_content {
-        return Ok(());
-    }
-    for entity_type in crate::content::sync::item_coverage::ITEM_TYPES {
-        if !matches!(
-            crate::content::sync::item_coverage::item_history_coverage(&mut *conn, entity_type)
-                .await?,
-            crate::content::sync::item_coverage::Coverage::Covered { .. }
-        ) {
-            return Err(ApiError::service_unavailable(
-                "The catalyst's items are not available. Try again later.",
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn with_id(id: Option<&str>, mut data: serde_json::Value) -> serde_json::Value {
     if let (Some(id), Some(fields)) = (id, data.as_object_mut()) {
         fields.insert("id".into(), id.into());
@@ -1500,15 +1477,13 @@ pub(crate) async fn confirm_item_save(
                         json!({ "urn": item.urn }),
                     )));
                 }
-                if intent.id_given
-                    && urn_taken(conn, save, &third_party_id, &urn.item, &built).await?
-                {
+                if intent.id_given && urn_in_use(conn, save.id, &third_party_id, &urn.item).await? {
                     return Err(in_use(UPSERT));
                 }
             }
             Some(_) => {}
             None => {
-                if urn_taken(conn, save, &third_party_id, &urn.item, &built).await? {
+                if urn_in_use(conn, save.id, &third_party_id, &urn.item).await? {
                     return Err(in_use("inserted"));
                 }
             }
@@ -1943,7 +1918,8 @@ pub(crate) async fn confirm_collection_sync(
         .await?
         .ok_or_else(|| not_found(sync.id, COLLECTIONS))?;
     if !c.role(&sync.signer)
-        && !(sync.committee && on_committee(state, Since::write(), &sync.signer).await?)
+        && !(sync.committee
+            && committee::is_member_on(conn, state.settings.network.chain_id, &sync.signer).await?)
     {
         return Err(unauthorized_user(&sync.signer, COLLECTIONS, sync.id));
     }
@@ -2161,19 +2137,33 @@ async fn admit(
 }
 
 /// `curator`, admitted as the committee when the signer is on it: for a
-/// write the transition table gives only the committee (503 while the
-/// committee can't be read).
-pub async fn as_committee(state: &SharedState, mut curator: Curator) -> Result<Curator, ApiError> {
+/// write the transition table gives only the committee, decided on the
+/// write's own connection (503 while the committee can't be read).
+pub async fn as_committee(
+    conn: &mut PgConnection,
+    state: &SharedState,
+    mut curator: Curator,
+) -> Result<Curator, ApiError> {
     if !curator.committee {
-        curator.committee = on_committee(state, Since::write(), &curator.signer).await?;
+        curator.committee =
+            committee::is_member_on(conn, state.settings.network.chain_id, &curator.signer).await?;
     }
     Ok(curator)
 }
 
 /// Whether `address` is on the current committee: who may be assigned a
 /// review (503 while the committee can't be read).
-pub async fn assignable(state: &State, address: &str) -> Result<bool, ApiError> {
-    on_committee(state, Since::write(), &address.to_ascii_lowercase()).await
+pub async fn assignable(
+    conn: &mut PgConnection,
+    state: &State,
+    address: &str,
+) -> Result<bool, ApiError> {
+    committee::is_member_on(
+        conn,
+        state.settings.network.chain_id,
+        &address.to_ascii_lowercase(),
+    )
+    .await
 }
 
 /// May set the status of item curations of one published collection
@@ -2275,17 +2265,27 @@ pub(crate) async fn confirm_curator(
             .with_data(json!({ "id": curator.collection, "ethAddress": s })));
     }
     keeps_role(curator, role)?;
-    keeps_committee(state, curator, false).await?;
+    keeps_committee(conn, state, curator, false).await?;
     curated_state(conn, curator, c).await
 }
 
 /// 403 when the committee admitted `curator`, no `role` on the collection
-/// still admits it, and a committee read that started after the decision no
-/// longer lists it.
-async fn keeps_committee(state: &State, curator: &Curator, role: bool) -> Result<(), ApiError> {
+/// still admits it, and the index no longer holds it on the committee at
+/// the transaction's own read.
+async fn keeps_committee(
+    conn: &mut PgConnection,
+    state: &State,
+    curator: &Curator,
+    role: bool,
+) -> Result<(), ApiError> {
     if curator.committee
         && !role
-        && !on_committee(state, Since::write(), curator.signer.as_str()).await?
+        && !committee::is_member_on(
+            conn,
+            state.settings.network.chain_id,
+            curator.signer.as_str(),
+        )
+        .await?
     {
         return Err(ApiError::forbidden("Unauthorized").with_data(
             json!({ "id": curator.item.unwrap_or(curator.collection), "ethAddress": curator.signer }),
@@ -2306,7 +2306,7 @@ pub(crate) async fn confirm_reviewer(
 ) -> Result<CuratedState, ApiError> {
     let (c, role) = curated(conn, view, curator).await?;
     keeps_role(curator, role)?;
-    keeps_committee(state, curator, role).await?;
+    keeps_committee(conn, state, curator, role).await?;
     curated_state(conn, curator, c).await
 }
 
@@ -2751,7 +2751,6 @@ pub(crate) mod granted {
             at: Utc::now(),
             provider: provider.map(str::to_string),
             registry: no_registry(),
-            own_content: true,
         }
     }
 
@@ -2766,7 +2765,6 @@ pub(crate) mod granted {
             collection,
             at: Utc::now(),
             registry: no_registry(),
-            own_content: true,
         }
     }
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useDrop } from 'react-dnd';
+import { useDrop, useDragLayer } from 'react-dnd';
+import { NativeTypes } from 'react-dnd-html5-backend';
 import { cx } from '../../lib/utils/cx';
 import type { Entity, Vector3Type } from '@dcl/ecs';
 
@@ -481,6 +482,11 @@ const Renderer: React.FC = () => {
   // lands. Babylon draws into the visible canvas in-process, so it keeps using the
   // canvas as the drop target (its proven path, unchanged).
   const usesIframeViewport = getConfig().renderer === 'bevy';
+  // A file from the computer is imported by the editor-wide drop, which this target does not
+  // take; the overlay still has to catch it, or the drop lands inside the iframe.
+  const isFileDrag = useDragLayer(
+    monitor => monitor.isDragging() && monitor.getItemType() === NativeTypes.FILE,
+  );
   const dropOverlayRef = useCallback(
     (node: HTMLDivElement | null) => {
       if (usesIframeViewport) drop(node);
@@ -509,7 +515,7 @@ const Renderer: React.FC = () => {
             zIndex: 10,
             // Only intercept while a compatible drag is active, so the overlay
             // never blocks engine pointer input the rest of the time.
-            pointerEvents: isDragActive ? 'auto' : 'none',
+            pointerEvents: isDragActive || isFileDrag ? 'auto' : 'none',
           }}
         />
       )}

@@ -1,0 +1,1 @@
+E(L0,L1,L2){return this.x=L0,this.y=L1,this.z=L2,this}

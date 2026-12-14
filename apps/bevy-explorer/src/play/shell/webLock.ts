@@ -9,15 +9,20 @@
 export function webLock(locks: LockManager | undefined, name: string, wait = false): Promise<(() => void) | null> {
   return new Promise((resolve) => {
     if (!locks) return resolve(null)
-    locks
-      .request(name, wait ? {} : { ifAvailable: true }, (lock) => {
-        if (!lock) {
-          resolve(null)
-          return undefined
-        }
-        return new Promise<void>((release) => resolve(() => release()))
-      })
-      .catch(() => resolve(null))
+    // A request that fails, now or later, holds nothing: null, never taken for a lock held.
+    try {
+      locks
+        .request(name, wait ? {} : { ifAvailable: true }, (lock) => {
+          if (!lock) {
+            resolve(null)
+            return undefined
+          }
+          return new Promise<void>((release) => resolve(() => release()))
+        })
+        .catch(() => resolve(null))
+    } catch {
+      resolve(null)
+    }
   })
 }
 

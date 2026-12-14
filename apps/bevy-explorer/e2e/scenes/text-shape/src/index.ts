@@ -35,6 +35,9 @@ import { setupVisualTest } from './visual-test-setup'
  *   y≈2.4  textColor        · 5 cells incl. alpha
  *   y≈3.3  font             · F_SANS_SERIF / F_SERIF / F_MONOSPACE
  *   y≈4.1..5.1  textAlign   · 3×3 TAM_ matrix on visible bounding rectangles
+ *               rich text   · beside the grid: <color> and <alpha>, <size>,
+ *                             case tags, text that is not a tag, tags not
+ *                             drawn, <br>
  *   y≈5.8  shadow           · shadowBlur × shadowOffset × shadowColor
  *   y≈6.5  outline          · outlineWidth × outlineColor
  *   y≈7.2  padding & line   · paddingLeft/Right vs lineSpacing on multi-line
@@ -194,6 +197,77 @@ export function main() {
       height: alignCellSize,
       textAlign: a.mode,
       hint: `textAlign=TAM_${a.label}`,
+    })
+  }
+
+  // ── rich text (y=3.7..5.5, beside the align grid) ────────────────────────
+  // Markup read in the text itself. Left: colour forms with alpha, sizes, and
+  // the case tags. Right: text that is not a tag stays as written (noparse and
+  // a closing tag that isn't read included), so do tags the explorer doesn't
+  // draw (a sign has no link to label), and <br> breaks the line. Each sits on a light backdrop, so the dark text and every colour
+  // read against the same plain ground instead of the trees behind the scene.
+  const richRows = [5.2, 4.6, 4.0]
+  const richPanelWidth = 5.2
+  const richPanelHeight = 0.55
+  const richTexts: { x: number; y: number; text: string; hint: string }[] = [
+    {
+      x: 3.65,
+      y: richRows[0],
+      text: '<color=red>red</color> <#00A000>green</color> <color=#00F8>blue</color> <color="orange">orange</color> <alpha=#40>faded',
+      hint: 'rich text · <color> name, <#RRGGBB>, #RGBA (half alpha), quoted name, <alpha>',
+    },
+    {
+      x: 3.65,
+      y: richRows[1],
+      text: 'base <size=2em>2em</size> <size=50%>half</size> <size=+1>+1</size>',
+      hint: 'rich text · <size> in em, % and +n',
+    },
+    {
+      x: 3.65,
+      y: richRows[2],
+      text: '<uppercase>upper</uppercase> <lowercase>LOWER</lowercase> <smallcaps>Small Caps</smallcaps>',
+      hint: 'rich text · <uppercase>, <lowercase>, <smallcaps>',
+    },
+    {
+      x: 12.35,
+      y: richRows[0],
+      text: 'I <3 <color=pink>x</color> </page> <noparse><b>raw</b></noparse>',
+      hint: 'rich text · not tags: shown as written',
+    },
+    {
+      x: 12.35,
+      y: richRows[1],
+      text: 'x<sup>2</sup> <link=go>go</link>',
+      hint: 'rich text · tags not drawn: shown as written',
+    },
+    {
+      x: 12.35,
+      y: richRows[2],
+      text: 'first line<br>second line',
+      hint: 'rich text · <br>',
+    },
+  ]
+  for (const r of richTexts) {
+    const backdrop = engine.addEntity()
+    Transform.create(backdrop, {
+      position: Vector3.create(r.x, r.y, zRow + 0.01),
+      scale: Vector3.create(richPanelWidth, richPanelHeight, 1),
+    })
+    MeshRenderer.setPlane(backdrop)
+    MeshCollider.setPlane(backdrop)
+    Material.setPbrMaterial(backdrop, {
+      albedoColor: Color4.create(0.88, 0.88, 0.9, 1),
+      roughness: 0.9,
+      metallic: 0,
+    })
+    attachHint(backdrop, `Rich text backdrop · ${r.hint}`)
+
+    makeText({
+      pos: Vector3.create(r.x, r.y, zRow),
+      text: r.text,
+      fontSize: 2,
+      textColor: TEXT_DARK,
+      hint: r.hint,
     })
   }
 

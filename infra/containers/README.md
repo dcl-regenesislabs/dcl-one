@@ -9,9 +9,30 @@ are external. Explorer images: pipeline.
 | `image-sites` (`foundation-sites:nix`) | `sites-server` | `/data` |
 | `image-sites-polygon-credits` (`foundation-sites-polygon-credits:nix`) | `sites-server`, its Shop settling credits on Polygon through dcl-one's own CreditsManager | `/data` |
 | `image-gateway` (`foundation-gateway:nix`) | `gateway` (8080) | `/tmp` |
+| `image-profile-images` (`foundation-profile-images:nix`, in `legacyPackages`) | `catalyst profile-images`; `avatar_render` under lavapipe | `/data` (`serve`'s blobs), `/tmp`; PostgreSQL |
+| `image-multiplayer` (`foundation-multiplayer:nix`) | `catalyst-multiplayer`: the scene pod controller and its mint endpoint (5213, `/metrics` on 5009) | none |
+| `services/catalyst/scene-supervisor/Dockerfile` | `catalyst-scene-supervisor` (9090), the scene pod's sidecar | `/run/scene-control`, `/run/scene-supervisor` |
+| `image-scene-insights` (`foundation-scene-insights:nix`) | `catalyst-scene-insights`: the creator read API over the scene telemetry store (5000; `/health/live`, `/health/ready` on 5001) | none |
 
+- Set the same `NATS_URL` on every API replica. A deployment running one brokerless `catalyst serve` must explicitly set `SERVE_STANDALONE=true` before starting the image. This setting accepts lowercase `true` or `false` and defaults to `false` when omitted.
+
+- Stop the old primary before starting its replacement. Once the new primary is running, an API replica can take over four cleanup jobs with `COMMS_CLEANUP_STANDBY=true`. All serving replicas are eligible for the separate SQL-only `comms-webhook-compaction` lease. It requires a session-affine PostgreSQL connection even on a plain API replica. With leases disabled, compaction runs locally on each replica. Disable the standby before rolling back the primary. See [standby requirements and rollout](../../docs/adr/2026-12-02-comms-cleanup-standby.md).
+- An API replica with `FLEET_JOBS_STANDBY=true` contends for every fleet job lease, so the jobs keep running while the primary is down. It serves no `/ws` and is not a second primary. Give it the primary's settings, key files and storage mounts, and run both on one build: stop the standby, replace the primary, start the standby. See [fleet-jobs standby](../../docs/adr/2026-12-11-fleet-jobs-standby.md).
+- `CONNECTOR_ROLE_LEASED=true` (default false) puts the primary's connector role under a job lease: a lost lease session closes every `/ws` socket until the primary has the lease again. It does not allow a second primary. See [the connector role under a lease](../../docs/adr/2026-12-11-connector-role-lease.md).
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
+- Translation has no built-in upstream under any posture. An operator sets
+  `TRANSLATE_BACKEND_URL` to a standalone translation engine's base address,
+  without `/translate`; an empty `TRANSLATE_BACKEND` selects HTTP when that URL is set.
+  `/autotranslate-server/translate` keeps its local cache and forwards uncached
+  text to that service's `/translate` endpoint. Translation stays disabled unless
+  an operator configures an engine. Isolated postures still restrict the engine
+  to a local service or this node's own host.
+  The upstream must be the standalone translation service or a LibreTranslate instance,
+  never this node's own hostname. Change the upstream before any DNS cutover that
+  points `autotranslate-server.decentraland.org` at this node, to avoid forwarding loops.
+  The service must be reachable over HTTPS. Explicit environment values override
+  posture defaults; set `TRANSLATE_BACKEND=disabled` to turn translation off (HTTP 503).
 - PostgreSQL connections from the `apis` image (the message router included) use TLS whenever the
   server offers it, without checking its certificate, and fail if that handshake fails. This
   default (`prefer`) only stops passive eavesdropping: an on-path attacker can refuse TLS.
@@ -35,7 +56,105 @@ are external. Explorer images: pipeline.
   `MESSAGE_ROUTER_IDENTITY_PREFIX=message-router-prd` on decentraland.org, `message-router-dev`
   elsewhere, the identities the Explorer trusts. The image smoke test runs its `--help`
   ([message router](../../services/catalyst/docs/comms/comms-crate.md#message-router)).
+- `image-multiplayer` is built and published by `multiplayer-images.yml` for linux/amd64 and
+  linux/arm64 to `QUAY_MULTIPLAYER_REPOSITORY`; its smoke test runs `--help`. Its configuration is the
+  `MULTIPLAYER_*` environment (`services/catalyst/multiplayer/src/config.rs`) and
+  `AUTHORITATIVE_SERVER_PRIVATE_KEY` or `_FILE`; set `MULTIPLAYER_METRICS_BIND=0.0.0.0:5009` for an outside
+  probe of `/health/ready`, which fails once no reconciliation pass has completed for three intervals plus
+  5 minutes. Rollout order: the gatekeeper with the strict scene room routes (`GET /v1/scene-rooms`) and a
+  `MULTIPLAYER_ENGINE_IMAGE` digest built with `--require-pulse-grant` must be live first. Against a
+  gatekeeper without those routes no pod ever stops (every roster is unreadable); an engine without the flag
+  exits on its arguments and its pod crash-loops while its room has players. The scene namespace's admission
+  policy, RBAC and network policies are prerequisites of the mint endpoint (`mint.rs` module docs).
+- The scene supervisor image is built by Docker, not the flake: a release build of the one crate
+  on Debian's distroless `cc` base (glibc, CA bundle, no shell), as `65532:65532`, entrypoint
+  `/usr/local/bin/catalyst-scene-supervisor`. It needs `MINT_URL`; its other settings default to
+  the scene pod's mounts (`services/catalyst/scene-supervisor/src/config.rs`). With a read-only
+  root it writes only two emptyDirs: `/run/scene-control` (`SCENE_CONTROL_DIR`, shared with the
+  engine, which runs as the same UID and `fsGroup` in the scene pod and can rewrite that
+  directory, so the supervisor opens the 0660 FIFOs without following symlinks) and
+  `/run/scene-supervisor` (`SCENE_ENGINE_STARTS_PATH`'s directory, mounted in the supervisor
+  alone); setup exits 1 when the start count cannot be written. It reads
+  `/etc/scene-pod/annotations` (downward API) and the projected tokens under
+  `/var/run/secrets/tokens`. `scene-supervisor-images.yml` builds and smoke-tests both
+  architectures and publishes to `QUAY_SCENE_SUPERVISOR_REPOSITORY`.
+- `image-scene-insights` is built and published by `scene-insights-images.yml` for linux/amd64 and linux/arm64
+  to `QUAY_SCENE_INSIGHTS_REPOSITORY`; its smoke test runs `--help`. Its configuration is the `SCENE_INSIGHTS_*`
+  environment ([crate README](../../services/catalyst/scene-insights/README.md)); it holds the telemetry store's
+  reader password and nothing else secret. Open 5000 to the gateway alone (it trusts the gateway's single
+  `X-Real-IP`, `SCENE_INSIGHTS_TRUSTED_PROXY_CIDRS`) and probe 5001.
 - The APIs image has no SDK Play embed (`PLAY_EMBED_DIR` unset) and no `scene-build.wasm`.
+- Profile pictures are drawn by `catalyst profile-images`, a process beside `serve`
+  ([decision](../../docs/adr/2026-12-01-profile-image-worker.md)). The APIs image does not carry its
+  renderer, the Explorer's `avatar_render`; the profile-images image does (`.#image-profile-images`,
+  `infra/containers/profile-images.nix`, which Nix builds on AMD64 and ARM64): the same `catalyst`, the renderer and its
+  scene sidecar built by `infra/packages/avatar-render.nix`, and Mesa's software Vulkan driver, lavapipe,
+  so it needs no GPU. Run it from the same commit as the APIs image. `profile-images-images.yml` builds
+  it for linux/arm64 alone and publishes it to `QUAY_PROFILE_IMAGES_REPOSITORY`. On `main` it runs for
+  every commit that changes its `catalyst`, its renderer's Nix inputs or the image. A push replaces a run
+  still pending, as in the other image workflows, so a commit can end with no build: pair the image with
+  an APIs commit by the newest build at or before it only after checking that no later commit's run was
+  cancelled or failed. A change to the Explorer's own files alone (its Rust source, vendored crates and
+  scene runtime) or to build tooling alone reaches the image with the next such commit: the pairing is
+  about the `catalyst`, and the renderer may trail its commit. Its smoke test runs `profile-images --help`
+  and draws a base avatar in the image with a read-only root and two CPUs, up to three attempts. It caches
+  the renderer and the renderer's third-party crates (`.#avatar-render.deps`) by their derivations, and
+  reuses the APIs image's compiled `catalyst` and its dependencies from `apis-sites-images.yml`'s caches,
+  so an Explorer source change recompiles only the Explorer's own crates. While it compiles the renderer,
+  a `catalyst` that no APIs entry holds compiles in a second job, on a runner of its own, and reaches the
+  image as an artifact of the run. Pull requests build it when its packaging changes. It sets
+  `PROFILE_IMAGES_AVATAR_RENDER_BIN`, `PROFILE_IMAGES_RENDER_BATCH=1`, `STORAGE_ROOT_FOLDER=/data/content`
+  and `PROFILE_IMAGES_CACHE_DIR=/tmp/profile-images` (the renderer's scratch and downloaded wearables), so
+  the worker must see the tree `serve` reads, and needs a writable `/tmp`. Where one volume holds `/data`, mount
+  `serve`'s blob volume there. Where `/data` is a per-pod volume, as in the Kubernetes deployment, mount the shared
+  content volume at `/data/content/contents` as `serve` does, and keep `/data` writable for the worker's home
+  directory and the store's other trees. That volume is `ReadWriteMany` (Amazon S3 Files, in the
+  [node volume layout](../../docs/adr/2026-11-24-node-volume-layout.md)), so a worker on any node stores what `serve`
+  on another reads. Its entrypoint is `tini`, which runs
+  `catalyst` and reaps the renderer's script sidecar: the renderer does not wait for it, so each run would
+  otherwise leave a zombie under `catalyst`. Its home directory is `/data`, as the APIs
+  image's, and Mesa's shader cache defaults to a folder under the home directory, so the image sets
+  `MESA_SHADER_CACHE_DIR=/tmp/mesa-shader-cache` to keep it off `serve`'s volume. It also needs `DATABASE_URL` (after
+  `schema`) and the content URL settings `serve` has. lavapipe starts one thread per processor of the
+  host, not of the container: set `LP_NUM_THREADS` to the container's CPU limit, in Kubernetes
+  `valueFrom.resourceFieldRef: {resource: limits.cpu}`, which rounds up to whole CPUs. Its listener,
+  `PROFILE_IMAGES_METRICS_BIND` (`127.0.0.1:5009`), answers `/metrics` and its health check, `/health`:
+  200 once the worker has reached the database and 503 with the reason before that, while the database
+  is unreachable and after a renderer that could not start. Probe `/health` for readiness. It is not a
+  restart signal: a worker that cannot reach the database answers 503, and restarting it does not mend
+  the database. `/health/ready` gives the same answer and `/health/live` answers 200 while the process
+  is up, for probes already set on those paths. A probe or a scraper outside the pod cannot reach a loopback address:
+  set the bind to the pod's (`0.0.0.0:5009`), as for Pulse and the message router, and restrict access
+  to that port. Set
+  `PROFILE_IMAGES_RENDER_ENABLED=true` on `serve` only where such a worker runs: `serve` then queues a
+  picture nobody stored and waits for the worker, and answers 503 while none draws it. Each such wait holds
+  one of `serve`'s 16 picture productions for up to 25 s, so with the switch on and the worker down,
+  16 waiting readers make every other picture that is not stored answer 503, those the origin could serve
+  included (a known gap, in the decision record). The warming of listed faces queues its jobs and does not
+  wait. A drawn picture does not
+  age out, so set `PROFILE_IMAGES_CACHE_MAX_BYTES` on the worker as well as on `serve` (0, the default,
+  keeps every picture ever drawn): each process evicts only after its own writes, the worker after the
+  pictures it draws and `serve` after the origin's pictures it copies. Several workers on
+  one database are safe, and each runs one renderer process at a time: capacity is the number of workers,
+  which an autoscaler (KEDA) is to set from the backlog (the job table, or the workers' gauges
+  `profile_images_jobs_open` and `profile_images_jobs_oldest_due_seconds`). `PROFILE_IMAGES_RENDER_MAX_CONCURRENT`
+  is gone and is ignored where it is still set. Keep one worker up where `serve` has
+  `PROFILE_IMAGES_RENDER_ENABLED`: a reader waits 25 s at most, and deployments stop queuing jobs once no
+  worker was seen for seven days. `tooling/profile-images-smoke.py` runs `serve` and this image that way,
+  on one PostgreSQL and one blob volume, and draws two real profiles through `serve`'s route: one queued by
+  its deployment, one by its reader (the ARM run of `profile-images-benchmark.yml`; the label
+  `profile-images-image-arm64` runs that check without the benchmark).
+  With `PROFILE_IMAGES_ORIGIN_URL` set (the mirror posture's), the worker draws only the profiles deployed
+  on its node: it asks the peers sync takes profiles from for each entity first and leaves the ones they hold to
+  the origin, so it needs to reach those peers too, and to see sync's settings as `serve` sees them:
+  `SYNC_ENABLED` and `READ_THROUGH_ENABLED` (with both off it asks no peer), `SYNC_SOURCE`, `SYNC_FROM_DAO`
+  with `ETH_RPC_URL` and `ETH_NETWORK` (the DAO catalyst list), and `PUBLIC_URL` and `CONTENT_URL` (on a
+  node in that list, without them it would ask itself and draw nothing).
+  On a host without a GPU set `PROFILE_IMAGES_RENDER_BATCH=1`: measured under software Vulkan, one avatar to
+  a run draws a backlog 2.4 to 3.6 times faster than the default runs of eight.
+  On a stop signal the worker lets its renderer finish for 20 s and then gives its jobs back, so
+  allow it at least 30 s before it is killed (scaling in included): a killed worker's jobs wait for their
+  leases, the renderer's time limit plus a minute.
 - The APIs image carries `cast-bot` (`.#cast-bot`, `infra/packages/cast-bot.nix`), the LiveKit
   participant `serve` starts once per Cast presentation, and sets `CAST_BOT_BIN` to it, so
   `POST /cast-presenter-service/presentations` does not answer 503
@@ -57,13 +176,143 @@ are external. Explorer images: pipeline.
   record that points to the gateway and a certificate that covers it. Post-deploy check:
   `curl -s -o /dev/null -w '%{http_code}\n' https://cast-presenter-service.<base domain>/presentations/x/slides/x.png`
   prints `404`, the API's answer for an unknown slide; a DNS or TLS error or a `502` means that
-  the host does not reach the API. Open gap: the slide picture route reads the session memory of
-  one `serve` process, and the gateway spreads API requests over the replicas. Client
-  composition needs one API replica, or `/cast-presenter-service` routed to one. With more
-  replicas, most slide requests answer `404` and the Unity Explorer draws a black slide.
+  the host does not reach the API. The Cast presenter's sessions live in the memory of one
+  `serve` process, so only the primary (`FLEET_JOBS_ENABLED=true`) mounts
+  `/cast-presenter-service`; an API replica answers `404` there. With more than one API
+  process, set `GATEWAY_PRIMARY_UPSTREAMS` on the gateway to the primary's address: it then
+  sends `/cast-presenter-service`, `/ws` and the connector hosts' `/ws` to it. The setting
+  takes one address, and the gateway warns at start when `GATEWAY_APIS_UPSTREAMS` lists
+  several servers and no primary is named. Without it, most slide requests answer
+  `404` and a client that composes the slides draws a black one. Presentations stop while
+  the primary is down, as `/ws` does.
 - Workflows are `<component>-<task>.yml`; Quay variables `QUAY_<COMPONENT>_REPOSITORY` hold full destinations without tags.
 - Tags: `sha-<full-commit>[-<arch>]`, `main`, `v*` (not Bevy). Bevy SHA tags can change on replay: pin `repository@sha256:<digest>`.
 - `image-sites-polygon-credits` is the Sites build with `VITE_SHOP_CHAIN_ID=137` and `VITE_SHOP_CREDITS_MANAGER` set to dcl-one's Polygon manager (`infra/containers/images.nix`, `shopSettlement` in `infra/packages/sites.nix`): the Shop's checkout and `/create`'s publication fee both settle through it, and `/auth` reviews credits purchases signed for it. The plain `image-sites` is unchanged, and keeps Decentraland's hosted manager everywhere. It is published to the Sites repository under its own suffix only (`sha-<full-commit>-polygon-credits`, `main-polygon-credits`), and names its settlement in `/shop-settlement.json` and the `org.decentraland.shop.*` labels.
+
+## API process count
+
+Set `FLEET_API_PROCESSES` on every `serve` process, the primary included, to the number
+of `serve` processes the gateway spreads API requests over. It defaults to 1. Change it
+in the same rollout that changes the replica count.
+
+A limit on one identity that is kept in process memory is divided by it, rounded up and
+never below 1, so the node's total is about the configured value and never below it:
+
+- charge lookups per wallet (`GET /credits/authorize/{salt}`, 120 a minute);
+- uploads in flight per client address (`MAX_CONCURRENT_UPLOADS_PER_SOURCE`), for content
+  and worlds uploads;
+- upload bytes in flight per client address (`MAX_IN_FLIGHT_UPLOAD_BYTES_PER_SOURCE`),
+  never below one maximum-size upload of the route (content `MAX_UPLOAD_TOTAL_SIZE`,
+  worlds 350 MiB).
+
+The node's total is above the configured value in these cases:
+
+- Rounding: 4 uploads among 3 processes is 2 each, 6 for the node. With more processes
+  than the limit has units, each process still admits one, and the node's total is the
+  process count.
+- Upload bytes left unset: each route's default is one maximum-size upload, which is
+  already the floor, so every process keeps it whole and the node's total is the process
+  count times that upload.
+- Upload bytes set at or below one maximum-size upload of a route: not divided on that
+  route. A set value is at least 350 MiB, so on the content route this is every value up
+  to `MAX_UPLOAD_TOTAL_SIZE`.
+- Upload bytes set below the process count times one maximum-size upload: each process
+  keeps one such upload.
+
+To hold a byte budget for the node, set it to the process count times one maximum-size
+upload or more.
+
+The gateway does not pin a client to a process, so a divided limit is a ceiling: an uneven
+spread gives a client less than the configured value. With an upload share of 1 (the
+default 4 among four processes or more), two uploads of one address get a 429 for the
+second whenever both reach the same process; raise `MAX_CONCURRENT_UPLOADS_PER_SOURCE` to
+twice the process count to give each process 2.
+
+A process the gateway stops sending to, or one restarting in a rollout, takes its share
+with it: the others keep theirs, so a client gets less than the configured value until it
+returns. With two processes that is half.
+
+Each process reports the count it applies as `apiProcesses` in its `/health` answer. A
+value that differs from the processes that run means the setting did not follow the
+replica count.
+
+Left unset with several processes, each process applies the whole limit and a client gets
+it once per process. Set higher than the processes that run, clients get less than the
+configured limits.
+
+Not divided: the limits kept in the shared store (`ops.rate_limit_buckets`), which are
+one budget for the node, and the upload totals that bound one process's memory and spool
+(`MAX_IN_FLIGHT_UPLOAD_BYTES`, `MAX_CONCURRENT_UPLOADS`, `MAX_IN_FLIGHT_UPLOAD_FILES`).
+The [fleet-wide limits decision](../../docs/adr/2026-12-02-fleet-wide-rate-limits.md)
+states which limit is of which kind.
+
+### Limits with several API processes
+
+Three kinds of limit exist, and each behaves differently when `serve` processes are added:
+
+- **One budget for the node.** Kept in `ops.rate_limit_buckets`, so adding processes does
+  not raise it: Social's key-package claims, message blob budget, direct messages,
+  community federation calls and community post content uploads; Shop's trade posts,
+  studio grants, federation calls, tip forwards and Wert signing requests;
+  Explore's place reports and poster uploads; the player report evidence budgets per
+  client address; content deployments per pointer, for an entity of at most 1,000
+  pointers. `DATABASE.md`, "Shared rate limit buckets", lists each scope with its
+  value. A spend waits at most 250 ms for the database; past that the process applies its
+  own in-memory budget of the same size, so a slow database loosens these limits toward
+  once per process and never blocks a request. `fleet_rate_limit_store_unavailable_total`
+  counts those spends; alert on its rate.
+- **Divided by `FLEET_API_PROCESSES`.** Charge lookups per wallet, uploads in flight per
+  client address and upload bytes in flight per client address ("API process count"
+  above).
+- **Once per process.** Each process applies the whole limit, so the node admits it times
+  the process count. Among them: the tip route's loose budgets per client source, the cap
+  on distinct pointers deployed inside a type's window, the pointers of an entity that
+  names more than 1,000, Social's sockets per account and subscription rate (the gateway
+  sends one client address to one process for `/social-rpc`, so a client on one address
+  meets one process's limits), the
+  builder's request budgets per wallet and per source address, its video uploads and its
+  validator calls per address, and the upload totals that protect one process's memory.
+
+`services/catalyst/tests/fleet_limits_two_serve.rs` starts two `serve` processes on one
+database and checks three limits of the first kind (direct messages, trade posts, report
+evidence slots) and one of the second (charge lookups).
+
+## PostgreSQL connections
+
+Every process opens its own connections, so the server must admit their sum. The most each
+holds at once:
+
+| Process | Connections |
+| --- | --- |
+| `catalyst serve`, primary (`FLEET_JOBS_ENABLED=true`) | `PG_POOL_SIZE` (60) + 4, plus the sync pool with `SYNC_ENABLED=true`: `SYNC_PG_POOL_SIZE`, or a third of `PG_POOL_SIZE` between 2 and 16 |
+| `catalyst serve`, API replica (`FLEET_JOBS_ENABLED=false`) | `PG_POOL_SIZE` + 4; it never holds the `sync` lease, so it opens no sync pool |
+| `catalyst serve`, fleet-jobs standby (`FLEET_JOBS_STANDBY=true`) | As the primary: it can hold the `sync` lease |
+| `catalyst index` | `PG_POOL_SIZE` + 4 |
+| `catalyst pulse` with a deployment audience | 2 |
+| `catalyst-message-router`, each replica | `MESSAGE_ROUTER_DB_MAX_CONNECTIONS` (4) |
+
+The 4 are the connections a process holds beside its pool: the job lease session, the credits
+balance listener (two while a stalled one closes) and the lock session of an index build. A pool
+opens connections as requests need them and closes one idle for 60 s, so the table is a ceiling,
+not what an idle node holds.
+
+With the defaults, one primary that syncs, three API replicas and an indexer can hold
+80 + 3 × 64 + 64 = 336 connections, beside Pulse and the message router. A PostgreSQL left at
+`max_connections = 100` admits 97 of them. Set `PG_POOL_SIZE` on each process and
+`max_connections` on the server so the sum fits, with room for migrations, `psql` and monitoring.
+`PG_POOL_SIZE` has no measured value for a replica yet; the pool's use under production load is
+what to size it from.
+
+At startup `serve` logs what it can open and what the server admits to its role (the server's
+`max_connections` less its reserved slots, lowered by the role's or the database's
+`CONNECTION LIMIT`). It warns when its own ceiling plus `PG_POOL_SIZE` + 4 for each of the other
+`FLEET_API_PROCESSES` is more than that; `catalyst index` warns about its own ceiling. Neither
+refuses to start: the check cannot see the other processes' settings, or the limit of a pooler in
+front of the server.
+
+Past the server's limit PostgreSQL refuses the new connection. The pool keeps trying for its
+acquire timeout, 10 s, and the request then fails as it does while the database is unreachable.
+A request also waits those 10 s when every connection of its own pool is in use.
 
 ## Magic account deletion
 
@@ -206,7 +455,7 @@ describes cache scope, trust boundaries, stale-entry replacement and retention.
 - PRs only build; `main` and `v*` publish; manual runs use the `publish` checkbox.
 - Publication is not atomic: deploy APIs and Sites from one verified SHA or recorded digests.
 - APIs and Sites set `COMMIT_HASH` to the build revision (`unversioned` outside git): APIs report it in `/about` and the status routes, Sites in `window.__DCL_PUBLIC__.commitHash`, which `/play`'s sign-in screens show as their build when the Vite build recorded none. A deployment's own `COMMIT_HASH` overrides it.
-- APIs listen on 5210, Sites on 5212, as `1000:1000`. APIs need `DATABASE_URL`, posture, public URL, encryption key and integration secrets, and, behind the gateway, `HTTP_TRUSTED_PROXY_CIDRS` with the gateway's network ([gateway](../gateway/README.md)), without which signed requests on paths the gateway rewrites are refused; Sites needs `CATALYST_URL`, `CATALYST_DATABASE_URL` and a session secret.
+- APIs listen on 5210, Sites on 5212, as `1000:1000`. APIs need `DATABASE_URL`, posture, public URL, encryption key and integration secrets, and, behind the gateway, `HTTP_TRUSTED_PROXY_CIDRS` with the gateway's network ([gateway](../gateway/README.md)), without which signed requests on paths the gateway rewrites are refused and the transaction relay's per-client burst limit is off; Sites needs `CATALYST_URL`, `CATALYST_DATABASE_URL` and a session secret.
 - Sites' `/download` takes two addresses from the deployment: `EXPLORER_INSTALLERS_URL` is the host of the Explorer launcher installers (unset, the page offers no installer, the home page's download call leads to `/download` and `/download_success` answers 404: the node serves none), and `DOWNLOAD_COUNTS_URL` is the JSON of the download counts per platform (unset or unreachable, the page shows no total and the home page shows "+400K").
 - Sites' `/shop/cart` can send one document that a shared cache (a CDN) may keep: with `SHOP_CART_SHARED_CACHE=true` (off when unset) and `PUBLIC_CATALYST_URL` set (the document's links must not come from a request), a top-level navigation gets `Cache-Control: public, max-age=0, s-maxage=60`, `CDN-Cache-Control: max-age=60, stale-while-revalidate=300` and `Vary: Sec-Fetch-Dest`, without the visitor's session, wallet or language (`apps/sites/src/routes/shop/shared-cart.ts`). Browsers keep no copy. Turn it on only behind a cache that keys on `Sec-Fetch-Dest` and that a deploy purges.
 - Behind the gateway, `/play` dials Pulse on the page's host. Pulse is UDP, which an HTTP-only front (a CDN proxy, a load balancer) cannot carry, so a deployment whose Pulse sits elsewhere sets `PUBLIC_PULSE_SERVER` (`host[:port]`, port 7743 when omitted) on Sites, which hands it to `/play` as `window.__DCL_PUBLIC__.pulseServer`. Where `/play` composes services from a base domain instead (a `decentraland.*` subdomain, or a `?baseDomain=` other than the page host), it ignores it. The engine writes the Pulse host into every link it syncs, so changing or removing `PUBLIC_PULSE_SERVER` later sends links that still carry the old host through the untrusted-link gate.
@@ -221,16 +470,30 @@ Event poster upgrade: run `catalyst schema migrate` before deploying the API. St
 
 Sign-in identity upgrade: run `catalyst schema migrate` before deploying the API. Step `0051_explore_auth_identity_request_id` adds the nullable `auth_request_id` that binds a parked identity to its deep-link request; parked identities stay unbound. Sites binds only Creator Hub sign-ins, whose pickup must then send `x-identity-verifier`.
 
-Curation committee index upgrade: run `catalyst schema migrate` before deploying the API. Step `0052_shop_committee_index` admits the `committee` index in `shop.chain_cursor`. The builder reads the committee from `MATIC_COLLECTIONS_SUBGRAPH_URL`, not from this index; [what the builder needs](../../services/catalyst/docs/builder.md) lists the rest.
+Curation committee index upgrade: run `catalyst schema migrate` before deploying the API. Step `0052_shop_committee_index` admits the `committee` index in `shop.chain_cursor`. The builder reads the curation committee from this index alone, so `MARKETPLACE_COMMITTEE_INDEX_ENABLED` is on unless turned off: supply an RPC for the Polygon chain the catalogue indexes (`MARKETPLACE_INDEX_CHAIN_ID_MATIC`) via `TRADE_RPC_URLS`, or `RPC_ENDPOINT_POLYGON` where that is the chain `ETH_NETWORK` pairs. The `island` and `journey` postures turn the switch off, so a node under one of them answers 503 on every committee decision until its operator sets it back to `true`. Until the walk has published its full history on that chain, every committee decision, `GET /v1/committee` and the curation console's committee list answer 503; [what the builder needs](../../services/catalyst/docs/builder.md) lists the rest.
 
 Third-party registry upgrade: run `catalyst schema migrate` before deploying the updated index worker.
-Use the mirror posture or set `MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED=true` and supply a Polygon
-mainnet RPC via `TRADE_RPC_URLS` (chain 137) or, on mainnet, `RPC_ENDPOINT_POLYGON`. During catch-up,
-API replicas can keep their existing `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` to serve provider lists.
-Testnet mirrors default to the Polygon registry subgraph. Once `catalyst index` publishes the full
-registry history, API replicas prefer the native index and can serve manager and slot details.
-On Polygon the builder reads the registry from this index alone, so its third-party routes answer 503
-until the index publishes.
+Use the mirror posture or set `MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED=true` and supply an RPC for
+the Polygon chain the catalogue indexes (`MARKETPLACE_INDEX_CHAIN_ID_MATIC`) via `TRADE_RPC_URLS`, or
+`RPC_ENDPOINT_POLYGON` where that is the chain `ETH_NETWORK` pairs. The shop's provider routes
+(`/lambdas/third-party-integrations` and its `providers` and `managers` legs), the third-party
+wearables of a holder and the builder read this index alone, on every chain, so they answer 503
+until it publishes the full registry history.
+On a Sepolia node that index walks Amoy's `TPRV3` from block 12,126,197, and nothing else answers
+for the registry: let that walk publish before rolling this build out to the node. Enable
+`MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED` on the index worker, wait for its publication,
+then roll out the API. While the walk catches up, and whenever it stalls past the readiness window,
+`/lambdas/third-party-integrations` and its `providers` and `managers` legs answer 503
+`third-party-registry-index`, the third-party leg of `/explorer/{address}/wearables` and
+`/lambdas/explorer/{address}/wearables` answers lamb2's 502 fetcher error for every holder, and the
+builder's third-party routes answer 503. With the index switched off, the dedicated third-party
+routes answer the same 503 as the provider routes: `/lambdas/users/{address}/third-party-wearables`
+named or not, `/lambdas/collections/wearables-by-owner` with a third-party `collectionId`, and
+`/explorer/{address}/wearables?thirdPartyCollectionId=…`, which asks for that leg alone. The
+backpack with no provider named keeps its base and on-chain items and answers an empty third-party
+leg, so a node that never enabled the index still dresses its players.
+A node whose `MARKETPLACE_INDEX_CHAIN_ID_MATIC` names a Polygon chain its catalogue does not serve
+holds another chain's registry: every registry read answers 503 there, as the builder's does.
 The NFT worker supplies wallet holdings for open mappings.
 
 The marketplace historical holdings API serves the subgraph worker at
@@ -249,7 +512,8 @@ needs four settings:
 - `WERT_API_KEY`, or `WERT_API_KEY_FILE`.
 
 Without them, the route answers 503 naming them. A partial set fails startup. The
-route writes nothing to the database, so it answers while `DATA_WRITES_ENABLED` is off.
+route writes only its signing budget row (`ops.rate_limit_buckets`), so it answers while
+`DATA_WRITES_ENABLED` is off.
 
 The startup allow-list uses the node's marketplace and CollectionStore addresses, the
 configured CreditsManager on `COLLECTIONS_CHAIN_ID`, and Builder's Polygon CollectionManager
@@ -266,9 +530,11 @@ network, contract and signing target. The route checks both wallet fields and th
 allow-list before spending a token. An exhausted wallet receives 429 before partner
 signing or session creation. `Retry-After` is the wait for the next token in the charged
 bucket, rounded up to whole seconds with a minimum of one. With the default limit,
-a fully depleted bucket earns a token in six seconds. At limiter capacity, wallets
-assigned to the same overflow bucket share its quota. Each replica has its own
-in-memory budget, which starts fresh on restart.
+a fully depleted bucket earns a token in six seconds. The budget is one for the node:
+every `serve` process spends the same bucket in the database, so it survives a restart
+and does not grow with the process count. When the database does not answer a spend
+within 250 ms, the process applies its own in-memory budget of the same size for that
+request.
 
 The Transak card on-ramp (`/v1/transak/widget-url`, `/v1/transak/orders/{id}` and
 `PUT /v1/transak/access-token`, under `/shop-api` and `/marketplace-api`) needs
@@ -283,6 +549,13 @@ Without them, the routes answer 503 naming them. A partial set fails startup.
 Run `catalyst schema migrate` before deploying: it creates
 `shop.transak_access_token`, the one access token the replicas share.
 
+The Sites ask whether a node sells MANA by card with an unsigned
+`GET /shop-api/v1/transak/orders/availability`, once per tab every 10 minutes,
+from the wallets page and the LAND MANA notice. That request expects 503 on an
+unconfigured node and 401 on a configured one, before any Transak call. So a
+steady trickle of 503s or 401s on `/v1/transak/orders/{id}` in
+`dcl_http_requests_total` is that check, not a failure.
+
 **Never configure a node with the Transak partner key marketplace-server is
 serving with.** Transak invalidates the previous token on each refresh, and
 marketplace-server never refreshes on a 401. The node's first refresh would
@@ -295,10 +568,20 @@ unavailable envelope until an operator does. When marketplace-server
 refreshes, the node itself recovers: its next 401 refreshes once, at most
 once per 30 s.
 
+Index chain pair upgrade: unset, `MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM` and
+`MARKETPLACE_INDEX_CHAIN_ID_MATIC` name the pair `ETH_NETWORK` names, on every posture:
+1/137 on mainnet, 11155111/80002 on Sepolia. A Sepolia node outside the mirror posture whose
+database is bound to 1/137 then fails the catalogue binding check at startup, and its 137-bound
+cursors quarantine. Keep that database by setting both variables explicitly to 1 and 137, or
+rebind the database to Sepolia and Amoy. `catalyst shop notice-rewind` resolves the same two
+variables the same way, from its own `--eth-network` (`ETH_NETWORK`), so a `--since` history is
+checked against the chains the server walks.
+
 Collections index upgrade: run `catalyst schema migrate` before deploying the updated index worker.
 Step `0063_shop_collections_index` admits the `collections` index in `shop.chain_cursor`. The mirror
-posture enables `MARKETPLACE_COLLECTIONS_INDEX_ENABLED`. A Polygon RPC in `TRADE_RPC_URLS` (chain 137)
-lets it walk from block 15,202,000. Polygon accounts and creator rankings return HTTP 503
+posture enables `MARKETPLACE_COLLECTIONS_INDEX_ENABLED`. A Polygon RPC for the node's chain
+(`TRADE_RPC_URLS`, else `RPC_ENDPOINT_POLYGON`) lets it walk from block 15,202,000 on mainnet
+and 5,763,249 on Amoy. Polygon accounts and creator rankings return HTTP 503
 until the collections and sales indexes publish their required history. Polygon accounts also require
 a fresh committee fold covering the published sales block. On `GET /v1/accounts`, a disabled or
 unpublished committee cursor returns HTTP 503 `committee-index` when Polygon is selected.
@@ -313,22 +596,28 @@ On a populated ledger, prebuild `collection_event_creatorship_position_idx` with
 `CREATE INDEX CONCURRENTLY` before running `catalyst schema migrate`. See the sales-read
 index procedure in `DATABASE.md`.
 The mainnet mirror posture gives the collections index ownership of both
-catalogues by default. Apply the [mainnet catalogue cutover runbook](../../DATABASE.md#mainnet-catalogue-cutover)
+catalogues by default, and the Sepolia one of Polygon, whose walk follows the
+node's Polygon chain; the collections-v1 walk stays Ethereum mainnet's. Apply the [mainnet catalogue cutover runbook](../../DATABASE.md#mainnet-catalogue-cutover)
 when upgrading an existing writer. During warming, set
 `MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
 readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
 on the mirror workers. The mirrors skip each network once its index
 publishes ownership. With both networks owned, the mainnet posture leaves
 the mirrors and `MARKETPLACE_SUBGRAPH_URL` off. It keeps both collections
-subgraphs for the Builder's on-chain routes (Builder and the web Shop's Sell
-page) until they read the collections index (#2806). `serve` logs one
-"mainnet subgraph fallbacks" line naming any still on and why. An explicit
+subgraphs for the lambdas catalogue, which falls back to them while the
+collections index refuses a read, and the Polygon one for the Builder's
+rarities read. `serve` logs one "mainnet subgraph fallbacks" line naming
+any still on and why. An explicit
 value wins over these defaults, including an inherited
 `MARKETPLACE_MIRRORS_ENABLED=false` or blank URL. The runbook lists the
 direct reads that still use the collections subgraph URLs. A start or stop
 block override excludes the network from the default ownership list.
-Existing database ownership stays in place until hand-back. Sepolia and
-Amoy keep their collections mirrors and subgraphs.
+Existing database ownership stays in place until hand-back. An existing
+Sepolia writer hands Polygon to the Amoy walk at its next restart: its
+collections mirror stops writing `matic`, and Polygon catalogue reads return
+HTTP 503 until that walk's first publication. Warm the walk on the index
+worker first, as above, to shorten that window. Ethereum on Sepolia keeps its
+collections mirror and subgraph.
 On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
 entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
 on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC
@@ -355,14 +644,31 @@ last 30 minutes (a pass in progress keeps the previous publish). `/v1/trades` ke
 or rebuilds. The explorer map's grid also waits for it on Ethereum. A node that does not walk the index
 (`MARKETPLACE_TRADE_EVENTS_INDEX_ENABLED`, on under the mirror posture) answers the envelope on those routes.
 
-Escrow lease upgrade: escrow leases (`shop.usage_grants`) no longer count as item ownership on
-their own. `EXPLORER_ESCROW_GRANTS_ENABLED` now defaults to `false` under every posture and with
-no posture; island, journey and posture-less nodes listed active leases in the explorer backpack
-before. Where the item ownership check runs (not with `IGNORE_BLOCKCHAIN_ACCESS_CHECKS`, which journey
-sets), profile and outfits deploys no longer accept an item held only by a lease. To keep both, set `EXPLORER_ESCROW_GRANTS_ENABLED=true` and
-`CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED=true`; startup warns when only one is set. Peers that
-check ownership on chain only refuse to sync a profile or outfit that a lease alone made valid
-([decision](../../docs/adr/2026-11-03-deploy-access-from-live-rpcs.md)).
+Server cart and escrow removal upgrade: the node no longer serves the credits cart and its checkout
+(`/credits/cart*`, `/credits/checkout` and `/credits/checkout/{id}`, `/shop-api/v1/cart*`,
+`/shop-api/v1/checkouts*`; the pack purchase at `/credits/credits/checkout` stays), the broker buy
+(`/v1/broker/buy`), the escrow reclaim and release (`/v1/escrow/*`), the checkout and grant admin routes
+(`/credits/admin/checkouts*`, `/credits/admin/grants/*` and their `/shop-api/admin` paths) or the collections MANA
+approval (`/v1/admin/collections/approve-mana`, `/shop-api/admin/broker/approve-mana`), and runs no
+`credits-fulfillment` or `credits-escrow-release` job. Escrow leases (`shop.usage_grants`) no longer count as item
+ownership anywhere; before, an active lease was added to what a wallet owned. Ownership now comes only from these sources:
+profile and outfits deploys check items on chain through the configured RPCs (the content validator's
+`OnChainAccess::items`); the explorer backpack takes its on-chain wearables from the nft index, beside base and
+third-party wearables as before; `/v1/users/{address}/wearables` and `/emotes` list the nft index and carry no
+`status` or `unlockAt`. `LANDILER_ESCROW_ADDRESS`,
+`ESCROW_LOCK_DAYS`, `CHECKOUT_MAX_ATTEMPTS`, `CREDITS_MOCK_FULFILLMENT`, `CREDITS_REQUIRE_PURCHASE_INTENT`,
+`EXPLORER_ESCROW_GRANTS_ENABLED` and `CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED` are no longer read; a node that still
+sets them starts as before. No schema step runs: `credits.carts`, `credits.cart_items`, `credits.checkouts`,
+`credits.fulfillment_outbox`, `shop.escrow_actions` and `shop.usage_grants` stay in place, unread. Before
+deploying, check that nothing is in flight there, since nothing settles it afterwards:
+`SELECT status, count(*) FROM credits.checkouts WHERE status IN ('fulfilling', 'reversing') GROUP BY 1`,
+`SELECT status, count(*) FROM credits.fulfillment_outbox WHERE status <> 'confirmed' GROUP BY 1`,
+`SELECT mode, status, count(*) FROM shop.broker_purchases WHERE mode IN ('primary', 'secondary', 'trade') AND status IN ('pending', 'sent', 'bought', 'forwarding') GROUP BY 1, 2`,
+`SELECT action, status, count(*) FROM shop.escrow_actions WHERE status IN ('pending', 'sent') OR (status = 'error' AND cardinality(released_tx_hashes) > 0) GROUP BY 1, 2`
+(an `error` row with a released transaction is one the old reconciler still sent again, such as a reclaim of an
+NFT that may still sit in the escrow) and `SELECT count(*) FROM shop.usage_grants WHERE status = 'active'`. Settle
+every row these return with the previous release before upgrading, or account for it (check the NFT's owner on
+chain and record the outcome): the new release cannot reclaim, release or refund it.
 
 On-chain bid notices upgrade: run `catalyst schema migrate` before deploying the API. Step `0053_shop_bid_received_producer` admits the `bid_received` producer in `shop.notification_cursor`. Sellers hear of Polygon ERC721BidV2 bids once `MARKETPLACE_SALES_INDEX_ENABLED` and `MARKETPLACE_NFT_INDEX_ENABLED` have published their indexes. The producer seeds its cursor at the published block, so bids indexed before it are not announced. To announce the bids placed since a previous notifier stopped, seed the cursor with `catalyst shop notice-rewind --producer bid_received` (`--since` or `--from-block`) at the first Polygon block that notifier did not cover.
 
@@ -531,3 +837,65 @@ These are release preconditions, not evidence that a deployment has met them.
 After new stamps are written, rollback requires an image that supports selected
 identities or a forward fix. Starting an older incompatible reader is unsupported; clearing
 assignment or cleanup rows is not a rollback procedure.
+
+### Genesis City satellite images
+
+The satellite publisher watches one authoritative Catalyst's active scene snapshot, including changes synced from other nodes. Run one supervised publisher per map origin. It stores versioned JPEG tiles and replaces the manifest after a complete section is ready. Mount its publication directory **read-only** on each serving Catalyst and set `SATELLITE_MAPS_PUBLISHED_DIR` to that mount. Catalyst overlays published sections on `SATELLITE_MAPS_UPSTREAM_URL` for gradual rollout. The Unity client continues to use its existing KTX2 source.
+
+Build the capture image on an Ubuntu 22.04 Linux builder configured for native Explorer builds and the scene runtime. Both executables must come from the same checkout. The build script honors the configured Cargo output directory. The image includes a software Vulkan driver and can also use an assigned render device. Batches with scenes require a Linux host with Landlock ABI 3 or newer and seccomp. The sidecar applies confinement before compiling the interpreter and reports readiness only after compilation succeeds.
+
+```sh
+python3 apps/bevy-explorer/build-satellite-capture.py
+docker build -f apps/bevy-explorer/Dockerfile.satellite -t satellite-capture apps/bevy-explorer
+export CAPTURE_IMAGE="$(docker image inspect --format '{{.Id}}' satellite-capture)"
+```
+
+The Satellite map publisher workflow checks the Linux package on same-repository pull requests that touch the publisher, capture binary, package or fixture, on matching pushes to main and on manual runs. It builds the shipping image and renders the fixture through the publisher's Docker launcher. Check the uploaded logs and tiles for repeatability, viewer attachments, seam updates and missing content before enabling a worker on a shared realm.
+
+Install Python 3.11 or newer and Pillow in the publisher service’s Python environment. Create a dedicated publication directory owned by the service account and readable by the Catalyst account. The supplied unit uses umask 0022 for published JPEGs. The publisher restricts its private staging directory to its own account. Supply an immutable image reference available to its Docker daemon. Keep operator credentials, the Docker socket and the publication directory outside capture containers. The publisher mounts only the job and its output scratch space into each capture. Use the same writable filesystem for the publication directory across restarts, with advisory locking and atomic rename.
+
+Use a dedicated [isolated Docker bridge](https://docs.docker.com/engine/network/port-publishing/#gateway-modes). Only attach the capture containers and read-only reverse proxies for the configured realm and content origins. Configure each proxy with a fixed upstream, allow only the required read paths and reject arbitrary destinations, redirects to other origins and CONNECT. Use network aliases and TLS certificates matching the configured names. The publisher itself must still reach the authoritative node from the host. A regular internal bridge exposes the host gateway. The launcher checks the bridge settings and uses its immutable network ID.
+
+```sh
+export CAPTURE_NETWORK=satellite-assets
+docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$CAPTURE_NETWORK"
+# Connect the read-only proxies with their origin aliases before running the publisher.
+```
+
+For a native launcher (`--capture`), isolate the process in a network namespace that allows only those two read-only endpoints. Deny host services, metadata, link-local addresses and other private or public destinations. The native launcher is for trusted operators who supply this confinement. The renderer rejects scene file URLs missing from the deployed content map in either mode.
+
+```sh
+umask 022
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 once
+```
+
+Check `/satellite-maps/manifest.json` through the public gateway and decode a JPEG at each zoom level of the canary section. Start the watcher for that same section before deploying the test change.
+
+```sh
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 watch
+```
+
+Deploy a visible change in section (3,3) and verify that its new version reaches both an already-open map and a fresh map. Stop this canary watcher before enabling the full-map service. The worker reads active scenes again before switching the manifest. A superseded or unavailable snapshot keeps the previous version visible. A deployment that reaches the authority after that read is picked up on a later pass. Catalyst can cache the active scene list for up to five seconds.
+
+The worker reuses completed batches whose scene and terrain inputs still match after an interruption or a superseding deployment. A host JPEG encoder upgrade rebuilds only the coarser levels. Landscape, pipeline and readback failures stop publication.
+
+An outright capture failure leaves the current section in place. Check the worker logs and the affected section's `.publisher/staging/<section>/retry-<batch>` file for the next attempt. This retry schedule survives an interrupted pass. The 120-second wait for scene models and NPCs begins after the scene ticks finish. Assets still pending then can be omitted from a degraded batch. The 240-second watchdog still applies to stalled tile production.
+
+An individual scene or asset failure is logged and the worker renders the geometry that loaded. The renderer signals missing geometry with `8/.degraded` in its output directory. The publisher serves a distinct version and retries each affected batch after five minutes, doubling the delay up to six hours. Restarting preserves the delay. Changed batch inputs trigger immediate capture. Restore access to the missing content and check that the next successful retry publishes the complete section without a new deployment.
+
+Each retired version remains available for at least 24 hours after the section switches, including a rollback. The publisher removes expired versions and their receipts on later passes. The current version and any held rollback stay available. Size the volume for a day of changes alongside the active map and staging space.
+
+For unattended updates on Linux, put the checkout at `/opt/dcl-one` and install the user unit under the service account. Set `MAP_DIRECTORY`, `REALM_ORIGIN`, `CONTENT_URL`, the isolated `CAPTURE_NETWORK` and the digest-pinned `CAPTURE_IMAGE` in `~/.config/dcl-one/satellite-map.env`, one `NAME=value` per line. For rootless Docker, also set `DOCKER_HOST` to the service account’s Docker socket URI. Pull the pinned capture image before starting the unit. Run these commands from the checkout.
+
+```sh
+install -Dm644 tooling/satellite-map-publisher.service ~/.config/systemd/user/satellite-map-publisher.service
+systemctl --user daemon-reload
+systemctl --user enable --now satellite-map-publisher.service
+systemctl --user status satellite-map-publisher.service
+```
+
+On an unattended host, run `loginctl enable-linger "$SERVICE_ACCOUNT"` as an administrator so its user manager starts at boot. The unit runs `watch` across all sections and waits 60 seconds between passes. Set `--interval` when invoking the publisher directly to choose another interval. To serve a previous retained capture, run `python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" rollback 3,3 "$OLD_VERSION"`. Run `resume 3,3` on that root to follow deployments again.

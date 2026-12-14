@@ -11,8 +11,15 @@ type TabsBaseProps = {
   label: ReactNode
   /** The current tab: `aria-selected`, and the only one in the tab order (TabsBar moves focus with the arrows). */
   selected?: boolean
-  /** `compact` uses a shorter desktop underline; `pill` is the rounded filter tab. */
-  variant?: 'underline' | 'compact' | 'pill'
+  /**
+   * `compact` uses a shorter desktop underline; `pill` is the rounded filter tab. `pillIcon` is the design system's
+   * pill-icon-text (product=web, md): a 40px pill with `icon` before an upper-case label, white while selected.
+   * `plain` is tab-horizontal as the Shop's item page draws it: the label keeps its type when selected (16px
+   * semibold capitals), text/secondary turning text/primary over the bar, space/4 at its sides.
+   */
+  variant?: 'underline' | 'compact' | 'pill' | 'pillIcon' | 'plain'
+  /** A glyph before the label, in the label's colour (Pale Black on a selected `pillIcon`). */
+  icon?: ReactNode
   /** Fixes the Figma device size; without it the tab follows the viewport. */
   device?: 'mobile' | 'desktop'
   /**
@@ -39,6 +46,7 @@ type PanelTabsProps = TabsLinkTabProps | TabsButtonProps
 function PanelTabs(props: PanelTabsProps) {
   const {
     label,
+    icon,
     selected = false,
     variant = 'underline',
     device,
@@ -53,6 +61,17 @@ function PanelTabs(props: PanelTabsProps) {
   )
     .filter(Boolean)
     .join(' ')
+  const content =
+    icon != null ? (
+      <>
+        <span className={styles.icon} aria-hidden="true">
+          {icon}
+        </span>
+        {label}
+      </>
+    ) : (
+      label
+    )
   const shared = {
     role: 'tab',
     'aria-selected': selected,
@@ -61,11 +80,11 @@ function PanelTabs(props: PanelTabsProps) {
   } as const
   if (rest.href !== undefined) {
     const anchor = { ...(rest as TabsLinkProps), ...shared }
-    return LinkComponent ? <LinkComponent {...anchor}>{label}</LinkComponent> : <a {...anchor}>{label}</a>
+    return LinkComponent ? <LinkComponent {...anchor}>{content}</LinkComponent> : <a {...anchor}>{content}</a>
   }
   return (
     <button type="button" {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)} {...shared}>
-      {label}
+      {content}
     </button>
   )
 }

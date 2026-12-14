@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { render, screen, fireEvent, type RenderResult } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardImage } from './CardImage'
@@ -292,6 +294,25 @@ describe('CardImage', () => {
       it('should render no image or icon', () => {
         expect(container.querySelector('img, svg')).toBeNull()
       })
+    })
+  })
+
+  describe('when the image should show whole', () => {
+    it('should mark the box to contain the image', () => {
+      const { container } = render(<CardImage src="/poster.webp" alt="" fit="contain" />)
+      expect(container.firstElementChild).toHaveAttribute('data-fit', 'contain')
+    })
+
+    it('should have a stylesheet rule that contains the marked image', () => {
+      const css = readFileSync(join(process.cwd(), 'components/CardImage/CardImage.module.css'), 'utf8')
+      expect(css).toMatch(/\.root\[data-fit='contain'\] \.image\s*\{\s*object-fit: contain;/)
+    })
+  })
+
+  describe('when no fit is given', () => {
+    it('should leave the default crop unmarked', () => {
+      const { container } = render(<CardImage src="/poster.webp" alt="" />)
+      expect(container.firstElementChild).not.toHaveAttribute('data-fit')
     })
   })
 })

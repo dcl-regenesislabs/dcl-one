@@ -1,7 +1,11 @@
-/* Figma: Places / PlaceCard, layout=below, product=web. The pixels follow decentraland.org's grid card
-   (sites@17b3535a src/components/places/PlaceCard/PlaceCard.styled.ts and the decentraland-ui2 badges).
-   Sizes are cqw of the reference's 435.25 px card (N px = N / 435.25 * 100 cqw), so the card scales
-   with its grid cell; a cqw length has no token. */
+/* Web covers grow with the grid cell. Above the reference width the footer keeps its
+   measured height, since its buttons, fonts and padding do not grow with the image. */
+@property --dcl-place-reveal {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 @layer dcl.components {
   /* MUI's CssBaseline sizes every box by its border. */
   :is(
@@ -46,19 +50,51 @@
   }
 
   .card {
+    --footer-scale: min(100cqw, 358px);
+    --card-height: calc(var(--cover-rest) + var(--footer-scale) * 99 / 358);
+    --cover-rest: calc(100cqw * 201 / 358);
+    --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 78 / 358);
+    --cover-loading: calc(var(--cover-rest) + var(--footer-scale) * 25 / 358);
+    --rest-gap: var(--dcl-space-12);
+    --meta-height: 32px;
+    --travel-height: 52px;
+    --action-gap: var(--dcl-space-12);
+    --dcl-place-reveal: 0;
     position: relative;
+    /* Keeps the cover link and the revealed actions (z-index 2 and 3) inside the card, under the host's rail arrows. */
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     width: 100%;
-    border-radius: 5.514cqw;
+    min-block-size: var(--card-height);
+    border-radius: var(--dcl-radius-lg);
     overflow: hidden;
     cursor: pointer;
     background-color: var(--dcl-transparencies-black-40);
-    transition: box-shadow 250ms cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  .card:hover {
-    box-shadow: 0px 2px 12px 12px rgba(255, 255, 255, 0.3);
+  .explorer {
+    --footer-scale: 100cqw;
+    --rest-gap: var(--dcl-space-4);
+    --meta-height: 48px;
+    --travel-height: 48px;
+    --card-height: calc(var(--cover-rest) + var(--footer-scale) * 107 / 358);
+    --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 66 / 358);
+    --cover-loading: calc(var(--cover-rest) + var(--footer-scale) * 33 / 358);
+  }
+
+  .card[data-access='no-access'] {
+    --action-gap: var(--dcl-space-4);
+    --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 46 / 358);
+  }
+
+  .explorer[data-access='no-access'] {
+    --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 38 / 358);
+  }
+
+  .card:not(.explorer)[data-access='password'] {
+    --travel-height: 48px;
+    --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 74 / 358);
   }
 
   .card:has(.link:focus-visible) {
@@ -66,54 +102,125 @@
     outline-offset: 2px;
   }
 
-  /* The reference theme's phone query, breakpoints.down('sm') with sm at 991px (decentraland-ui2 theme):
-     below 991px. The foundations breakpoints are 768 and 1024, so this one has no token. */
-  @media (max-width: 990.98px) {
+  .explorer:not(:has(.reveal)):has(button.link:focus-visible) {
+    background-color: var(--dcl-transparencies-black-60);
+  }
+
+  @media (hover: hover) {
+    .explorer:not(:has(.reveal)):has(button.link):hover {
+      background-color: var(--dcl-transparencies-black-60);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .explorer:not(:has(.reveal)):has(button.link) {
+      transition: background-color 140ms ease;
+    }
+  }
+
+  @media (max-width: 767px) {
     .card {
-      border-radius: var(--dcl-radius-xl);
+      --card-height: calc(var(--cover-rest) + var(--footer-scale) * 107 / 358);
+      --cover-loading: calc(var(--cover-rest) + var(--footer-scale) * 33 / 358);
     }
   }
 
   .media {
     position: relative;
+    flex: none;
     width: 100%;
-    aspect-ratio: 435.25 / 222;
-    padding: 2.757cqw 2.757cqw 0;
-    border-radius: 5.514cqw 5.514cqw 0 0;
+    block-size: var(--cover-rest);
+    padding: 10px;
+    border-radius: inherit;
     overflow: hidden;
     background-color: #2a2435;
+  }
+
+  .media::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 99px;
+    background: linear-gradient(to bottom, rgb(0 0 0 / 90%) 10%, transparent 90%);
+    pointer-events: none;
   }
 
   .cover {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
     background-size: cover;
     background-position: center;
     background-image: var(--cover, none);
   }
 
-  .skeleton {
+  .skeleton,
+  .liveSkeleton {
     display: block;
+    flex: none;
     width: 100%;
-    height: auto;
-    aspect-ratio: 435.25 / 222;
     border-radius: 0;
+  }
+
+  .skeleton {
+    block-size: var(--cover-loading);
+  }
+
+  .liveSkeleton {
+    aspect-ratio: 435.25 / 222;
+  }
+
+  .card:has(.liveSkeleton) {
+    min-block-size: 0;
+  }
+
+  .loadingHeading {
+    align-items: center;
+    min-block-size: 1lh;
+  }
+
+  .loadingActions {
+    height: var(--dcl-space-48);
+  }
+
+  .skeletonBody {
+    display: grid;
+    align-content: center;
+    flex: 1;
+    gap: var(--dcl-space-8);
+    padding: var(--dcl-space-12) var(--dcl-space-16);
+  }
+
+  .skeletonTitle,
+  .skeletonMeta {
+    display: block;
+    height: var(--dcl-space-16);
+  }
+
+  .skeletonTitle {
+    width: 65%;
+  }
+
+  .skeletonMeta {
+    width: 40%;
   }
 
   .body {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: 2.757cqw;
-    padding: 3.676cqw 5.514cqw 5.514cqw;
+    gap: var(--rest-gap);
+    padding: var(--dcl-space-16);
     width: 100%;
   }
 
   .title {
     margin: 0;
-    letter-spacing: 0.00938em;
-    font-size: 4.595cqw;
-    font-weight: 500;
-    line-height: 1.6;
+    font-size: var(--dcl-font-size-heading-5);
+    font-weight: 600;
+    line-height: 23px;
     color: var(--dcl-neutrals-snow);
     white-space: nowrap;
     overflow: hidden;
@@ -121,8 +228,14 @@
   }
 
   .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: inherit;
+    font: inherit;
+    text-align: inherit;
     text-decoration: none;
+    cursor: inherit;
     outline: none;
   }
 
@@ -133,28 +246,54 @@
     z-index: 2;
   }
 
+  .titleLock {
+    margin-inline-end: var(--dcl-space-8);
+    vertical-align: -1px;
+  }
+
+  .lockOutline {
+    display: none;
+  }
+
+  @media (hover: hover) {
+    .card:not(.explorer)[data-access]:not([data-access='password']):has(.reveal):is(:hover, :focus-within) {
+      .lockFilled {
+        display: none;
+      }
+
+      .lockOutline {
+        display: block;
+      }
+    }
+  }
+
   .swap {
     position: relative;
-    min-height: 10.953cqw;
+    min-inline-size: 0;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .meta {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    min-block-size: var(--meta-height);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 2.298cqw;
-    transition: opacity 375ms cubic-bezier(0.4, 0, 0.2, 1);
+    gap: var(--dcl-space-8);
   }
 
-  /* The details give way only to a JUMP IN that is there. */
-  .card:hover .meta:has(+ .jump),
-  .card:focus-within .meta:has(+ .jump) {
-    opacity: 0;
-    pointer-events: none;
+  .explorer .meta {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+  }
+
+  .explorer .by,
+  .explorer .name,
+  .explorer .nameLink {
+    color: var(--dcl-neutrals-silver);
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 20px;
   }
 
   .creator {
@@ -166,8 +305,8 @@
   }
 
   .avatar {
-    width: 7.352cqw;
-    height: 7.352cqw;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     object-fit: cover;
     flex-shrink: 0;
@@ -176,14 +315,23 @@
   }
 
   .by {
+    display: flex;
+    align-items: baseline;
+    column-gap: 0.25em;
     min-width: 0;
     margin: 0;
-    font-size: 3.217cqw;
+    font-size: var(--dcl-font-size-body-sm);
     font-weight: 600;
     line-height: 1.57;
     letter-spacing: 0.01071em;
     color: var(--dcl-neutrals-snow);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .by > :is(.name, .nameLink) {
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -213,74 +361,197 @@
     border-radius: 2px;
   }
 
-  .location {
-    flex-shrink: 0;
+  .location,
+  .rating {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    gap: 0.89cqw;
-    padding: 0.89cqw 1.781cqw 0.89cqw 0.89cqw;
-    border-radius: 1.336cqw;
-    background-color: rgba(255, 255, 255, 0.05);
-    font-size: 3.217cqw;
-    font-weight: 400;
-    line-height: 1.43;
-    color: var(--dcl-neutrals-pearl);
+    gap: var(--dcl-space-4);
+    min-height: 24px;
+    font-size: var(--dcl-font-size-body-sm);
   }
 
-  .jump {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 3;
+  .location {
+    padding: 0 var(--dcl-space-8);
+    border-radius: var(--dcl-radius-xs);
+    background: var(--dcl-transparencies-white-10);
+    color: var(--dcl-neutrals-silver);
+  }
+
+  .rating {
+    color: var(--dcl-neutrals-snow);
+    font-weight: 600;
+  }
+
+  .stats {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 1.952cqw;
-    width: 100%;
-    height: 10.953cqw;
-    border-radius: 2.757cqw;
-    background-color: var(--dcl-primary-primary);
-    color: var(--dcl-neutrals-snow);
-    font-size: 3.809cqw;
-    /* reference Arial 700, line-height normal: no token (the button text styles are Inter) */
-    font-family: Arial, sans-serif;
-    font-weight: 700;
-    line-height: normal;
-    letter-spacing: normal;
-    text-transform: uppercase;
-    text-decoration: none;
-    opacity: 0;
-    transform: translateY(calc(100% + 5.514cqw));
-    pointer-events: none;
-    transition:
-      opacity 375ms cubic-bezier(0.4, 0, 0.2, 1),
-      transform 375ms cubic-bezier(0.4, 0, 0.2, 1),
-      background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    gap: var(--dcl-space-16);
   }
 
-  .card:hover .jump,
-  .card:focus-within .jump {
-    opacity: 1;
-    transform: translateY(0);
+  .friends {
+    display: flex;
+    align-items: center;
     pointer-events: auto;
   }
 
-  .jump:hover,
-  .jump:active {
-    background-color: var(--dcl-primary-primary-dark-1);
+  .accessBadge {
+    position: absolute;
+    inset-inline-end: var(--dcl-space-12);
+    inset-block-end: var(--dcl-space-8);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    padding: var(--dcl-space-4) var(--dcl-space-8);
+    border-radius: var(--dcl-radius-xs);
+    background: var(--dcl-transparencies-black-60);
+    color: var(--dcl-neutrals-snow);
   }
 
-  .jump:focus-visible {
-    outline: 2px solid var(--dcl-neutrals-snow);
-    outline-offset: 2px;
+  .unlock {
+    block-size: var(--travel-height);
+  }
+
+  .unlock > * {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  .inviteOnly {
+    display: grid;
+    place-items: center;
+    min-block-size: 36px;
+    text-align: center;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 600;
+    line-height: 1.25;
+    text-transform: uppercase;
+    color: var(--dcl-neutrals-silver);
+  }
+
+  .reveal:has(.inviteOnly) {
+    gap: var(--dcl-space-4);
+  }
+
+  .reveal {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    gap: var(--dcl-space-12);
+  }
+
+  @media (hover: hover) {
+    .card:has(.reveal) {
+      --cover-difference: calc(var(--cover-rest) - var(--cover-revealed));
+      --swap-distance: calc(var(--cover-difference) + var(--rest-gap) - var(--action-gap));
+      transition: --dcl-place-reveal 250ms ease-out;
+    }
+
+    /* When the only action is travel, the cover yields just the difference between
+       the metadata row and the CTA, keeping the CTA next to the bottom padding. */
+    .card:has(.jump):not(:has(.actions)) {
+      --cover-difference: calc(var(--travel-height) - var(--meta-height) + var(--action-gap) - var(--rest-gap));
+    }
+
+    /* A menu an action opened (its button expanded) takes the pointer outside the card: the actions stay shown. */
+    .card:has(.reveal):is(:hover, :focus-within):not(:has(.nameLink:focus-visible)),
+    .card:has(.reveal [aria-expanded='true']) {
+      --dcl-place-reveal: 1;
+    }
+
+    .card:has(.reveal) .media {
+      block-size: calc(var(--cover-rest) - var(--cover-difference) * var(--dcl-place-reveal));
+    }
+
+    .body:has(.reveal) {
+      gap: calc(var(--rest-gap) + (var(--action-gap) - var(--rest-gap)) * var(--dcl-place-reveal));
+    }
+
+    .swap:has(.reveal) {
+      display: grid;
+      align-items: start;
+    }
+
+    /* Reserve both end states so the card stays the same height throughout the swap,
+       including when a host supplies a taller action or omits the travel button. */
+    .meta:has(+ .reveal) {
+      grid-area: 1 / 1;
+      margin-block-end: calc(var(--swap-distance) * var(--dcl-place-reveal));
+      opacity: clamp(0, 1 - 2 * var(--dcl-place-reveal), 1);
+    }
+
+    .reveal {
+      grid-area: 1 / 1;
+      margin-block-end: calc(var(--swap-distance) * (var(--dcl-place-reveal) - 1));
+      opacity: clamp(0, 2 * var(--dcl-place-reveal) - 1, 1);
+      transform: translateY(calc(var(--dcl-space-8) * (1 - var(--dcl-place-reveal))));
+      pointer-events: none;
+    }
+
+    .card:is(:hover, :focus-within):not(:has(.nameLink:focus-visible)) .meta:has(+ .reveal),
+    .card:has(.reveal [aria-expanded='true']) .meta:has(+ .reveal) {
+      pointer-events: none;
+    }
+
+    .card:is(:hover, :focus-within):not(:has(.nameLink:focus-visible)) .reveal,
+    .card:has(.reveal [aria-expanded='true']) .reveal {
+      pointer-events: auto;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .jump {
-      transform: none;
-      transition: opacity 150ms;
+    .card:has(.reveal) {
+      transition: none;
+    }
+  }
+
+  .actions {
+    display: flex;
+    min-inline-size: 0;
+    gap: var(--dcl-space-8);
+  }
+
+  .actions > * {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .card .jump {
+    width: 100%;
+    height: var(--travel-height);
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .actions > :is(button, a),
+    .unlock > :is(button, a),
+    .card .jump {
+      transition: background-color 100ms ease-out, color 100ms ease-out;
+    }
+  }
+
+  @media (hover: none) {
+    .card:not(.explorer) .live {
+      pointer-events: none;
+    }
+
+    .swap {
+      display: grid;
+      gap: var(--dcl-space-8);
+    }
+
+    .actions {
+      flex-wrap: wrap;
+    }
+
+    .actions > * {
+      flex-basis: 44px;
+    }
+
+    .card .jump,
+    .actions > button {
+      min-height: 44px;
     }
   }
 
@@ -288,6 +559,7 @@
      Sizes are cqw of the reference's 405.25 px card, each capped at its design px. */
   .liveCard {
     position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -295,11 +567,6 @@
     overflow: hidden;
     cursor: pointer;
     box-shadow: 0px 2px 2px rgba(0, 0, 0, 0.04);
-    transition: box-shadow 250ms cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  .liveCard:hover {
-    box-shadow: 0px 2px 12px 12px rgba(255, 255, 255, 0.3);
   }
 
   .liveCard:has(.link:focus-visible) {
@@ -432,9 +699,13 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .liveBy,
+    .liveJump {
+      transition: none;
+    }
+
     .liveJump {
       transform: none;
-      transition: opacity 150ms;
     }
   }
 
@@ -464,6 +735,7 @@
     .liveCard:focus-within .liveBy:has(+ .liveJump) {
       position: static;
       opacity: 1;
+      pointer-events: auto;
     }
 
     .liveJump {
@@ -493,6 +765,58 @@
     gap: min(1.838cqw, var(--dcl-space-8));
     width: 100%;
     pointer-events: none;
+  }
+
+  .card .topRow {
+    z-index: 3;
+    align-items: center;
+    flex-wrap: wrap;
+    row-gap: var(--dcl-space-4);
+  }
+
+  .card .count,
+  .card .live {
+    padding-inline: var(--dcl-space-8);
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 600;
+  }
+
+  .card .live {
+    background: red; /* Published live-tag fill has no token. */
+  }
+
+  .card .group {
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+    gap: var(--dcl-space-4);
+  }
+
+  .card .featured {
+    margin-inline-start: auto;
+    height: 26px;
+    padding-inline: var(--dcl-space-8);
+    background: linear-gradient(151.57deg, var(--dcl-brand-yellow), var(--dcl-brand-ruby) 50.521%, var(--dcl-brand-lavender));
+    font-size: var(--dcl-font-size-body-sm);
+  }
+
+  @container (max-width: 349px) {
+    /* Prioritize the creator's name when the coordinates and avatar share a narrow row. */
+    .card:not(.explorer) .by {
+      font-size: 0;
+    }
+
+    .card:not(.explorer) .by > :is(.name, .nameLink) {
+      font-size: var(--dcl-font-size-body-sm);
+      line-height: 1.57;
+    }
+
+    .card .topRow:has(.friends):has(.featured) .live {
+      justify-content: center;
+      width: 26px;
+      padding: 0;
+      gap: 0;
+      font-size: 0;
+    }
   }
 
   .group {
@@ -587,17 +911,17 @@
     height: min(3.217cqw, 14px);
   }
 
+  .card .medal {
+    height: 16px;
+  }
+
   .liveMedal {
     height: min(3.455cqw, 14px);
   }
 
   .pin {
     height: min(3.446cqw, 15px);
-    fill: var(--dcl-neutrals-pearl);
-  }
-
-  .jumpGlyph {
-    height: min(5.715cqw, 24.874px);
+    fill: var(--dcl-neutrals-silver);
   }
 
   .liveJumpGlyph {

@@ -61,6 +61,7 @@ const {
   fetchWorldSceneSizeLimit,
   getAvailableCatalystServer,
   getGenesisCitySceneSizeLimit,
+  getStatusUrl,
 } = await import('./utils');
 
 describe('getAvailableCatalystServer', () => {
@@ -100,6 +101,32 @@ describe('getAvailableCatalystServer', () => {
 
       expect(() => getAvailableCatalystServer(triedServers, ChainId.ETHEREUM_SEPOLIA)).toThrow(
         'No available catalyst servers to try',
+      );
+    });
+  });
+});
+
+describe('getStatusUrl', () => {
+  describe('when the registry is served under a path', () => {
+    it('should keep that path in front of the status route', () => {
+      expect(getStatusUrl('https://dcl.dev/asset-bundle-registry', 'bafy1').href).toBe(
+        'https://dcl.dev/asset-bundle-registry/entities/status/bafy1',
+      );
+    });
+  });
+
+  describe('when the registry URL ends with a slash', () => {
+    it('should not double it', () => {
+      expect(getStatusUrl('https://dcl.dev/asset-bundle-registry/', 'bafy1').href).toBe(
+        'https://dcl.dev/asset-bundle-registry/entities/status/bafy1',
+      );
+    });
+  });
+
+  describe('when the registry is served at the root of its host', () => {
+    it('should put the status route at the root', () => {
+      expect(getStatusUrl(ABGEN_REGISTRY, 'bafy1').href).toBe(
+        `${ABGEN_REGISTRY}/entities/status/bafy1`,
       );
     });
   });

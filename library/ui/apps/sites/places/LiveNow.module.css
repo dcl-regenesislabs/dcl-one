@@ -39,8 +39,7 @@
 }
 
 /* Desktop: a row whose cards grow to share the width (up to 850px each), scrolling sideways once
-   four 300px cards outgrow it. The padding and negative margin keep the hover glow inside the
-   scrollport. */
+   four 300px cards outgrow it. The scrollport padding leaves room for keyboard focus. */
 .rail {
   display: flex;
   justify-content: safe center;
@@ -50,6 +49,10 @@
   overflow-x: auto;
   list-style: none;
   scrollbar-width: none;
+}
+
+.root[aria-busy='true'] .rail {
+  overflow-x: hidden;
 }
 
 .rail::-webkit-scrollbar {
@@ -69,6 +72,11 @@
   transform: translateY(-50%);
 }
 
+/* A disabled arrow still sits over the end card: let the pointer through to it. */
+.arrow[data-disabled] {
+  pointer-events: none;
+}
+
 /* The arrow is the button's only content: as a block it sits in the middle, not on a text baseline. */
 .arrow svg {
   display: block;
@@ -84,43 +92,54 @@
 
 .dots {
   display: none;
-  justify-content: center;
-  gap: var(--dcl-space-8);
   margin-top: var(--dcl-space-16);
 }
 
-/* An 8px dot; its 24px hit target sits outside the layout box so the row stays 8px tall. */
-.dot {
-  position: relative;
-  width: var(--dcl-space-8);
-  height: var(--dcl-space-8);
-  padding: 0;
-  border: 0;
-  border-radius: var(--dcl-radius-full);
-  background: color-mix(in srgb, var(--dcl-neutrals-white) 35%, transparent);
-  cursor: pointer;
-}
+@media (min-width: 768px) {
+  .rail[data-fade-left] {
+    --fade-left: var(--dcl-space-64);
+  }
 
-.dot::after {
-  content: '';
-  position: absolute;
-  inset: calc(-1 * var(--dcl-space-8));
-}
+  .rail[data-fade-right] {
+    --fade-right: var(--dcl-space-64);
+  }
 
-.dotActive {
-  background: var(--dcl-neutrals-snow);
-}
+  .rail:is([data-fade-left], [data-fade-right]) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--fade-left, 0px),
+      black calc(100% - var(--fade-right, 0px)),
+      transparent
+    );
+    user-select: none;
+    cursor: grab;
+  }
 
-.dot:focus-visible {
-  outline: 2px solid var(--dcl-neutrals-snow);
-  outline-offset: 2px;
+  .rail:has(:focus-visible) {
+    mask-image: none;
+  }
+
+  .rail:has(:active):is([data-fade-left], [data-fade-right]) {
+    cursor: grabbing;
+  }
 }
 
 /* Phones: one card per swipe, snapping, with dots instead of arrows. */
 @media (max-width: 767px) {
   .root {
-    padding: var(--dcl-space-16);
-    border-radius: var(--dcl-radius-xl);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* Hold the pager's space until the real slides can be selected. */
+  .root[aria-busy='true']::after {
+    content: '';
+    display: block;
+    height: 14px;
+    margin-top: var(--dcl-space-16);
   }
 
   .heading {

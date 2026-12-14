@@ -21,6 +21,10 @@ mod explore_mirrors;
 mod explore_node_origin;
 #[path = "explore_parity.rs"]
 mod explore_parity;
+#[path = "fleet_lease_takeover.rs"]
+mod fleet_lease_takeover;
+#[path = "fleet_limits_two_serve.rs"]
+mod fleet_limits_two_serve;
 #[path = "gatekeeper_policy.rs"]
 mod gatekeeper_policy;
 #[path = "index_process.rs"]

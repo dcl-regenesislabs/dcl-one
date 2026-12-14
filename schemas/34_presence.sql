@@ -29,6 +29,17 @@ CREATE TABLE presence.snapshots (
 -- current: ORDER BY taken_at DESC LIMIT 1 (and the latest-snapshot sub-select of the two current lists).
 CREATE INDEX snapshots_taken_at_idx ON presence.snapshots (taken_at DESC);
 
+-- A daily summary cannot be recovered once any of its input was swept.
+CREATE TABLE presence.retention_progress (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    incomplete_through date
+);
+
+-- A previous collector may already have swept part of the oldest surviving
+-- UTC day. A new archive starts with no incomplete day.
+INSERT INTO presence.retention_progress (singleton, incomplete_through)
+SELECT true, min(taken_at)::date FROM presence.snapshots;
+
 CREATE TABLE presence.peer_snapshots (
     snapshot_id bigint NOT NULL REFERENCES presence.snapshots(id) ON DELETE CASCADE,
     address varchar(42) NOT NULL,

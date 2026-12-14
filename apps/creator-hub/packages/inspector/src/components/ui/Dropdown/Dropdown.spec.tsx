@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { Dropdown } from '.';
@@ -280,5 +280,46 @@ describe('when the list has a search field', () => {
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
       expect(document.activeElement).toBe(trigger);
     });
+  });
+});
+
+describe('when a field Dropdown opens', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // The list sizes to its options, so a long label can widen it past the field, never below it.
+  it('should make the list at least as wide as the field, border included', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(180);
+    const { trigger } = renderDropdown();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const list = screen.getByRole('listbox', { hidden: true });
+    expect(list.style.minWidth).toBe('180px');
+    expect(list.style.width).toBe('');
+  });
+});
+
+describe('when the pointer enters an option label', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function hoverLabel(scrollWidth: number, clientWidth: number) {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(scrollWidth);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(clientWidth);
+    const { trigger } = renderDropdown();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const list = screen.getByRole('listbox', { hidden: true });
+    const label = within(list).getByText('Gamma');
+    fireEvent.mouseEnter(label);
+    return label;
+  }
+
+  it('should show the full text as a tooltip when the label is cut off', () => {
+    expect(hoverLabel(120, 80).title).toBe('Gamma');
+  });
+
+  it('should show no tooltip when the label fits', () => {
+    expect(hoverLabel(60, 80).title).toBe('');
   });
 });

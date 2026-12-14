@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { findBrowser, openSession } from '../scripts/capture-browser.mjs'
 
@@ -71,16 +70,7 @@ async function renderLabel(stylesheets: (string | { css: string })[], name: stri
 describe('when a consumer bundle loads the generated stylesheets in either order', () => {
   before(async () => {
     folder = await mkdtemp(path.join(os.tmpdir(), 'runtime-cascade-'))
-    session = await openSession(
-      await findBrowser([
-        process.env.BROWSER_PATH,
-        process.env.CHROME_PATH,
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser'
-      ])
-    )
+    session = await openSession(await findBrowser())
     const send = session.send as Send
     await send('Page.enable')
     await send('DOM.enable')

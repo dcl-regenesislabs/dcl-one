@@ -17,18 +17,21 @@ import type { ActionWire, BindingEntry, InputIdentifierWire } from '@explorer-co
 
 export interface BindingsSnapshot {
   bindings: BindingEntry[]
+  /** The engine's default table (`InputMap::default()`), in the same shape. */
+  defaults: BindingEntry[]
   /** KeyboardEvent.code → the character that key produces in the viewer's layout, or null
    *  until (unless) getLayoutMap resolves. Covers writing-system keys only. */
   layout: Map<string, string> | null
 }
 
-let snapshot: BindingsSnapshot = { bindings: [], layout: null }
+let snapshot: BindingsSnapshot = { bindings: [], defaults: [], layout: null }
 const listeners = new Set<() => void>()
 const emit = (): void => listeners.forEach((l) => l())
 
-/** Mirror the engine's binding table (called by useEngineSession on every `bindings` message). */
-export function setBindingsSnapshot(bindings: BindingEntry[]): void {
-  snapshot = { ...snapshot, bindings }
+/** Mirror the engine's binding table and its defaults (called by useEngineSession on every
+ *  `bindings` message). */
+export function setBindingsSnapshot(bindings: BindingEntry[], defaults: BindingEntry[] = []): void {
+  snapshot = { ...snapshot, bindings, defaults }
   emit()
 }
 
@@ -48,6 +51,9 @@ const subscribe = (cb: () => void): (() => void) => {
   return () => listeners.delete(cb)
 }
 const getSnapshot = (): BindingsSnapshot => snapshot
+
+/** Calls `cb` whenever the table or the layout map changes; returns the unsubscribe. */
+export const onBindingsChange = subscribe
 
 /** The live binding table + layout map; re-renders on updates. */
 export function useBindingsSnapshot(): BindingsSnapshot {
@@ -76,6 +82,11 @@ const KEY_LABELS: Record<string, string> = {
   ArrowLeft: '←',
   ArrowRight: '→'
 }
+/** The engine's Super is Cmd on a Mac. */
+const MAC_KEY_LABELS: Record<string, string> = { SuperLeft: 'Cmd', SuperRight: 'R-Cmd' }
+
+/** The page runs on macOS, where the browser's shortcuts take Cmd, not Ctrl. */
+export const isMac = (): boolean => /^Mac/.test(navigator.platform)
 
 /** Human label for an InputIdentifier wire string ('KeyZ' | 'Mouse Left' | 'Gamepad South' |
  *  'MouseWheel Down' …), layout-aware for plain keys. */
@@ -90,6 +101,8 @@ export function labelForInput(snap: BindingsSnapshot, input: InputIdentifierWire
   // the code name (strip Key/Digit prefixes, split camelCase, shorten modifiers/arrows).
   const fromLayout = snap.layout?.get(input)
   if (fromLayout) return fromLayout.length === 1 ? fromLayout.toUpperCase() : fromLayout
+  const mac = MAC_KEY_LABELS[input]
+  if (mac && isMac()) return mac
   if (KEY_LABELS[input]) return KEY_LABELS[input]
   const numpad = input.match(/^Numpad(.+)$/)
   if (numpad) return `Num ${numpad[1]}`
@@ -106,13 +119,42 @@ export const sameAction = (a: ActionWire, b: ActionWire): boolean =>
   ('System' in a && 'System' in b && a.System === b.System) ||
   ('Scene' in a && 'Scene' in b && a.Scene === b.Scene)
 
+interface BindingsIndex {
+  system: Map<string, InputIdentifierWire[]>
+  scene: Map<string, InputIdentifierWire[]>
+}
+
+const bindingsIndexCache = new WeakMap<BindingEntry[], BindingsIndex>()
+
+function indexBindings(bindings: BindingEntry[]): BindingsIndex {
+  let cached = bindingsIndexCache.get(bindings)
+  if (!cached) {
+    const system = new Map<string, InputIdentifierWire[]>()
+    const scene = new Map<string, InputIdentifierWire[]>()
+    for (const [action, inputs] of bindings) {
+      // The first entry of an action wins.
+      if ('System' in action) {
+        if (!system.has(action.System)) system.set(action.System, inputs)
+      } else if ('Scene' in action) {
+        if (!scene.has(action.Scene)) scene.set(action.Scene, inputs)
+      }
+    }
+    cached = { system, scene }
+    bindingsIndexCache.set(bindings, cached)
+  }
+  return cached
+}
+
 /** All identifiers bound to an action (empty until the table arrives / if unbound). */
 export function bindingsForAction(snap: BindingsSnapshot, action: ActionWire): InputIdentifierWire[] {
-  return snap.bindings.find(([a]) => sameAction(a, action))?.[1] ?? []
+  const index = indexBindings(snap.bindings)
+  if ('System' in action) return index.system.get(action.System) ?? []
+  if ('Scene' in action) return index.scene.get(action.Scene) ?? []
+  return []
 }
 
 /** Is this wire string a plain keyboard KeyCode (vs mouse/gamepad/axis-direction)? */
-const isKeyWire = (input: InputIdentifierWire): boolean =>
+export const isKeyWire = (input: InputIdentifierWire): boolean =>
   !/^(Mouse|Gamepad)\s|\s(Up|Down|Left|Right)$/.test(input)
 
 /** The label of an action's first KEY binding — the sidebar/menu "[M]"-style hint. Undefined
@@ -161,9 +203,16 @@ export const isEditableTarget = (t: EventTarget | null | undefined): boolean =>
 export const isSliderTarget = (t: EventTarget | null | undefined): boolean =>
   t instanceof HTMLInputElement && t.type === 'range'
 
+/** Is this keydown part of an IME composition? Shortcuts in a text field skip it. */
+export const isComposingKey = (e: Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>): boolean =>
+  e.isComposing === true || e.keyCode === 229
+
 /** Does this keydown mean cancel? Matches the physical `code`; the `key` fallback keeps
  *  synthetic events that only set `key` (tests) working while Escape is the cancel key. */
-export function isCancelKey(e: Pick<KeyboardEvent, 'key' | 'code'> & { target?: EventTarget | null }): boolean {
+export function isCancelKey(e: Pick<KeyboardEvent, 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>> & { target?: EventTarget | null }): boolean {
+  // A key of an IME composition (Chromium reports its last keydown as keyCode 229) belongs to the
+  // composition: Escape there cancels the candidate, never the field or a layer.
+  if (isComposingKey(e)) return false
   // Inside a text field a printable key is typing, never cancel — only a non-printing
   // cancel key (Escape, an F-key…) may close/blur from within one. A slider types nothing.
   if (e.key.length === 1 && isEditableTarget(e.target) && !isSliderTarget(e.target)) return false

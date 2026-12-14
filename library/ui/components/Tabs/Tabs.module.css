@@ -99,6 +99,38 @@
     }
   }
 
+  /* tab-horizontal as the Shop's item page draws it (pdp-activity): explorer/button-lg, 16px semibold capitals that
+     stay so when selected, text/secondary (the underline's Silver, which it aliases) and text/primary over the 4px bar,
+     space/4 at its sides. On a phone the underline's 35px in label/xs-caps, with the same sides. */
+  .plain {
+    composes: underline;
+    padding: 0 var(--dcl-space-4);
+    line-height: normal;
+    letter-spacing: 0;
+  }
+
+  .plain[aria-selected='true'] {
+    color: var(--dcl-text-primary);
+    font-size: var(--dcl-font-size-label-md-caps);
+    font-weight: 600;
+  }
+
+  .plain.mobile {
+    padding: 0 var(--dcl-space-4);
+    font-size: var(--dcl-font-size-label-xs-caps);
+    line-height: 1.25;
+    letter-spacing: 0.5px;
+  }
+
+  @media (max-width: 767.98px) {
+    .plain:not(.desktop) {
+      padding: 0 var(--dcl-space-4);
+      font-size: var(--dcl-font-size-label-xs-caps);
+      line-height: 1.25;
+      letter-spacing: 0.5px;
+    }
+  }
+
   .pill {
     composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
     padding: var(--dcl-space-8) var(--dcl-space-16);
@@ -113,6 +145,46 @@
     transition:
       background-color 150ms ease,
       color 150ms ease;
+  }
+
+  /* The design system's pill-icon-text (product=web, md): 40px, space/8 before the icon and space/12 after the label,
+     space/8 between them; button/md in capitals. Selected: Neutrals/Snow with Neutrals/Shadow text and a Pale Black
+     icon; otherwise bg/hover. */
+  .pillIcon {
+    box-sizing: border-box;
+    justify-content: center;
+    gap: var(--dcl-space-8);
+    height: 40px;
+    padding: 0 var(--dcl-space-12) 0 var(--dcl-space-8);
+    overflow: hidden;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-bg-hover);
+    color: var(--dcl-text-primary);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-button-md);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  .pillIcon:hover:not([aria-selected='true']) {
+    background: var(--dcl-bg-pressed);
+  }
+
+  .pillIcon[aria-selected='true'] {
+    background: var(--dcl-neutrals-snow);
+    color: var(--dcl-neutrals-shadow);
+    cursor: default;
+  }
+
+  .icon {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .pillIcon[aria-selected='true'] .icon {
+    color: var(--dcl-neutrals-pale-black);
   }
 
   .pill:hover {

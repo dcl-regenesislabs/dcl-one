@@ -1,5 +1,5 @@
 //! Fan-out for the entities a snapshot or a pointer-changes page announces:
-//! skip what is already deployed (bloom filter, then the database), bound the
+//! skip what the database already holds, bound the
 //! queue, and run each remaining entity through
 //! [`super::deploy_remote_entity::deploy_entity_streaming`] in its own task.
 //! An entity that fails is recorded in `content.failed_deployments`; one that
@@ -15,7 +15,6 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-use super::bloom_filter::BloomFilter;
 use super::deploy_remote_entity::{CurrentDownloadPeers, DownloadPeers};
 use super::failed_deployments_store::LiveFailedDeploymentsStore;
 use super::sync::metrics::{self, Skip, SyncSource};
@@ -241,7 +240,6 @@ pub struct BatchDeployer {
     queue: Arc<Semaphore>,
     queue_depth: usize,
     idle_notify: Arc<tokio::sync::Notify>,
-    deployed_bloom: Arc<parking_lot::RwLock<BloomFilter>>,
     servers: CurrentDownloadPeers,
     cancel: CancellationToken,
     lost: Arc<AtomicU64>,
@@ -249,8 +247,7 @@ pub struct BatchDeployer {
 }
 
 impl BatchDeployer {
-    /// `pool` answers the "already deployed" probe; `bloom` is pre-seeded with the entity ids
-    /// the database already holds (`LiveDeploymentRepository::seed_deployed_entity_ids`) or empty.
+    /// `pool` answers the "already deployed" probe, asked for every record in scope.
     pub fn new(
         config: BatchDeployerConfig,
         http_client: crate::http::CheckedRedirectClient,
@@ -258,7 +255,6 @@ impl BatchDeployer {
         pool: sqlx::PgPool,
         deployer: Arc<LiveSyncDeployer>,
         failed_store: Arc<LiveFailedDeploymentsStore>,
-        bloom: BloomFilter,
     ) -> Self {
         let content_concurrency = config.content_download_concurrency;
         let queue_depth = config.max_queue_depth.max(1);
@@ -273,7 +269,6 @@ impl BatchDeployer {
             queue: Arc::new(Semaphore::new(queue_depth)),
             queue_depth,
             idle_notify: Arc::new(tokio::sync::Notify::new()),
-            deployed_bloom: Arc::new(parking_lot::RwLock::new(bloom)),
             servers: Default::default(),
             cancel: CancellationToken::new(),
             lost: Arc::new(AtomicU64::new(0)),
@@ -327,9 +322,9 @@ impl BatchDeployer {
             skipped(&entity, skip, report);
             return Ok(());
         }
-        let deployed = self.deployed_bloom.read().maybe_contains(&entity.entity_id)
-            && is_entity_deployed(&self.pool, &entity.entity_id, entity.entity_timestamp).await?;
-        crate::series::bloom_filter_checked(deployed, 1);
+        let deployed =
+            is_entity_deployed(&self.pool, &entity.entity_id, entity.entity_timestamp).await?;
+        crate::series::deployed_entity_checked(deployed, 1);
         if deployed {
             skipped(&entity, Skip::AlreadyDeployed, report);
             return Ok(());
@@ -339,8 +334,8 @@ impl BatchDeployer {
     }
 
     /// The records of `records` that [`Self::schedule_entity_deployment`] would not skip, with
-    /// one database probe for every bloom hit of the batch instead of a pooled round trip each:
-    /// per-record probes from a snapshot pass held most of the pool while the flushes waited.
+    /// one database probe for the whole batch instead of a pooled round trip each: per-record
+    /// probes from a snapshot pass held most of the pool while the flushes waited.
     /// On Err `records` holds every in-scope record, unprobed.
     pub async fn retain_undeployed(
         &self,
@@ -355,19 +350,14 @@ impl BatchDeployer {
             }
             None => true,
         });
-        let hits: Vec<(&str, Timestamp)> = {
-            let bloom = self.deployed_bloom.read();
-            records
-                .iter()
-                .filter(|e| bloom.maybe_contains(&e.entity_id))
-                .map(|e| (e.entity_id.as_str(), e.entity_timestamp))
-                .collect()
-        };
-        if hits.is_empty() {
-            crate::series::bloom_filter_checked(false, records.len());
+        if records.is_empty() {
             return Ok(());
         }
-        let deployed = deployed_entity_ids(&self.pool, &hits).await?;
+        let probes: Vec<(&str, Timestamp)> = records
+            .iter()
+            .map(|e| (e.entity_id.as_str(), e.entity_timestamp))
+            .collect();
+        let deployed = deployed_entity_ids(&self.pool, &probes).await?;
         let checked = records.len();
         records.retain(|e| {
             let known = deployed.contains(&e.entity_id);
@@ -376,8 +366,8 @@ impl BatchDeployer {
             }
             !known
         });
-        crate::series::bloom_filter_checked(true, checked - records.len());
-        crate::series::bloom_filter_checked(false, records.len());
+        crate::series::deployed_entity_checked(true, checked - records.len());
+        crate::series::deployed_entity_checked(false, records.len());
         Ok(())
     }
 
@@ -404,7 +394,6 @@ impl BatchDeployer {
         let queue = self.queue.clone();
         let queue_depth = self.queue_depth;
         let idle_notify = self.idle_notify.clone();
-        let deployed_bloom = self.deployed_bloom.clone();
         let lost = self.lost.clone();
         let progress = self.progress.clone();
         let servers = DownloadPeers::current(advertising_peers, self.servers.clone());
@@ -445,7 +434,6 @@ impl BatchDeployer {
 
             let acknowledged = match result {
                 Ok(()) => {
-                    deployed_bloom.write().add(&entity.entity_id);
                     progress.synced.fetch_add(1, Ordering::Relaxed);
                     debug!(
                         entity_id = %entity.entity_id,
@@ -638,7 +626,6 @@ mod tests {
             pool.clone(),
             deployer,
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-            BloomFilter::with_capacity(100),
         );
         batch.set_peers(vec![base.clone()]).await;
         let (_metrics, handle) = crate::sync::metrics::local_recorder();
@@ -733,7 +720,7 @@ mod tests {
         assert_eq!(
             report.scheduled(),
             2,
-            "a deployed entity is skipped by the bloom+db probe"
+            "a deployed entity is skipped by the database probe"
         );
         // Processed: the recorded failure, the ignored type, the deployment and the skip.
         let origin = crate::sync::metrics::remote_server(&base);
@@ -779,16 +766,16 @@ mod tests {
             "{bytes}:\n{rendered}"
         );
 
-        // One bloom probe per record of a batch: the deployed one hits, the others miss.
-        let bloom = |rendered: &str, hit| {
+        // One check per record of a batch: the deployed one hits, the others miss.
+        let checks = |rendered: &str, hit| {
             crate::series::test_support::sample(
                 rendered,
-                crate::series::BLOOM_FILTER_CHECKS.descriptor.name,
+                crate::series::DEPLOYED_ENTITY_CHECKS.descriptor.name,
                 &[("hit", hit)],
             )
             .unwrap_or(0.0)
         };
-        let before = [bloom(&rendered, "true"), bloom(&rendered, "false")];
+        let before = [checks(&rendered, "true"), checks(&rendered, "false")];
         let mut records = vec![
             announce(entity_id.clone(), "scene".into(), entity_id.clone()).await,
             announce(format!("{prefix}-new"), "scene".into(), entity_id.clone()).await,
@@ -798,7 +785,7 @@ mod tests {
         assert_eq!(records.len(), 2, "the deployed record is dropped");
         let rendered = handle.render();
         assert_eq!(
-            [bloom(&rendered, "true"), bloom(&rendered, "false")],
+            [checks(&rendered, "true"), checks(&rendered, "false")],
             [before[0] + 1.0, before[1] + 2.0],
             "{rendered}"
         );
@@ -816,6 +803,177 @@ mod tests {
             .unwrap();
         cleanup(&pool, &prefix).await;
         let _ = tokio::fs::remove_dir_all(&tmp).await;
+        pool.close().await;
+    }
+
+    /// A scene row of `entity_id` at entity timestamp 1 s, committed the way a writer other
+    /// than this deployer commits it: a local deploy, another process, an older binary.
+    async fn insert_deployment(pool: &sqlx::PgPool, entity_id: &str, pointer: &str) {
+        sqlx::query(
+            "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id,
+                entity_metadata, entity_timestamp, entity_pointers, local_timestamp, auth_chain)
+             VALUES ('0x0000000000000000000000000000000000000001', 'v3', 'scene', $1, '{}',
+                     to_timestamp(1), ARRAY[$2], now(), '[]')",
+        )
+        .bind(entity_id)
+        .bind(pointer)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A scene announced at entity timestamp 1 s.
+    async fn announced_scene(entity_id: &str) -> SyncDeployment {
+        SyncDeployment {
+            entity_id: entity_id.to_string(),
+            entity_type: "scene".into(),
+            pointers: vec![],
+            auth_chain: signed_chain(entity_id).await,
+            entity_timestamp: 1_000,
+            local_timestamp: None,
+        }
+    }
+
+    /// A deployer whose peer answers every file with a body no announced id hashes to, so
+    /// whatever is scheduled ends as a recorded failure.
+    async fn probing_deployer(pool: &sqlx::PgPool) -> (BatchDeployer, String, Cleanup) {
+        let (base, server) = spawn_content_server(b"not an entity".to_vec(), None).await;
+        let (storage, tmp) = temp_storage("probe").await;
+        let deployer = Arc::new(LiveSyncDeployer::new(
+            pool.clone(),
+            storage.clone(),
+            2,
+            crate::sync_deployer::SyncValidation::AuthChainOnly,
+        ));
+        let batch = BatchDeployer::new(
+            BatchDeployerConfig::default(),
+            crate::sync::test_sync_client(reqwest::Client::new()),
+            storage,
+            pool.clone(),
+            deployer,
+            Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
+        );
+        batch.set_peers(vec![base.clone()]).await;
+        (batch, base, Cleanup { server, tmp })
+    }
+
+    struct Cleanup {
+        server: tokio::task::JoinHandle<()>,
+        tmp: std::path::PathBuf,
+    }
+
+    impl Cleanup {
+        async fn run(self, pool: &sqlx::PgPool, prefix: &str) {
+            self.server.abort();
+            cleanup(pool, prefix).await;
+            let _ = tokio::fs::remove_dir_all(&self.tmp).await;
+        }
+    }
+
+    /// The probe's counter by its `hit` label, and `entity_already_stored` for scenes.
+    fn probe_counts(handle: &dcl_metrics::PrometheusHandle) -> [f64; 3] {
+        let rendered = handle.render();
+        let checks = |hit| {
+            crate::series::test_support::sample(
+                &rendered,
+                crate::series::DEPLOYED_ENTITY_CHECKS.descriptor.name,
+                &[("hit", hit)],
+            )
+            .unwrap_or(0.0)
+        };
+        let stored =
+            crate::sync::metrics::sample(&rendered, "entity_already_stored{entityType=\"scene\"}")
+                .unwrap_or(0.0);
+        [checks("true"), checks("false"), stored]
+    }
+
+    /// With no filter in front of the probe, a deployer built over a table that already holds
+    /// an entity skips it on both paths: one record at a time it counts it already stored and
+    /// schedules nothing; in a batch it drops it. A new entity goes on through both, and each
+    /// record counts one probe, `hit` as the table answers.
+    #[tokio::test]
+    async fn an_entity_already_deployed_is_skipped_without_a_seed() {
+        let Some(pool) = test_pool(3).await else {
+            return;
+        };
+        let prefix = unique();
+        let stored = format!("{prefix}-stored");
+        let new = format!("{prefix}-new");
+        insert_deployment(&pool, &stored, &format!("{prefix}:0,0")).await;
+        let (batch, base, cleanup) = probing_deployer(&pool).await;
+        let (_metrics, handle) = crate::sync::metrics::local_recorder();
+        let report = Arc::new(DeploymentReport::new(SyncSource::pointer_changes(&base)));
+
+        batch
+            .schedule_entity_deployment(
+                announced_scene(&stored).await,
+                std::slice::from_ref(&base),
+                Some(&report),
+            )
+            .await
+            .unwrap();
+        assert_eq!(report.scheduled(), 0, "the stored entity is not scheduled");
+        assert_eq!(probe_counts(&handle), [1.0, 0.0, 1.0]);
+
+        let mut records = vec![announced_scene(&stored).await, announced_scene(&new).await];
+        batch.retain_undeployed(&mut records, None).await.unwrap();
+        let kept: Vec<&str> = records.iter().map(|r| r.entity_id.as_str()).collect();
+        assert_eq!(kept, [new.as_str()], "the batch drops the stored entity");
+        assert_eq!(probe_counts(&handle), [2.0, 1.0, 2.0]);
+
+        batch
+            .schedule_entity_deployment(
+                announced_scene(&new).await,
+                std::slice::from_ref(&base),
+                Some(&report),
+            )
+            .await
+            .unwrap();
+        assert_eq!(report.scheduled(), 1, "the new entity is scheduled");
+        assert_eq!(probe_counts(&handle), [2.0, 2.0, 2.0]);
+        batch.on_idle().await.unwrap();
+
+        cleanup.run(&pool, &prefix).await;
+        pool.close().await;
+    }
+
+    /// A row another writer commits after the deployer was built, and after the deployer
+    /// already answered "not deployed" for it, is skipped the next time it is announced, on
+    /// both paths: every probe reads the table, nothing remembers an earlier answer.
+    #[tokio::test]
+    async fn a_row_committed_after_the_deployer_started_is_skipped() {
+        let Some(pool) = test_pool(3).await else {
+            return;
+        };
+        let prefix = unique();
+        let late = format!("{prefix}-late");
+        let (batch, base, cleanup) = probing_deployer(&pool).await;
+        let (_metrics, handle) = crate::sync::metrics::local_recorder();
+        let report = Arc::new(DeploymentReport::new(SyncSource::pointer_changes(&base)));
+
+        let mut records = vec![announced_scene(&late).await];
+        batch.retain_undeployed(&mut records, None).await.unwrap();
+        assert_eq!(records.len(), 1, "not in the table yet");
+
+        insert_deployment(&pool, &late, &format!("{prefix}:0,0")).await;
+
+        batch.retain_undeployed(&mut records, None).await.unwrap();
+        assert!(
+            records.is_empty(),
+            "the batch drops the row committed since"
+        );
+        batch
+            .schedule_entity_deployment(
+                announced_scene(&late).await,
+                std::slice::from_ref(&base),
+                Some(&report),
+            )
+            .await
+            .unwrap();
+        assert_eq!(report.scheduled(), 0, "the record is not scheduled");
+        assert_eq!(probe_counts(&handle), [2.0, 1.0, 2.0]);
+
+        cleanup.run(&pool, &prefix).await;
         pool.close().await;
     }
 
@@ -944,7 +1102,6 @@ mod tests {
             2,
             crate::sync_deployer::SyncValidation::Content(Arc::new(
                 crate::validator::Sources::new(
-                    pool.clone(),
                     storage.clone(),
                     crate::http::Outbound::for_tests(),
                     eip1654,
@@ -960,7 +1117,6 @@ mod tests {
             pool.clone(),
             deployer.clone(),
             failed_store.clone(),
-            BloomFilter::with_capacity(100),
         );
         batch.set_peers(vec![base.clone()]).await;
         batch
@@ -1464,7 +1620,6 @@ mod tests {
             1,
             crate::sync_deployer::SyncValidation::Content(Arc::new(
                 crate::validator::Sources::new(
-                    pool.clone(),
                     storage,
                     crate::http::Outbound::for_tests(),
                     None,

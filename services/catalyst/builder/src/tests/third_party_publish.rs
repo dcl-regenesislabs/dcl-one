@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::support::{FakeCommittee, FakeRegistry, address, registry_index, wallet};
+use super::support::{FakeCommittee, FakeRegistry, address, index_without_subgraphs, wallet};
 
 const MANAGER_KEY: &str = "0x8101010101010101010101010101010101010101010101010101010101010101";
 const OTHER_KEY: &str = "0x8202020202020202020202020202020202020202020202020202020202020202";
@@ -41,11 +41,13 @@ async fn world_with(settings: crate::Settings) -> Option<World> {
     let pool = crate::db::scratch::isolated_pool(8).await?;
     super::support::copy_pass(&pool, 0).await;
     let committee = FakeCommittee::with(&[&address(COMMITTEE_KEY)]);
+    committee.on_chain(settings.network.chain_id);
     let registry = FakeRegistry::up();
+    registry.on_chain(settings.network.chain_id);
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         super::support::temp_storage().await,
-        Some(registry_index(&committee, &registry).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: true,
             ..settings
@@ -53,10 +55,9 @@ async fn world_with(settings: crate::Settings) -> Option<World> {
         |_| {},
     )
     .await;
-    let app = match state.registry_indexed() {
-        true => registry.published(&pool, app),
-        false => app,
-    };
+    let app = registry.published(&pool, app);
+    committee.publish(&pool).await;
+    let app = committee.published(&pool, app);
     Some(World {
         pool,
         app,
@@ -1664,7 +1665,6 @@ async fn save_hat(w: &World, collection: Uuid, item: Option<Uuid>, urn: &str) ->
 #[tokio::test]
 async fn a_renamed_linked_collection_takes_its_items_urns_with_it() {
     let Some(w) = world().await else { return };
-    w.state.content_sync.set_own_content_authority(true);
     let manager = address(MANAGER_KEY);
     let provider = listed(&w, &[&manager], "10");
     let (a, _) = collection(&w, &provider, 0).await;
@@ -1722,12 +1722,12 @@ async fn a_renamed_linked_collection_takes_its_items_urns_with_it() {
     assert_eq!(holders, 0);
 }
 
-/// A rename that would move an item onto a URN the node's content already
-/// holds is refused, and the items keep their URNs.
+/// A rename moves its items whatever this node's content holds at the URNs
+/// they take: they stay inside the provider's namespace, where the unique
+/// collection URN keeps them apart.
 #[tokio::test]
-async fn a_rename_never_moves_an_item_onto_a_urn_the_content_holds() {
+async fn a_rename_moves_its_items_without_asking_the_content() {
     let Some(w) = world().await else { return };
-    w.state.content_sync.set_own_content_authority(true);
     let manager = address(MANAGER_KEY);
     let provider = listed(&w, &[&manager], "10");
     let (a, _) = collection(&w, &provider, 0).await;
@@ -1774,27 +1774,7 @@ async fn a_rename_never_moves_an_item_onto_a_urn_the_content_holds() {
         .fetch_one(&w.pool)
         .await
         .unwrap();
-    assert_eq!((status, urn), (409, format!("{old}:hat")), "{answer}");
-    w.state.content_sync.set_own_content_authority(false);
-    let free = format!("{provider}:free{}", Uuid::new_v4().simple());
-    let (status, answer) = send(
-        &w.app,
-        MANAGER_KEY,
-        "PUT",
-        &format!("/v1/collections/{a}"),
-        json!({ "collection": { "id": a, "name": "Free", "urn": free, "eth_address": manager, "salt": null, "contract_address": null } }),
-    )
-    .await;
-    let urn: String = sqlx::query_scalar("SELECT urn_suffix FROM builder.items WHERE id = $1")
-        .bind(hat)
-        .fetch_one(&w.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        (status, urn),
-        (503, format!("{old}:hat")),
-        "a rename the content can't vouch for moves nothing: {answer}"
-    );
+    assert_eq!((status, urn), (200, format!("{renamed}:hat")), "{answer}");
 }
 
 /// While one write holds a third-party collection, an item save, an item
@@ -1991,7 +1971,6 @@ async fn on_polygon_the_registry_is_the_index_at_its_published_block() {
     )
     .await;
     assert_eq!(consumed().await, json!(true));
-    assert_eq!(w.registry.hits(), 0, "the registry subgraph was asked");
 
     sqlx::query("UPDATE shop.chain_cursor SET folded_block = 2, last_block = 2 WHERE indexer = $1")
         .bind(crate::chain_index::third_party_index::INDEXER)
@@ -2021,7 +2000,15 @@ async fn a_publication_dated_after_a_read_began_is_current_and_one_in_the_future
         .execute(&mut *read)
         .await
         .unwrap();
-        let answer = providers(&mut *read, None, None, false).await.unwrap();
+        let answer = providers(
+            &mut *read,
+            crate::network::POLYGON.chain_id,
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             answer.is_some(),
             current,
@@ -2129,23 +2116,28 @@ async fn while_the_index_has_no_current_publication_every_registry_answer_is_503
     }
 }
 
-#[tokio::test]
-async fn on_amoy_the_registry_is_still_its_subgraph() {
-    use crate::network::AMOY;
-    let Some(w) = world_with(crate::Settings {
-        network: AMOY,
+/// An Amoy node and a provider of its own chain listed in the index.
+async fn amoy_world() -> Option<(World, String)> {
+    let w = world_with(crate::Settings {
+        network: crate::network::AMOY,
         ..crate::Settings::default()
     })
-    .await
-    else {
-        return;
-    };
-    let manager = address(MANAGER_KEY);
+    .await?;
     let provider = format!(
         "urn:decentraland:amoy:collections-thirdparty:a{}",
         Uuid::new_v4().simple()
     );
-    w.registry.put(&provider, &[&manager], true, false);
+    w.registry
+        .put(&provider, &[&address(MANAGER_KEY)], true, false);
+    Some((w, provider))
+}
+
+#[tokio::test]
+async fn on_amoy_the_registry_is_the_index_published_on_its_own_chain() {
+    use crate::network::AMOY;
+    let Some((w, provider)) = amoy_world().await else {
+        return;
+    };
     let (status, body) = get(&w.app, Some(MANAGER_KEY), "/v1/thirdParties".into()).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["data"][0]["id"], json!(provider));
@@ -2155,6 +2147,13 @@ async fn on_amoy_the_registry_is_still_its_subgraph() {
         get(&w.app, Some(MANAGER_KEY), slots).await.1["data"],
         json!(10)
     );
+    let chain: i64 =
+        sqlx::query_scalar("SELECT chain_id FROM shop.chain_cursor WHERE indexer = $1")
+            .bind(crate::chain_index::third_party_index::INDEXER)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(chain, AMOY.chain_id, "the node read its own chain's index");
 
     let (id, items) = collection(&w, &provider, 1).await;
     let signed = cheque_on(&AMOY, MANAGER_KEY, &provider, 1, &salt());
@@ -2174,16 +2173,37 @@ async fn on_amoy_the_registry_is_still_its_subgraph() {
     w.registry
         .consume(&provider, &receipt_of(&AMOY, &provider, &signed));
     assert_eq!(consumed().await, (200, json!(true)));
-    w.registry.fail_receipts(true);
-    assert_eq!(consumed().await.0, 503);
-    w.registry.fail_receipts(false);
-    assert_eq!(consumed().await.0, 200);
-    assert!(w.registry.hits() > 0);
-    let published: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM shop.chain_cursor WHERE indexer = $1")
-            .bind(crate::chain_index::third_party_index::INDEXER)
-            .fetch_one(&w.pool)
+}
+
+#[tokio::test]
+async fn on_amoy_a_publication_of_another_chain_or_none_answers_503() {
+    let Some((w, provider)) = amoy_world().await else {
+        return;
+    };
+    let listing = get(&w.app, Some(MANAGER_KEY), "/v1/thirdParties".into()).await;
+    assert_eq!(listing.0, 200, "{}", listing.1);
+    let slots = format!("/v1/thirdParties/{provider}/slots");
+    let indexer = crate::chain_index::third_party_index::INDEXER;
+    for (publication, unpublish) in [
+        (
+            "of Polygon mainnet",
+            "UPDATE shop.chain_cursor SET chain_id = 137 WHERE indexer = $1",
+        ),
+        ("absent", "DELETE FROM shop.chain_cursor WHERE indexer = $1"),
+    ] {
+        let mut conn = w.pool.acquire().await.unwrap();
+        super::support::publish_registry_index_on(&mut conn, false, crate::network::AMOY.chain_id)
+            .await;
+        sqlx::query(unpublish)
+            .bind(indexer)
+            .execute(&mut *conn)
             .await
             .unwrap();
-    assert_eq!(published, 0, "the node on Amoy needs no index");
+        drop(conn);
+        for path in ["/v1/thirdParties".to_string(), slots.clone()] {
+            forget_the_last_read(&w);
+            let (status, body) = get(&w.app, Some(MANAGER_KEY), path.clone()).await;
+            assert_eq!(status, 503, "{publication}: {path}: {body}");
+        }
+    }
 }

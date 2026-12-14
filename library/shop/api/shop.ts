@@ -3,9 +3,6 @@
 // Shop URL. Response types are the frozen generated v2 types where v2 serves the route today, the
 // pinned fixture shapes in ./types for the credits routes, and `unknown` where neither pins one yet.
 
-import type { CartOut } from "@catalyst-api/credits/CartOut";
-import type { CheckoutOut } from "@catalyst-api/credits/CheckoutOut";
-import type { CheckoutStartOut } from "@catalyst-api/credits/CheckoutStartOut";
 import type { CreditsProgramProgressResponse } from "@catalyst-api/credits/CreditsProgramProgressResponse";
 import type { ManaTopupOut } from "@catalyst-api/credits/ManaTopupOut";
 import type { ManaTopupQuoteOut } from "@catalyst-api/credits/ManaTopupQuoteOut";
@@ -16,6 +13,7 @@ import type { UnityCreditPacksResponse } from "@catalyst-api/credits/UnityCredit
 import type { UserCreditsResponse } from "@catalyst-api/credits/UserCreditsResponse";
 import type { Account } from "@catalyst-api/market/Account";
 import type { BidsEnvelope } from "@catalyst-api/market/BidsEnvelope";
+import type { Campaign } from "@catalyst-api/market/Campaign";
 import type { Collection } from "@catalyst-api/market/Collection";
 import type { Contract } from "@catalyst-api/market/Contract";
 import type { DataTotal } from "@catalyst-api/market/DataTotal";
@@ -99,8 +97,11 @@ export function createShopClient(options: ShopApiOptions | ShopApi) {
       collections: <T = DataTotal<Collection>>(query?: Q, o?: Opts) => get<T>(E.collections, { query, ...o }),
       contracts: <T = DataTotal<Contract>>(query?: Q, o?: Opts) => get<T>(E.contracts, { query, ...o }),
       owners: <T = DataTotal<Owner>>(query?: Q, o?: Opts) => get<T>(E.owners, { query, ...o }),
+      topOwners: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.topOwners, { query, ...o }),
       sales: <T = DataTotal<Sale>>(query?: Q, o?: Opts) => get<T>(E.sales, { query, ...o }),
       salesSummary: <T = SalesSummary>(query?: Q, o?: Opts) => get<T>(E.salesSummary, { query, ...o }),
+      salesRoyalties: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.salesRoyalties, { query, ...o }),
+      manaUsdRates: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.manaUsdRates, { query, ...o }),
       activity: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.activity, { query, metadata: { signer: "dcl:marketplace" }, ...o }),
       prices: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.prices, { query, ...o }),
       trendings: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.trendings, { query, ...o }),
@@ -196,15 +197,6 @@ export function createShopClient(options: ShopApiOptions | ShopApi) {
       register: <T = unknown>(body: unknown, o?: Opts) => get<T>(E.iapRegister, { body, ...o }),
       verify: <T = unknown>(body: unknown, o?: Opts) => get<T>(E.iapVerify, { body, ...o }),
     },
-    checkout: {
-      cart: <T = CartOut>(o?: Opts) => get<T>(E.cart, { ...o }),
-      addItem: <T = unknown>(body: { collection: string; itemId: string; qty?: number }, o?: Opts) => get<T>(E.addCartItem, { body, ...o }),
-      removeItem: <T = unknown>(collection: string, itemId: string, o?: Opts) =>
-        get<T>(E.removeCartItem, { params: { collection, itemId }, ...o }),
-      create: <T = CheckoutStartOut>(body: unknown, idempotencyKey: string, o?: Opts) =>
-        get<T>(E.createCheckout, { body, ...o, headers: { ...(o?.headers ?? {}), "Idempotency-Key": idempotencyKey } }),
-      status: <T = CheckoutOut>(id: string | number, o?: Opts) => get<T>(E.checkout, { params: { id }, ...o }),
-    },
     outfits: {
       list: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.outfits, { query, ...o }),
       all: <T = unknown>(o?: Opts) => get<T>(E.outfitsAll, { ...o }),
@@ -214,6 +206,12 @@ export function createShopClient(options: ShopApiOptions | ShopApi) {
       remove: <T = unknown>(id: string, o?: Opts) => get<T>(E.deleteOutfit, { params: { id }, ...o }),
       uploadThumbnail: <T = unknown>(body: unknown, o?: Opts) => get<T>(E.uploadOutfitThumbnail, { body, ...o }),
       thumbnailUrl: (hash: string) => api.url(E.outfitThumbnail, { params: { hash } }),
+    },
+    campaigns: {
+      active: (o?: Opts) => get<{ ok?: boolean; data: Campaign | null }>(E.campaignActive, { ...o }),
+      get: (id: string, o?: Opts) => get<{ ok?: boolean; data: Campaign }>(E.campaign, { params: { id }, ...o }),
+      collections: (tags: string[], o?: Opts) => get<{ ok?: boolean; data: string[] }>(E.campaignCollections, { query: { tag: tags }, ...o }),
+      imageUrl: (hash: string) => api.url(E.campaignImage, { params: { hash } }),
     },
     notify: {
       list: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.notifyRequests, { query, ...o }),

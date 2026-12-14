@@ -1,0 +1,109 @@
+rule_files: [reads.rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: the cut ratio per route, the volume floor and recovery
+    interval: 1m
+    input_series:
+      # 10 % of 100 read requests per 5 min, over two statements; the cuts
+      # stop at 15 min.
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/v1/nfts"}'
+        values: '0+20x30'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v1/nfts",statement="nfts.page",reason="statement_bound"}'
+        values: '0+1x15 15x15'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v1/nfts",statement="nfts.total",reason="statement_bound"}'
+        values: '0+1x15 15x15'
+      # 4 % of 250 per 5 min: under the ratio.
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/v3/catalog/items"}'
+        values: '0+50x30'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v3/catalog/items",statement="unnamed",reason="statement_bound"}'
+        values: '0+2x30'
+      # Two of every three requests cut, but 15 per 5 min: under the floor.
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/lambdas/outfits/{id}"}'
+        values: '0+3x30'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/lambdas/outfits/{id}",statement="unnamed",reason="statement_bound"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CatalystReadStatementsCut
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CatalystReadStatementsCut
+        exp_alerts:
+          - exp_labels: {job: catalyst-serve, instance: node, route: /v1/nfts, team: operators, severity: warning}
+            exp_annotations:
+              summary: 'Over 5 % of the read requests to /v1/nfts had a statement cut at the request bound'
+              description: 'Each cut request logs the warn line "read statement cancelled" with its route, statement and request id.'
+      - eval_time: 22m
+        alertname: CatalystReadStatementsCut
+        exp_alerts: []
+
+  - name: write POSTs beside a GET neither dilute the ratio nor lift the floor
+    interval: 1m
+    input_series:
+      # 20 % of 25 reads per 5 min, just over the floor, beside 500 write
+      # POSTs on the same template: it fires. Over all requests it would be
+      # 5 in 525.
+      - series: 'dcl_http_requests_total{job="catalyst-serve",instance="node",route="/v1/lists",method="POST",status_code="200"}'
+        values: '0+100x15'
+      - series: 'dcl_http_requests_total{job="catalyst-serve",instance="node",route="/v1/lists",method="GET",status_code="200"}'
+        values: '0+5x15'
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/v1/lists"}'
+        values: '0+5x15'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v1/lists",statement="unnamed",reason="statement_bound"}'
+        values: '0+1x15'
+      # Every read cut, but 15 reads per 5 min: the 500 write POSTs beside
+      # them do not lift it over the floor.
+      - series: 'dcl_http_requests_total{job="catalyst-serve",instance="node",route="/v1/picks/{item_id}",method="POST",status_code="200"}'
+        values: '0+100x15'
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/v1/picks/{item_id}"}'
+        values: '0+3x15'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v1/picks/{item_id}",statement="unnamed",reason="statement_bound"}'
+        values: '0+3x15'
+      # Exactly 20 reads per 5 min, a quarter of them cut: the floor counts
+      # it, so it fires.
+      - series: 'dcl_read_requests_total{job="catalyst-serve",instance="node",route="/v1/orders"}'
+        values: '0+4x15'
+      - series: 'dcl_read_statements_cancelled_total{job="catalyst-serve",instance="node",route="/v1/orders",statement="unnamed",reason="statement_bound"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CatalystReadStatementsCut
+        exp_alerts:
+          - exp_labels: {job: catalyst-serve, instance: node, route: /v1/lists, team: operators, severity: warning}
+            exp_annotations:
+              summary: 'Over 5 % of the read requests to /v1/lists had a statement cut at the request bound'
+              description: 'Each cut request logs the warn line "read statement cancelled" with its route, statement and request id.'
+          - exp_labels: {job: catalyst-serve, instance: node, route: /v1/orders, team: operators, severity: warning}
+            exp_annotations:
+              summary: 'Over 5 % of the read requests to /v1/orders had a statement cut at the request bound'
+              description: 'Each cut request logs the warn line "read statement cancelled" with its route, statement and request id.'
+
+  - name: two clusters on the same loopback target are judged apart
+    interval: 1m
+    input_series:
+      # Both clusters scrape their node at the default loopback address. One
+      # has 20 % of 100 reads per 5 min cut; the other serves 2000 reads per
+      # 5 min with no cut. Summed together the ratio would be 20 in 2100.
+      - series: 'dcl_read_requests_total{cluster="a",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/nfts"}'
+        values: '0+20x15'
+      - series: 'dcl_read_statements_cancelled_total{cluster="a",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/nfts",statement="nfts.page",reason="statement_bound"}'
+        values: '0+4x15'
+      - series: 'dcl_read_requests_total{cluster="b",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/nfts"}'
+        values: '0+400x15'
+      # On another route, every read of cluster a is cut but it serves 15
+      # per 5 min: cluster b's 2000 on the same route and instance do not lift
+      # it over the floor.
+      - series: 'dcl_read_requests_total{cluster="a",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/picks"}'
+        values: '0+3x15'
+      - series: 'dcl_read_statements_cancelled_total{cluster="a",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/picks",statement="unnamed",reason="statement_bound"}'
+        values: '0+3x15'
+      - series: 'dcl_read_requests_total{cluster="b",job="catalyst-serve",instance="127.0.0.1:5006",route="/v1/picks"}'
+        values: '0+400x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CatalystReadStatementsCut
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-serve, instance: 127.0.0.1:5006, route: /v1/nfts, team: operators, severity: warning}
+            exp_annotations:
+              summary: 'Over 5 % of the read requests to /v1/nfts had a statement cut at the request bound'
+              description: 'Each cut request logs the warn line "read statement cancelled" with its route, statement and request id.'

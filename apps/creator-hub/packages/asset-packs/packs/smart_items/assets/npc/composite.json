@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "core::AvatarShape",
+      "data": {
+        "0": {
+          "json": {
+            "id": "",
+            "name": "NPC",
+            "bodyShape": "urn:decentraland:off-chain:base-avatars:BaseFemale",
+            "wearables": [
+              "urn:decentraland:off-chain:base-avatars:f_eyes_00",
+              "urn:decentraland:off-chain:base-avatars:f_eyebrows_00",
+              "urn:decentraland:off-chain:base-avatars:f_mouth_00",
+              "urn:decentraland:off-chain:base-avatars:standard_hair",
+              "urn:decentraland:off-chain:base-avatars:f_simple_yellow_tshirt",
+              "urn:decentraland:off-chain:base-avatars:f_brown_trousers",
+              "urn:decentraland:off-chain:base-avatars:bun_shoes"
+            ],
+            "emotes": []
+          }
+        }
+      }
+    },
+    {
+      "name": "asset-packs::Script",
+      "data": {
+        "0": {
+          "json": {
+            "value": [
+              {
+                "path": "{assetPath}/Npc.tsx",
+                "priority": 0,
+                "layout": "{\"params\":{\"dialogsFile\":{\"type\":\"string\",\"value\":\"dialogs.json\",\"optional\":true,\"tooltip\":\"The conversation, a JSON file inside this smart item's folder (e.g. dialogs.json). Each line has a name, its text, and either a next line, answers to pick, or the end.\"},\"firstLine\":{\"type\":\"string\",\"value\":\"start\",\"optional\":true,\"tooltip\":\"The name of the line the conversation starts with.\"},\"speakerName\":{\"type\":\"string\",\"value\":\"\",\"optional\":true,\"tooltip\":\"Name shown above the text. Leave empty to use the Avatar Shape name tag.\"},\"hoverText\":{\"type\":\"string\",\"value\":\"Talk\",\"optional\":true,\"tooltip\":\"Text shown when the player points at the character.\"},\"talkDistance\":{\"type\":\"slider\",\"value\":6,\"min\":1,\"max\":20,\"step\":0.5,\"optional\":true,\"tooltip\":\"How close the player must be to start talking, in meters. Coming this close counts as approaching; walking further away closes the conversation.\"},\"turnToPlayer\":{\"type\":\"boolean\",\"value\":true,\"optional\":true,\"tooltip\":\"Turn the character to face the player while they talk.\"}},\"actions\":[{\"methodName\":\"talk\",\"description\":\"Starts the conversation from its first line\",\"params\":{}},{\"methodName\":\"endConversation\",\"description\":\"Closes the conversation\",\"params\":{}}],\"events\":[\"click\",\"approach\"]}"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "core-schema::Name",
+      "data": {
+        "0": {
+          "json": {
+            "value": "NPC"
+          }
+        }
+      }
+    },
+    {
+      "name": "asset-packs::Actions",
+      "data": {
+        "0": {
+          "json": {
+            "id": "{self}",
+            "value": [
+              {
+                "type": "call_script_method",
+                "name": "Talk",
+                "jsonPayload": "{\"scriptPath\":\"{assetPath}/Npc.tsx\",\"methodName\":\"talk\",\"params\":{}}",
+                "default": true
+              },
+              {
+                "type": "call_script_method",
+                "name": "End conversation",
+                "jsonPayload": "{\"scriptPath\":\"{assetPath}/Npc.tsx\",\"methodName\":\"endConversation\",\"params\":{}}"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

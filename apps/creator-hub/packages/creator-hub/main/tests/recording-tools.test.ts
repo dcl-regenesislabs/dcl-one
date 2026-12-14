@@ -215,10 +215,12 @@ describe('when downloading a speech model', () => {
   });
 });
 
-type Network = { waiting: boolean; closed: boolean };
+// What the paced server is doing: waiting out its gap between chunks (a fake timer is set), done
+// sending, or holding the connection open with nothing more to send.
+type Network = { waiting: boolean; closed: boolean; stalled: boolean };
 
 function pacedFetch(chunks: Buffer[], gapMs: number, { stalls = false } = {}) {
-  const network: Network = { waiting: false, closed: false };
+  const network: Network = { waiting: false, closed: false, stalled: false };
   const fetchImpl = vi.fn(async () => {
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
@@ -227,7 +229,10 @@ function pacedFetch(chunks: Buffer[], gapMs: number, { stalls = false } = {}) {
         await new Promise(resolve => setTimeout(resolve, gapMs));
         network.waiting = false;
         if (sent >= chunks.length) {
-          if (stalls) return new Promise<void>(() => {});
+          if (stalls) {
+            network.stalled = true;
+            return new Promise<void>(() => {});
+          }
           network.closed = true;
           controller.close();
           return;
@@ -285,8 +290,11 @@ describe('when a speech model download is slow', () => {
     );
   }
 
-  async function advanceWhileTheNetworkWaits(network: Network, step: number, steps: number) {
-    for (let i = 0; i < steps && !network.closed; i++) {
+  // Fake time moves only while the server waits out its gap. While the download is on the real
+  // disk (making the folder, writing a chunk) nothing advances, so a slow disk cannot fall behind
+  // the clock and leave the download waiting on a timer that is no longer moved.
+  async function advanceWhileTheNetworkWaits(network: Network, step: number, until: () => boolean) {
+    while (!until()) {
       await new Promise(resolve => setImmediate(resolve));
       if (network.waiting) await vi.advanceTimersByTimeAsync(step);
     }
@@ -296,7 +304,7 @@ describe('when a speech model download is slow', () => {
     expect(CHUNK_GAP_MS * chunks.length).toBeGreaterThan(OLD_TOTAL_CAP_MS);
     const { fetchImpl, network } = pacedFetch(chunks, CHUNK_GAP_MS);
     const outcome = download(fetchImpl);
-    await advanceWhileTheNetworkWaits(network, CHUNK_GAP_MS, chunks.length * 10);
+    await advanceWhileTheNetworkWaits(network, CHUNK_GAP_MS, () => network.closed);
     expect(await outcome).toBe('done');
     expect(fs.readFileSync(target)).toEqual(data);
   });
@@ -314,7 +322,7 @@ describe('when a speech model download is slow', () => {
     });
 
     const outcome = download(fetchImpl);
-    await advanceWhileTheNetworkWaits(network, CHUNK_GAP_MS, chunks.length * 10);
+    await advanceWhileTheNetworkWaits(network, CHUNK_GAP_MS, () => network.closed);
     await new Promise(resolve => setImmediate(resolve));
 
     expect(vi.getTimerCount()).toBe(0);
@@ -327,10 +335,20 @@ describe('when a speech model download is slow', () => {
   });
 
   it('should give up once no bytes have arrived for the idle timeout, and clean up', async () => {
-    const outcome = download(pacedFetch(chunks, CHUNK_GAP_MS, { stalls: true }).fetchImpl);
-    await advanceLettingRealIoRun(CHUNK_GAP_MS * (chunks.length + 20), CHUNK_GAP_MS);
+    const { fetchImpl, network } = pacedFetch(chunks, CHUNK_GAP_MS, { stalls: true });
+    const outcome = download(fetchImpl);
+    await advanceWhileTheNetworkWaits(network, CHUNK_GAP_MS, () => network.stalled);
     expect(fs.existsSync(target)).toBe(false);
-    await advanceLettingRealIoRun(IDLE_MS * 2, 1000);
+
+    // Once stalled, the idle timer is the only one left. Count until it fires; the cleanup after it
+    // is real disk work, which takes no fake time however slow the disk is.
+    let waited = 0;
+    while (vi.getTimerCount() > 0) {
+      await new Promise(resolve => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(1000);
+      waited += 1000;
+    }
+    expect(waited).toBeLessThanOrEqual(IDLE_MS);
     expect(await outcome).toBe(
       'Downloading the speech model took too long. Check your connection.',
     );

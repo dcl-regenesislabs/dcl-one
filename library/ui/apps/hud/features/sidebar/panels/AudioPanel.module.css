@@ -1,0 +1,27 @@
+/* The sliders as unity-explorer lays them out: 245 wide from 13px in, starting 8.5px under the
+   title's box, a slider every 56px (46.67 high, 9.33 apart). */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 9.33px;
+  width: 245px;
+  margin: -7.5px 0 0 -3px;
+}
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 46.67px;
+}
+.label {
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: 17px;
+}
+/* the slider's 26px pin stands past its 12px track on both sides */
+.slider {
+  display: flex;
+  align-items: center;
+  height: 27.67px;
+  --slider-rail-track: var(--slider-track-solid);
+}

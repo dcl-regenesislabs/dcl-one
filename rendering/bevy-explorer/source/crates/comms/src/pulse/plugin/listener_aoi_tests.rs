@@ -20,6 +20,7 @@ impl Aoi {
         app.init_resource::<Assets<EntityDefinition>>()
             .add_event::<AssetEvent<EntityDefinition>>()
             .init_resource::<CurrentRealm>()
+            .init_resource::<crate::pulse::grant::PulseListenerGrants>()
             .insert_resource(SceneRealms(HashMap::from_iter([
                 (SCENE.to_owned(), REALM.to_owned()),
                 (OTHER.to_owned(), REALM.to_owned()),
@@ -239,6 +240,48 @@ fn removing_a_scene_drops_its_routing_and_its_transport() {
     assert_eq!(aoi.transported(), [other]);
 }
 
+fn grant() -> pulse::SceneListenerGrant {
+    pulse::SceneListenerGrant {
+        payload: "Decentraland scene listener grant\nExpiration: 2099-01-01T00:00:00Z".to_owned(),
+        signature: "0x00".to_owned(),
+    }
+}
+
+/// With grants required only the granted scene is routed, a moved grant rebuilds the map, and
+/// the per-frame grant bookkeeping in `pump_pulse` does not.
+#[test]
+fn a_required_grant_routes_only_its_scene() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let mut aoi = Aoi::listening();
+    let mut grants = PulseListenerGrants::required();
+    assert!(grants.set(SCENE, grant()));
+    aoi.app.insert_resource(grants);
+    let scene = aoi.context(SCENE, true);
+    let other = aoi.context(OTHER, true);
+    aoi.definition(SCENE, &["0,0"]);
+    aoi.definition(OTHER, &["5,5"]);
+    aoi.update();
+    assert_eq!(aoi.routed(), routes(&[((0, 0), scene)]));
+
+    aoi.mark();
+    aoi.app
+        .world_mut()
+        .resource_mut::<PulseListenerGrants>()
+        .bypass_change_detection()
+        .poll(100.0);
+    aoi.update();
+    assert!(!aoi.rebuilt(), "bookkeeping is not a change");
+
+    {
+        let world = aoi.app.world_mut();
+        let mut grants = world.resource_mut::<PulseListenerGrants>();
+        grants.remove(SCENE);
+        assert!(grants.set(OTHER, grant()));
+    }
+    aoi.update();
+    assert_eq!(aoi.routed(), routes(&[((5, 5), other)]));
+}
+
 const WORLD: &str = "track.dcl.eth";
 
 /// A ring of parcels around `0,0`-`size,size`: every row but the first and last is two runs.
@@ -334,4 +377,36 @@ fn a_realm_without_a_transport_yet_is_not_announced() {
 
     let realms: Vec<String> = aoi.listener().aoi.iter().map(|e| e.realm.clone()).collect();
     assert_eq!(realms, [REALM]);
+}
+
+/// With grants required a world scene keeps its exact rects, which is all its grant admits; the
+/// same scene without a grant is its bounding box.
+#[test]
+fn a_granted_world_scene_is_announced_exactly() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let l_shape = ["0,0", "0,1", "1,0"];
+    let exact = [
+        parcel_rect(IVec2::new(0, 0), IVec2::new(0, 1)),
+        parcel_rect(IVec2::new(1, 0), IVec2::new(1, 0)),
+    ];
+
+    let mut aoi = Aoi::listening();
+    let mut grants = PulseListenerGrants::required();
+    assert!(grants.set(SCENE, grant()));
+    aoi.app.insert_resource(grants);
+    aoi.in_realm(SCENE, WORLD);
+    aoi.context(SCENE, true);
+    aoi.definition(SCENE, &l_shape);
+    aoi.update();
+    assert_eq!(aoi.rects(WORLD), exact);
+
+    let mut aoi = Aoi::listening();
+    aoi.in_realm(SCENE, WORLD);
+    aoi.context(SCENE, true);
+    aoi.definition(SCENE, &l_shape);
+    aoi.update();
+    assert_eq!(
+        aoi.rects(WORLD),
+        [parcel_rect(IVec2::new(0, 0), IVec2::new(1, 1))]
+    );
 }

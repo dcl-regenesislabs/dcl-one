@@ -10,6 +10,7 @@ The one exception is `ui/apps/<app>/`, which holds UI used by a single app
 | `dcl-http/` | API errors, capped bodies, JSON-RPC, outbound client | catalyst, dcl-auth |
 | `dcl-metrics/` | HTTP, WebSocket and service instrumentation, Prometheus exposition | Catalyst services, Pulse, message router |
 | `dcl-livekit-token/` | Offline LiveKit tokens | comms, SDK preview |
+| `dcl-satellite-tiles/` | Satellite map tile paths and their Basis KTX2 to JPEG conversion; inherits nothing from the catalyst workspace, so the Explorer builds it from `library/` alone ([ADR](../docs/adr/2026-12-08-shared-satellite-tiles.md)) | Explorer (`image_processing`), catalyst (`explore`, `/satellite-maps`) |
 | `dcl-scene-authoring/` | Composites, CRDT encoding | scene CLI, scene build |
 | `dcl-scene-build/` | SDK7 scene build, native and WASI | sites, scene CLI tests |
 | `dcl-preview-tunnel{,-protocol}/` | Preview relay and wire types | scene CLI |
@@ -23,4 +24,5 @@ The one exception is `ui/apps/<app>/`, which holds UI used by a single app
 | `explorer-core/` | The Explorer page's core both HUD hosts share: page-engine protocol and generated bindings, drivers, sign-in, shell messaging, analytics, server reads and the host contract; no React ([ADR](../docs/adr/2026-11-10-shared-explorer-hud-ui.md)) | react-web (the Explorer HUD and its bridge scene), the `/play` web host, sites |
 | `ui/` | Shared UI foundations, components, app-specific UI (`apps/<app>/`) and Figma tooling ([standard](../docs/ui-standards.md#shared-ui-libraryui)); the Explorer HUD UI its two hosts share is `apps/hud/`, built on `explorer-core/` ([ADR](../docs/adr/2026-11-10-shared-explorer-hud-ui.md)) | Explorer React HUD (foundations, HUD UI), the `/play` web host and sites (HUD UI); planned: web apps under `apps/` |
 | `vendor/rusty_enet/` | Pinned ENet-CSharp transport source, MIT license and reviewed local patches | Catalyst Pulse, native Bevy Pulse client |
+| `vendor/basisu/` | Pinned Basis Universal transcoder (pure Rust), Apache-2.0 license and reviewed local patches ([ADR](../docs/adr/2026-11-04-vendored-basisu.md)) | Explorer textures (`image_processing`), `dcl-satellite-tiles` |
 | `uuav/` | Native video player: the client crate the Explorer links, the sandboxed `uuav-helper` (FFmpeg 9.1, hardware decode with software fallback) and the Nix-built runtime set (`nix build .#uuav-dist`) ([ADR](../docs/adr/2026-11-03-uuav-native-video.md)) | Explorer (integration to follow) |

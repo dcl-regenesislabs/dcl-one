@@ -77,20 +77,15 @@ pub enum NamesError {
 /// included (57014), a server shutting down or starting (57P01 to 57P03),
 /// or too many connections (53300).
 pub fn transient_fault(e: &sqlx::Error) -> bool {
-    match e {
-        sqlx::Error::Io(_)
-        | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed
-        | sqlx::Error::WorkerCrashed => true,
-        sqlx::Error::Database(d) => d.code().is_some_and(|code| {
-            code.starts_with("08")
-                || matches!(
+    crate::shared::postgres::connection_lost(e)
+        || e.as_database_error()
+            .and_then(|db| db.code())
+            .is_some_and(|code| {
+                matches!(
                     code.as_ref(),
-                    "40001" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03" | "53300"
+                    "40001" | "40P01" | "55P03" | "57014" | "53300"
                 )
-        }),
-        _ => false,
-    }
+            })
 }
 
 /// An answer and the publication it was read under (`None` for a source

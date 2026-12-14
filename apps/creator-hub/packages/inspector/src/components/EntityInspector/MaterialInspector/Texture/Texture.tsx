@@ -7,7 +7,17 @@ import { Container } from '../../../Container';
 import { Dropdown, FileUploadField, TextField } from '../../../ui';
 import { ACCEPTED_FILE_TYPES } from '../../../ui/FileUploadField/types';
 import { isModel, isValidTexture } from './utils';
-import { type Props, Texture, TEXTURE_TYPES, WRAP_MODES, FILTER_MODES } from './types';
+import {
+  type Props,
+  Texture,
+  TEXTURE_TYPES,
+  UI_TEXTURE_TYPE,
+  WRAP_MODES,
+  FILTER_MODES,
+} from './types';
+
+// What a read-only mode selector shows for a mode that the value does not set.
+const UNSET_MODE = 'Unset';
 
 const TextureInspector = withSdk<Props>(({ label, texture, files, getInputProps }) => {
   const videoPlayerOptions = useVideoPlayerOptions();
@@ -40,6 +50,9 @@ const TextureInspector = withSdk<Props>(({ label, texture, files, getInputProps 
 
   const type = getTextureProps('type');
   const isNone = type.value === Texture.TT_NONE;
+  // A uiTexture has no editor: each control is read-only, so no click replaces the value or sets
+  // a mode that the value does not have.
+  const isUiTexture = type.value === Texture.TT_UI_TEXTURE;
 
   return (
     <Container
@@ -51,8 +64,9 @@ const TextureInspector = withSdk<Props>(({ label, texture, files, getInputProps 
       <Block>
         <Dropdown
           label="Type"
-          options={TEXTURE_TYPES}
+          options={isUiTexture ? [...TEXTURE_TYPES, UI_TEXTURE_TYPE] : TEXTURE_TYPES}
           {...type}
+          disabled={isUiTexture}
         />
       </Block>
       {type.value === Texture.TT_TEXTURE && (
@@ -63,24 +77,37 @@ const TextureInspector = withSdk<Props>(({ label, texture, files, getInputProps 
           files={files}
         />
       )}
+      {isUiTexture && (
+        <Block>
+          <TextField
+            label="UI canvas entity"
+            disabled
+            {...getTextureProps('uiCanvasEntity')}
+          />
+        </Block>
+      )}
       {!isNone && (
         <Block>
           <Dropdown
             label="Wrap mode"
             options={WRAP_MODES}
             {...getTextureProps('wrapMode')}
+            disabled={isUiTexture}
+            placeholder={isUiTexture ? UNSET_MODE : undefined}
           />
           <Dropdown
             label="Filter mode"
             options={FILTER_MODES}
             {...getTextureProps('filterMode')}
+            disabled={isUiTexture}
+            placeholder={isUiTexture ? UNSET_MODE : undefined}
           />
         </Block>
       )}
       {type.value === Texture.TT_VIDEO_TEXTURE && videoPlayerOptions.length > 0 ? (
         <Dropdown
           label="Video Source Entity"
-          placeholder="Select a Video Player Entity"
+          placeholder="Select an entity"
           options={videoPlayerOptions}
           value={getTextureProps('videoPlayerEntity').value}
           searchable

@@ -19,7 +19,8 @@ SELECT o.id::text AS order_id,
        GREATEST(0, round(-COALESCE(adj.cents, 0)::numeric / 10, 1)) AS revoked_credits,
        o.error AS failure_reason,
        to_timestamp(o.created_at / 1000.0) AS created_at,
-       to_timestamp(o.updated_at / 1000.0) AS updated_at
+       to_timestamp(o.updated_at / 1000.0) AS updated_at,
+       to_timestamp(p.timestamp / 1000.0) AS paid_at
 FROM stripe_orders o
 LEFT JOIN user_credits p
   ON p.stripe_order_id = o.id::text AND p.credit_source = 'purchase' AND p.denomination = 'USD'

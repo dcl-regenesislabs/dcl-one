@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Avatar } from '../design/Avatar'
 
-// PRIMITIVE: Avatar — a face that fails falls back to the initial and is probed again a few times:
-// a fresh profile's snapshot URL is published before the server has rendered the picture. The
+// PRIMITIVE: Avatar — a face that fails falls back to the initial and is probed again for about 8
+// minutes: a fresh profile's snapshot URL is published before the server has drawn the picture. The
 // failure is shared by URL, so every Avatar showing it comes back together.
 // (The failure store is module state: each test uses its own URLs.)
 class FakeImage {
@@ -52,10 +52,25 @@ describe('Avatar', () => {
     expect(imgs()).toHaveLength(2)
   })
 
+  it('probes after 10, 20 and 40 seconds, then every minute, ten times', () => {
+    render(<Avatar src="https://faces/l.png" name="robtfm" />)
+    fireEvent.error(imgs()[0])
+    for (const wait of [10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000, 60_000, 60_000]) {
+      act(() => vi.advanceTimersByTime(wait - 1))
+      expect(FakeImage.probes).toHaveLength(0)
+      act(() => vi.advanceTimersByTime(1))
+      expect(FakeImage.probes).toHaveLength(1)
+      act(() => FakeImage.probes.shift()!.onerror?.())
+    }
+    act(() => vi.advanceTimersByTime(600_000))
+    expect(FakeImage.probes).toHaveLength(0)
+    expect(screen.getByText('R')).toBeInTheDocument()
+  })
+
   it('gives up after its retries, keeping the initial, and the next Avatar to mount tries again', () => {
     render(<Avatar src="https://faces/b.png" name="robtfm" />)
     fireEvent.error(imgs()[0])
-    for (let attempt = 0; attempt < 5; attempt++) act(() => nextProbe().onerror?.())
+    for (let attempt = 0; attempt < 10; attempt++) act(() => nextProbe().onerror?.())
     act(() => vi.advanceTimersByTime(600_000))
     expect(FakeImage.probes).toHaveLength(0)
     expect(imgs()).toHaveLength(0)
@@ -115,7 +130,7 @@ describe('Avatar', () => {
       expect(imgs()).toHaveLength(1)
       fireEvent.error(imgs()[0])
       // the first retry of a fresh failure, not the fourth of the old one
-      act(() => vi.advanceTimersByTime(2_000))
+      act(() => vi.advanceTimersByTime(10_000))
       expect(FakeImage.probes).toHaveLength(1)
     })
 

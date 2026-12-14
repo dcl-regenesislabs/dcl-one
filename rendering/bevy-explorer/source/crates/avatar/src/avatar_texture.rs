@@ -18,18 +18,14 @@ use bevy_dui::{DuiRegistry, DuiTemplate};
 use collectibles::{urn::CollectibleUrn, Emote};
 use common::{
     sets::SetupSets,
-    sky_preset::LIGHT_UNIT_LUX,
-    structs::{
-        AppConfig, AvatarDynamicState, EmoteCommand, EmoteMask, GraphicsSettings, ShadowlessLight,
-        StageLight,
-    },
+    structs::{AppConfig, AvatarDynamicState, EmoteCommand, EmoteMask, GraphicsSettings},
     util::TryPushChildrenEx,
 };
 use platform::default_camera_components;
 use system_bridge::settings::sync_prepasses;
 use ui_core::ui_actions::{DragData, Dragged, On};
 
-use crate::{AvatarSelection, AvatarShape};
+use crate::{animate::FrozenPose, AvatarSelection, AvatarShape};
 
 pub struct AvatarTexturePlugin;
 
@@ -65,6 +61,9 @@ pub struct BoothInstance {
 pub struct LiveBooths(Vec<Arc<Entity>>);
 
 impl PhotoBooth<'_, '_> {
+    /// A booth with no light of its own: its caller lights the avatar, by the cameras it renders
+    /// with (flat ambient light on them, as the Backpack preview does) or by lights of its own
+    /// on the booth's `render_layers`.
     pub fn spawn_booth(
         &mut self,
         render_layers: RenderLayers,
@@ -128,6 +127,13 @@ impl PhotoBooth<'_, '_> {
 }
 
 impl BoothInstance {
+    /// Hold this booth's avatar in its idle clip at time 0, as production's pictures show it
+    /// (`FrozenPose`). Off unless asked for.
+    pub fn frozen(self, commands: &mut Commands) -> Self {
+        commands.entity(*self.avatar).try_insert(FrozenPose);
+        self
+    }
+
     pub fn image_bundle(&self) -> impl Bundle {
         (
             Node {
@@ -250,37 +256,6 @@ fn add_booth_camera(
         // here
         sync_prepasses(&mut cmds, graphics);
         camera = Some(cmds.id());
-
-        // the key light: avatars are lit by the brightest directional light and the ambient
-        // alone, and a booth has neither the world's sun nor its sky. One light unit lights the
-        // avatar in full, from the spot light's side. A stage light, so the sun's cascades and
-        // the sun readouts leave it alone, and shadowless, so the shadow settings never turn its
-        // shadows on
-        c.spawn((
-            Transform::from_xyz(1.0, 2.0, -1.0).looking_at(Vec3::new(0.0, 1.8, 0.0), Vec3::Y),
-            DirectionalLight {
-                illuminance: LIGHT_UNIT_LUX,
-                color: Color::WHITE,
-                shadows_enabled: false,
-                ..default()
-            },
-            StageLight,
-            ShadowlessLight,
-            render_layers.clone(),
-        ));
-
-        c.spawn((
-            Transform::from_xyz(1.0, 2.0, -1.0).looking_at(Vec3::new(0.0, 1.8, 0.0), Vec3::Z),
-            SpotLight {
-                intensity: 30000.0,
-                color: Color::WHITE,
-                shadows_enabled: false,
-                inner_angle: 0.6,
-                outer_angle: 0.8,
-                ..default()
-            },
-            render_layers.clone(),
-        ));
     });
 
     (avatar_texture, camera.unwrap())

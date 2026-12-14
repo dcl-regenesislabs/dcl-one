@@ -25,4 +25,4 @@ The catalogue accepts upstream asset URLs and router-local poster keys. New even
 
 Clients can submit the upload response URL as given. A configured listener also accepts its own absolute mounted URLs. The node's existing asset handlers determine whether each asset is available. The path mapping does not copy world thumbnails into storage.
 
-Sites pages that use the Explore API receive this projection. Sites direct database reads for place detail and Creator Hub still carry stored image URLs. The `/places` listing uses the destinations API.
+Sites pages that use the Explore API receive this projection. Sites resolves place detail through the Explore API. Creator Hub database reads still carry stored image URLs. The `/places` listing uses the destinations API.

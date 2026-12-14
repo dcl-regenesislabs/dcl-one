@@ -50,6 +50,11 @@ impl DenyList {
         self.url.is_some()
     }
 
+    /// Whether this list reads `url` (unset and empty are the same).
+    pub fn reads(&self, url: Option<&str>) -> bool {
+        self.url.as_deref() == url.filter(|u| !u.is_empty())
+    }
+
     /// Boxed so its awaiters don't re-prove the future `Send`.
     pub fn is_denied<'a>(&'a self, address: &'a str) -> futures::future::BoxFuture<'a, bool> {
         Box::pin(async move {
@@ -198,6 +203,17 @@ mod tests {
         let logs = logs.text();
         assert!(logs.contains("deny list fetch failed, keeping last known list"));
         assert!(!logs.contains(CANARY), "configured URL survived in {logs}");
+    }
+
+    #[test]
+    fn a_list_reads_its_own_url_and_unset_is_empty() {
+        let armed = DenyList::new(Some("https://lists.example/deny".to_string()), http());
+        assert!(armed.reads(Some("https://lists.example/deny")));
+        assert!(!armed.reads(Some("https://lists.example/other")));
+        assert!(!armed.reads(None));
+        let disarmed = DenyList::new(Some(String::new()), http());
+        assert!(disarmed.reads(None) && disarmed.reads(Some("")));
+        assert!(!disarmed.reads(Some("https://lists.example/deny")));
     }
 
     #[tokio::test]

@@ -26,6 +26,11 @@ name = "avatar_render"
 path = "src/bin/avatar_render.rs"
 required-features = ["avatar_render"]
 
+[[bin]]
+name = "satellite_capture"
+path = "src/bin/satellite_capture.rs"
+required-features = ["satellite_capture"]
+
 # to build wasm lib:
 # - copy ./assets to deploy/web/assets
 # - copy ./crates/dcl_js/src/modules to deploy/web/modules
@@ -33,7 +38,7 @@ required-features = ["avatar_render"]
 # - wasm-pack build --target web --out-dir ./deploy/web/engine/pkg --no-default-features --features="livekit,social" (then serve via react-web; see react-web/README.md)
 
 [features]
-default = ["livekit", "ffmpeg", "inspect", "social", "react-hud-cef", "remote"]
+default = ["livekit", "ffmpeg", "social", "react-hud-cef", "remote"]
 # default = ["wasm"]
 console = []
 dcl-assert = ["common/dcl-assert"]
@@ -44,9 +49,9 @@ gen-tests = []
 # diagnostics. They cost every frame even while the profiler records nothing, so release builds
 # leave the feature out: `--features performance-profiler` natively, `build-web.py
 # --performance-profiler` or `WASM_FEATURES=livekit,social,performance-profiler just wasm` on the web.
-performance-profiler = ["bevy/trace"]
-tracy = ["performance-profiler", "bevy/trace_tracy"]
-inspect = ["dcl_deno/inspect", "system_ui/inspect"]
+performance-profiler = ["bevy/trace", "dep:tracing-error"]
+tracy = ["performance-profiler", "bevy/trace_tracy", "dep:tracing-tracy"]
+inspect = ["system_ui/inspect"]
 hot_reload = ["bevy/file_watcher", "bevy/embedded_watcher", "ipfs/hot_reload"]
 livekit = ["comms/livekit", "system_ui/livekit", "ban_block/livekit"]
 ffmpeg = ["av/ffmpeg"]
@@ -63,6 +68,7 @@ headless = ["bevy/configurable_error_handler", "remote"]
 # The avatar renderer's bin and what it needs: media decoding, the scene inspector and the social
 # service client, no HUD.
 avatar_render = ["ffmpeg", "inspect", "social"]
+satellite_capture = []
 # POC: render the react-web HUD via CEF offscreen rendering into an in-engine texture (desktop).
 # The CEF framework loads bundle-relative (Contents/Frameworks) with a dev fallback at
 # ~/.local/share/cef; the render-process helper builds as the sibling binary `decentra-bevy-cef`
@@ -83,11 +89,11 @@ required-features = ["react-hud-cef"]
 [profile.release]
 codegen-units = 1
 
-# Test Suite builds: release settings (no debug assertions or overflow checks), workspace crates at opt-level 1.
+# Test Suite builds: release settings (no debug assertions or overflow checks), workspace crates unoptimized while dependencies keep opt-level 3.
 [profile.ci-test]
 inherits = "release"
 codegen-units = 16
-opt-level = 1
+opt-level = 0
 
 [profile.ci-test.package."*"]
 opt-level = 3
@@ -117,7 +123,10 @@ members = [
   "local-harness/benchmark",
   "local-harness/presence/harness-util",
 ]
-exclude = ["../../../library/vendor/rusty_enet", "vendor/basisu"]
+exclude = [
+  "../../../library/vendor/rusty_enet",
+  "../../../library/vendor/basisu",
+]
 
 [workspace.dependencies]
 analytics = { path = "crates/analytics" }
@@ -140,6 +149,7 @@ dcl_js = { path = "crates/dcl_js" }
 dcl_types = { path = "crates/dcl_types" }
 dcl_deno = { path = "crates/dcl_deno" }
 dcl_deno_ipc = { path = "crates/dcl_deno_ipc" }
+dcl_wasmtime = { path = "crates/dcl_wasmtime" }
 dcl_wasm = { path = "crates/dcl_wasm" }
 dcl_component = { path = "crates/dcl_component" }
 restricted_actions = { path = "crates/restricted_actions" }
@@ -162,7 +172,9 @@ particle_system = { path = "crates/particle_system" }
 livestream_manager = { path = "crates/livestream_manager" }
 media = { path = "crates/media" }
 perf_output = { path = "crates/perf_output" }
+intl_host = { path = "crates/intl_host" }
 pipeline_test = { path = "crates/pipeline_test" }
+scene_host_sandbox = { path = "crates/scene_host_sandbox" }
 test_logging = { path = "crates/test_logging" }
 
 bevy = { version = "0.16.1", default-features = false, features = [
@@ -209,6 +221,9 @@ bevy_platform = { version = "0.16.1", default-features = false, features = [
 ] }
 disqualified = "1.0"
 nonmax = "0.5"
+winit = { version = "0.30", default-features = false }
+# winit's Wayland client library, to try the session before winit does (src/main.rs).
+wayland-client = "0.31"
 wgpu = "24"
 # Match wgpu-hal's ash/windows versions: the GPU memory queries use its native handles.
 ash = { version = "0.38", default-features = false }
@@ -226,7 +241,9 @@ rusty_enet = { path = "../../../library/vendor/rusty_enet", version = "0.4.0" }
 # Basis Universal transcoder for KTX2 (KHR_texture_basisu) textures: pure Rust, so native and web
 # share it. Vendored with local patches that bound sizes read from untrusted files; provenance
 # and the patches live beside it.
-basisu = { path = "vendor/basisu", version = "=0.1.0" }
+basisu = { path = "../../../library/vendor/basisu", version = "=0.1.0" }
+# Satellite map tile paths and their KTX2 to JPEG conversion, shared with the catalyst node.
+dcl-satellite-tiles = { path = "../../../library/dcl-satellite-tiles" }
 # Zstandard decoding of KTX2 levels; the same version and features the vendored basisu uses.
 ruzstd = { version = "0.9.1", default-features = false }
 # enables naga_oil function overrides on non-`virtual` bevy_pbr functions (e.g.
@@ -250,6 +267,8 @@ alloy-rpc-client = { version = "2.4.2", default-features = false }
 
 itertools = "0.14"
 libc = "0.2"
+landlock = "0.4.7"
+seccompiler = "0.5.0"
 tokio = { version = "1.44", features = ["sync", "macros", "rt"] }
 tokio-util = "*"
 bytes = "1"
@@ -261,6 +280,12 @@ hyper = { version = "1", default-features = false, features = [
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 anyhow = "1.0.70"
 thiserror = "2.0"
+tracing-error = "0.2.0"
+tracing-log = "0.2.0"
+tracing-tracy = "0.11.4"
+tracing-wasm = "0.2.1"
+# the layout engine bevy_ui runs scene UI on; a test drives it directly (patched below)
+taffy = "0.7"
 url = "2"
 livekit-signaling = "0.1.7"
 http = "1.4"
@@ -273,6 +298,7 @@ bimap = "0.6.3"
 bitflags = "2"
 emojis = "0.8"
 prost = "0.11.8"
+prost-build = "0.11.8"
 prost-reflect = "0.11"
 clap = "4.6"
 half = "2.4"
@@ -317,6 +343,21 @@ bevy_kira_audio = { version = "=0.23.0", features = [
 bevy_simple_text_input = { version = "=0.11.1", features = ["clipboard"] }
 directories = "6"
 sys-locale = "0.3"
+# `Intl` for a scene in the interpreter guest, native only (crates/intl_host): ICU4X for the
+# locale data, on the 2.2 line, the last with a formatter for every unit, and jiff for time zones
+icu = { version = "~2.2", features = ["unstable"] }
+icu_provider = "2.2"
+fixed_decimal = "0.7"
+writeable = "0.6"
+jiff = "0.2"
+# what runs a scene's wasm on native (crates/dcl_wasmtime)
+wasmtime = { version = "50.0.4", default-features = false, features = [
+  "runtime",
+  "cranelift",
+  "std",
+  "anyhow",
+  "profiling",
+] }
 sysinfo = { version = "0.34.2", default-features = false, features = [
   "system",
 ] }
@@ -351,7 +392,7 @@ deno_webidl = "0.260"
 # localStorage: deno_webstorage 0.163's sqlite store, kept as our own ops
 rusqlite = { version = "0.32", features = ["unlock_notify", "bundled"] }
 # Not on crates.io. The rev is the commit that ../patches/boimp/source.toml names.
-boimp = { git = "https://github.com/decentraland/dcl-one", rev = "fb8df51cf64664a8e3987b0ae585f68d80f4b3ff" }
+boimp = { git = "https://github.com/decentraland/dcl-one", rev = "bb5f22c848ccbb10d87c02dacaf586f447da9586" }
 crc = "3"
 num-traits = "0.2"
 async-compat = "0.2"
@@ -445,7 +486,6 @@ wallet = { workspace = true }
 nft = { workspace = true }
 tween = { workspace = true }
 scene_material = { workspace = true }
-world_ui = { workspace = true }
 collectibles = { workspace = true }
 ban_block = { workspace = true }
 social = { workspace = true }
@@ -491,6 +531,9 @@ chrono = { workspace = true }
 # tracing = { version = "0.1", features = ["release_max_level_info"] }
 tracing = { version = "0.1" }
 tracing-appender = "0.2.3"
+tracing-log = { workspace = true }
+tracing-error = { workspace = true, optional = true }
+tracing-tracy = { workspace = true, optional = true }
 log-panics = { workspace = true }
 libc = { workspace = true }
 
@@ -502,7 +545,6 @@ bevy_simple_text_input = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sysinfo = { workspace = true }
-dcl_deno = { workspace = true }
 dcl_deno_ipc = { workspace = true }
 mimalloc = { workspace = true }
 opener = { workspace = true }
@@ -513,6 +555,15 @@ cef_offscreen = { workspace = true, optional = true }
 # `apple-app-store`, which removes the process memory reading `src/memory.rs` samples.
 bevy = { workspace = true, features = ["sysinfo_plugin"] }
 ash = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The window's Wayland backend, in this package only: the dcl_deno_ipc sidecar is built alone and
+# holds none of it. bevy's `wayland` by itself links libwayland-client; winit's `wayland-dlopen`
+# loads it at run time instead, so each binary of this package starts where the library is absent.
+bevy = { workspace = true, features = ["wayland"] }
+winit = { workspace = true, features = ["wayland-dlopen", "rwh_06"] }
+copypwasmta = { workspace = true }
+wayland-client = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
@@ -535,6 +586,7 @@ uuid = { workspace = true, features = ["js"] }
 dcl_wasm = { workspace = true }
 console_error_panic_hook = "0.1.7"
 log = "0.4"
+tracing-wasm = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true }
@@ -543,7 +595,7 @@ web-fs = { workspace = true }
 async-std = { workspace = true }
 
 [build-dependencies]
-prost-build = "0.11.8"
+prost-build = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
@@ -566,6 +618,10 @@ livekit-signaling = { git = "https://github.com/decentraland/dcl-one", rev = "b2
 # carried on a fork branch off the 0.17.1 tag. not an upstream backport —
 # naga_oil main is 0.22; revisit only if bevy's pinned naga_oil moves.
 naga_oil = { git = "https://github.com/decentraland/dcl-one", rev = "b90aa836dcd1f0226779473c5550e9e04b37f224" }
+# taffy 0.7.7 plus upstream DioxusLabs/taffy#1152: a flex row sized by its content counts a
+# non-shrinking child's negative main-axis margin as a negative length. Drop the patch when bevy
+# moves to taffy >= 0.14.
+taffy = { git = "https://github.com/decentraland/dcl-one", rev = "51faa58a6162f96cbd773cfcf5c4bb29dd3d38d5" }
 # rANS refill never refills on 32-bit targets (wasm32), corrupting every stream
 # whose encoder chose the branchless refill strategy. fix PR'd upstream as
 # reearth/draco-oxide#34; drop these patches when it lands in a release.
@@ -578,12 +634,12 @@ draco-oxide-core = { git = "https://github.com/decentraland/dcl-one", rev = "ffb
 # patch series there (rendering/bevy-explorer/docs/guidelines/bevy-fork.md). The workspace and the
 # ecosystem crates name these six crates by crates.io version; the other subcrates follow from
 # the same checkout as Bevy's path dependencies.
-bevy = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
-bevy_ecs = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
-bevy_math = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
-bevy_color = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
-bevy_transform = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
-bevy_platform = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
+bevy = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
+bevy_ecs = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
+bevy_math = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
+bevy_color = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
+bevy_transform = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
+bevy_platform = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
 
 ffmpeg-next = { git = "https://github.com/decentraland/dcl-one", rev = "0a8f3cf998262fc4749fb7c86eea93b48f0b8254" }
 parry3d-f64 = { git = "https://github.com/decentraland/dcl-one", rev = "2943100ea8674045ee96e67e3805578aea31fed4" }
@@ -609,17 +665,17 @@ bevy_console = { git = "https://github.com/decentraland/dcl-one", rev = "62b94f3
 bevy_ecss = { git = "https://github.com/decentraland/dcl-one", rev = "da37b8fbfd7d2561257254f4ae9370ca33a71acb" }
 bevy_kira_audio = { git = "https://github.com/decentraland/dcl-one", rev = "343c72eb0e0e4b232aea96a4f5210209d06e113b" }
 bevy_simple_text_input = { git = "https://github.com/decentraland/dcl-one", rev = "0cc0431d0a0e851ca5297033bb992aae70053a9b" }
-copypwasmta = { git = "https://github.com/decentraland/dcl-one", rev = "b56757323a5f73eb4a373fef69c4e840f76f98f2" }
+copypwasmta = { git = "https://github.com/decentraland/dcl-one", rev = "b12a199f1848ee22054d4e0aa7b5dd33a3c60cf7" }
 opener = { git = "https://github.com/decentraland/dcl-one", rev = "9fec930b69093f45e4a75e21d8a51d864639dc62" }
 
 # The manifests of bevy_dui, bevy_ecss, bevy_simple_text_input and boimp name three former forks
 # by git. These entries point them at the same commits. With Cargo.lock present Cargo does not
 # read those repositories; a resolve without Cargo.lock reads each branch once.
 [patch."https://github.com/robtfm/bevy"]
-bevy = { git = "https://github.com/decentraland/dcl-one", rev = "20efb877c79578ee591581660321fe0866926196" }
+bevy = { git = "https://github.com/decentraland/dcl-one", rev = "6895661db2d18f1cded7647204a4f0563ebb66bc" }
 
 [patch."https://github.com/robtfm/bevy_ecss"]
 bevy_ecss = { git = "https://github.com/decentraland/dcl-one", rev = "da37b8fbfd7d2561257254f4ae9370ca33a71acb" }
 
 [patch."https://github.com/robtfm/copypwasmta"]
-copypwasmta = { git = "https://github.com/decentraland/dcl-one", rev = "b56757323a5f73eb4a373fef69c4e840f76f98f2" }
+copypwasmta = { git = "https://github.com/decentraland/dcl-one", rev = "b12a199f1848ee22054d4e0aa7b5dd33a3c60cf7" }

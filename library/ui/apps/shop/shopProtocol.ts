@@ -9,7 +9,7 @@
 // of operations (events and shop.status alike) goes through parseOperationEvent, which refuses a mix of the
 // two. A HUD built before NAMEs reads `items: []` as no operation at all and drops it.
 
-import { ADDRESS, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine } from '@shop/cart/lines'
+import { ADDRESS, CART_STAMP, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine } from '@shop/cart/lines'
 import { NAME_MAX_LENGTH, NAME_MIN_LENGTH } from '@shop/names/name'
 import { ShellError } from '@explorer-core/lib/shellReply'
 
@@ -17,6 +17,7 @@ import { ShellError } from '@explorer-core/lib/shellReply'
 export { ADDRESS, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine }
 
 export const SHOP_PROTOCOL = 1
+export const SHOP_NAME_JOURNAL_DAMAGED = 'shop.nameJournalDamaged'
 
 /** The methods the shell answers (`shellRequest`). */
 export const SHOP_METHODS = {
@@ -24,6 +25,7 @@ export const SHOP_METHODS = {
   balance: 'shop.balance',
   buy: 'shop.buy',
   buyName: 'shop.buyName',
+  nameStatus: 'shop.nameStatus',
   status: 'shop.status',
   /** `{ v, operation }`: a mixed checkout's part left the cart, on a durable marker (its `cartReceipt`). */
   cartApplied: 'shop.cartApplied',
@@ -76,6 +78,8 @@ export interface ShopCapabilities {
   credits: boolean
   /** How the shell buys a NAME here (shop.buyName); absent where it doesn't. */
   namesMode?: ShopNamesMode
+  /** Ethereum mainnet direct wallet registration, advertised only for a qualified sender. */
+  nameEthereumMana?: true
   reason?: 'signedOut' | 'guest' | 'noWallet'
   /**
    * Whether the login may use the Marketplace (resales, bids, NAME offers): a web3 wallet that is how the account
@@ -88,6 +92,12 @@ export interface ShopCapabilities {
    */
   mana?: boolean
   /**
+   * Whether this managed (web2) buyer is shown MANA while it holds some: the same rule as `mana`, for an account the HUD
+   * then shows MANA to while the header's MANA (shop.balance `mana: true`) is above zero. The shell's purchase dialog reads
+   * the balance again itself. Absent means not.
+   */
+  manaWhenHeld?: boolean
+  /**
    * Whether this shell's refusals carry a code (lib/shellReply), so the HUD tells a busy shell by SHOP_BUSY alone.
    * Absent from a shell from before codes, which says busy in LEGACY_SHOP_BUSY_MESSAGE's words only.
    */
@@ -97,6 +107,28 @@ export interface ShopCapabilities {
    * and shop.cartResolved for them. Absent: it delivers none, and the HUD says nothing of receipts in its requests.
    */
   cartReceipts?: boolean
+  /**
+   * It buys a cart only at the stamp of the cart the HUD read its lines from (shop.buy's `cartStamp`), and refuses a cart
+   * request without one. Absent: the HUD sends none.
+   */
+  cartStamp?: boolean
+}
+
+/**
+ * `shop.balance`'s params. `mana: false`: the Credits alone (ShopBalance with no `mana`), never waiting on the chain: the
+ * HUD's Credits counter, the lobby and the Shop header's Credits. `mana: true`: the Shop header's MANA alone
+ * (ShopManaBalance), read from the chain without the Credits, so neither waits on nor fails with the other; the shell
+ * loads the Shop's code to answer it. No params: a HUD from before them, answered as it was then (ShopBalance, with its
+ * `mana` where MANA pays here).
+ */
+export interface ShopBalanceParams {
+  mana?: boolean
+}
+
+/** What MANA a `shop.balance` request asks for (ShopBalanceParams): `header`, `none`, or `legacy` (no params). */
+export function balanceManaAsk(params: unknown): 'header' | 'none' | 'legacy' {
+  const mana = typeof params === 'object' && params !== null ? (params as ShopBalanceParams).mana : undefined
+  return mana === true ? 'header' : mana === false ? 'none' : 'legacy'
 }
 
 export interface ShopBalance {
@@ -105,11 +137,24 @@ export interface ShopBalance {
   credits: number
   /**
    * The MANA the buyer holds on the chain the Shop settles on, in wei as a decimal string, for a buyer shown paying
-   * in MANA (capabilities' `mana`). Absent for any other buyer, and when it couldn't be read in time.
+   * in MANA (capabilities' `mana`), to a request with no params (ShopBalanceParams). Absent for any other buyer or
+   * request, and when it couldn't be read in time.
    */
   mana?: string
 }
 
+/**
+ * `shop.balance`'s answer to the Shop header's MANA read (ShopBalanceParams' `mana: true`): the MANA a buyer signed in
+ * with a self-custody wallet holds, whether or not MANA pays here (capabilities' `mana`), in wei as decimal strings. Each
+ * is absent for any other buyer, and when it couldn't be read in time.
+ */
+export interface ShopManaBalance {
+  v: typeof SHOP_PROTOCOL
+  /** On the chain the Shop settles on. */
+  mana?: string
+  /** On Ethereum (a NAME's and a LAND's currency). */
+  ethereumMana?: string
+}
 
 export interface ShopBuyRequest {
   v: typeof SHOP_PROTOCOL
@@ -123,21 +168,30 @@ export interface ShopBuyRequest {
    * `cartReceipts`): a shell may offer Credits and MANA together for a cart only to a HUD that says so.
    */
   receipts?: true
+  /**
+   * The stamp of the cart record the lines were read from (InWorldCart.checkoutSnapshot), on a cart request to a shell whose
+   * capabilities say `cartStamp`: it buys only while the cart is still at it.
+   */
+  cartStamp?: string
   /** How BUY was pressed, so the dialog rings its first focus only for the keyboard. Cosmetic. */
   input?: 'pointer' | 'keyboard'
 }
 
-/** BUY NAME: the NAME to register, paid in Credits. */
-export interface ShopBuyNameRequest {
+/** The testnet Credits rehearsal or direct Ethereum MANA registration. */
+export type ShopBuyNameRequest = {
   v: typeof SHOP_PROTOCOL
   /** 2 to 15 ASCII letters or digits, as typed. */
   name: string
-  method: 'credits'
-  /** The mode the shell's capabilities said. It decides nothing: the shell refuses a request whose mode isn't its own. */
-  mode: ShopNamesMode
   /** How CLAIM NAME was pressed. Cosmetic. */
   input?: 'pointer' | 'keyboard'
-}
+} & ({ method: 'credits'; mode: 'simulation' } | {
+  method: 'mana'
+  mode: 'live'
+  /** An existing live operation to reopen by its ID (the HUD's check of an ended checkout it allowed on the web). */
+  operation?: string
+  /** The HUD's ID for this CLAIM NAME: a Credits pick in the review it opens carries it back, however late. */
+  claim?: string
+})
 
 /**
  * reviewing: the dialog is open (loading, confirming, or short of credits); processing: signing or
@@ -184,6 +238,9 @@ export interface ShopItemOperation extends ShopOperationBase {
   cartReceipt?: ShopCartReceipt
   /** The buyer left its success dialog for the Backpack. */
   next?: 'backpack'
+  /** Ended (cancelled or failed) because the buyer started it again from its dialog (TRY AGAIN, a changed price): the
+   *  operation that carries it on, which the dialog shows next. */
+  restartedAs?: string
   name?: undefined
   mode?: undefined
 }
@@ -193,12 +250,20 @@ export interface ShopNameOperation extends ShopOperationBase {
   /** None: a NAME's operation buys no items. */
   items: []
   name: string
+  /** `label`: an ended mainnet checkout, still followed, holds only its own NAME. */
+  hold?: 'label'
+  /** `web`: on a `label` hold, the buyer allowed buying that NAME on the web meanwhile. */
+  retry?: 'web'
   mode: ShopNamesMode
   /**
    * What the buyer chose from its success dialog: a registered NAME (`live`) to wear as the avatar's name
    * (`assignName`), or a rehearsed one (`simulation`) to see over the avatar here, saved nowhere (`previewName`).
+   * `credits`: a mainnet NAME's review ended for Credits (picked, or the only way that pays), which the HUD buys as it
+   * buys a NAME with Credits.
    */
-  next?: 'assignName' | 'previewName'
+  next?: 'assignName' | 'previewName' | 'credits'
+  /** With `next: 'credits'`: the HUD's claim (shop.buyName's `claim`) whose review ended for Credits. */
+  claim?: string
   cart?: undefined
 }
 
@@ -240,7 +305,7 @@ export function parseLines(value: unknown): ShopLine[] | null {
 export function parseBuyRequest(params: unknown): ShopBuyRequest {
   const p = object(params)
   if (!p) throw new Error('bad shop.buy request')
-  const extra = Object.keys(p).filter((k) => !['v', 'items', 'method', 'cart', 'receipts', 'input'].includes(k))
+  const extra = Object.keys(p).filter((k) => !['v', 'items', 'method', 'cart', 'receipts', 'cartStamp', 'input'].includes(k))
   if (extra.length > 0) throw new Error(`unexpected shop.buy fields: ${extra.join(', ')}`)
   if (p.v !== SHOP_PROTOCOL) throw new Error('unsupported shop protocol version')
   const items = parseLines(p.items)
@@ -248,10 +313,21 @@ export function parseBuyRequest(params: unknown): ShopBuyRequest {
   if (p.method !== 'credits') throw new Error('unsupported shop.buy method')
   if (p.cart !== undefined && p.cart !== true) throw new Error('bad shop.buy cart')
   if (p.receipts !== undefined && p.receipts !== true) throw new Error('bad shop.buy receipts')
+  if (p.cartStamp !== undefined && (typeof p.cartStamp !== 'string' || !CART_STAMP.test(p.cartStamp) || p.cart !== true)) throw new Error('bad shop.buy cartStamp')
   if (p.input !== undefined && p.input !== 'pointer' && p.input !== 'keyboard') throw new Error('bad shop.buy input')
   const input = p.input as ShopBuyRequest['input']
-  return { v: SHOP_PROTOCOL, items, method: 'credits', ...(p.cart ? { cart: true as const } : {}), ...(p.receipts ? { receipts: true as const } : {}), ...(input ? { input } : {}) }
+  return {
+    v: SHOP_PROTOCOL,
+    items,
+    method: 'credits',
+    ...(p.cart ? { cart: true as const } : {}),
+    ...(p.receipts ? { receipts: true as const } : {}),
+    ...(typeof p.cartStamp === 'string' ? { cartStamp: p.cartStamp } : {}),
+    ...(input ? { input } : {})
+  }
 }
+
+/** A cart's stamp as a buy request carries it: a random id. */
 
 const isNamesMode = (value: unknown): value is ShopNamesMode => (NAMES_MODES as readonly unknown[]).includes(value)
 
@@ -259,18 +335,22 @@ const isNamesMode = (value: unknown): value is ShopNamesMode => (NAMES_MODES as 
  * The HUD's BUY NAME request, or a thrown error naming what is wrong with it. Unknown fields are refused,
  * and nothing in it decides the purchase: the price, the buyer and what is called are the shell's own.
  */
+const UUID_V4ISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
 export function parseBuyNameRequest(params: unknown): ShopBuyNameRequest {
   const p = object(params)
   if (!p) throw new Error('bad shop.buyName request')
-  const extra = Object.keys(p).filter((k) => !['v', 'name', 'method', 'mode', 'input'].includes(k))
+  const extra = Object.keys(p).filter((k) => !['v', 'name', 'method', 'mode', 'input', 'operation', 'claim'].includes(k))
   if (extra.length > 0) throw new Error(`unexpected shop.buyName fields: ${extra.join(', ')}`)
   if (p.v !== SHOP_PROTOCOL) throw new Error('unsupported shop protocol version')
   if (typeof p.name !== 'string' || !NAME.test(p.name)) throw new Error('bad shop.buyName name')
-  if (p.method !== 'credits') throw new Error('unsupported shop.buyName method')
-  if (!isNamesMode(p.mode)) throw new Error('bad shop.buyName mode')
   if (p.input !== undefined && p.input !== 'pointer' && p.input !== 'keyboard') throw new Error('bad shop.buyName input')
-  const input = p.input as ShopBuyNameRequest['input']
-  return { v: SHOP_PROTOCOL, name: p.name, method: 'credits', mode: p.mode, ...(input ? { input } : {}) }
+  const base = { v: SHOP_PROTOCOL as typeof SHOP_PROTOCOL, name: p.name, ...(p.input ? { input: p.input as ShopBuyNameRequest['input'] } : {}) }
+  if (p.operation !== undefined && (p.method !== 'mana' || typeof p.operation !== 'string' || !UUID_V4ISH.test(p.operation))) throw new Error('bad shop.buyName operation')
+  if (p.claim !== undefined && (p.method !== 'mana' || p.operation !== undefined || typeof p.claim !== 'string' || !UUID_V4ISH.test(p.claim))) throw new Error('bad shop.buyName claim')
+  if (p.method === 'credits' && p.mode === 'simulation') return { ...base, method: 'credits', mode: 'simulation' }
+  if (p.method === 'mana' && p.mode === 'live') return { ...base, method: 'mana', mode: 'live', ...(p.operation !== undefined ? { operation: p.operation as string } : {}), ...(p.claim !== undefined ? { claim: p.claim as string } : {}) }
+  throw new Error('unsupported shop.buyName method or mode')
 }
 
 /** `{ v, operation }` for shop.cartApplied and shop.cartResolved: the operation id, or a thrown error. */
@@ -307,25 +387,28 @@ function parseCartReceipt(
   return { buyer: enclosing.buyer, operation: enclosing.operation, items, boughtAt: r.boughtAt, acked: r.acked, auto: r.auto }
 }
 
+/** An operation's id, as the shell makes them. */
+const OPERATION_ID = /^[0-9a-f-]{8,64}$/
+
 /** `{ operation }` for shop.status. */
 export function parseOperationRef(params: unknown): string {
   const p = object(params)
   const id = p?.operation
-  if (typeof id !== 'string' || !/^[0-9a-f-]{8,64}$/.test(id)) throw new Error('bad shop.status request')
+  if (typeof id !== 'string' || !OPERATION_ID.test(id)) throw new Error('bad shop.status request')
   return id
 }
 
 /**
  * A shell event (or one of shop.status's operations, given the event's `type`) the HUD can trust the shape
  * of; the source and origin are checked by onShellMessage. Exactly one of two variants, or null:
- * - items: at least one line, no `name` or `mode`, `cart` only as true, and `next: 'backpack'` only once
- *   it succeeded;
+ * - items: at least one line, no `name` or `mode`, `cart` only as true, `next: 'backpack'` only once
+ *   it succeeded, and `restartedAs` (another operation's id) only once it was cancelled or failed;
  * - a NAME: a valid NAME, `items: []`, no `cart`, an explicit mode, no transaction for a simulation, and
  *   `next` only once it succeeded: `assignName` for a live NAME, `previewName` for a simulated one.
  */
 export function parseOperationEvent(message: Record<string, unknown>): ShopOperation | null {
   if (message.type !== SHOP_EVENT || message.v !== SHOP_PROTOCOL) return null
-  const { operation, buyer, state, items, name, mode, cart, next, txHash, cartReceipt } = message
+  const { operation, buyer, state, items, name, mode, cart, next, txHash, cartReceipt, restartedAs } = message
   if (typeof operation !== 'string' || typeof state !== 'string' || !(OPERATION_STATES as readonly string[]).includes(state)) return null
   if (buyer !== null && (typeof buyer !== 'string' || !ADDRESS.test(buyer))) return null
   if (txHash !== undefined && txHash !== null && typeof txHash !== 'string') return null
@@ -337,19 +420,34 @@ export function parseOperationEvent(message: Record<string, unknown>): ShopOpera
     state: state as ShopOperationState,
     ...(txHash !== undefined ? { txHash: txHash as string | null } : {})
   }
+  const hold = message.hold
+  if (hold !== undefined && (hold !== 'label' || typeof name !== 'string' || mode !== 'live' || state !== 'pending' || !buyer)) return null
+  const retry = message.retry
+  if (retry !== undefined && (retry !== 'web' || hold !== 'label')) return null
+  const claim = message.claim
+  if (claim !== undefined && (next !== 'credits' || typeof claim !== 'string' || !UUID_V4ISH.test(claim))) return null
   const succeeded = state === 'succeeded'
   if (name === undefined) {
     if (mode !== undefined) return null
     const lines = parseLines(items)
     if (!lines) return null
     if (next !== undefined && !(next === 'backpack' && succeeded)) return null
+    if (restartedAs !== undefined && (typeof restartedAs !== 'string' || !OPERATION_ID.test(restartedAs) || restartedAs === operation || (state !== 'cancelled' && state !== 'failed'))) return null
     // A mixed checkout's part leaves the cart by its receipt alone, never as a cart purchase too.
     const receipt = cartReceipt === undefined ? undefined : cart === undefined ? parseCartReceipt(cartReceipt, { ...base, items: lines }) : null
     if (receipt === null) return null
-    return { ...base, items: lines, ...(cart ? { cart: true as const } : {}), ...(receipt ? { cartReceipt: receipt } : {}), ...(next ? { next: 'backpack' as const } : {}) }
+    return {
+      ...base,
+      items: lines,
+      ...(cart ? { cart: true as const } : {}),
+      ...(receipt ? { cartReceipt: receipt } : {}),
+      ...(next ? { next: 'backpack' as const } : {}),
+      ...(restartedAs !== undefined ? { restartedAs: restartedAs as string } : {})
+    }
   }
-  if (typeof name !== 'string' || !NAME.test(name) || !Array.isArray(items) || items.length !== 0 || cart !== undefined || cartReceipt !== undefined || !isNamesMode(mode)) return null
+  if (typeof name !== 'string' || !NAME.test(name) || !Array.isArray(items) || items.length !== 0 || cart !== undefined || cartReceipt !== undefined || restartedAs !== undefined || !isNamesMode(mode)) return null
   if (mode === 'simulation' && typeof txHash === 'string') return null
-  if (next !== undefined && !(succeeded && ((mode === 'live' && next === 'assignName') || (mode === 'simulation' && next === 'previewName')))) return null
-  return { ...base, items: [], name, mode, ...(next ? { next: next as ShopNameOperation['next'] } : {}) }
+  if (next !== undefined && !(succeeded && ((mode === 'live' && next === 'assignName') || (mode === 'simulation' && next === 'previewName'))) &&
+      !(mode === 'live' && state === 'cancelled' && next === 'credits')) return null
+  return { ...base, items: [], name, mode, ...(hold ? { hold } : {}), ...(retry ? { retry } : {}), ...(claim ? { claim } : {}), ...(next ? { next: next as ShopNameOperation['next'] } : {}) }
 }

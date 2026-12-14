@@ -19,8 +19,8 @@ use sqlx::Row;
 
 use super::admin::RequireAdmin;
 use crate::SharedState;
-use crate::rate::WindowLimiter;
 use crate::shared::errors::{ApiData, ApiDataTotal, ApiError};
+use crate::shared::fleet_limit::FleetLimiter;
 
 /// `POST /api/report` takes a small JSON request or a signed envelope.
 pub const REPORT_BODY_LIMIT: usize = 16 << 10;
@@ -29,8 +29,27 @@ pub const UPLOAD_BODY_LIMIT: usize = 64 << 10;
 const REPORTS_PER_WALLET_PER_HOUR: u32 = 20;
 const REPORTS_PER_NETWORK_PER_HOUR: u32 = 60;
 
-static REPORTS: std::sync::LazyLock<WindowLimiter> =
-    std::sync::LazyLock::new(|| WindowLimiter::new(std::time::Duration::from_secs(3600), 100_000));
+const REPORT_WINDOW: std::time::Duration = std::time::Duration::from_secs(3600);
+/// Each key the process's own tier keeps exactly; past it keys share buckets.
+const REPORT_KEYS: usize = 100_000;
+
+/// One budget per wallet and one per network for the node.
+static REPORTS_OF_WALLET: std::sync::LazyLock<FleetLimiter> = std::sync::LazyLock::new(|| {
+    FleetLimiter::new(
+        "explore.place_reports_wallet",
+        REPORTS_PER_WALLET_PER_HOUR,
+        REPORT_WINDOW,
+    )
+    .with_max_buckets(REPORT_KEYS)
+});
+static REPORTS_OF_NETWORK: std::sync::LazyLock<FleetLimiter> = std::sync::LazyLock::new(|| {
+    FleetLimiter::new(
+        "explore.place_reports_network",
+        REPORTS_PER_NETWORK_PER_HOUR,
+        REPORT_WINDOW,
+    )
+    .with_max_buckets(REPORT_KEYS)
+});
 
 /// The network a report comes from, IPv6 by its /64, when the address names
 /// one client: a trusted proxy's `X-Real-IP` or a public peer. An untrusted
@@ -87,19 +106,28 @@ fn warn_untrusted_proxy_once(peer: std::net::IpAddr, warned: &std::sync::atomic:
 }
 
 /// Counts one report against the reporter and its network (when known), or
-/// none of them; 429 past any limit.
-fn admit_report(reporter: &str, source: Option<&str>) -> Result<(), ApiError> {
-    let wallet = format!("w:{}", reporter.to_ascii_lowercase());
-    let network = source.map(|s| format!("ip:{s}"));
-    let mut keys = vec![(wallet.as_str(), REPORTS_PER_WALLET_PER_HOUR)];
-    if let Some(network) = network.as_deref() {
-        keys.push((network, REPORTS_PER_NETWORK_PER_HOUR));
+/// none of them; 429 past any limit. The two spends are separate statements,
+/// wallet first: between a network's refusal and the refund, the wallet is
+/// one report short, which only a concurrent report signed by that same
+/// wallet can meet. Network first would lend a refused wallet's report to
+/// its network for that moment and could refuse another wallet behind it.
+async fn admit_report(
+    pool: &sqlx::PgPool,
+    reporter: &str,
+    source: Option<&str>,
+) -> Result<(), ApiError> {
+    let refused = || ApiError::http(429, "too many reports, retry later");
+    let wallet = REPORTS_OF_WALLET
+        .reserve(pool, reporter, 1)
+        .await
+        .map_err(|_| refused())?;
+    if let Some(network) = source
+        && !REPORTS_OF_NETWORK.allow(pool, network).await
+    {
+        wallet.refund(pool).await;
+        return Err(refused());
     }
-    if REPORTS.try_acquire(&keys) {
-        Ok(())
-    } else {
-        Err(ApiError::http(429, "too many reports, retry later"))
-    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,7 +244,7 @@ pub async fn post_report(
     {
         return Err(ApiError::not_found(format!("Not found place \"{id}\"")));
     }
-    admit_report(&reporter, source.as_deref())?;
+    admit_report(&state.pool, &reporter, source.as_deref()).await?;
     let now = Utc::now();
     let filename = report_filename(&reporter, now.timestamp());
     let token = format!("{:032x}", rand::random::<u128>());
@@ -258,7 +286,7 @@ async fn fed_report(
             "Not found place \"{place_id}\""
         )));
     }
-    admit_report(&signer, source)?;
+    admit_report(&state.pool, &signer, source).await?;
     let hash = signed.signature_hash();
     let reason = serde_json::to_value(signed.message.reason).unwrap_or_else(|_| json!("other"));
     let logged =
@@ -475,38 +503,91 @@ pub async fn resolve_report(
 mod tests {
     use super::*;
 
-    /// The old key (`Report/routes.ts:33-37`): the signer's last eight hex
-    /// characters lowercased, the request second in lowercase hex, `.json`
-    /// (fixture report.post.signed_user); the random suffix is this node's.
-    #[test]
-    fn a_reporter_is_limited_per_hour_and_others_are_not() {
-        let wallet = "0xrate-limit-test-wallet";
+    /// A wallet or a network no other test, and no earlier run on this
+    /// database, has spent: the buckets are the database's.
+    fn fresh(what: &str) -> String {
+        format!("{what}-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    #[tokio::test]
+    async fn a_reporter_is_limited_per_hour_and_others_are_not() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            eprintln!("SKIP: place report limits need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let (wallet, other) = (fresh("0xwallet"), fresh("0xwallet"));
+        let (first, second) = (fresh("net"), fresh("net"));
         for _ in 0..REPORTS_PER_WALLET_PER_HOUR {
-            assert!(admit_report(wallet, Some("198.51.100.200")).is_ok());
+            assert!(admit_report(&pool, &wallet, Some(&first)).await.is_ok());
         }
         assert_eq!(
-            admit_report(wallet, Some("198.51.100.201"))
+            admit_report(&pool, &wallet, Some(&second))
+                .await
                 .unwrap_err()
                 .status(),
             429,
             "a wallet is limited on every network"
         );
-        assert!(admit_report("0xrate-limit-test-other", Some("198.51.100.201")).is_ok());
+        assert!(admit_report(&pool, &other, Some(&second)).await.is_ok());
     }
 
-    #[test]
-    fn a_network_is_limited_without_spending_the_wallets_it_refuses() {
-        let network = "198.51.100.210";
-        for i in 0..REPORTS_PER_NETWORK_PER_HOUR {
-            assert!(admit_report(&format!("0xnet-test-{i}"), Some(network)).is_ok());
+    #[tokio::test]
+    async fn a_network_is_limited_without_spending_the_wallets_it_refuses() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            eprintln!("SKIP: place report limits need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let (network, elsewhere) = (fresh("net"), fresh("net"));
+        for _ in 0..REPORTS_PER_NETWORK_PER_HOUR {
+            assert!(
+                admit_report(&pool, &fresh("0xwallet"), Some(&network))
+                    .await
+                    .is_ok()
+            );
         }
-        let late = "0xnet-test-late";
-        assert_eq!(admit_report(late, Some(network)).unwrap_err().status(), 429);
+        let late = fresh("0xwallet");
+        assert_eq!(
+            admit_report(&pool, &late, Some(&network))
+                .await
+                .unwrap_err()
+                .status(),
+            429
+        );
         for _ in 0..REPORTS_PER_WALLET_PER_HOUR {
             assert!(
-                admit_report(late, Some("198.51.100.211")).is_ok(),
+                admit_report(&pool, &late, Some(&elsewhere)).await.is_ok(),
                 "the refused report did not count against the wallet"
             );
+        }
+    }
+
+    /// Two processes over one database give a wallet and a network one
+    /// budget each between them: each limiter here stands for a process's own.
+    #[tokio::test]
+    async fn two_processes_share_one_report_budget() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            eprintln!("SKIP: place report limits need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        for (scope, budget) in [
+            ("explore.place_reports_wallet", REPORTS_PER_WALLET_PER_HOUR),
+            (
+                "explore.place_reports_network",
+                REPORTS_PER_NETWORK_PER_HOUR,
+            ),
+        ] {
+            let processes = [
+                FleetLimiter::new(scope, budget, REPORT_WINDOW),
+                FleetLimiter::new(scope, budget, REPORT_WINDOW),
+            ];
+            let key = fresh("shared");
+            let mut admitted = 0;
+            for attempt in 0..(2 * budget as usize) {
+                if processes[attempt % 2].allow(&pool, &key).await {
+                    admitted += 1;
+                }
+            }
+            assert_eq!(admitted, budget, "{scope}: the hour's budget, not twice it");
         }
     }
 
@@ -556,21 +637,34 @@ mod tests {
         assert_eq!(report_source(&headers, None, &[]), None);
     }
 
-    #[test]
-    fn reports_without_a_network_are_limited_per_wallet_only() {
-        for i in 0..(REPORTS_PER_NETWORK_PER_HOUR + 5) {
+    #[tokio::test]
+    async fn reports_without_a_network_are_limited_per_wallet_only() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            eprintln!("SKIP: place report limits need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        for _ in 0..(REPORTS_PER_NETWORK_PER_HOUR + 5) {
             assert!(
-                admit_report(&format!("0xno-network-{i}"), None).is_ok(),
+                admit_report(&pool, &fresh("0xwallet"), None).await.is_ok(),
                 "no shared bucket for unknown networks"
             );
         }
-        let wallet = "0xno-network-wallet";
+        let wallet = fresh("0xwallet");
         for _ in 0..REPORTS_PER_WALLET_PER_HOUR {
-            assert!(admit_report(wallet, None).is_ok());
+            assert!(admit_report(&pool, &wallet, None).await.is_ok());
         }
-        assert_eq!(admit_report(wallet, None).unwrap_err().status(), 429);
+        assert_eq!(
+            admit_report(&pool, &wallet, None)
+                .await
+                .unwrap_err()
+                .status(),
+            429
+        );
     }
 
+    /// The old key (`Report/routes.ts:33-37`): the signer's last eight hex
+    /// characters lowercased, the request second in lowercase hex, `.json`
+    /// (fixture report.post.signed_user); the random suffix is this node's.
     #[test]
     fn filename_keeps_upstream_prefix() {
         let f = report_filename("0x1234567890ABCDEF1234567890abcdef12345678", 0x6500_0000);

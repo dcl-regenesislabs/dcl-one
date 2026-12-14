@@ -1624,6 +1624,11 @@ async fn keyset_pages_walk_the_offset_order_and_end_with_none() {
     }
     assert_eq!(walked, by_offset, "the keyset walk is the offset order");
     assert_eq!(pages, 3, "2 + 2 + 1: the short last page ends the walk");
+    let exact = db
+        .get_user_images_page(&a, &Page::After(None), 5, true)
+        .await
+        .unwrap();
+    assert_eq!((exact.images.len(), exact.next), (5, Some(None)));
     let p = db
         .get_user_images_page(&a, &Page::After(None), 0, true)
         .await

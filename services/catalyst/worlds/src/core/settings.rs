@@ -271,7 +271,7 @@ pub async fn update_world_settings(
             input.thumbnail_hash = Some(crate::auth::hash_bytes_v1(&bytes));
             (state.storage.as_ref(), bytes::Bytes::from(bytes))
         });
-        // The two spawn refusals are the store's only 400s: upstream's `ValidationError`s.
+        // Validation refusals use the settings error envelope.
         let (settings, _old_spawn) = store::update_world_settings(&state.pool, &world, &signer, holder.as_ref(), &input, thumbnail)
             .await
             .map_err(|e| match e.is_bad_request() {

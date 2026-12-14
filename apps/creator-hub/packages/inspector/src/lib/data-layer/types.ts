@@ -9,6 +9,8 @@ export type FileSystemInterface = {
   join: (...paths: string[]) => string;
   existFile: (filePath: string) => Promise<boolean>;
   readFile: (filePath: string) => Promise<Buffer>;
+  /** Up to `length` bytes from `offset`; optional, so hosts without a partial read still fit. */
+  readFileRange?: (filePath: string, offset: number, length: number) => Promise<Buffer>;
   writeFile: (filePath: string, content: Buffer) => Promise<void>;
   readdir: (dirPath: string) => Promise<{ name: string; isDirectory: boolean }[]>;
   rm: (filePath: string) => Promise<void>;

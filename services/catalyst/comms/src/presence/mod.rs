@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
+use uuid::Uuid;
 
 mod recovery;
 pub use recovery::RecoveryFailure;
@@ -22,7 +23,7 @@ pub use recovery::RecoveryFailure;
 mod recovery_tests;
 
 pub(crate) const PUBLIC_TTL: Duration = Duration::from_secs(90);
-const ADMISSION_TTL: Duration = Duration::from_secs(5);
+pub(crate) const ADMISSION_TTL: Duration = Duration::from_secs(5);
 const AUTHORITATIVE_SERVER_IDENTITY: &str = "authoritative-server";
 
 #[derive(Debug, Clone, Copy)]
@@ -108,6 +109,18 @@ struct RecoveredRoom {
     generation: u64,
 }
 impl RecoveredRoom {
+    fn decoded_bytes(&self) -> usize {
+        self.name.len()
+            + self.sid.len()
+            + self.realm.len()
+            + self.scene.as_ref().map_or(0, String::len)
+            + self
+                .participants
+                .iter()
+                .map(|p| p.identity.len() + p.sid.len() + p.world_admission_grant.map_or(0, |_| 16))
+                .sum::<usize>()
+    }
+
     fn count(&self) -> i64 {
         crate::casts::len_i64(
             self.participants
@@ -120,6 +133,8 @@ impl RecoveredRoom {
 #[derive(Clone, Default)]
 struct Complete {
     rooms: Vec<RecoveredRoom>,
+    /// Start of room enumeration used to date admission evidence.
+    started: Option<Instant>,
     /// Relevant rooms left out because this node refuses their names.
     refused: Vec<String>,
     observed: Option<Observation>,
@@ -134,9 +149,195 @@ impl Complete {
                 .any(|room| room.legacy && scope.may_hold(&room.name))
     }
 }
+/// Both kinds of observation borrow identities from the immutable complete view.
+pub(crate) struct AdmissionRoster {
+    pub(crate) count: i64,
+    view: Arc<Complete>,
+    members: AdmissionMembers,
+    started: Instant,
+}
+
+enum AdmissionMembers {
+    Complete(Scope),
+    Scoped(ScopedMembers),
+}
+
+#[derive(Default)]
+struct ScopedMembers {
+    /// Room index in the complete view and the participants still present.
+    /// An empty mask includes every player in that room.
+    reused: Vec<(usize, Box<[u8]>)>,
+    /// Players seen only in the newer scoped read, grouped by room.
+    added: Vec<AddedRoom>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ObservedGrant {
+    id: Uuid,
+    joined_at_ms: i64,
+}
+
+impl ObservedGrant {
+    fn from_participant(p: &crate::shared::livekit::OccupancyParticipant) -> Option<Self> {
+        Some(Self {
+            id: p.world_admission_grant.filter(|_| p.joined_at_ms > 0)?,
+            joined_at_ms: p.joined_at_ms,
+        })
+    }
+}
+
+struct AddedRoom {
+    name: String,
+    players: Vec<(String, Option<ObservedGrant>)>,
+}
+
+impl ScopedMembers {
+    fn from_rooms(view: &Complete, rooms: Vec<RecoveredRoom>) -> Self {
+        let mut members = Self::default();
+        if rooms.is_empty() {
+            return members;
+        }
+        let indices: HashMap<_, _> = view
+            .rooms
+            .iter()
+            .enumerate()
+            .map(|(index, room)| (room.name.as_str(), index))
+            .collect();
+        for room in rooms {
+            let mut players: HashMap<_, _> = room
+                .participants
+                .into_iter()
+                .filter(|p| counts_as_player(&p.identity))
+                .map(|p| {
+                    let grant = ObservedGrant::from_participant(&p);
+                    (p.identity, grant)
+                })
+                .collect();
+            if let Some(&index) = indices.get(room.name.as_str()) {
+                let previous = &view.rooms[index].participants;
+                let mut reused = 0;
+                let mut mask = vec![0_u8; previous.len().div_ceil(8)];
+                for (i, p) in previous.iter().enumerate() {
+                    if players.get(&p.identity) == Some(&ObservedGrant::from_participant(p)) {
+                        players.remove(&p.identity);
+                        mask[i / 8] |= 1 << (i % 8);
+                        reused += 1;
+                    }
+                }
+                if reused != 0 {
+                    let all = previous
+                        .iter()
+                        .filter(|p| counts_as_player(&p.identity))
+                        .count();
+                    members.reused.push((
+                        index,
+                        if reused == all {
+                            Box::default()
+                        } else {
+                            mask.into_boxed_slice()
+                        },
+                    ));
+                }
+            }
+            if !players.is_empty() {
+                members.added.push(AddedRoom {
+                    name: room.name,
+                    players: players.into_iter().collect(),
+                });
+            }
+        }
+        members
+    }
+
+    /// Decoded participant records and bytes held in addition to the complete inventory.
+    fn retained(&self) -> (usize, usize) {
+        let mut bytes = std::mem::size_of_val(self.reused.as_slice())
+            + self
+                .reused
+                .iter()
+                .map(|(_, mask)| mask.len())
+                .sum::<usize>();
+        let mut records = 0;
+        for AddedRoom { name, players } in &self.added {
+            records += players.len();
+            bytes += name.len()
+                + players
+                    .iter()
+                    .map(|(id, grant)| {
+                        id.len() + grant.map_or(0, |_| std::mem::size_of::<ObservedGrant>())
+                    })
+                    .sum::<usize>();
+        }
+        (records, bytes)
+    }
+}
+
+impl AdmissionRoster {
+    pub(crate) fn fresh(&self) -> bool {
+        self.age() < ADMISSION_TTL
+    }
+
+    pub(crate) fn age(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub(crate) fn occupants(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries().map(|(room, identity, _)| (room, identity))
+    }
+
+    pub(crate) fn redemptions(&self) -> impl Iterator<Item = (&str, &str, Uuid, i64)> {
+        self.entries().filter_map(|(room, identity, grant)| {
+            grant.map(|g| (room, identity, g.id, g.joined_at_ms))
+        })
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&str, &str, Option<ObservedGrant>)> {
+        let (scope, reused, added) = match &self.members {
+            AdmissionMembers::Complete(scope) => (Some(scope), &[][..], &[][..]),
+            AdmissionMembers::Scoped(members) => {
+                (None, members.reused.as_slice(), members.added.as_slice())
+            }
+        };
+        let complete_rooms = scope.into_iter().flat_map(|scope| {
+            self.view
+                .rooms
+                .iter()
+                .filter(move |room| scope.includes(room))
+                .map(|room| (room, &[][..]))
+        });
+        let shared_rooms = reused
+            .iter()
+            .map(|(index, mask)| (&self.view.rooms[*index], mask.as_ref()));
+        complete_rooms
+            .chain(shared_rooms)
+            .flat_map(|(room, mask)| {
+                room.participants
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, p)| {
+                        (mask.is_empty() || mask[*index / 8] & (1 << (*index % 8)) != 0)
+                            && counts_as_player(&p.identity)
+                    })
+                    .map(move |(_, p)| {
+                        (
+                            room.name.as_str(),
+                            p.identity.as_str(),
+                            ObservedGrant::from_participant(p),
+                        )
+                    })
+            })
+            .chain(added.iter().flat_map(|AddedRoom { name, players }| {
+                players
+                    .iter()
+                    .map(move |(id, grant)| (name.as_str(), id.as_str(), *grant))
+            }))
+    }
+}
+
 struct AdmissionSample {
-    count: i64,
-    observed: Observation,
+    membership_records: usize,
+    membership_bytes: usize,
+    roster: Arc<AdmissionRoster>,
     unknown_generation: u64,
     generations: HashMap<String, u64>,
 }
@@ -160,6 +361,8 @@ pub struct Presence {
     topology: std::sync::OnceLock<Arc<crate::topology::Topology>>,
     // The World participants the background read in flight has listed so far.
     partial: Mutex<Option<PartialRead>>,
+    // Listed rooms the last background read found no node answering for.
+    unanswered: Mutex<Vec<crate::shared::livekit::OccupancyRoom>>,
 }
 
 /// A read's start and the `(sid, identity)` World participants it has listed.
@@ -175,6 +378,7 @@ impl Default for Presence {
             dirty: tokio::sync::Notify::new(),
             topology: std::sync::OnceLock::new(),
             partial: Mutex::new(None),
+            unanswered: Mutex::new(Vec::new()),
         }
     }
 }
@@ -390,25 +594,28 @@ impl Presence {
         .then_some(roster.observed.utc)
     }
 
+    #[cfg(test)]
     fn admission_count(&self, scope: &Scope) -> Option<i64> {
+        self.cached_admission(scope).map(|roster| roster.count)
+    }
+
+    pub(crate) fn cached_admission(&self, scope: &Scope) -> Option<Arc<AdmissionRoster>> {
         let state = self.state.lock();
         if let Some(sample) = state.admission.get(scope).filter(|sample| {
-            sample.observed.fresh(ADMISSION_TTL)
+            sample.roster.fresh()
                 && sample.unknown_generation == state.unknown_generation
                 && sample
                     .generations
                     .iter()
                     .all(|(name, generation)| state.generations.get(name) == Some(generation))
         }) {
-            return Some(sample.count);
+            return Some(sample.roster.clone());
         }
         let complete = &state.complete;
+        let started = complete.started?;
         if complete.unknown_generation != state.unknown_generation
             || complete.uncertain_for(scope)
-            || !complete
-                .observed
-                .as_ref()
-                .is_some_and(|o| o.fresh(ADMISSION_TTL))
+            || started.elapsed() >= ADMISSION_TTL
         {
             return None;
         }
@@ -420,7 +627,14 @@ impl Presence {
         selected
             .iter()
             .all(|r| state.generations.get(&r.name) == Some(&r.generation))
-            .then(|| selected.iter().map(|r| r.count()).sum())
+            .then(|| {
+                Arc::new(AdmissionRoster {
+                    count: selected.iter().map(|room| room.count()).sum(),
+                    view: complete.clone(),
+                    members: AdmissionMembers::Complete(scope.clone()),
+                    started,
+                })
+            })
     }
 
     // Compatibility fixtures for cross-crate route tests. Production webhooks
@@ -430,6 +644,7 @@ impl Presence {
         let mut state = self.state.lock();
         state.complete = Arc::new(Complete {
             rooms: vec![],
+            started: Some(Instant::now()),
             refused: vec![],
             observed: Some(Observation::now()),
             unknown_generation: state.unknown_generation,
@@ -469,14 +684,38 @@ impl Presence {
                 identity: identity.into(),
                 sid: format!("fixture:{identity}"),
                 joined_at_ms: 0,
+                world_admission_grant: None,
             });
         }
+        view.started = Some(observed.mono);
         view.observed = Some(observed);
         state.generations.entry(room.into()).or_insert(0);
         let complete = state.complete.clone();
         drop(state);
         self.observe_world(&complete.rooms, Instant::now(), true);
     }
+    #[cfg(test)]
+    pub(crate) fn peer_joined_with_grant(
+        &self,
+        identity: &str,
+        world: &str,
+        room: &str,
+        scene: bool,
+        grant: Uuid,
+        joined_at_ms: i64,
+    ) {
+        self.peer_joined(identity, world, room, scene);
+        let mut state = self.state.lock();
+        let player = Arc::make_mut(&mut state.complete)
+            .rooms
+            .iter_mut()
+            .find(|r| r.name == room)
+            .and_then(|r| r.participants.iter_mut().find(|p| p.identity == identity))
+            .expect("the fixture joined the player to the room");
+        player.world_admission_grant = Some(grant);
+        player.joined_at_ms = joined_at_ms;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn peer_left(&self, identity: &str, room: &str, _: bool) {
         let mut state = self.state.lock();

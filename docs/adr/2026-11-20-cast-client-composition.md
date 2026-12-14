@@ -52,15 +52,17 @@ Toolkit and the Bevy Explorer do not compose: they show the bot's screen-share t
 - The operator sets `CAST_PRESENTER_PUBLIC_URL` to
   `https://cast-presenter-service.<base domain>`, and the front sends that host to the
   node's `/cast-presenter-service`.
-- Open gap: the picture route reads the session memory of one `serve` process, and the
-  gateway spreads API requests over the replicas. Client composition needs one API
-  replica, or `/cast-presenter-service` routed to one. With more replicas, most slide
-  requests answer `404` and the Unity Explorer draws a black slide.
+- The picture route reads the session memory of one `serve` process, so only the primary
+  `serve` mounts `/cast-presenter-service` and the gateway sends that path to it
+  (`GATEWAY_PRIMARY_UPSTREAMS`). A node with several API processes whose gateway names no
+  primary answers `404` to most slide requests, and a client that composes the slides draws
+  a black one.
 - A session holds at most 8 PNG of at most 1920x1080 pixels; the sessions are bounded by
   `MAX_CONCURRENT_PRESENTATIONS`.
 - The camera appears in a composing client only after a caller names the presenter. The
-  Admin Toolkit and the Cast pages of this tree send neither `presenterIdentity` nor the
-  claim.
+  Cast streamer page of this tree sends the claim when the bot shows a slide whose
+  presenter is not in the room (`apps/sites/src/features/social/cast-live/presenter.ts`).
+  No client of this tree sends `presenterIdentity`, and the Admin Toolkit sends neither.
 - The Unity Explorer accepts a `stream:` identity of at most 128 characters. This node's
   streamer identities are `stream:<place>:<access id>:<uuid>`, so a place name longer
   than 47 characters gives a slide without the camera.

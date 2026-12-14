@@ -2,36 +2,30 @@
 // says what is in view; the store (explorer-core's satelliteTiles) loads and keeps the tiles.
 
 import { useEffect, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
-import { SatelliteDetail } from '@explorer-core/features/map/satelliteTiles'
+import { useOptionalSession } from '../session/SessionContext'
+import { satelliteDetailForHost } from '@explorer-core/features/map/satelliteTiles'
 import { PARCEL_UNITS } from '@explorer-core/features/map/mapCoords'
 import type { MapCamera } from './useMapCamera'
 import styles from './MapCanvas.module.css'
 
-const EMPTY: readonly never[] = []
-const noTiles = (): readonly never[] => EMPTY
-const noSubscribe = (): (() => void) => () => {}
-
 export function SatelliteDetailLayer({
   camera,
-  enabled,
-  fetchTile
+  enabled
 }: {
   camera: MapCamera
   /** Genesis City's satellite map is showing. */
   enabled: boolean
-  /** The engine's tile decoder; without one the map keeps its base imagery. */
-  fetchTile: ((path: string) => Promise<string | null>) | undefined
 }): React.JSX.Element | null {
-  const store = useMemo(() => (fetchTile == null ? null : new SatelliteDetail({ fetchTile })), [fetchTile])
-  useEffect(() => () => store?.dispose(), [store])
-
+  const reader = useOptionalSession()?.fetchSatelliteTile
+  const store = useMemo(() => satelliteDetailForHost(reader), [reader])
+  useEffect(() => () => store.setView(null), [store])
   const { detail } = camera
   const view = useSyncExternalStore(detail.subscribe, detail.getSnapshot)
   useEffect(() => {
-    store?.setView(enabled ? view : null)
+    store.setView(enabled ? view : null)
   }, [store, enabled, view])
 
-  const tiles = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getSnapshot ?? noTiles)
+  const tiles = useSyncExternalStore(store.subscribe, store.getSnapshot)
   if (!enabled || tiles.length === 0) return null
   return (
     <div className={styles.world}>

@@ -12,7 +12,8 @@ import { serviceHref } from "@web-core/catalyst/client";
 import { shortAddress } from "@shop/model/address";
 import { tileHref } from "../../land/LandMap";
 import { Mana } from "../../land/format";
-import { coordsId, isTileInSelection, selectionCenter, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
+import { coordsId, selectionCenter, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
+import { landFootprint } from "../../land/landFacts";
 import "../../land/land.css";
 
 const GRID_MIN = -170;
@@ -27,17 +28,21 @@ const clampCoord = (v: number) => Math.max(GRID_MIN, Math.min(GRID_MAX, v));
 type LandAtlasProps = {
   tiles: Tiles | null;
   selection: readonly Coord[];
-  isEstate?: boolean;
+  /** The estate's token, whose atlas tiles are highlighted with the selection; null for a parcel. */
+  estateId?: string | null;
   withPopup?: boolean;
   withNavigation?: boolean;
   chainId?: number;
   label?: string;
   className?: string;
+  /** How much larger than the base 7px a parcel draws (the preview's zoom buttons); 1 by default. */
+  zoom?: number;
 };
 
 type Hover = { tile: LandTile; left: number; top: number };
 
-export default function LandAtlas({ tiles, selection, isEstate = false, withPopup = true, withNavigation = true, chainId, label = "LAND map", className = "" }: LandAtlasProps) {
+export default function LandAtlas({ tiles, selection, estateId = null, withPopup = true, withNavigation = true, chainId, label = "LAND map", className = "", zoom = 1 }: LandAtlasProps) {
+  const PX = PARCEL_PX * zoom;
   const navigate = useNavigate();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -68,26 +73,17 @@ export default function LandAtlas({ tiles, selection, isEstate = false, withPopu
     return () => ro.disconnect();
   }, []);
 
-  const selectionSet = useMemo(() => new Set(selection.map((c) => coordsId(c.x, c.y))), [selection]);
-  const picked = useMemo(() => {
-    const out = new Map<string, Coord>();
-    for (const c of selection) out.set(coordsId(c.x, c.y), c);
-    if (tiles && isEstate) {
-      for (const tile of Object.values(tiles)) {
-        if (!out.has(tile.id) && isTileInSelection(selectionSet, tiles, tile.x, tile.y, true, false)) out.set(tile.id, tile);
-      }
-    }
-    return [...out.values()];
-  }, [selection, selectionSet, tiles, isEstate]);
+  // the estate as the map knows it, which the page's Near, Road access and nearby cards read too
+  const picked = useMemo(() => landFootprint(tiles, selection, estateId), [selection, tiles, estateId]);
 
-  const stageLeft = size.w / 2 - (cellX(center.x) + 0.5) * PARCEL_PX;
-  const stageTop = size.h / 2 - (cellY(center.y) + 0.5) * PARCEL_PX;
+  const stageLeft = size.w / 2 - (cellX(center.x) + 0.5) * PX;
+  const stageTop = size.h / 2 - (cellY(center.y) + 0.5) * PX;
 
   const tileAt = (clientX: number, clientY: number): LandTile | undefined => {
     const shell = shellRef.current?.getBoundingClientRect();
     if (!shell || !tiles) return undefined;
-    const cx = Math.floor((clientX - shell.left - stageLeft) / PARCEL_PX);
-    const cy = Math.floor((clientY - shell.top - stageTop) / PARCEL_PX);
+    const cx = Math.floor((clientX - shell.left - stageLeft) / PX);
+    const cy = Math.floor((clientY - shell.top - stageTop) / PX);
     if (cx < 0 || cy < 0 || cx >= GRID_PARCELS || cy >= GRID_PARCELS) return undefined;
     return tiles[coordsId(GRID_MIN + cx, GRID_MAX - cy)];
   };
@@ -102,7 +98,7 @@ export default function LandAtlas({ tiles, selection, isEstate = false, withPopu
       const dy = e.clientY - d.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
       if (d.moved) {
-        setCenter({ x: clampCoord(d.cx - dx / PARCEL_PX), y: clampCoord(d.cy + dy / PARCEL_PX) });
+        setCenter({ x: clampCoord(d.cx - dx / PX), y: clampCoord(d.cy + dy / PX) });
         setHover(null);
         return;
       }
@@ -135,6 +131,7 @@ export default function LandAtlas({ tiles, selection, isEstate = false, withPopu
         {
           "--atlas-x": `${stageLeft - 0.5}px`,
           "--atlas-y": `${stageTop - 0.5}px`,
+          "--atlas-px": `${PX}px`,
         } as CSSProperties
       }
       onPointerDown={onPointerDown}
@@ -146,7 +143,7 @@ export default function LandAtlas({ tiles, selection, isEstate = false, withPopu
       }}
     >
       {size.w > 0 ? (
-        <div className="shop-landatlas__stage" style={{ width: GRID_PARCELS * PARCEL_PX, height: GRID_PARCELS * PARCEL_PX, transform: `translate(${stageLeft}px, ${stageTop}px)` }}>
+        <div className="shop-landatlas__stage" style={{ width: GRID_PARCELS * PX, height: GRID_PARCELS * PX, transform: `translate(${stageLeft}px, ${stageTop}px)` }}>
           <ParcelAtlasImage className="shop-landatlas__image" mapBase={MAP_BASE} onSale={false} />
           <svg className="shop-landatlas__layer" viewBox={`0 0 ${GRID_PARCELS} ${GRID_PARCELS}`} preserveAspectRatio="none" aria-hidden="true">
             {picked.map((t) => (

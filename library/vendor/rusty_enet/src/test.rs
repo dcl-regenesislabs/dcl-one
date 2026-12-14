@@ -1145,7 +1145,10 @@ mod receive_policy {
                 assert!(host.check_events().is_none(), "variant {variant}");
                 assert_eq!(counters(&host, 0), (0, 0));
             }
-            let (mut host, _) = rig();
+            // Held to the end: dropped, its port is free again, and the OS
+            // may give it to the spoof, which would then send from the peer's
+            // own address.
+            let (mut host, _sender) = rig();
             let spoof = UdpSocket::bind("127.0.0.1:0").unwrap();
             assert!(inject(
                 &mut host,

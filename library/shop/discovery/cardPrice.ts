@@ -61,7 +61,9 @@ export function cardEligibility(item: CatalogItem, session: Session) {
     return null;
   }
   if (!asset) return null;
-  return ruleFor({ asset, kind: assetKindOf(item.category), sale: resale ? "secondary" : "primaryMint", bundle: false, settlement: [] }, session);
+  // a primary sells through the store and a listed trade through `accept`, both relayed; a resale with no trade is a
+  // legacy order, the buyer's own wallet's
+  return ruleFor({ asset, kind: assetKindOf(item.category), sale: resale ? "secondary" : "primaryMint", bundle: false, settlement: [] }, session, !resale || !!item.tradeId);
 }
 
 /** A primary row whose mint has no copies left: sold out, with no price and no Buy, whatever its sale flags say. */

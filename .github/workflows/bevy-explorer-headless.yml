@@ -4,7 +4,7 @@ name: Bevy Explorer / Headless packages
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish npm packages and create a prerelease after all four platforms pass
+        description: Publish npm packages and create a prerelease after the four required platforms pass (Linux ARM64 when built)
         type: boolean
         default: false
   workflow_run:
@@ -42,7 +42,7 @@ jobs:
       group: bevy-headless-publish
       queue: max
       cancel-in-progress: false
-    # all-or-nothing: never advertise a version that is missing a platform
+    # never advertise a version that is missing a required platform; Linux ARM64 is optional
     needs: [source, build]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
@@ -80,7 +80,7 @@ jobs:
           pattern: bevy-headless-*-${{ needs.source.outputs.sha || github.sha }}
           path: rendering/bevy-explorer/source/deploy/headless/artifacts
           merge-multiple: true
-      - name: Validate all four platforms and pin the launcher to their version
+      - name: Validate the platform packages and pin the launcher to their version
         if: steps.current.outputs.publish == 'true'
         env:
           REVISION: ${{ needs.source.outputs.sha || github.sha }}
@@ -90,27 +90,58 @@ jobs:
         # platform packages first: the launcher pins them by exact version. A re-run of a
         # partly published version skips packages the registry already holds with these
         # exact bytes and refuses to continue past one that differs, before any write.
+        # The optional Linux ARM64 package (headless-packages.py, OPTIONAL) publishes last. When
+        # that fails, or its launcher is already published without it, the launcher is pinned
+        # without it. A publish that reports a failure after the registry took it counts as published.
         env:
           DIST_TAG: ${{ github.event_name == 'workflow_dispatch' && 'latest' || 'next' }}
+          REVISION: ${{ needs.source.outputs.sha || github.sha }}
         run: |
           set -euo pipefail
+          local_integrity() { echo "sha512-$(openssl dgst -sha512 -binary "$1" | base64 | tr -d '\n')"; }
+          spec_of() { tar -xOf "$1" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); `${p.name}@${p.version}`'; }
+          integrity_of() { corepack pnpm@12.21.0 view "$1" dist.integrity 2>/dev/null || true; }
+          publish() { corepack pnpm@12.21.0 publish "$1" --access public --tag "$DIST_TAG" --no-git-checks; }
+          unpublished=()
+          leave_out() {
+            echo "::warning::$1 is not part of this release: $2."
+            echo "$1 is not part of this release: $2." >> "$GITHUB_STEP_SUMMARY"
+            unpublished+=(--unpublished "${1%@*}")
+          }
+          launcher=$(node -p 'const p = require("./deploy/headless/launcher/package.json"); `${p.name}@${p.version}`')
+          # empty until the launcher of this version is published: a failed view prints its error as JSON
+          launcher_pins=$(corepack pnpm@12.21.0 view "$launcher" optionalDependencies --json 2>/dev/null) || launcher_pins=''
           pending=()
+          optional=()
           for tgz in deploy/headless/artifacts/*.tgz; do
-            spec=$(tar -xOf "$tgz" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); `${p.name}@${p.version}`')
-            integrity="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
-            published=$(corepack pnpm@12.21.0 view "$spec" dist.integrity 2>/dev/null || true)
-            if [ -z "$published" ]; then
-              pending+=("$tgz")
-            elif [ "$published" = "$integrity" ]; then
-              echo "$spec is already published with these bytes; skipping"
-            else
+            spec=$(spec_of "$tgz")
+            integrity=$(local_integrity "$tgz")
+            published=$(integrity_of "$spec")
+            if [ -n "$published" ] && [ "$published" != "$integrity" ]; then
               echo "$spec is already published with different bytes" >&2
               exit 1
+            elif [[ "$spec" == *-linux-arm64@* ]] && [ -n "$launcher_pins" ] && ! grep -qF "${spec%@*}" <<< "$launcher_pins"; then
+              leave_out "$spec" "its launcher is already published without it"
+            elif [ -n "$published" ]; then
+              echo "$spec is already published with these bytes; skipping"
+            elif [[ "$spec" != *-linux-arm64@* ]]; then
+              pending+=("$tgz")
+            else
+              optional+=("$tgz")
             fi
           done
           for tgz in "${pending[@]+"${pending[@]}"}"; do
-            corepack pnpm@12.21.0 publish "$tgz" --access public --tag "$DIST_TAG" --no-git-checks
+            publish "$tgz"
           done
+          for tgz in "${optional[@]+"${optional[@]}"}"; do
+            # one retry: a transient failure would otherwise leave ARM64 out of this release for good
+            publish "$tgz" || publish "$tgz" || [ "$(integrity_of "$(spec_of "$tgz")")" = "$(local_integrity "$tgz")" ] ||
+              leave_out "$(spec_of "$tgz")" "its publish failed (npm rejects it until the first publish in apps/bevy-explorer/README.md is done)"
+          done
+          if [ "${#unpublished[@]}" -gt 0 ]; then
+            python3 ../../../apps/bevy-explorer/headless-packages.py deploy/headless/artifacts deploy/headless/launcher/package.json \
+              --revision "$REVISION" "${unpublished[@]}"
+          fi
       - name: Publish the matching launcher
         if: steps.current.outputs.publish == 'true'
         env:

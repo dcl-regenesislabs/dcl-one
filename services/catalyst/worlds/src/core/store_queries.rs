@@ -202,23 +202,14 @@ pub async fn list_worlds_public(
     let base_from = format!(
         r#"
         FROM worlds.worlds w
-        LEFT JOIN (
-            SELECT ws.world_name,
-                   count(DISTINCT ws.entity_id) AS deployed_scenes,
-                   max(ws.created_at) AS last_deployed_at,
-                   min(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 1)::int END) AS min_x,
-                   max(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 1)::int END) AS max_x,
-                   min(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 2)::int END) AS min_y,
-                   max(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 2)::int END) AS max_y
-            FROM worlds.world_scenes ws, unnest(ws.parcels) AS p
-            GROUP BY ws.world_name
-        ) ss ON ss.world_name = w.name
-        LEFT JOIN worlds.quota_blocks b ON w.owner = b.wallet AND {blockable}
         WHERE ($1::text IS NULL
                 OR w.owner = $1
                 OR EXISTS (SELECT 1 FROM worlds.world_permissions wp
                             WHERE wp.world_name = w.name AND wp.address = $1 AND wp.permission = 'deployment'))
-          AND ($2::bool IS NULL OR (COALESCE(ss.deployed_scenes, 0) > 0) = $2)
+          AND ($2::bool IS NULL OR EXISTS (
+                SELECT 1 FROM worlds.world_scenes ws
+                WHERE ws.world_name = w.name AND cardinality(ws.parcels) > 0
+              ) = $2)
           AND ($3::text IS NULL
                 OR to_tsvector('english', w.name || ' ' || COALESCE(w.title, '') || ' ' || COALESCE(w.description, ''))
                    @@ plainto_tsquery('english', $3)
@@ -233,22 +224,39 @@ pub async fn list_worlds_public(
         OrderDirection::Desc => "DESC",
         OrderDirection::Asc => "ASC",
     };
-    let order_clause = match options.order_by {
-        WorldsOrderBy::LastDeployedAt => format!(
-            "ORDER BY ss.last_deployed_at IS NULL ASC, ss.last_deployed_at {dir}, w.name ASC"
+    let (sort_column, page_order, result_order) = match options.order_by {
+        WorldsOrderBy::LastDeployedAt => (
+            ", (SELECT ws.created_at FROM worlds.world_scenes ws
+                WHERE ws.world_name = w.name AND cardinality(ws.parcels) > 0
+                ORDER BY ws.created_at DESC LIMIT 1) AS latest",
+            format!("latest {dir} NULLS LAST, w.name ASC"),
+            format!("page.latest {dir} NULLS LAST, w.name ASC"),
         ),
-        WorldsOrderBy::Name => format!("ORDER BY w.name {dir}"),
+        WorldsOrderBy::Name => ("", format!("w.name {dir}"), format!("w.name {dir}")),
     };
     let main_sql = format!(
-        r#"SELECT w.name, w.owner, w.title, w.description, w.content_rating,
+        r#"WITH page AS (
+               SELECT w.name, count(*) OVER () AS total {sort_column}
+               {base_from}
+               ORDER BY {page_order} LIMIT $6 OFFSET $7
+           )
+           SELECT w.name, w.owner, w.title, w.description, w.content_rating,
                   w.spawn_coordinates, w.skybox_time, w.categories, w.single_player, w.show_in_places,
                   w.thumbnail_hash, ss.last_deployed_at, ss.min_x, ss.max_x, ss.min_y, ss.max_y,
-                  b.created_at AS blocked_since,
-                  COALESCE(ss.deployed_scenes, 0) AS deployed_scenes,
-                  count(*) OVER () AS total
-           {base_from}
-           {order_clause}
-           LIMIT $6 OFFSET $7"#
+                  b.created_at AS blocked_since, ss.deployed_scenes, page.total
+           FROM page JOIN worlds.worlds w ON w.name = page.name
+           LEFT JOIN worlds.quota_blocks b ON w.owner = b.wallet AND {blockable}
+           CROSS JOIN LATERAL (
+               SELECT count(DISTINCT ws.entity_id) AS deployed_scenes,
+                      max(ws.created_at) AS last_deployed_at,
+                      min(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 1)::int END) AS min_x,
+                      max(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 1)::int END) AS max_x,
+                      min(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 2)::int END) AS min_y,
+                      max(CASE WHEN p ~ '^-?[0-9]+,-?[0-9]+$' THEN split_part(p, ',', 2)::int END) AS max_y
+               FROM worlds.world_scenes ws, unnest(ws.parcels) AS p
+               WHERE ws.world_name = page.name
+           ) ss
+           ORDER BY {result_order}"#
     );
     let deployer = filters
         .authorized_deployer
@@ -267,7 +275,7 @@ pub async fn list_worlds_public(
         .await?;
     let total: i64 = match rows.first() {
         Some(r) => r.get("total"),
-        None if options.offset > 0 => {
+        None if options.offset > 0 || options.limit == 0 => {
             sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT count(*) AS total {base_from}"
             )))
@@ -314,37 +322,32 @@ pub async fn admin_list_worlds_page(
     offset: i64,
 ) -> Result<(Vec<WorldAdminRow>, i64), ApiError> {
     let rows = sqlx::query(
-        r#"SELECT w.name, w.owner, w.access_type, w.blocked_since, w.spawn_coordinates,
-                  COALESCE(sc.scene_count, 0)::bigint AS scene_count,
-                  count(*) OVER () AS total
-           FROM worlds.worlds w
-           LEFT JOIN (SELECT world_name, count(*) AS scene_count FROM worlds.world_scenes GROUP BY world_name) sc
-             ON sc.world_name = w.name
-           ORDER BY w.name
-           LIMIT $1 OFFSET $2"#,
+        r#"WITH page AS (
+                SELECT name, owner, access_type, blocked_since, spawn_coordinates
+                FROM worlds.worlds ORDER BY name LIMIT $1 OFFSET $2
+            )
+            SELECT totals.total, p.*, (SELECT count(*) FROM worlds.world_scenes sc
+                                       WHERE sc.world_name = p.name) AS scene_count
+            FROM (SELECT count(*) AS total FROM worlds.worlds) totals
+            LEFT JOIN page p ON true ORDER BY p.name"#,
     )
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
     .await?;
-    let total: i64 = match rows.first() {
-        Some(r) => r.get("total"),
-        None if offset > 0 => {
-            sqlx::query_scalar("SELECT count(*) FROM worlds.worlds")
-                .fetch_one(pool)
-                .await?
-        }
-        None => 0,
-    };
+    let total = rows.first().map_or(0, |r| r.get("total"));
     let worlds = rows
         .into_iter()
-        .map(|r| WorldAdminRow {
-            name: r.get("name"),
-            owner: r.get("owner"),
-            access_type: r.get("access_type"),
-            blocked_since: r.get("blocked_since"),
-            spawn_coordinates: r.get("spawn_coordinates"),
-            scene_count: r.get("scene_count"),
+        .filter_map(|r| {
+            let name = r.get::<Option<String>, _>("name")?;
+            Some(WorldAdminRow {
+                name,
+                owner: r.get("owner"),
+                access_type: r.get("access_type"),
+                blocked_since: r.get("blocked_since"),
+                spawn_coordinates: r.get("spawn_coordinates"),
+                scene_count: r.get("scene_count"),
+            })
         })
         .collect();
     Ok((worlds, total))

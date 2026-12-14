@@ -3,7 +3,7 @@
 // share. The HUD UI (library/ui/apps/hud) is built on it, never the other way round. What this file
 // holds it to:
 //
-// - it is TypeScript modules only: no components, styles or assets;
+// - it holds TypeScript modules and the commerce receipt contract shared with the Rust engine;
 // - its modules import only the core itself, the host module (`@hud-host`) and the `@noble` hashing and
 //   curves; its tests and `test/` helpers also `vitest` and `node:`. Anything else, such as React, the HUD UI (`@hud/*`) or a
 //   host's own alias, needs adding here on purpose.
@@ -41,8 +41,8 @@ const PACKAGES = [/^@hud-host$/, /^@noble\/(hashes|curves)\/[\w./-]+$/]
 const TEST_PACKAGES = [/^vitest$/, /^node:\w+$/]
 
 describe('library/explorer-core', () => {
-  it('holds TypeScript modules only', () => {
-    expect(modules.filter((file) => !file.endsWith('.ts'))).toEqual([])
+  it('holds TypeScript modules, the shared commerce receipt contract and the start-up realm cases', () => {
+    expect(modules.filter((file) => !file.endsWith('.ts'))).toEqual(['features/shop/commerceWire.json', 'lib/trustedRealmCases.json'])
   })
 
   it.each(sources)('%s imports only the core and the allowed packages', (file) => {

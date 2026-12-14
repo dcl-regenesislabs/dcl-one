@@ -2,13 +2,18 @@
 @layer dcl.components {
   .root {
     position: relative;
-    display: inline-block;
     box-sizing: border-box;
     overflow: hidden;
+    background: var(--dcl-brand-purple-dark);
+  }
+
+  /* What a caller sizes through its class, at no specificity: the caller's class wins whichever stylesheet loads last
+     (a route's chunk can bring this one after the caller's, in the same layer). */
+  :where(.root) {
+    display: inline-block;
     width: 200px;
     height: 112px;
     border-radius: var(--dcl-radius-md);
-    background: var(--dcl-brand-purple-dark);
   }
 
   .root::after {
@@ -50,8 +55,7 @@
   }
 
   /* Not in Figma: the Explorer HUD's page placeholders. The caller sizes and rounds them; the band is an image. */
-  .sweep,
-  .band {
+  :where(.sweep, .band) {
     display: block;
     width: auto;
     height: auto;

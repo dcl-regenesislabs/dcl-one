@@ -497,12 +497,10 @@ async fn items_by_owner(
         include_definitions,
         publications,
     );
-    let body = state
-        .by_owner_cache
-        .get_or_fetch(key, || async {
-            owned_items_body(state, &copies, include_definitions, extract).await
-        })
-        .await;
+    let body = super::readers::shared_response(&state.by_owner_cache, key, || {
+        owned_items_body(state, &copies, include_definitions, extract)
+    })
+    .await;
     match body {
         Ok(body) => Json(body).into_response(),
         Err(response) => response,

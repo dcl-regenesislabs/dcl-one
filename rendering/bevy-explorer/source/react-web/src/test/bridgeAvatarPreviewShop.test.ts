@@ -3,9 +3,11 @@
 // nametag put on the avatar as the page asks, and the emote the Shop or the Backpack plays on it. And the Backpack's
 // own camera beside it: the wheel and the drag the Shop's stage leaves alone. Also the outfit pictures' queues: the
 // Backpack's and the off-screen ones. The engine's ECS is a fake that keeps components as plain records.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
-import type { PageToScene } from '@explorer-core/engine/protocol'
+import { PREVIEW_MIN_ZOOM, type PageToScene } from '@explorer-core/engine/protocol'
 
 const ecs = vi.hoisted(() => {
   type Record_ = Record<string, unknown>
@@ -40,12 +42,27 @@ const ecs = vi.hoisted(() => {
     CameraLayers: component('CameraLayers'),
     Material: { setPbrMaterial: () => undefined },
     MeshRenderer: { setCylinder: () => undefined },
+    PostProcessing: component('PostProcessing'),
     PrimaryPointerInfo: component('PrimaryPointerInfo'),
     TextureCamera: component('TextureCamera'),
+    Tonemapping: { TONEMAP_DEFAULT: 0, TONEMAP_NONE: 1, TONEMAP_ACES: 2 },
     Transform: component('Transform')
   }
-  const reset = (): void => stores.forEach((s) => s.clear())
-  return { stores, module, reset }
+  // what each camera carried as PostProcessing when its TextureCamera was created
+  const effectsAtCamera: unknown[] = []
+  const camera = module.TextureCamera
+  module.TextureCamera = {
+    ...camera,
+    create: (e: number, value?: Record_) => {
+      effectsAtCamera.push(stores.get('PostProcessing')!.get(e))
+      return camera.create(e, value)
+    }
+  }
+  const reset = (): void => {
+    stores.forEach((s) => s.clear())
+    effectsAtCamera.length = 0
+  }
+  return { stores, module, reset, effectsAtCamera }
 })
 
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ecs.module)
@@ -451,6 +468,20 @@ describe("the Backpack's camera", () => {
     shop.emit({ kind: 'previewZoom', zoom: 2, anchor: 0.5 } as PageToScene)
     expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range / 2, 9)
   })
+
+  it("zooms the Shop's stage out about the avatar's feet, as far as PREVIEW_MIN_ZOOM, and back in", async () => {
+    const shop = await openShop('catalog')
+    const at = shop.height()
+    shop.emit({ kind: 'previewZoom', zoom: 0.5, anchor: 0.2 } as PageToScene)
+    expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range / 0.5, 9)
+    // the view's centre rises with it, so the feet (height 0) stay where the framing shows them
+    expect(shop.height() - at).toBeCloseTo(SHOP_FRAMING.centerY / 0.5 - SHOP_FRAMING.centerY, 9)
+    shop.emit({ kind: 'previewZoom', zoom: 0.05, anchor: 0.5 } as PageToScene)
+    expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range / PREVIEW_MIN_ZOOM, 9)
+    shop.emit({ kind: 'previewZoom', zoom: 1, anchor: 0.5 } as PageToScene)
+    expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range, 9)
+    expect(shop.height()).toBeCloseTo(at, 9)
+  })
 })
 
 describe("the Shop's avatar preview", () => {
@@ -486,6 +517,22 @@ describe("the Shop's avatar preview", () => {
     const shop = await openShop('names')
     shop.emit({ kind: 'previewStage', rect: STAGE } as PageToScene)
     shop.frame(0.6)
+    expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range, 9)
+  })
+
+  it('over the lobby, frames the catalogue again once its window is back and the page tells its stage again (Lands, and back)', async () => {
+    const shop = await openShop('catalog', true)
+    expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range, 9)
+    // Lands: the page's avatar window goes, and the lobby's stage is under it again.
+    shop.emit({ kind: 'engineViewport', region: 'avatarPreview', rect: null } as PageToScene)
+    shop.frame()
+    // Back on Wearables: the window alone opens on the whole body (the Backpack's framing), smaller than the catalogue's...
+    shop.emit({ kind: 'engineViewport', region: 'avatarPreview', rect: WINDOW, dpr: 1 } as PageToScene)
+    shop.frame()
+    expect(shop.camera()).toBeCloseTo(BODY, 9)
+    // ...so the page tells its stage again, and the catalogue's framing is back.
+    shop.emit({ kind: 'previewStage', rect: STAGE, framing: 'catalog' } as PageToScene)
+    settle(shop)
     expect(shop.camera()).toBeCloseTo(SHOP_FRAMING.range, 9)
   })
 
@@ -726,5 +773,31 @@ describe("the outfit pictures' queues", () => {
     expect(await first).toBe('data:image/png;base64,PNG')
     expect(consoleCommand.mock.calls).toEqual([['texture_camera_screenshot', ['14', '480']]])
     expect(offScreen()).toHaveLength(2)
+  })
+
+  it('asks for no image effects on the preview camera and on a picture camera, set before each camera is', async () => {
+    const { captureAvatarThumbnail, frames } = await openBackpack()
+    const shown = ecs.effectsAtCamera.length
+    expect(shown).toBeGreaterThan(0)
+    expect(ecs.effectsAtCamera).toEqual(Array(shown).fill({ tonemapping: 1 }))
+
+    void captureAvatarThumbnail()
+    await frames(2)
+    expect(ecs.effectsAtCamera).toEqual(Array(shown + 1).fill({ tonemapping: 1 }))
+  })
+})
+
+describe("the Shop's stage image", () => {
+  it("draws the night stage behind the avatar for the holiday theme, and the Shop's own otherwise", async () => {
+    const { shopStageImageFor } = await import('../../bridge-scene/src/domains/avatarPreview')
+    expect(shopStageImageFor('holidays')).toBe('images/shop-stage-holidays.jpg')
+    expect(shopStageImageFor(undefined)).toBe('images/shop-stage.jpg')
+  })
+
+  it("draws the very file the page draws around it, so the avatar's window shows no seam", () => {
+    const scene = (file: string): Buffer => readFileSync(resolve(process.cwd(), 'bridge-scene/images', file))
+    const page = (file: string): Buffer => readFileSync(resolve(process.cwd(), '../../../../library/ui/apps/shop/assets', file))
+    expect(scene('shop-stage.jpg').equals(page('stage.jpg'))).toBe(true)
+    expect(scene('shop-stage-holidays.jpg').equals(page('stage-holidays.jpg'))).toBe(true)
   })
 })

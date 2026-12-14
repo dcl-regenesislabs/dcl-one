@@ -1,8 +1,8 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
-/* Not captured from Figma yet (the FDS Switch is in the shared UI backlog): an MUI-sized pill on the
- * shared tokens, the same on/off colours decentraland.org's settings switches use. */
 @layer dcl.components {
   .root {
+    --switch-width: 40px;
+    --switch-height: 24px;
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -11,6 +11,26 @@
     min-height: 44px;
     color: var(--dcl-text-primary);
     cursor: pointer;
+  }
+
+  .root[data-size='sm'] {
+    --switch-width: 28px;
+    --switch-height: 18px;
+  }
+
+  .root[data-size='lg'] {
+    --switch-width: 52px;
+    --switch-height: 30px;
+  }
+
+  @media (pointer: coarse) {
+    .root[data-size] {
+      min-width: 44px;
+    }
+
+    .root[data-size]:has(.hiddenLabel) {
+      justify-content: center;
+    }
   }
 
   .root[data-disabled] {
@@ -39,8 +59,8 @@
     position: relative;
     flex: none;
     display: inline-flex;
-    width: 40px;
-    height: 24px;
+    width: var(--switch-width);
+    height: var(--switch-height);
   }
 
   /* The native input covers the track, so a click, a tap and a screen reader all reach it. */
@@ -60,12 +80,9 @@
     box-sizing: border-box;
     width: 100%;
     height: 100%;
-    border: 1px solid var(--dcl-transparencies-white-20);
     border-radius: var(--dcl-radius-full);
-    background: var(--dcl-transparencies-white-20);
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease;
+    background: var(--dcl-transparencies-white-10);
+    transition: background-color 150ms ease;
   }
 
   .track::after {
@@ -73,29 +90,27 @@
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 18px;
-    height: 18px;
+    width: calc(var(--switch-height) - 4px);
+    height: calc(var(--switch-height) - 4px);
     border-radius: var(--dcl-radius-full);
-    background: var(--dcl-neutrals-white);
+    background: var(--dcl-neutrals-snow);
     transition: transform 150ms ease;
   }
 
   .input:checked + .track {
-    border-color: var(--dcl-action-primary);
     background: var(--dcl-action-primary);
   }
 
   .input:checked + .track::after {
-    transform: translateX(16px);
+    transform: translateX(calc(var(--switch-width) - var(--switch-height)));
   }
 
   @media (hover: hover) {
     .root:hover .input:not(:disabled) + .track {
-      background: var(--dcl-transparencies-white-40);
+      background: var(--dcl-transparencies-white-20);
     }
 
     .root:hover .input:checked:not(:disabled) + .track {
-      border-color: var(--dcl-action-primary-hover);
       background: var(--dcl-action-primary-hover);
     }
   }
@@ -106,17 +121,11 @@
   }
 
   .input:disabled + .track {
-    border-color: var(--dcl-transparencies-white-10);
-    background: var(--dcl-transparencies-white-10);
+    opacity: 0.5;
   }
 
   .input:disabled + .track::after {
-    background: var(--dcl-neutrals-gray);
-  }
-
-  .input:checked:disabled + .track {
-    border-color: var(--dcl-action-disabled);
-    background: var(--dcl-action-disabled);
+    background: var(--dcl-neutrals-pearl);
   }
 
   /* Not in Figma: the Explorer HUD's switch, a pill whose knob fills the height inside its padding and travels

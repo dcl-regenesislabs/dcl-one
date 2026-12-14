@@ -11,6 +11,8 @@ pub mod audio_sink;
 pub mod video_stream;
 
 // audio source (non-streaming audio)
+#[cfg(any(feature = "html", test))]
+mod audio_buffer_changes;
 #[cfg(feature = "html")]
 pub mod audio_host_wasm;
 pub mod audio_loader;
@@ -380,6 +382,15 @@ pub struct InScene;
 
 #[derive(Debug, Component)]
 pub struct Stream;
+
+/// A [`VideoPlayer`] the engine spawns for itself, such as an NFT frame's video. Its scene
+/// never hears its state, and it plays under [`MAX_ENGINE_VIDEOS`], never taking a slot of
+/// `AppConfig::max_videos`, which the scenes' own players share.
+#[derive(Debug, Component, Default)]
+pub struct EngineVideo;
+
+/// How many [`EngineVideo`]s play at once, nearest to the player first.
+pub const MAX_ENGINE_VIDEOS: usize = 2;
 
 #[cfg(test)]
 mod tests {

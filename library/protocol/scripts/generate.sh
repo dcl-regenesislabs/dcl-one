@@ -22,6 +22,10 @@ for file in "$(pwd)"/public/*.proto; do
     "$file";
 done
 
+echo "> Letting the encoders take messages that lack fields"
+
+node scripts/guard-encoders.cjs "$(pwd)/out-ts"
+
 echo "> Compiling TS project"
 
 node_modules/.bin/tsc -p tsconfig.json

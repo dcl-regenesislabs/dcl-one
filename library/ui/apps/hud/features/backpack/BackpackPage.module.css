@@ -1,6 +1,8 @@
 /* Backpack — laid out on the 1920×1080 menu canvas. The header is pinned to the top; below it a
-   1920×942 frame is centred (the canvas only grows along its longer axis), and every block sits at
-   a fixed position in it. The avatar area on the left is a hole the engine draws the preview into. */
+   1920×942 frame is centred (the canvas only grows along its longer axis), and the card sits at a
+   fixed position in it. The avatar area on the left is a hole the engine draws the preview into; on a
+   canvas wider than 1920 the preview moves left by a quarter of the extra width (25cqw), which keeps
+   the avatar midway between the window's left edge and the card. */
 .page {
   position: relative;
   height: 100%;
@@ -14,7 +16,7 @@
   /* Leave the 960×960 avatar preview frame to the engine; its right part shows through the card. */
   mask:
     linear-gradient(var(--black), var(--black)) 0 0 / 100% 100% no-repeat,
-    linear-gradient(var(--black), var(--black)) calc(50% - 700px) calc(50% + 23px) / 960px 960px no-repeat;
+    linear-gradient(var(--black), var(--black)) calc(25% - 460px) calc(50% + 23px) / 960px 960px no-repeat;
   mask-composite: exclude;
   -webkit-mask-composite: xor;
 }
@@ -94,6 +96,9 @@
 .inModal .avatarDrag {
   left: 0;
   width: 576px;
+}
+.inModal .hints {
+  left: 20px;
 }
 .inModal .randomizeBar {
   left: 288px;
@@ -183,7 +188,7 @@
 }
 .preview {
   position: absolute;
-  left: -220px;
+  left: calc(260px - 25cqw);
   top: -20px;
   width: 960px;
   height: 960px;
@@ -202,26 +207,26 @@
   height: 942px;
   transform: translate(-50%, -50%);
 }
-/* Where a drag turns the avatar and the wheel zooms it: all of the preview that shows beside the card, from the
-   preview's left edge to the card's (538px). The hints and the randomize bar sit over it. */
+/* Where a drag turns the avatar and the wheel zooms it: everything beside the card, from the window's left
+   edge to the card's (538px). The hints and the randomize bar sit over it. */
 .avatarDrag {
   position: absolute;
-  left: -220px;
+  left: calc(960px - 50cqw);
   top: 0;
-  width: 758px;
+  width: calc(50cqw - 422px);
   height: 942px;
 }
 .hints {
   position: absolute;
-  left: 20px;
+  left: calc(500px - 25cqw);
   top: var(--bar-top);
   z-index: 3;
   pointer-events: auto;
 }
-/* Centred under the avatar (the preview's middle, 260px) and lined up with the hints button. */
+/* Centred under the avatar (the preview's middle) and lined up with the hints button. */
 .randomizeBar {
   position: absolute;
-  left: 260px;
+  left: calc(740px - 25cqw);
   top: var(--bar-top);
   z-index: 3;
   display: flex;
@@ -410,36 +415,10 @@
 .slot:hover .slotHover {
   transform: scale(1);
 }
-.tooltip {
-  position: absolute;
-  left: 98px;
-  bottom: calc(100% - 4px);
+.slotTip {
   z-index: 3;
-  padding: 10px 14px;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  text-transform: uppercase;
-  white-space: nowrap;
-  transform: translateX(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-hover) linear;
 }
-.tooltip::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  border: 6px solid transparent;
-  border-top-color: var(--panel);
-  transform: translateX(-50%);
-}
-.slot:hover .tooltip {
-  opacity: 1;
-}
+
 .tooltipTitle {
   display: block;
 }
@@ -839,6 +818,7 @@
   flex-direction: column;
   gap: 28px;
   width: 1308px;
+  pointer-events: auto;
 }
 .outfitNotice,
 .outfitError {
@@ -1237,7 +1217,21 @@
 }
 
 /* Categories <-> Saved Outfits: the incoming section slides in by the card width with an
-   overshoot while it fades in. */
+   overshoot while it fades in. The card clips it for as long as it slides, so its tiles and
+   thumbnails never cross the avatar; once in place nothing is clipped, and the colour picker's
+   popup may hang past the card. */
+.slideMask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: slideMask var(--dur-slide);
+}
+@keyframes slideMask {
+  from,
+  to {
+    clip-path: inset(0 round var(--r-xl));
+  }
+}
 .slideFromLeft,
 .slideFromRight {
   animation:

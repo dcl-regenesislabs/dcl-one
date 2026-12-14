@@ -1,4 +1,4 @@
-import { parseRecoverResponse, type LoadResult, type OutcomeError } from "./auth-request-recovery";
+import { parseRecoverResponse, parseRelayView, type LoadResult, type OutcomeError } from "./auth-request-recovery";
 import { authClientHeaders, authCorrelationId } from "@/data/lib/auth/deeplink-identity";
 
 const SAME_ORIGIN_AUTH_API = "/auth-api";
@@ -9,6 +9,26 @@ function authApiDeadline(): AbortSignal | undefined {
   return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
     ? AbortSignal.timeout(AUTH_API_TIMEOUT_MS)
     : undefined;
+}
+
+/**
+ * The auth API's deadline, and `signal` too when one is given: whichever aborts first. Both hold where
+ * `AbortSignal.any` is missing too.
+ */
+function deadlineOr(signal?: AbortSignal): AbortSignal | undefined {
+  const deadline = authApiDeadline();
+  if (!signal) return deadline;
+  if (!deadline) return signal;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([signal, deadline]);
+  const either = new AbortController();
+  for (const source of [signal, deadline]) {
+    if (source.aborted) {
+      either.abort(source.reason);
+      break;
+    }
+    source.addEventListener("abort", () => either.abort(source.reason), { once: true });
+  }
+  return either.signal;
 }
 
 export function withDeadline<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
@@ -48,13 +68,14 @@ export function authApiClient(authApiUrl: string, { timeoutMs = AUTH_API_TIMEOUT
   const requestUrl = (id: string, suffix = "") =>
     `${authApiUrl.replace(/\/+$/, "")}/v2/requests/${encodeURIComponent(id)}${suffix}`;
 
-  async function loadRequest(id: string): Promise<LoadResult> {
+  /** `signal` stops the lookup early (the page left, or its caller ran out of time): it then reads as an error. */
+  async function loadRequest(id: string, signal?: AbortSignal): Promise<LoadResult> {
     let res: Response;
     try {
       res = await fetch(requestUrl(id), {
         headers: headers({ accept: "application/json" }),
         cache: "no-store",
-        signal: authApiDeadline(),
+        signal: deadlineOr(signal),
       });
     } catch {
       return { kind: "error", message: AUTH_API_UNREACHABLE };
@@ -65,9 +86,13 @@ export function authApiClient(authApiUrl: string, { timeoutMs = AUTH_API_TIMEOUT
         ? { kind: "ok", request }
         : { kind: "error", message: "The sign-in server returned an unexpected response." };
     }
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { error?: string; relay?: unknown } | null;
     const err = body?.error ?? "";
-    if (isAlreadyAnswered(err)) return { kind: "fulfilled" };
+    if (isAlreadyAnswered(err)) {
+      // The app read the outcome; a relayed call's state, its hash included, stays on the answer.
+      const relay = parseRelayView(body?.relay);
+      return relay ? { kind: "fulfilled", relay } : { kind: "fulfilled" };
+    }
     if (/has expired/.test(err)) return { kind: "expired" };
     if (/not found/.test(err)) return { kind: "not_found" };
     return { kind: "error", message: err || `The request couldn't be loaded (${res.status}).` };

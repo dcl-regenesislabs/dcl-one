@@ -28,8 +28,8 @@ use super::errors::ApiError;
 use super::publication::{PublicationItem, PublicationQuote, Publications, createCollectionCall};
 use super::settlement::{FixedGate, IssuanceGate};
 use super::tests::{
-    FakeMarket, MockBroker, OwnDatabase, Wallet, app, available, call, scratch_wallet, seed_wallet,
-    send, signed_headers,
+    FakeMarket, MockPayments, OwnDatabase, Wallet, app, available, call, scratch_wallet,
+    seed_wallet, send, signed_headers,
 };
 use super::{RawSettings, Settings, SharedState, State};
 use crate::guards::relay::guard_meta_transaction;
@@ -56,8 +56,14 @@ fn collection_of(data: &[u8]) -> EvmAddress {
     EvmAddress::parse(&format!("0x{}", hex::encode(&digest[12..]))).unwrap()
 }
 
-/// The node's default credit life, which is the window it takes a call in.
+/// A purchase credit's life.
 const CREDIT_TTL_SECS: i64 = 300;
+/// A publication credit's default life, which is the window it takes a call in.
+const PUBLICATION_TTL_SECS: i64 = 1800;
+/// The window the creators app signs its call for.
+const APP_CALL_SECS: u64 = 900;
+/// An item the lane's market sells, for a purchase credit beside the fee's.
+const STORE_COLLECTION: &str = "0xeede64bfaf8055492aa500846ec7c6e6a9f533d5";
 
 /// The shared upstream manager the mainnet mirror posture defaults to.
 const SHARED_MANAGER: &str = "0x8b3a40ca1b6f5cafc99d112a4d02e897d1fd8cc5";
@@ -135,8 +141,8 @@ struct Without {
     builder: bool,
     writes: bool,
     publication_grants: bool,
-    /// `CREDITS_TTL_SECONDS` shorter than the window the app signs its call
-    /// for, so no call of that app fits inside a credit of this node.
+    /// `CREDITS_PUBLICATION_TTL_SECONDS` shorter than the window the app
+    /// signs its call for, so no call of that app fits inside a credit.
     enough_credit_life: bool,
     /// `CREDITS_MANAGER_CONTRACT` left on the shared upstream manager the
     /// mainnet mirror posture defaults to, which issues nothing of ours.
@@ -159,10 +165,11 @@ async fn lane(without: Without) -> Option<Lane> {
             manager()
         }),
         mana_price_max_staleness_secs: 3600,
-        credit_ttl_seconds: if without.enough_credit_life {
-            120
+        credit_ttl_seconds: CREDIT_TTL_SECS as u64,
+        credit_publication_ttl_seconds: if without.enough_credit_life {
+            APP_CALL_SECS - 1
         } else {
-            CREDIT_TTL_SECS as u64
+            PUBLICATION_TTL_SECS as u64
         },
         ..RawSettings::default()
     })
@@ -189,8 +196,12 @@ async fn lane(without: Without) -> Option<Lane> {
             pool.clone(),
             Outbound::for_tests(),
             settings,
-            Arc::new(FakeMarket::default().with_mana_usd("0.5")),
-            Arc::new(MockBroker::configured()),
+            Arc::new(
+                FakeMarket::default()
+                    .with_item(STORE_COLLECTION, "200", "4000000000000000000", true)
+                    .with_mana_usd("0.5"),
+            ),
+            Arc::new(MockPayments::default()),
             None,
         )
         .with_gate(gate),
@@ -238,9 +249,9 @@ fn create_collection(creator: &str, name: &str) -> Vec<u8> {
         .to_vec()
 }
 
-/// Inside the window a co-signed call gets, which is the credit's life.
-fn in_four_minutes() -> u64 {
-    chrono::Utc::now().timestamp() as u64 + 240
+/// The window the app signs its call for, inside the credit's life.
+fn in_fifteen_minutes() -> u64 {
+    chrono::Utc::now().timestamp() as u64 + APP_CALL_SECS
 }
 
 fn body(creator: &str) -> Value {
@@ -252,7 +263,7 @@ fn body(creator: &str) -> Value {
             "target": COLLECTION_MANAGER,
             "selector": "0x35a629c2",
             "data": format!("0x{}", hex::encode(create_collection(creator, "Publication"))),
-            "expiresAt": in_four_minutes(),
+            "expiresAt": in_fifteen_minutes(),
             "salt": format!("0x{}", "07".repeat(32)),
         },
     })
@@ -327,8 +338,8 @@ async fn a_creator_gets_one_credit_and_a_co_signature_for_the_fee_of_their_draft
     let expires = v["credit"]["expiresAt"].as_u64().unwrap();
     let now = chrono::Utc::now().timestamp() as u64;
     assert!(
-        (now + 290..=now + 300).contains(&expires),
-        "300 s: {expires}"
+        (now + 1790..=now + 1800).contains(&expires),
+        "1800 s: {expires}"
     );
 
     let salt = parse_bytes32(v["credit"]["id"].as_str().unwrap()).unwrap();
@@ -1004,41 +1015,148 @@ async fn a_call_at_the_edge_of_the_window_is_taken_and_one_past_it_is_not() {
     let Some(lane) = lane(Without::default()).await else {
         return;
     };
-    let at = |seconds: i64| {
+    let at = |now: i64, seconds: i64| {
         with(
             body(&lane.creator.address),
             &["externalCall", "expiresAt"],
-            json!(chrono::Utc::now().timestamp() + seconds),
+            json!(now + seconds),
         )
     };
-    let edge = CREDIT_TTL_SECS;
-    let (status, past) = call(
-        &lane.app,
-        &lane.creator,
-        "post",
-        LEGACY,
-        &[],
-        Some(at(edge + 2)),
-    )
-    .await;
+    // The node reads its clock after the test does: only an answer given
+    // within the same second shows where the edge is. A discarded answer may
+    // have reserved a pledge, so the kept one is measured against its own
+    // count.
+    let (past, before) = loop {
+        let before = authorizations(&lane.pool).await;
+        let now = chrono::Utc::now().timestamp();
+        let answer = call(
+            &lane.app,
+            &lane.creator,
+            "post",
+            LEGACY,
+            &[],
+            Some(at(now, PUBLICATION_TTL_SECS + 1)),
+        )
+        .await;
+        if chrono::Utc::now().timestamp() == now {
+            break (answer, before);
+        }
+    };
     assert_eq!(
-        (status, past["error"].as_str()),
+        (past.0, past.1["error"].as_str()),
         (
             StatusCode::BAD_REQUEST,
             Some("The external call outlives the credit it is co-signed with")
         ),
-        "{past}"
+        "{}",
+        past.1
     );
+    assert_eq!(authorizations(&lane.pool).await, before);
     let (status, taken) = call(
         &lane.app,
         &lane.creator,
         "post",
         LEGACY,
         &[],
-        Some(at(edge)),
+        Some(at(chrono::Utc::now().timestamp(), PUBLICATION_TTL_SECS)),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "at the edge: {taken}");
+}
+
+/// A publication credit lives `CREDITS_PUBLICATION_TTL_SECONDS`, a purchase
+/// credit on the same node still `CREDITS_TTL_SECONDS`.
+#[tokio::test]
+async fn a_publication_credit_outlives_a_purchase_credit() {
+    let Some(lane) = lane(Without::default()).await else {
+        return;
+    };
+    let (status, fee) = call(
+        &lane.app,
+        &lane.creator,
+        "post",
+        LEGACY,
+        &[],
+        Some(body(&lane.creator.address)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fee}");
+    let (status, purchase) = call(
+        &lane.app,
+        &lane.creator,
+        "post",
+        "/credits/credits/authorize",
+        &[],
+        Some(json!({ "usdPriceCents": 200, "contractAddress": STORE_COLLECTION, "itemId": "200" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{purchase}");
+    let now = chrono::Utc::now().timestamp();
+    let expires = |v: &Value| v["credit"]["expiresAt"].as_i64().unwrap();
+    assert!(
+        (now + PUBLICATION_TTL_SECS - 10..=now + PUBLICATION_TTL_SECS).contains(&expires(&fee)),
+        "{fee}"
+    );
+    assert!(
+        (now + CREDIT_TTL_SECS - 10..=now + CREDIT_TTL_SECS).contains(&expires(&purchase)),
+        "{purchase}"
+    );
+}
+
+/// Every retry within the app's window, each with a fresh call, takes the
+/// pledge the first attempt reserved: the fee is held once.
+#[tokio::test]
+async fn a_retry_within_the_apps_window_holds_the_fee_once() {
+    let Some(lane) = lane(Without::default()).await else {
+        return;
+    };
+    let (status, first) = call(
+        &lane.app,
+        &lane.creator,
+        "post",
+        LEGACY,
+        &[],
+        Some(body(&lane.creator.address)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    sqlx::query(
+        "UPDATE credits.authorizations SET created_at = created_at - interval '14 minutes 50 seconds', \
+           expires_at = expires_at - interval '14 minutes 50 seconds' WHERE id = $1",
+    )
+    .bind(first["credit"]["id"].as_str().unwrap())
+    .execute(&lane.pool)
+    .await
+    .unwrap();
+
+    let retried = with(
+        body(&lane.creator.address),
+        &["externalCall", "salt"],
+        json!(format!("0x{}", "0e".repeat(32))),
+    );
+    let (status, again) = call(
+        &lane.app,
+        &lane.creator,
+        "post",
+        CANONICAL,
+        &[],
+        Some(retried),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(
+        again["credit"]["id"], first["credit"]["id"],
+        "the same pledge"
+    );
+    assert_eq!(authorizations(&lane.pool).await, 1);
+    let spendable = crate::credits::Credits::spendable_on(&lane.pool, &lane.creator.address)
+        .await
+        .unwrap();
+    assert_eq!(
+        (spendable.held_cents, spendable.live),
+        (CHARGED_CENTS, 1),
+        "one hold"
+    );
 }
 
 #[tokio::test]
@@ -1148,7 +1266,7 @@ async fn a_request_the_rules_refuse_reserves_and_signs_nothing() {
             Outbound::for_tests(),
             lane.state.settings.clone(),
             Arc::new(FakeMarket::default().with_mana_usd("0.5")),
-            Arc::new(MockBroker::configured()),
+            Arc::new(MockPayments::default()),
             None,
         )
         .with_gate(Arc::new(FixedGate(Ok(())))),
@@ -1276,7 +1394,7 @@ async fn a_node_that_cannot_co_sign_or_settle_a_publication_answers_unavailable(
                 enough_credit_life: true,
                 ..Without::default()
             },
-            Some("CREDITS_TTL_SECONDS"),
+            Some("CREDITS_PUBLICATION_TTL_SECONDS"),
         ),
     ] {
         let Some(lane) = lane(without).await else {
@@ -1605,7 +1723,18 @@ async fn a_publication_credit_settles_and_expires_as_a_purchase_credit_does() {
         .await
         .unwrap();
     assert_eq!(
-        super::store::Credits::new(lane.pool.clone())
+        lane.state
+            .credits
+            .expire_stale_authorizations()
+            .await
+            .unwrap(),
+        0,
+        "held until the index has read past its expiry"
+    );
+    super::usage_tests::index_folded_past_now(&lane.pool).await;
+    assert_eq!(
+        lane.state
+            .credits
             .expire_stale_authorizations()
             .await
             .unwrap(),

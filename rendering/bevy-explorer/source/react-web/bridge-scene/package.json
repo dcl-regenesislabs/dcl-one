@@ -13,16 +13,14 @@
     "lint:fix": "oxlint --deny-warnings --fix src",
     "format": "prettier --config .prettierrc -c \"./src/**/*.{ts,tsx}\"",
     "format:fix": "prettier -w --config .prettierrc \"./src/**/*.{ts,tsx}\"",
-    "upgrade-sdk": "pnpm add @dcl/sdk@experimental-bevy @dcl/js-runtime@experimental-bevy @dcl/react-ecs@experimental-bevy @dcl/sdk-commands@experimental-bevy @dcl/ecs@experimental-bevy --save-exact",
     "server-logs": "sdk-commands sdk-server-logs",
     "export-web": "node ../../scripts/scene-export.mjs . BevyExplorerUI ../../deploy/web/bridge-scene/static --commsAdapter ws-room:ws-room-service.decentraland.org/rooms/bevy-explorer-ui"
   },
   "devDependencies": {
-    "@dcl/ecs": "7.33.1-45449076924.commit-76c9960",
-    "@dcl/js-runtime": "7.33.1-45449076924.commit-76c9960",
-    "@dcl/react-ecs": "7.33.1-45449076924.commit-76c9960",
-    "@dcl/sdk": "7.33.1-45449076924.commit-76c9960",
-    "@dcl/sdk-commands": "7.33.1-45449076924.commit-76c9960",
+    "@dcl/ecs": "npm:@dcl-regenesislabs/ecs@7.35.3-48123900278.commit-7f53e72",
+    "@dcl/react-ecs": "npm:@dcl-regenesislabs/react-ecs@7.35.3-48123900278.commit-7f53e72",
+    "@dcl/sdk": "npm:@dcl-regenesislabs/sdk@7.35.3-48123900278.commit-7f53e72",
+    "@dcl/sdk-commands": "npm:@dcl-regenesislabs/sdk-commands@7.35.3-48123900278.commit-7f53e72",
     "oxlint": "1.92.0",
     "prettier": "3.0.3",
     "@dcl/hashing": "workspace:*"

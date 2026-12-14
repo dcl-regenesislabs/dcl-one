@@ -63,9 +63,9 @@ describe("fetchCreatorProfiles", () => {
       expect(fetchMock).toHaveBeenCalledOnce();
     });
 
-    it("should POST the batch's wallets to the profiles lambda", () => {
+    it("should POST the batch's wallets to the profile faces read", () => {
       const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-      expect(url).toMatch(/\/lambdas\/profiles$/);
+      expect(url).toMatch(/\/shop-api\/v1\/profiles\/faces$/);
       expect(JSON.parse(String(init.body))).toEqual({ ids: [A, B] });
     });
 

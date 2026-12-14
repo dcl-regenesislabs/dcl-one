@@ -47,7 +47,9 @@ jobs:
         with:
           tag_prefix: "@dcl/asset-packs@"
           version_format: ${major}.${minor}.${patch}
-          major_pattern: "/^(major|breaking).+/"
+          # The Creator Hub app's `major:` and `breaking` commits must not raise this npm package's
+          # major version. Only a commit whose subject or body starts with `major(asset-packs):` does.
+          major_pattern: "/^major\\(asset-packs\\):/"
           minor_pattern: "/^(minor|feat).+/"
           bump_each_commit: false
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"

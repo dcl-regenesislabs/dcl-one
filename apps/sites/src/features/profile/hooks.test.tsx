@@ -98,7 +98,7 @@ describe("useProfileCreations", () => {
     let result: { current: ReturnType<typeof useProfileCreations> };
 
     beforeEach(async () => {
-      const item = (n: number) => ({ id: `c-${n}`, itemId: `${n}`, name: `Hat ${n}`, thumbnail: "", contractAddress: "0xabc", rarity: "rare", network: "MATIC", price: "0", minListingPrice: null });
+      const item = (n: number) => ({ id: `c-${n}`, itemId: `${n}`, name: `Hat ${n}`, thumbnail: "", contractAddress: "0xabc", rarity: "rare", network: "MATIC", price: "0" });
       fetchMock.mockImplementation(async (input: string) => {
         const skip = Number(new URL(input).searchParams.get("skip"));
         return json({ data: Array.from({ length: skip === 0 ? 24 : 1 }, (_, n) => item(skip + n)), total: 25 });
@@ -108,7 +108,7 @@ describe("useProfileCreations", () => {
     });
 
     it("should read the catalog", () => {
-      expect(new URL(fetchMock.mock.calls[0]![0] as string).pathname).toBe("/marketplace-api/v2/catalog");
+      expect(new URL(fetchMock.mock.calls[0]![0] as string).pathname).toBe("/shop-api/v3/catalog/items");
     });
 
     it("should read one category a page at a time, newest first", () => {

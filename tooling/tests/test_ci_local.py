@@ -43,11 +43,25 @@ class CiLocalTest(unittest.TestCase):
         self.assertFalse(ci.triggered('development.yml', {'docs/README.md'}, event='push'))
         self.assertTrue(ci.triggered('apis-sites-images.yml', {'tooling/image-smoke.py'}))
         self.assertTrue(ci.triggered('structure.yml', {'docs/README.md'}))
-        for hook in (ci.pre_commit_steps, ci.pre_push_steps):
+        for hook, names in ((ci.pre_commit_steps, ['ownership catalogue', 'module layers', 'workflow tests']),
+                            (ci.pre_push_steps, ['ownership catalogue', 'module layers', 'migration steps',
+                                                 'workflow tests'])):
             for changed in ({'docs/README.md'}, {'.github/workflows/ui-library.yml'}):
                 with self.subTest(hook=hook.__name__, changed=changed):
-                    self.assertEqual([s.name for s in hook(changed)],
-                                     ['ownership catalogue', 'module layers', 'workflow tests'])
+                    self.assertEqual([s.name for s in hook(changed)], names)
+
+    def test_a_step_that_checked_nothing_passes_and_is_not_cached(self):
+        self.assertIn(f'--unchecked-exit {ci.MIGRATION_STEPS.unchecked}', ci.MIGRATION_STEPS.command)
+        with tempfile.TemporaryDirectory() as folder, patch.object(ci, 'STATE', Path(folder)), \
+                patch.object(ci, 'TREE', Path(folder)), patch.object(ci, 'git', return_value='tree'), \
+                patch.object(ci, 'nix_env', return_value=None), patch('sys.stdout', io.StringIO()):
+            stamps = Path(folder) / 'passed' / 'tree'
+            unchecked = ci.Step('unchecked', 'exit 75', tools=(), unchecked=75)
+            self.assertTrue(ci.run_steps('test', 'HEAD', [unchecked]))
+            self.assertFalse(stamps.exists(), 'a pass that checked nothing is not cached')
+            self.assertTrue(ci.run_steps('test', 'HEAD', [ci.Step('checked', 'exit 0', tools=(), unchecked=75)]))
+            self.assertEqual(len(list(stamps.iterdir())), 1)
+            self.assertFalse(ci.run_steps('test', 'HEAD', [ci.Step('failing', 'exit 1', tools=(), unchecked=75)]))
 
     def test_clippy_runs_from_the_catalyst_folder_and_lints_scene_cli_only_changes(self):
         steps = {s.name: s.command for s in ci.pre_push_steps({'services/catalyst/src/lib.rs'})}
@@ -213,6 +227,22 @@ class CiLocalTest(unittest.TestCase):
                      'apps/bevy-explorer/Dockerfile.web', 'tooling/patched-sources.py',
                      'rendering/bevy-explorer/patches/bevy/series/0001-scene-spawner.patch'):
             self.assertFalse(ci.triggered('bevy-explorer-headless.yml', {name}, event='push'), name)
+
+    def test_multiplayer_image_inputs_are_checked_to_evaluate(self):
+        changed = {'infra/packages/multiplayer.nix'}
+        self.assertTrue(ci.triggered('multiplayer-images.yml', changed))
+        self.assertTrue(ci.triggered('multiplayer-images.yml', {'services/catalyst/comms/src/lib.rs'}))
+        self.assertIn('multiplayer image', [step.name for step in ci.pre_push_steps(changed)])
+        self.assertNotIn('multiplayer image',
+                         [step.name for step in ci.pre_push_steps({'services/catalyst/comms/src/lib.rs'})])
+
+    def test_scene_insights_image_inputs_are_checked_to_evaluate(self):
+        changed = {'infra/packages/scene-insights.nix'}
+        self.assertTrue(ci.triggered('scene-insights-images.yml', changed))
+        self.assertTrue(ci.triggered('scene-insights-images.yml', {'services/catalyst/scene-insights/src/lib.rs'}))
+        self.assertIn('scene-insights image', [step.name for step in ci.pre_push_steps(changed)])
+        self.assertNotIn('scene-insights image',
+                         [step.name for step in ci.pre_push_steps({'services/catalyst/comms/src/lib.rs'})])
 
     def test_gateway_edits_select_explorer_contract_but_not_application_images(self):
         changed = {'infra/gateway/gateway.py'}

@@ -1,5 +1,12 @@
 //! Social badge, event delivery and Segment webhook families.
-use dcl_metrics::{Descriptor, Unit};
+use dcl_metrics::{CounterFamily, Descriptor, Unit};
+
+pub(crate) const PRIVATE_RING_RECOVERY_MISSES: CounterFamily<2> = CounterFamily::new(
+    "social_private_ring_recovery_misses_total",
+    "Private ring recovery misses by reason and stage (pass, page or delivery guard).",
+    Some(Unit::Count),
+    &["reason", "stage"],
+);
 
 pub const FAMILIES: &[Descriptor] = &[
     Descriptor::gauge(
@@ -18,6 +25,12 @@ pub const FAMILIES: &[Descriptor] = &[
         "badges_processor_cursor_lag",
         "Distance between a badge worker's cursor and its source head.",
         None,
+        &["source"],
+    ),
+    Descriptor::counter(
+        "badges_relay_forward_expired_total",
+        "Paid relay purchases passed without a badge because they aged out before the nft index published their forward.",
+        Some(Unit::Count),
         &["source"],
     ),
     Descriptor::counter(
@@ -52,7 +65,7 @@ pub const FAMILIES: &[Descriptor] = &[
     ),
     Descriptor::gauge(
         "social_dapps_flags_last_refresh_timestamp_seconds",
-        "Unix timestamp of the last refresh of dApps feature flags.",
+        "Unix timestamp at which the stored dApps feature flags document was fetched.",
         Some(Unit::Seconds),
         &[],
     ),
@@ -62,6 +75,7 @@ pub const FAMILIES: &[Descriptor] = &[
         Some(Unit::Count),
         &["reason"],
     ),
+    PRIVATE_RING_RECOVERY_MISSES.descriptor,
     Descriptor::counter(
         "social_subscription_queue_overflow",
         "Social subscription updates refused because their queue was full.",

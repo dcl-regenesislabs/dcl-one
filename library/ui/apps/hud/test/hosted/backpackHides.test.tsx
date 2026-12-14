@@ -20,7 +20,9 @@ describe('backpack hides', () => {
   it('a hidden slot says what hides it and offers to show it anyway', async () => {
     const backpack = renderBackpack()
     const slot = screen.getByRole('button', { name: 'Hair' })
-    expect(within(slot).getByRole('tooltip')).toHaveTextContent('Hidden by Hat')
+    const tip = within(slot.parentElement ?? slot).getByRole('tooltip')
+    expect(tip).toHaveTextContent('Hidden by Hat')
+    expect(tip).toHaveClass('tt__tip--arrow')
     await userEvent.click(within(slot).getByRole('button', { name: 'Show Hair' }))
     expect(vi.mocked(backpack.setForceRender)).toHaveBeenCalledWith(['hair'])
   })

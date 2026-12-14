@@ -13,8 +13,8 @@ export function registerSpawnMarker(entityId: number, target: SpawnMarkerTarget)
   markerToSpawn.set(entityId, target);
 }
 
-export function clearSpawnMarkers(): void {
-  markerToSpawn.clear();
+export function unregisterSpawnMarker(entityId: number): void {
+  markerToSpawn.delete(entityId);
 }
 
 /** Which spawn point/target a picked entity represents, or null if it isn't a

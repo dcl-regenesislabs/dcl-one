@@ -1,5 +1,5 @@
-/* The page in a centred 1600×1000 card on the 1920×1080 canvas; the page lays itself out for that
-   size (its own in-modal rules). */
+/* The page in a centred card on the 1920×1080 canvas, 1600×1000 (`wide`: 1740×1000, as tall as the lobby's
+   other modals); the page lays itself out for that size (its own in-modal rules). */
 .root {
   position: fixed;
   inset: 0;
@@ -18,15 +18,20 @@
   top: 50%;
   width: 1600px;
   height: 1000px;
-  transform: translate(-50%, -50%) scale(var(--ui-scale));
+  /* The HUD's scale, or the frame's own where the viewport can't hold it at that (BackpackModal's fit). */
+  transform: translate(-50%, -50%) scale(var(--frame-scale, var(--ui-scale)));
   border-radius: var(--r-xl);
   overflow: hidden;
   font-family: var(--font-family);
+}
+.wide {
+  width: 1740px;
 }
 /* It takes focus when it opens (the focus trap); the ring is its controls', not the frame's. */
 .frame:focus {
   outline: none;
 }
+/* As the lobby's other modals place theirs (ExploreSectionModal's): on the pages' 68px header line. */
 .close {
   position: absolute;
   top: 13px;
@@ -34,8 +39,5 @@
   z-index: 3;
   width: 42px;
   height: 42px;
-  border-radius: 10px;
-  background: var(--scrim-close);
-  border: none;
   pointer-events: auto;
 }

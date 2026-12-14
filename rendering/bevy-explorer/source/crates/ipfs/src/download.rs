@@ -29,6 +29,8 @@ pub(crate) struct FetchPolicy {
     pub(crate) headers_timeout: Duration,
     pub(crate) idle_timeout: Duration,
     pub(crate) max_attempts: u32,
+    /// Read the body only this far, dropping the rest of the response.
+    pub(crate) max_body: Option<usize>,
 }
 
 impl FetchPolicy {
@@ -38,10 +40,50 @@ impl FetchPolicy {
         headers_timeout: Duration::from_secs(30),
         idle_timeout: Duration::from_secs(10),
         max_attempts: MAX_ATTEMPTS,
+        max_body: None,
     };
 }
 
 const MAX_ATTEMPTS: u32 = 4;
+
+/// The wait before asking again after a failure that may pass a moment later: longer each time.
+fn growing_wait(attempt: u32) -> Duration {
+    Duration::from_millis(500 * u64::from(attempt))
+}
+
+/// `error` and every error under it, outermost first: a body that failed mid-transfer reads as
+/// "error decoding response body" until its sources say whether the connection was reset, the
+/// stream was refused or the bytes did not decode.
+pub(crate) fn with_sources(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        let next = error.to_string();
+        if !text.ends_with(&next) {
+            text.push_str(": ");
+            text.push_str(&next);
+        }
+        source = error.source();
+    }
+    text
+}
+
+/// Whether a failed send broke an established request rather than failing to connect: a
+/// connection reset or a protocol error before the response, which a new connection may not
+/// meet. A host that cannot be reached, a request that could not be built, and a closed gate
+/// are answered at once. A browser's fetch does not say whether it reached the host, so on the
+/// web a failed send is never one.
+fn send_broke(error: &anyhow::Error) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|error| error.is_request() && !error.is_connect() && !error.is_timeout());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = error;
+        false
+    }
+}
 
 impl IpfsIo {
     pub(super) fn share_download(
@@ -167,6 +209,58 @@ impl IpfsIo {
             .await
     }
 
+    /// The first `len` bytes of `remote`, through the request slots of `scene`'s queue: asked for
+    /// as a range, read no further when a host sends the whole body, and never cached.
+    pub(super) async fn fetch_prefix(
+        self: Arc<Self>,
+        remote: &str,
+        len: usize,
+        scene: Option<String>,
+    ) -> Result<Vec<u8>, AssetReaderError> {
+        let (_reader, attempts) = DownloadReaders::first(
+            &self.request_slots,
+            scene,
+            None,
+            self.preview_request_delay(),
+        );
+        let request = self
+            .client
+            .get(remote)
+            .header(reqwest::header::RANGE, format!("bytes=0-{}", len - 1))
+            .build()
+            .map_err(|e| AssetReaderError::Io(Arc::new(std::io::Error::other(e))))?;
+        let policy = FetchPolicy {
+            max_body: Some(len),
+            ..FetchPolicy::CONTENT
+        };
+        let fetched = self
+            .request_metrics
+            .measure(self.fetch_request_inner(
+                attempts,
+                request,
+                &self.client,
+                policy,
+                None,
+                async_std::task::sleep,
+            ))
+            .await
+            .map_err(|e| {
+                let detail = match e {
+                    platform::FetchError::Headers => "timed out awaiting headers".to_owned(),
+                    platform::FetchError::Stalled => "stalled".to_owned(),
+                    platform::FetchError::Send(e) => format!("server responded `{e}`"),
+                    platform::FetchError::Status(s, _) => {
+                        format!("server responded with status {s}")
+                    }
+                    platform::FetchError::Body(e) => format!("body stream error: {e}"),
+                };
+                AssetReaderError::Io(Arc::new(std::io::Error::other(format!(
+                    "first bytes of `{remote}`: {detail}"
+                ))))
+            })?;
+        Ok(fetched.body)
+    }
+
     /// Fetch unsigned content through its owner's gate queue, or the unowned queue.
     pub async fn fetch_request(
         &self,
@@ -191,6 +285,7 @@ impl IpfsIo {
                     headers_timeout,
                     idle_timeout,
                     max_attempts: MAX_ATTEMPTS,
+                    max_body: None,
                 },
                 None,
                 async_std::task::sleep,
@@ -223,6 +318,7 @@ impl IpfsIo {
                     headers_timeout,
                     idle_timeout,
                     max_attempts: 1,
+                    max_body: None,
                 },
                 None,
                 async_std::task::sleep,
@@ -256,39 +352,62 @@ impl IpfsIo {
                 .await
                 .map_err(|e| platform::FetchError::Send(anyhow!(e)))?;
             let mut observe = timing.as_deref_mut().map(DownloadTiming::begin_attempt);
-            let result = platform::http::fetch_with_permit(
-                permit,
-                request,
-                |request| {
-                    add_saturating(&self.request_metrics.attempts, 1);
-                    if attempt > 1 {
-                        add_saturating(&self.request_metrics.retries, 1);
-                    }
-                    async { client.execute(request).await.map_err(anyhow::Error::from) }
-                },
-                policy.headers_timeout,
-                policy.idle_timeout,
-                |bytes| {
-                    add_saturating(&self.request_metrics.bytes, bytes as u64);
-                    if let Some(observe) = &mut observe {
-                        observe(bytes);
-                    }
-                },
-            )
-            .await;
+            let send = |request: reqwest::Request| {
+                add_saturating(&self.request_metrics.attempts, 1);
+                if attempt > 1 {
+                    add_saturating(&self.request_metrics.retries, 1);
+                }
+                async { client.execute(request).await.map_err(anyhow::Error::from) }
+            };
+            let on_chunk = |bytes| {
+                add_saturating(&self.request_metrics.bytes, bytes as u64);
+                if let Some(observe) = &mut observe {
+                    observe(bytes);
+                }
+            };
+            let result = match policy.max_body {
+                Some(max_body) => {
+                    platform::http::fetch_prefix_with_permit(
+                        permit,
+                        request,
+                        send,
+                        policy.headers_timeout,
+                        policy.idle_timeout,
+                        max_body,
+                        on_chunk,
+                    )
+                    .await
+                }
+                None => {
+                    platform::http::fetch_with_permit(
+                        permit,
+                        request,
+                        send,
+                        policy.headers_timeout,
+                        policy.idle_timeout,
+                        on_chunk,
+                    )
+                    .await
+                }
+            };
             let retry = match &result {
                 Err(platform::FetchError::Status(status, headers)) => {
                     add_saturating(&self.request_metrics.status_failures, 1);
                     server_retry_delay(*status, headers)
                         .filter(|delay| *delay <= platform::http::MAX_RETRY_AFTER)
-                        // A host that is briefly unavailable (a gateway error, or GitHub Pages'
-                        // 503 under load) answers the same request a moment later and says
-                        // nothing usable about when: wait a little longer each time, then ask.
+                        // A host that is briefly unavailable (a gateway error, a CDN that lost its
+                        // origin, or GitHub Pages' 503 under load) answers the same request a
+                        // moment later and says nothing usable about when: wait a little longer
+                        // each time, then ask.
                         .or_else(|| {
-                            matches!(status.as_u16(), 502..=504)
-                                .then(|| Duration::from_millis(500 * u64::from(attempt)))
+                            matches!(status.as_u16(), 502..=504 | 520..=524)
+                                .then(|| growing_wait(attempt))
                         })
                 }
+                // A connection that broke mid-request (reset, refused stream, protocol error)
+                // fails every download on it at once; a moment later a new one serves them.
+                Err(platform::FetchError::Body(_)) => Some(growing_wait(attempt)),
+                Err(platform::FetchError::Send(e)) if send_broke(e) => Some(growing_wait(attempt)),
                 Err(platform::FetchError::Headers | platform::FetchError::Stalled) => {
                     Some(Duration::ZERO)
                 }
@@ -308,6 +427,13 @@ impl IpfsIo {
                     ),
                     Err(platform::FetchError::Stalled) => warn!(
                         "body from `{url}` stalled, retrying in {delay:?} (attempt {attempt}/{max})"
+                    ),
+                    Err(platform::FetchError::Body(e)) => warn!(
+                        "body from `{url}` failed: {}; retrying in {delay:?} (attempt {attempt}/{max})",
+                        with_sources(e)
+                    ),
+                    Err(platform::FetchError::Send(e)) if send_broke(e) => warn!(
+                        "request to `{url}` broke: {e:#}; retrying in {delay:?} (attempt {attempt}/{max})"
                     ),
                     _ => warn!("request to `{url}` timed out, retrying in {delay:?} (attempt {attempt}/{max})"),
                 }
@@ -345,6 +471,12 @@ impl IpfsIo {
         let mut no_cache = false;
         let client = &self.client;
         let request = client.get(&remote);
+        #[cfg(target_arch = "wasm32")]
+        let request = if skips_browser_cache(cache_key.as_ref()) {
+            request.fetch_cache_reload()
+        } else {
+            request
+        };
 
         let request = ipfs_io_read_state.send_failure(request.build().map_err(|e| {
             AssetReaderError::Io(Arc::new(std::io::Error::other(format!("[{token:?}]: {e}"))))
@@ -399,27 +531,33 @@ impl IpfsIo {
                     }
                     _ => None,
                 };
+                // a definitive status is the server's answer about the url; any other failure
+                // may pass when the file is asked for again
+                let may_pass = !matches!(&e, platform::FetchError::Status(status, _)
+                    if failed_remotes::is_definitive(*status));
                 let detail = match e {
                     platform::FetchError::Headers => "timed out awaiting headers".to_owned(),
                     platform::FetchError::Stalled => {
                         format!("stalled (no data for {}s)", policy.idle_timeout.as_secs())
                     }
-                    platform::FetchError::Send(e) => format!("server responded `{e}`"),
+                    platform::FetchError::Send(e) => format!("server responded `{e:#}`"),
                     platform::FetchError::Status(s, _) => {
                         format!("server responded with status {s}")
                     }
-                    platform::FetchError::Body(e) => format!("body stream error: {e}"),
+                    platform::FetchError::Body(e) => {
+                        format!("body stream error: {}", with_sources(&e))
+                    }
                 };
-                self.failed_remotes.lock_ignore_poison().record(
+                self.failed_remotes.lock_ignore_poison().record_failure(
                     remote.clone(),
                     session,
+                    may_pass,
                     Instant::now(),
                 );
-                return ipfs_io_read_state.send_failure(Err(AssetReaderError::Io(Arc::new(
-                    std::io::Error::other(format!(
-                        "[{token:?}] failed to retrieve `{remote}`: {detail}"
-                    )),
-                ))));
+                return ipfs_io_read_state.send_failure(Err(DownloadFailed::reader_error(
+                    format!("[{token:?}] failed to retrieve `{remote}`: {detail}"),
+                    may_pass,
+                )));
             }
         };
 
@@ -452,14 +590,18 @@ impl IpfsIo {
                         data.len()
                     );
                     warn!("{message}");
-                    self.failed_remotes.lock_ignore_poison().record(
+                    // asked for again after the retry window, as bytes changed on the way would
+                    // be; but a body read to its end with other bytes mostly comes from a stored
+                    // file that is broken or chunked another way, which asking again does not
+                    // change
+                    self.failed_remotes.lock_ignore_poison().record_failure(
                         remote.clone(),
                         None,
+                        false,
                         Instant::now(),
                     );
-                    return ipfs_io_read_state.send_failure(Err(AssetReaderError::Io(Arc::new(
-                        std::io::Error::other(message),
-                    ))));
+                    return ipfs_io_read_state
+                        .send_failure(Err(DownloadFailed::reader_error(message, false)));
                 }
                 content_hash::Check::Unknown => {
                     warn!("`{remote}` is named `{hash}`, which is not a content hash this client checks: not caching it");
@@ -549,6 +691,8 @@ struct CacheTemp {
     published: bool,
 }
 
+// R14 exception: removes the staging file `cache_bytes` created. A cancelled caller is dropped
+// mid-await, so this is the only code of it that still runs, on the caller's own task.
 impl Drop for CacheTemp {
     fn drop(&mut self) {
         if !self.published {
@@ -651,6 +795,23 @@ impl RequestMetrics {
         measurement.completed = true;
         result
     }
+}
+
+/// A stopgap for a defect of the profile image host, to remove once that host is fixed
+/// (decentraland/dcl-one#3483): whether the browser's own cache is left out of a download (the
+/// request is sent with the `reload` cache mode).
+///
+/// `profile-images.decentraland.org` redirects a face to a bucket that sends its CORS headers
+/// only to a request with an `Origin`, and `Vary: Origin` on no other answer. The page shows the
+/// player's own face in an `<img>`, a request without an `Origin`, so the browser holds a copy
+/// without the headers and answers the engine's request with it: that request fails. The browser
+/// is right to reuse the copy; the server owes the `Vary`.
+///
+/// Only a url download is sent this way. One named by a content hash, and one with no cache key
+/// (preview content, an inline entity's files), keep the browser's cache.
+#[cfg(any(target_arch = "wasm32", test))]
+fn skips_browser_cache(cache_key: Option<&CacheKey>) -> bool {
+    matches!(cache_key, Some(CacheKey::Url(_)))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

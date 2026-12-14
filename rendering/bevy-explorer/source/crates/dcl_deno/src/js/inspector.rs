@@ -96,16 +96,17 @@ impl InspectorServer {
     }
 }
 
+// R14 exception: only built with the `inspect` feature. It joins the server's thread from the
+// scene's own thread; the server ends on the shutdown signal once its open connections close.
 impl Drop for InspectorServer {
     fn drop(&mut self) {
+        // The server's thread may have ended already; a drop must not panic.
         if let Some(shutdown_server_tx) = self.shutdown_server_tx.take() {
-            shutdown_server_tx
-                .send(())
-                .expect("unable to send shutdown signal");
+            let _ = shutdown_server_tx.send(());
         }
 
         if let Some(thread_handle) = self.thread_handle.take() {
-            thread_handle.join().expect("unable to join thread");
+            let _ = thread_handle.join();
         }
     }
 }

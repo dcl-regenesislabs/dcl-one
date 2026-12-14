@@ -483,6 +483,39 @@ fn assert_forged_401(status: StatusCode, body: &Value, what: &str) {
 }
 
 #[tokio::test]
+async fn mute_pages_order_tied_addresses_consistently() {
+    let Some(rig) = Rig::new(Settings::for_tests()).await else {
+        return;
+    };
+    let user = wallet();
+    sqlx::query(
+        "INSERT INTO social.user_mutes(muter_address, muted_address, muted_at)
+         SELECT $1, '0x' || lpad(to_hex(i), 40, '0'), timestamp '2026-01-01'
+         FROM generate_series(1, 4) i ORDER BY i DESC",
+    )
+    .bind(&user.address)
+    .execute(&rig.pool)
+    .await
+    .unwrap();
+    for offset in [0, 2] {
+        let (status, body) = hit(
+            &rig.app,
+            Case::new("get", format!("/v1/mutes?limit=2&offset={offset}"))
+                .signed(&user)
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["total"], 4);
+        let rows = body["data"]["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, i) in rows.iter().zip(offset + 1..=offset + 2) {
+            assert_eq!(row["address"], format!("0x{i:040x}"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_active_community_still_reports_the_stored_role_and_a_soft_deleted_one_none() {
     let Some(rig) = Rig::new(Settings::for_tests()).await else {
         return;

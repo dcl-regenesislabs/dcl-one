@@ -1,0 +1,121 @@
+/* filter-names (291px), on the shared ShopFilters: the categories and the price as ShopFilterSection's filterSection
+   variant, each closed by its divider, then More filters (the On Sale FilterSwitchRow). In the categories, Wearables and
+   Emotes are closed filter-sections that lead to their pages, and the NAMEs row (bold/menu-item, 36px, a 20px icon) is
+   the checked one, on the pressed fill. The price is PriceRange, in MANA. */
+@layer dcl.components {
+  .filters {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    color: var(--dcl-text-primary);
+    font-family: 'Inter', sans-serif;
+  }
+
+  /* More filters: the On Sale row right under the last divider's space/8. */
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-8);
+    padding: 0 0 var(--dcl-space-8);
+  }
+
+  .collapsed {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: var(--dcl-space-8) var(--dcl-space-12);
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: none;
+    color: var(--dcl-text-primary);
+    font-family: inherit;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .collapsed:hover {
+    background: var(--dcl-bg-hover);
+  }
+
+  /* Wearables and Emotes are closed filter-sections of their own: space/8 above and below their header. */
+  .collapsed {
+    margin: var(--dcl-space-8) 0;
+  }
+
+  /* The 16px icon space/12 before the label, so Wearables and Emotes start their labels where NAMEs and Lands do. */
+  .collapsedTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-12);
+  }
+
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+  }
+
+  .item {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    width: 100%;
+    height: 36px;
+    padding: 0 var(--dcl-space-12);
+    border-radius: var(--dcl-radius-sm);
+    color: var(--dcl-text-primary);
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-decoration: none;
+  }
+
+  a.item:hover {
+    background: var(--dcl-bg-hover);
+  }
+
+  /* The pressed menu row's fill: White at 5%, which has no token. */
+  .item[data-selected] {
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  /* navbar/places: its pin sits inside the 20px box, inset as the design's vector is. */
+  .places {
+    display: inline-flex;
+    flex: none;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    padding: 3.28px 4.29px 3.02px 4.72px;
+  }
+
+  .itemLabel {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .collapsed:focus-visible,
+  a.item:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: -2px;
+  }
+
+  /* Between the section's space/12 insets, under its title. */
+  .price {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 var(--dcl-space-12);
+  }
+}

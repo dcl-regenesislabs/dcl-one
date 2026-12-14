@@ -23,6 +23,7 @@ import {
 import { forgetSignIn, recordSignIn } from "@/data/lib/auth/signin-kind";
 import { setIdentity } from "@/data/lib/auth/session";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
+import WearablePreview from "../../wearable-preview/WearablePreview";
 import ChromeNavBridge from "./ChromeNavBridge";
 import SitesTopBar from "./SitesTopBar";
 import SitesLayout from "./SitesLayout";
@@ -39,6 +40,10 @@ const { callBalance } = vi.hoisted(() => ({ callBalance: vi.fn() }));
 vi.mock("@/data/lib/shop/checkout/chain/rpc", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/lib/shop/checkout/chain/rpc")>(),
   shopChainReader: () => ({ call: callBalance }),
+}));
+
+vi.mock("../../wearable-preview/WearablePreview", () => ({
+  default: vi.fn(({ profile }: { profile?: string }) => <canvas data-profile={profile} />),
 }));
 
 let baseAuth: ChromeAuth;
@@ -155,6 +160,11 @@ describe("Sites native chrome integration", () => {
       fireEvent.click(screen.getByRole("button", { name: "Descubrir" }));
       expect(screen.getByRole("link", { name: "Eventos" }).getAttribute("aria-current")).toBe("page");
     });
+
+    it("should localize the creator documentation link under Create", () => {
+      fireEvent.click(screen.getByRole("button", { name: "Crear" }));
+      expect(screen.getByRole("link", { name: "Documentación para creadores" }).getAttribute("href")).toBe("/docs/creator/");
+    });
   });
 
   describe("when the visitor is signed out", () => {
@@ -228,8 +238,9 @@ describe("Sites native chrome integration", () => {
       expect(screen.getByRole("link", { name: /names/i }).getAttribute("href")).toBe("/shop/names");
     });
 
-    it("should not offer LAND yet", () => {
-      expect(screen.queryByRole("link", { name: "LAND" })).toBeNull();
+    // LAND's page is anyone's with the rollout on (market/access-rule.ts `everyone`): no wallet read decides it.
+    it("should offer LAND before the wallet read answers", async () => {
+      expect((await screen.findByRole("link", { name: "LAND" })).getAttribute("href")).toBe("/shop/lands");
     });
 
     describe("and the wallet read matches the session", () => {
@@ -264,8 +275,8 @@ describe("Sites native chrome integration", () => {
             act(() => wallet.emit("accountsChanged", [otherAccount]));
           });
 
-          it("should hide LAND", () => {
-            expect(menu.queryByRole("link", { name: "LAND" })).toBeNull();
+          it("should keep LAND", () => {
+            expect(menu.getByRole("link", { name: "LAND" })).toBeTruthy();
           });
 
           describe("and it switches back", () => {
@@ -315,8 +326,8 @@ describe("Sites native chrome integration", () => {
           expect(screen.getByRole("link", { name: /names/i })).toBeTruthy();
         });
 
-        it("should keep LAND hidden", () => {
-          expect(screen.queryByRole("link", { name: "LAND" })).toBeNull();
+        it("should still offer LAND: the wallet does not decide it", () => {
+          expect(screen.getByRole("link", { name: "LAND" })).toBeTruthy();
         });
       });
     },
@@ -350,8 +361,8 @@ describe("Sites native chrome integration", () => {
       await act(async () => resolve([checksummedAccount]));
     });
 
-    it("should keep LAND hidden", () => {
-      expect(screen.queryByRole("link", { name: "LAND" })).toBeNull();
+    it("should still offer LAND: the wallet does not decide it", () => {
+      expect(screen.getByRole("link", { name: "LAND" })).toBeTruthy();
     });
   });
 
@@ -601,6 +612,87 @@ describe("when a Sites page reports its area", () => {
   });
 });
 
+describe("signed-in account portrait", () => {
+  let auth: ChromeAuth;
+  let desktop: EventTarget & { matches: boolean };
+  let view: ReturnType<typeof render>;
+  const trigger = () => screen.getByRole("button", { name: "Account: Ada" });
+  const snapshot = () => document.querySelector<HTMLImageElement>('img[src="/body.png"]');
+  const portrait = () => document.querySelector("canvas[data-profile]");
+  const status = (value: "ready" | "empty" | "error") =>
+    act(() => vi.mocked(WearablePreview).mock.lastCall![0].onStatus?.(value));
+
+  beforeEach(() => {
+    desktop = Object.assign(new EventTarget(), { matches: true });
+    const matchMedia = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query === "(min-width: 1024px)" ? desktop : matchMedia(query));
+    auth = { ...baseAuth, signedIn: true, name: "Ada", account: shopAccount, bodyUrl: "/body.png", avatarUrl: "/face.png" };
+    view = render(<Host pathname={`/profile/${otherAccount}`} auth={auth} />);
+  });
+
+  it("should render the signed-in account on open and restore its snapshot after a renderer failure", () => {
+    expect(portrait()).toBeNull();
+    fireEvent.click(trigger());
+    expect(portrait()?.getAttribute("data-profile")).toBe(shopAccount);
+    const loadingImage = snapshot()!;
+    expect(loadingImage).toBeTruthy();
+    status("ready");
+    expect(snapshot()).toBeNull();
+    fireEvent.error(loadingImage);
+    expect(portrait()).toBeTruthy();
+    status("error");
+    expect(snapshot()).toBeTruthy();
+    expect(portrait()).toBeNull();
+    fireEvent.click(trigger());
+    expect(portrait()).toBeNull();
+    view.rerender(<Host auth={{ ...auth, account: otherAccount }} />);
+    fireEvent.click(trigger());
+    expect(portrait()?.getAttribute("data-profile")).toBe(otherAccount);
+    expect(snapshot()).toBeTruthy();
+  });
+
+  it("should release the desktop portrait on resize and recreate it when the open panel becomes wide again", () => {
+    fireEvent.click(trigger());
+    const first = portrait();
+    expect(first).toBeTruthy();
+    act(() => { desktop.matches = false; desktop.dispatchEvent(new Event("change")); });
+    expect(portrait()).toBeNull();
+    expect(trigger().querySelector("img")?.getAttribute("src")).toBe("/face.png");
+    act(() => { desktop.matches = true; desktop.dispatchEvent(new Event("change")); });
+    expect(portrait()).toBeTruthy();
+    expect(portrait()).not.toBe(first);
+  });
+
+  it("should try the viewer without a snapshot and keep the menu usable after an empty avatar", () => {
+    view.rerender(<Host auth={{ ...auth, bodyUrl: undefined }} />);
+    fireEvent.click(trigger());
+    expect(portrait()?.getAttribute("data-profile")).toBe(shopAccount);
+    const slot = portrait()!.parentElement!.parentElement!;
+    status("empty");
+    expect(slot.childElementCount).toBe(0);
+    expect(trigger().querySelector("img")?.getAttribute("src")).toBe("/face.png");
+    expect(screen.getByRole("link", { name: "View Profile" })).toBeTruthy();
+    fireEvent.click(trigger());
+    fireEvent.click(trigger());
+    expect(portrait()?.getAttribute("data-profile")).toBe(shopAccount);
+  });
+
+  it("should finish loading the same viewer after a broken snapshot and release it on error", () => {
+    fireEvent.click(trigger());
+    const loading = portrait();
+    expect(loading).toBeTruthy();
+    fireEvent.error(snapshot()!);
+    expect(snapshot()).toBeNull();
+    status("ready");
+    expect(portrait()).toBe(loading);
+    status("error");
+    expect(portrait()).toBeNull();
+    expect(snapshot()).toBeNull();
+    expect(screen.getByRole("link", { name: "View Profile" })).toBeTruthy();
+  });
+});
+
 describe("when the signed-in web visitor opens the profile", () => {
   let logout: Mock<() => void>;
   let switchAccount: Mock<() => void>;
@@ -677,8 +769,19 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       expect(request).toHaveBeenCalledWith({ method: "eth_accounts" });
     });
 
-    it("should defer MANA until the panel opens", () => {
-      expect(callBalance).not.toHaveBeenCalled();
+    it("should read MANA on both networks for the header", async () => {
+      await waitFor(() => expect(callBalance).toHaveBeenCalledTimes(2));
+    });
+
+    it("should show the Ethereum balance in the header, linked to the wallets page", async () => {
+      const balance = await screen.findByTestId("navbar-mana-ethereum");
+      expect(balance.getAttribute("href")).toBe("/account/wallets");
+      expect(balance.getAttribute("aria-label")).toBe("0 MANA en Ethereum");
+    });
+
+    it("should leave the failed Polygon balance out of the header", async () => {
+      await screen.findByTestId("navbar-mana-ethereum");
+      expect(screen.queryByTestId("navbar-mana-polygon")).toBeNull();
     });
   });
 
@@ -762,11 +865,12 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       beforeEach(async () => {
         await screen.findByRole("combobox", { name: "Red de la billetera" });
         openPanel = document.getElementById(avatar.getAttribute("aria-controls")!);
-        await waitFor(() => expect(openPanel?.querySelector('[data-balance="mana"]')?.textContent).toBe("MANA: 0"));
+        await screen.findByTestId("navbar-mana-ethereum");
       });
 
-      it("should keep the available balance", () => {
-        expect(openPanel?.querySelector('[data-balance="mana"]')?.textContent).toBe("MANA: 0");
+      it("should keep the available balance in the header only", () => {
+        expect(screen.getByTestId("navbar-mana-ethereum").textContent).toBe("0");
+        expect(openPanel?.querySelector("[data-balance]")).toBeNull();
       });
 
       it("should read both networks", () => {
@@ -774,7 +878,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       });
 
       it("should drop the failed Polygon balance", () => {
-        expect(openPanel?.querySelector('[data-balance="polygonMana"]')).toBeNull();
+        expect(screen.queryByTestId("navbar-mana-polygon")).toBeNull();
       });
 
       it("should show the avatar body lazily", () => {
@@ -794,7 +898,7 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       });
 
       it("should hide the MANA balance", () => {
-        expect(document.querySelector('[data-balance="mana"]')).toBeNull();
+        expect(screen.queryByTestId("navbar-mana-ethereum")).toBeNull();
       });
 
       describe("and the panel is toggled again", () => {
@@ -825,8 +929,9 @@ describe("when Nav Profile reads the matching browser wallet", () => {
       panel = document.getElementById(avatar.getAttribute("aria-controls")!)!;
     });
 
-    it("should reserve a busy balance row", () => {
-      expect(panel.querySelector('[aria-busy="true"]')).toBeTruthy();
+    it("should keep the panel actions available without a busy balance row", () => {
+      expect(within(panel).getByRole("link", { name: "Ver perfil" })).toBeTruthy();
+      expect(panel.querySelector('[aria-busy="true"]')).toBeNull();
     });
 
     it("should show no amounts yet", () => {
@@ -836,47 +941,38 @@ describe("when Nav Profile reads the matching browser wallet", () => {
     describe("and the reads resolve", () => {
       beforeEach(async () => {
         await act(async () => resolveBalance(toHex(0n, { size: 32 })));
-        await waitFor(() => expect(panel.querySelector('[aria-busy="true"]')).toBeNull());
+        await screen.findByTestId("navbar-mana-polygon");
       });
 
-      it("should show the Polygon balance", () => {
-        expect(panel.querySelector('[data-balance="polygonMana"]')?.textContent).toBe("MANA en Polygon: 0");
+      it("should show the settled Polygon amount only in the header", () => {
+        expect(screen.getByTestId("navbar-mana-polygon").textContent).toBe("0");
+        expect(panel.querySelector("[data-balance]")).toBeNull();
       });
     });
   });
 
-  describe("and both MANA reads fail when the panel opens", () => {
-    let row: Element | null;
-
+  describe("and both MANA reads fail before the panel opens", () => {
     beforeEach(async () => {
       callBalance.mockRejectedValue(new Error("RPC unavailable"));
       await act(async () => { await request.mock.results[0]!.value; });
+      await waitFor(() => expect(callBalance).toHaveBeenCalledTimes(2));
       avatar = screen.getByRole("button", { name: "Cuenta: Ada" });
       fireEvent.click(avatar);
       panel = document.getElementById(avatar.getAttribute("aria-controls")!)!;
-      row = panel.querySelector('[aria-busy="true"]');
+      await waitFor(() => expect(panel.querySelector('[aria-busy="true"]')).toBeNull());
     });
 
-    it("should reserve the balance row", () => {
-      expect(row).toBeTruthy();
+    it("should read each network once", () => {
+      expect(callBalance).toHaveBeenCalledTimes(2);
     });
 
-    describe("and the reads settle", () => {
-      beforeEach(async () => {
-        await waitFor(() => expect(panel.querySelector('[aria-busy="true"]')).toBeNull());
-      });
+    it("should show no MANA in the header", () => {
+      expect(screen.queryByTestId("navbar-mana-ethereum")).toBeNull();
+      expect(screen.queryByTestId("navbar-mana-polygon")).toBeNull();
+    });
 
-      it("should have read both networks", () => {
-        expect(callBalance).toHaveBeenCalledTimes(2);
-      });
-
-      it("should retain the balance row", () => {
-        expect(panel.contains(row)).toBe(true);
-      });
-
-      it("should show no amounts", () => {
-        expect(panel.querySelector("[data-balance]")).toBeNull();
-      });
+    it("should show no amounts in the panel", () => {
+      expect(panel.querySelector("[data-balance]")).toBeNull();
     });
   });
 
@@ -987,15 +1083,32 @@ describe("when the notifications include a community event and a sale", () => {
     sale = screen.getByText("item_sold").closest("li")!;
   });
 
-  it("should show standalone artwork for the community event", () => {
+  it("should show the event's own image in the event entry", () => {
+    expect(event.querySelector("[data-event-entry]")?.getAttribute("data-event-entry")).toBe("web");
     expect(event.querySelectorAll("img")).toHaveLength(1);
-    expect(event.querySelector("img")?.getAttribute("src")).not.toBe("https://example.org/item.png");
+    expect(event.querySelector("img")?.getAttribute("src")).toBe("https://example.org/item.png");
   });
 
   it("should show a badged thumbnail for the sale", () => {
     expect(sale.querySelectorAll("img")).toHaveLength(2);
     expect(sale.querySelector("img")?.getAttribute("src")).toBe("https://example.org/item.png");
   });
+});
+
+describe("when an event notification's image is not served over HTTPS", () => {
+  it.each(["http://example.org/event.png", "javascript:alert(1)", "/event.png"])(
+    "should draw the calendar instead of %s",
+    async (image) => {
+      const fetchNotifications = vi.fn().mockResolvedValue({
+        notifications: [{ id: "e", type: "events_started", timestamp: Date.now(), metadata: { title: "Event", image } }],
+      });
+      render(<Host auth={{ ...baseAuth, signedIn: true, account: "0xa", fetchNotifications }} />);
+      fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+      const event = (await screen.findByText("Event")).closest("li")!;
+      expect(event.querySelector("[data-event-entry]")).not.toBeNull();
+      expect(event.querySelector("img")).toBeNull();
+    },
+  );
 });
 
 describe("when a background refresh of cached notifications fails", () => {
@@ -1137,5 +1250,36 @@ describe("the Sites banner logo", () => {
     expect(logo?.getAttribute("alt")).toBe("");
     expect(logo?.getAttribute("width")).toBe("40");
     expect(logo?.getAttribute("height")).toBe("40");
+  });
+});
+
+describe("when the header shows the signed-in wallet's balances", () => {
+  beforeEach(async () => {
+    const wallet = walletEvents();
+    const request = vi.fn(async ({ method }: { method: string }) => {
+      if (method === "eth_accounts") return [checksummedAccount];
+      if (method === "eth_chainId") return "0x1";
+      throw new Error(method);
+    });
+    vi.stubGlobal("ethereum", { ...wallet, request });
+    recordSignIn(shopAccount, "web3");
+    callBalance.mockImplementation(async (chain: number) => toHex(chain === 1 ? 12_500_000_000_000_000_000n : 3_000_000_000_000_000_000n, { size: 32 }));
+    render(
+      <Host auth={{ ...baseAuth, signedIn: true, account: shopAccount, name: "Ada" }}>
+        <SitesTopBar active="shop" balances={<a href="/shop/credits" data-testid="credits-chip">30</a>} />
+      </Host>,
+    );
+    await screen.findByTestId("navbar-mana-polygon");
+  });
+
+  it("should order them Credits, Ethereum MANA, Polygon MANA", () => {
+    const order = ["credits-chip", "navbar-mana-ethereum", "navbar-mana-polygon"].map((id) => screen.getByTestId(id));
+    expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1]!.compareDocumentPosition(order[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("should name each MANA balance with its network and link it to the wallets page", () => {
+    expect(screen.getByRole("link", { name: "12.5 MANA on Ethereum" }).getAttribute("href")).toBe("/account/wallets");
+    expect(screen.getByRole("link", { name: "3 MANA on Polygon" }).getAttribute("href")).toBe("/account/wallets");
   });
 });

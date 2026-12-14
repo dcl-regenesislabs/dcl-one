@@ -12,7 +12,7 @@ import { EventCardBanner, EventCardBig, EventCardEmptySlot, EventCardSkeleton, E
 import { SCROLL_ARROWS_OCCUPANCY, addDays, columnOccupancy, dayLabel, emptySlotCount, eventCardSize, sameDay, startOfDay } from './eventFormat'
 import type { EventActions } from './useEventActions'
 import styles from './EventsCalendar.module.css'
-import { Button, EmptyState, MaskIcon, ScrollThumb } from '@dcl/one-ui'
+import { Button, EmptyState, MaskIcon, PaginationDots, ScrollThumb } from '@dcl/one-ui'
 
 const SCROLL_STEP_PX = 300
 export const CAROUSEL_DELAY_MS = 10_000
@@ -124,20 +124,14 @@ function Carousel({ events, context }: { events: EventData[]; context: EventCard
   return (
     <section className={styles.carousel} aria-label="Highlighted events">
       <EventCardBanner event={event} friends={friendsAtEvent(event, context.friends)} actions={context.actions} onOpen={() => context.onOpen(event)} withDots={count > 1} />
-      {count > 1 && (
-        <div className={styles.dots}>
-          {events.map((e, i) => (
-            <button
-              key={e.id}
-              type="button"
-              className={`${styles.dot} ${i === current ? styles.dotSelected : ''}`.trim()}
-              aria-label={`Highlighted event ${i + 1} of ${count}`}
-              aria-current={i === current}
-              onClick={() => setIndex(i)}
-            />
-          ))}
-        </div>
-      )}
+      <PaginationDots
+        appearance="lobby"
+        className={styles.dots}
+        count={count}
+        current={current}
+        onSelect={setIndex}
+        pageLabel={(page, total) => `Highlighted event ${page} of ${total}`}
+      />
     </section>
   )
 }

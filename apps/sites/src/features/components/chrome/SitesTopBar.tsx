@@ -1,8 +1,10 @@
 import {
   type CSSProperties,
+  type ReactNode,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useLocation } from "react-router";
@@ -10,7 +12,7 @@ import {
   SitesNotificationsDialog,
   notificationMedia,
   dclLogoUrl as logo,
-  dclNameUrl as wordmark,
+  useScrolledMark,
   SitesLocaleContext,
   type ChromeTopBarProps,
   useChromeAuth,
@@ -18,6 +20,7 @@ import {
   useSiteLayout,
   decentralandPublicNavSections,
   NavBar,
+  NavManaBalance,
   GeneralMarketplace,
   GeneralPlayers,
   MenusLeave,
@@ -27,6 +30,8 @@ import {
   type NavBarLinkProps,
   WebSelect,
 } from "@dcl/one-ui";
+import type { AvatarStatus } from "../../wearable-preview/avatar";
+import WearablePreview from "../../wearable-preview/WearablePreview";
 import { chainLabel } from "@shop/model/chain";
 import { browserProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
@@ -51,6 +56,24 @@ import { sitesNavigationLabel } from "./sites-navigation-copy";
 import { navProfileCopy } from "./nav-profile-copy";
 import { useChromeNotifications } from "./useChromeNotifications";
 import styles from "./SitesTopBar.module.css";
+
+function AccountPortrait({ address, snapshot }: { address: string; snapshot: ReactNode }) {
+  const [status, setStatus] = useState<AvatarStatus>("loading");
+  if (status === "error" || status === "empty") return snapshot;
+  const ready = status === "ready";
+  return (
+    <>
+      {ready ? null : snapshot}
+      <div className={styles.portraitViewer} aria-hidden="true" data-ready={ready || undefined}>
+        <WearablePreview
+          profile={address}
+          spin={false}
+          onStatus={setStatus}
+        />
+      </div>
+    </>
+  );
+}
 
 /** decentraland.org's marks in the NavBar's slots. */
 const SITE_ICONS = {
@@ -123,7 +146,10 @@ function manaBalanceQuery(account: string | null, chainId: number, reader: Pick<
   return {
     queryKey: manaBalanceKey(account, chainId),
     enabled: account !== null,
-    staleTime: 30_000,
+    // The header reads it on every page, so a read stays fresh for five minutes, a focus included. A Shop purchase, a
+    // creator publish and an accepted bid invalidate the key at once; MANA that moves anywhere else (a NAME claim, a
+    // rental, a transfer from outside the app) shows on the first focus after those five minutes.
+    staleTime: 5 * 60_000,
     queryFn: () => readManaBalanceWei(account!, chainId, reader),
   };
 }
@@ -134,6 +160,7 @@ export default function SitesTopBar({
   signedIn,
   account,
   transparent,
+  shadeOnScroll = false,
   onSignIn,
   onSignOut,
   signInHref = "/shop/my-items",
@@ -143,7 +170,7 @@ export default function SitesTopBar({
   balances,
   onNavigate,
   manaReader = shopChainReader(),
-}: ChromeTopBarProps & { manaReader?: Pick<ChainReader, "call"> }) {
+}: ChromeTopBarProps & { shadeOnScroll?: boolean; manaReader?: Pick<ChainReader, "call"> }) {
   const NavigationLink = useMemo(
     () =>
       function NavigationLink(props: NavBarLinkProps) {
@@ -155,8 +182,10 @@ export default function SitesTopBar({
   const layout = useSiteLayout();
   const { pathname, search } = useLocation();
   const landing = pathname === "/";
+  const headerRef = useRef<HTMLElement>(null);
+  useScrolledMark(headerRef, shadeOnScroll);
   const locale = useContext(SitesLocaleContext)?.locale ?? "en";
-  const { labels, actions: actionLabels, walletNetwork } = navProfileCopy[locale];
+  const { labels, actions: actionLabels, walletNetwork, manaTips } = navProfileCopy[locale];
   const [profileOpen, setProfileOpen] = useState(false);
   const isIn = signedIn ?? auth.signedIn;
   const address = account ?? auth.account;
@@ -173,7 +202,8 @@ export default function SitesTopBar({
   const provider = profileWalletAvailable ? browserProvider() : null;
   const walletAccount = useWalletAccount(provider);
   const matchingWallet = provider !== null && identity !== null && walletAccount === identity;
-  const marketplaceEligible = marketplaceAvailable && matchingWallet;
+  // LAND, the nav's Marketplace link, is for anyone signed in (market/access-rule.ts `everyone`), whatever wallet.
+  const marketplaceEligible = marketplaceAvailable;
   const notificationsOpen =
     identity !== null &&
     notificationOwner?.account === identity &&
@@ -190,19 +220,40 @@ export default function SitesTopBar({
     landing && auth.notificationsReady !== false,
   );
   const rows = notifications.data;
-  const profileManaEligible = profileWalletAvailable && matchingWallet;
-  const manaAccount = profileOpen && profileManaEligible ? identity : null;
+  const headerManaAccount = matchingWallet ? identity : null;
   const chainEnvironment = shopChainEnvironment();
   const ethereum = selectEthereumChain(chainEnvironment);
   const polygon = selectSettlementChain(chainEnvironment);
-  const { data: mana, isPending: manaPending } = useQuery(manaBalanceQuery(manaAccount, ethereum, manaReader));
-  const { data: polygonMana, isPending: polygonManaPending } = useQuery(manaBalanceQuery(manaAccount, polygon, manaReader));
-  const menuBalances = manaAccount
-    ? {
-        mana: mana === undefined ? undefined : manaWeiToNumber(mana),
-        polygonMana: polygonMana === undefined ? undefined : manaWeiToNumber(polygonMana),
-      }
-    : undefined;
+  const { data: mana } = useQuery(manaBalanceQuery(headerManaAccount, ethereum, manaReader));
+  const { data: polygonMana } = useQuery(manaBalanceQuery(headerManaAccount, polygon, manaReader));
+  const manaFormat = useMemo(() => {
+    try {
+      return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+    } catch {
+      return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+    }
+  }, [locale]);
+  const headerMana = headerManaAccount
+    ? ([
+        ["ethereum", mana, manaTips.ethereum],
+        ["polygon", polygonMana, manaTips.polygon],
+      ] as const).map(([network, wei, tip]) => {
+        if (wei === undefined) return null;
+        const shown = manaFormat.format(manaWeiToNumber(wei));
+        return (
+          <NavManaBalance
+            key={network}
+            as={NavigationLink}
+            href="/account/wallets"
+            network={network}
+            label={shown}
+            tooltip={tip}
+            aria-label={`${shown} ${tip}`}
+            data-testid={`navbar-mana-${network}`}
+          />
+        );
+      })
+    : null;
   const actions = useMemo(
     () => [
       {
@@ -258,41 +309,41 @@ export default function SitesTopBar({
             ? "error"
             : "ready"
       }
-      rows={(rows ?? []).slice(0, 10).map((row) => ({
-        id: row.id,
-        title: notificationTitle(row),
-        description: notificationBody(row),
-        category: categoryForType(row.type),
-        ...notificationMedia(row.type, row.metadata, notificationImage(row)),
-        href: notificationLink(row) ?? undefined,
-        time: relativeTime(row.timestamp, Date.now()),
-        unread: !row.read,
-      }))}
+      rows={(rows ?? []).slice(0, 10).map((row) => {
+        const image = notificationImage(row);
+        return {
+          id: row.id,
+          type: row.type,
+          title: notificationTitle(row),
+          description: notificationBody(row),
+          category: categoryForType(row.type),
+          ...notificationMedia(row.type, row.metadata, image),
+          eventImage: image && /^https:\/\//i.test(image) ? image : undefined,
+          href: notificationLink(row) ?? undefined,
+          time: relativeTime(row.timestamp, Date.now()),
+          unread: !row.read,
+        };
+      })}
       Link={NavigationLink}
     />
   ) : null;
   const sections = mobileNavigation ?? layout?.sections;
   const profileMatches =
     identity !== null && auth.account.toLowerCase() === identity;
-  // The landing page's nav, as decentraland.org's Layout derives it from the path: signed out it is
-  // bare (logo, wordmark, Sign in); signed out or in, the desktop bar floats transparent over the hero.
-  const bare = landing && !isIn;
-  const { desktop, mobile } = bare
-    ? { desktop: [], mobile: [] }
-    : decentralandPublicNavSections(active, pathname, {
-        search,
-        marketplaceEligible,
-        translateLabel: (label) => sitesNavigationLabel(locale, label),
-      });
+  const { desktop, mobile } = decentralandPublicNavSections(active, pathname, {
+    search,
+    marketplaceEligible,
+    translateLabel: (label) => sitesNavigationLabel(locale, label),
+  });
   const avatarColor = profileMatches ? auth.avatarColor : undefined;
   return (
     <>
       <header
         aria-label="Decentraland"
         className={styles.root}
-        data-landing={landing || undefined}
-        data-transparent={(transparent && !landing) || undefined}
-        data-bare={bare || undefined}
+        ref={headerRef}
+        data-shade-on-scroll={shadeOnScroll || undefined}
+        data-transparent={(transparent && !shadeOnScroll) || undefined}
         style={
           avatarColor
             ? ({
@@ -304,17 +355,6 @@ export default function SitesTopBar({
         <NavBar
           sections={desktop}
           mobileSections={mobile}
-          brand={
-            bare ? (
-              <img
-                className={styles.wordmark}
-                src={wordmark}
-                width={160}
-                height={20}
-                alt="Decentraland"
-              />
-            ) : undefined
-          }
           icons={SITE_ICONS}
           linkComponent={NavigationLink}
           {...(identity
@@ -322,6 +362,9 @@ export default function SitesTopBar({
                 account: {
                   address,
                   ...(profileMatches && auth.bodyUrl ? { bodyUrl: auth.bodyUrl } : {}),
+                  renderPortrait: (snapshot: ReactNode) => (
+                    <AccountPortrait key={identity} address={identity} snapshot={snapshot} />
+                  ),
                   ...(profileMatches && auth.name ? { name: auth.name } : {}),
                   ...(profileMatches && auth.avatarUrl
                     ? { avatarUrl: auth.avatarUrl }
@@ -329,13 +372,18 @@ export default function SitesTopBar({
                 },
               }
             : { signIn: signIn ? { onSelect: signIn } : { href: signInHref } })}
-          balanceAction={isIn ? balances : undefined}
+          balanceAction={
+            isIn ? (
+              <div className={styles.balances}>
+                {balances}
+                {headerMana?.some(Boolean) ? <div className={styles.mana}>{headerMana}</div> : null}
+              </div>
+            ) : undefined
+          }
           accountControl={accountControl}
           accountActions={actions}
           accountMenuAppearance="profile"
-          accountMenuBalances={menuBalances}
-          accountMenuBalancesPending={profileManaEligible && (manaPending || polygonManaPending)}
-          accountMenuNetwork={manaAccount && provider ? (
+          accountMenuNetwork={profileOpen && matchingWallet && provider ? (
             <ProfileNetwork provider={provider} label={walletNetwork} ethereum={ethereum} polygon={polygon} />
           ) : undefined}
           onAccountMenuOpenChange={setProfileOpen}

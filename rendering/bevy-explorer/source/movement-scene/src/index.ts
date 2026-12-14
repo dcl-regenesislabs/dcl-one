@@ -1,83 +1,45 @@
-import { AssetLoad, AvatarAnimationState, AvatarMovement, AvatarMovementInfo, engine, MovementAnimation, Transform } from '@dcl/sdk/ecs'
+import { AssetLoad, AudioSource, AvatarAnimationState, AvatarMovement, AvatarMovementInfo, engine, Entity, MovementAnimation, Transform } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math';
 import { grounded, initGroundRaycast, recordGroundForNextTick } from './ground';
-import { gait, moveSpeed, orientation, relativeDegrees, updateHorizontalVelocity } from './horizontal';
-import { glideProp, groundSpeed, initStepCasts, isDoubleJump, isGliding, jumpCount, jumpStartHeight, landingStuns, stunned, updateVerticalVelocity } from './vertical';
+import { gait, moveSpeed, orientation, recordSentSlide, relativeDegrees, updateHorizontalVelocity } from './horizontal';
+import { animationVerticalSpeed, cutLanding, glideProp, groundSpeed, initStepCasts, isDoubleJump, isGliding, jumpCount, jumpStartHeight, landingCut, landingStuns, recordSlideReply, stunned, stunPending, updateVerticalVelocity } from './vertical';
 import { initParameters } from './parameters';
+import { slope } from './slope';
 import { initWalkSystem, updateEngineWalk, consumeWalkResult } from './walk';
 import { MAX_SPEED, MAX_TICK_TIME, GLIDE_TILT_DAMP_TIME, GLIDE_TILT_FULL_ANGLE, VEC3_DOWN, VEC3_ZERO } from './constants';
 import { settings } from './settings';
 import { beginTick } from './clock';
 import { endEmoteOnInput } from './emote';
+import { StartBlend } from './start-blend';
 import { Animator } from './animator';
 import { CHARACTER_ANIMATOR, GLIDE_POSE, LOCOMOTION } from './character-animator';
-import { AnimationParameters, emoteWaits, LocomotionClip } from './animation-parameters';
+import { AnimationParameters, emoteWaits, heldFall, LocomotionClip } from './animation-parameters';
+import { GLIDER_LOOPS, GliderLoop, GliderLoopName, GliderLoopSource, GliderSound, gliderLoopSources, writeGliderLoops } from './glider-sound';
+import { AvatarSounds, SOUND_FILES } from './sounds';
+import { arriveLegacy, resetLegacy, stepLegacy } from './legacy-push';
 
-// Avatar-bus audio clip pools published via MovementAnimation.sounds. Engine
-// plays each listed clip once per frame on the avatar's local audio bus — the
-// `sounds` field is single-frame fire-and-forget, so we only include it on the
-// tick the event actually fires. Timings and variant pools mirror the native
-// built-ins in `crates/collectibles/src/emotes.rs` so this scene-driven path
-// behaves the same as the velocity-based fallback.
-const WALK_STEP_SOUNDS = [
-  'assets/sounds/avatar/avatar_footstep_walk01.wav',
-  'assets/sounds/avatar/avatar_footstep_walk02.wav',
-  'assets/sounds/avatar/avatar_footstep_walk03.wav',
-  'assets/sounds/avatar/avatar_footstep_walk04.wav',
-  'assets/sounds/avatar/avatar_footstep_walk05.wav',
-  'assets/sounds/avatar/avatar_footstep_walk06.wav',
-  'assets/sounds/avatar/avatar_footstep_walk07.wav',
-  'assets/sounds/avatar/avatar_footstep_walk08.wav',
+// Every GLB clip the scene can drive and every sound it plays, pre-loaded by a single AssetLoad entity in main(). The
+// engine keeps each loaded file while that AssetLoad exists, so for the scene's lifetime: otherwise the first use of a
+// clip hitches while its GLB streams in (most visible on the first jump/glide of a session), and the first play of a
+// sound starts late.
+export const PRELOAD_ASSETS: string[] = [
+  ...Object.keys(CHARACTER_ANIMATOR.clips),
+  ...SOUND_FILES,
+  ...Object.values(GLIDER_LOOPS),
 ];
-const RUN_STEP_SOUNDS = [
-  'assets/sounds/avatar/avatar_footstep_run01.wav',
-  'assets/sounds/avatar/avatar_footstep_run02.wav',
-  'assets/sounds/avatar/avatar_footstep_run03.wav',
-  'assets/sounds/avatar/avatar_footstep_run04.wav',
-  'assets/sounds/avatar/avatar_footstep_run05.wav',
-  'assets/sounds/avatar/avatar_footstep_run06.wav',
-  'assets/sounds/avatar/avatar_footstep_run07.wav',
-  'assets/sounds/avatar/avatar_footstep_run08.wav',
-];
-const JUMP_SOUNDS = [
-  'assets/sounds/avatar/avatar_footstep_jump01.wav',
-  'assets/sounds/avatar/avatar_footstep_jump02.wav',
-  'assets/sounds/avatar/avatar_footstep_jump03.wav',
-];
-const LAND_SOUNDS = [
-  'assets/sounds/avatar/avatar_footstep_land01.wav',
-  'assets/sounds/avatar/avatar_footstep_land02.wav',
-];
-
-function pickRandom(pool: string[]): string {
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-// Clip-relative playback times (seconds) at which the walk/run loops trigger
-// a footstep. Native config: walk.(0.41, 0.91), run.(0.21, 0.54).
-const WALK_STEP_TIMES = [0.41, 0.91];
-const RUN_STEP_TIMES = [0.21, 0.54];
-const FOOTSTEPS: Record<string, [number[], string[]]> = {
-  [LOCOMOTION.walk]: [WALK_STEP_TIMES, WALK_STEP_SOUNDS],
-  [LOCOMOTION.jog]: [RUN_STEP_TIMES, RUN_STEP_SOUNDS],
-  [LOCOMOTION.run]: [RUN_STEP_TIMES, RUN_STEP_SOUNDS],
-};
-
-// Every GLB clip the scene can drive, pre-loaded by a single AssetLoad entity in main(): otherwise the first use of a
-// clip hitches while its GLB streams in (most visible on the first jump/glide of a session).
-const PRELOAD_CLIPS: string[] = Object.keys(CHARACTER_ANIMATOR.clips);
 
 // export all the functions required to make the scene work
 export * from '@dcl/sdk'
 
 // setup
 export function main() {
-  // Pre-load every movement clip up front so playback never hitches on first use.
-  AssetLoad.create(engine.addEntity(), { assets: PRELOAD_CLIPS });
+  // Pre-load every movement clip and sound up front so playback never hitches or starts late on first use.
+  AssetLoad.create(engine.addEntity(), { assets: PRELOAD_ASSETS });
 
   initGroundRaycast();
   initStepCasts();
   initWalkSystem();
+  initGliderLoops();
 
   engine.addSystem(initFrame, 100000 + 1);
   engine.addSystem(applyMovement, 100000 - 3);
@@ -101,7 +63,13 @@ export var velocity = Vector3.Zero();
 // grounded state is held, so the lerp neither asserts a fall velocity
 // (which would cancel the engine move) nor arms a landing on arrival.
 export var engineDriven = false;
+// The velocity of a move the engine makes itself (a timed movePlayerTo), while it makes it: the engine then reports an
+// applied velocity with no requested one beside it. Undefined otherwise: a platform's carry and a teleport report none.
+// The animation reads it for the gait and the emotes; the models never do, so the scene publishes none of it (a
+// velocity published during the move would cancel it).
+export var engineMoveVelocity: Vector3 | undefined = undefined;
 export var prevRequestedVelocity = Vector3.Zero();
+// The velocity the engine applied of the one we published; zero while the engine moves the player itself.
 export var prevActualVelocity = Vector3.Zero();
 export var prevExternalVelocity = Vector3.Zero();
 // True when the engine applied a velocity other than the one we published last tick.
@@ -120,13 +88,20 @@ function initFrame() {
 
   const movementInfo = AvatarMovementInfo.getOrNull(engine.PlayerEntity);
   activeAnimationState = movementInfo?.activeAnimationState;
+  engineMoveVelocity = movementInfo?.requestedVelocity === undefined ? movementInfo?.actualVelocity : undefined;
   if (movementInfo !== null) {
     Vector3.copyFrom(movementInfo.requestedVelocity ?? VEC3_ZERO, prevRequestedVelocity);
-    Vector3.copyFrom(movementInfo.actualVelocity ?? VEC3_ZERO, prevActualVelocity);
+    Vector3.copyFrom(engineMoveVelocity === undefined ? movementInfo.actualVelocity ?? VEC3_ZERO : VEC3_ZERO, prevActualVelocity);
+    // the models take the pushes other than the legacy ones, which legacy-push.ts takes: the engine adds legacy forces
+    // to externalVelocity as force * frame, which over the period is the mean force * previousStepTime
+    const legacyForce = Vector3.scale(movementInfo.legacyForce ?? VEC3_ZERO, movementInfo.previousStepTime);
     Vector3.copyFrom(movementInfo.externalVelocity ?? VEC3_ZERO, prevExternalVelocity);
+    Vector3.subtractToRef(prevExternalVelocity, movementInfo.legacyImpulse ?? VEC3_ZERO, prevExternalVelocity);
+    Vector3.subtractToRef(prevExternalVelocity, legacyForce, prevExternalVelocity);
     stepTime = movementInfo.stepTime;
     prevStepTime = movementInfo.previousStepTime;
   }
+  arriveLegacy(movementInfo?.legacyImpulse, movementInfo?.legacyForce);
   tickTime = Math.min(prevStepTime > 0 ? prevStepTime : stepTime, MAX_TICK_TIME);
   beginTick(tickTime, stepTime);
   time += tickTime;
@@ -135,7 +110,7 @@ function initFrame() {
   updateEngineWalk(movementInfo?.walkTarget, movementInfo?.walkThreshold);
 
   // If we are not in control (engine consumed a different velocity than we
-  // published), resync velocity to prevActual.
+  // published), resync velocity to prevActual: zero during a move the engine makes itself.
   // A missing requestedVelocity also means the engine applied zero. If the scene published zero, that is not a
   // takeover, so the horizontal model resyncs only on a real mismatch.
   horizontalResync = Vector3.distance(lastPublished, prevRequestedVelocity) > 0.1;
@@ -146,26 +121,25 @@ function initFrame() {
   }
   engineDriven = movementInfo?.requestedVelocity === undefined
     && Vector3.distanceSquared(prevPlayerPosition, playerPosition) > 1e-8;
+  // a takeover (a timed movePlayerTo, or the engine applying another velocity than ours) drops the legacy pushes; a
+  // carry with no requested velocity is not one: the engine reports none while the scene sends zero, as it does
+  // standing still, on a moving platform too
+  if (horizontalResync || engineMoveVelocity !== undefined) resetLegacy();
 }
 
-// Max Y reached while airborne; reset on landing. Used to gate the landing
-// sound to drops of >0.5m so stepping off a small curb stays silent.
-var maxUngroundedY = -Infinity;
-var wasJumpingOrFalling = false;
 // The engine's report of the scene animation it plays, read in initFrame: the glide pose swap and the footsteps read
 // its playback time.
 var activeAnimationState: AvatarAnimationState | undefined = undefined;
-// Last-observed playback phase of the currently-active scene animation, used to
-// detect when the clip wrapped past a footstep trigger time since the previous
-// frame. Keyed per src so switching clip resets tracking.
-var prevSoundTrackedSrc: string | undefined = undefined;
-var prevSoundTrackedTime: number = 0;
 
 // --- Animation state ---
 // The avatar animator's parameters from the movement model (animation-parameters.ts), and its base layer
 // (character-animator.ts), advanced once per tick from them.
 const animationParameters = new AnimationParameters();
 const animator = new Animator(CHARACTER_ANIMATOR);
+// The movement sounds (sounds.ts), from the same tick.
+const avatarSounds = new AvatarSounds();
+// The transitions that take the pose out of standing, a playing emote included (start-blend.ts).
+const startBlend = new StartBlend();
 
 // --- Glide turn rate ---
 // Smoothed avatar turn rate (deg/s), used to pick the left/right glide lean.
@@ -202,47 +176,30 @@ function glidePoseAnimation(horizontalSpeed: number, entered: boolean): Movement
   };
 }
 
-// Detects whether the clip's playback time crossed any of the given trigger
-// timestamps (in seconds) while playing forward between `prev` and `cur`.
-// Backward motion (a playback time that goes back without a loop) is
-// ignored so a scrubbing clip can't fire a storm of sounds. A genuine loop
-// wrap is distinguished from backward play by requiring the apparent reverse
-// jump to span more than half the clip.
-function stepTriggered(prev: number, cur: number, duration: number, triggers: number[]): boolean {
-  if (cur === prev) return false;
-  const isLoopWrap = cur < prev && duration > 0 && prev - cur > duration * 0.5;
-  if (cur < prev && !isLoopWrap) return false;
-  for (const t of triggers) {
-    if (isLoopWrap) {
-      if (t > prev || t <= cur) return true;
-    } else if (t > prev && t <= cur) {
-      return true;
-    }
-  }
-  return false;
-}
+// The vertical speed the animation last read.
+var animatedVerticalSpeed = 0;
 
 function selectAnimation(): MovementAnimation {
+  // the model may count the touchdown a frame after this one: landingStuns() tells it before
+  const held = heldFall(stunPending(), animatedVerticalSpeed, animationVerticalSpeed(velocity.y + landingCut), grounded,
+    stunned() || landingStuns());
+  animatedVerticalSpeed = held.verticalSpeed;
   const horizontalSpeed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
-  const { params, jumpingOrFalling, newJump, locomotion } = animationParameters.update({
-    gait, horizontalSpeed: moveSpeed, verticalSpeed: velocity.y, grounded, jumpCount: jumpCount(), isDoubleJump, jumpStartHeight,
+  const engineMoveSpeed = engineMoveVelocity === undefined ? undefined : Math.hypot(engineMoveVelocity.x, engineMoveVelocity.z);
+  const { params, jumpingOrFalling, newJump, locomotion, gait: animatedGait } = animationParameters.update({
+    gait, horizontalSpeed: moveSpeed, engineMoveSpeed,
+    verticalSpeed: held.verticalSpeed, grounded: held.grounded, jumpCount: jumpCount(), isDoubleJump, jumpStartHeight,
     glideProp,
-    // the model may count the touchdown a frame after this one: landingStuns() tells it before
-    stunned: stunned() || landingStuns(),
+    stunned: held.stunned,
+    slope,
   }, tickTime, activeAnimationState, stepTime);
 
-  if (jumpingOrFalling) {
-    maxUngroundedY = Math.max(maxUngroundedY, playerPosition.y);
-  }
-  // Ungrounded -> grounded transition: the frame the landing sound may fire.
-  const justLanded = wasJumpingOrFalling && !jumpingOrFalling;
-  wasJumpingOrFalling = jumpingOrFalling;
-  const drop = maxUngroundedY - playerPosition.y;
-  if (justLanded) maxUngroundedY = -Infinity;
-
   const pose = animator.update(params, tickTime);
+  const fall = pose.scene === 'fall'
+    ? animationParameters.fallClip(pose.state, pose.entered, params, activeAnimationState, stepTime) : undefined;
   const animation: MovementAnimation = pose.scene === 'locomotion' ? locomotionAnimation(locomotion)
     : pose.scene === 'glidePose' ? glidePoseAnimation(horizontalSpeed, pose.entered)
+    : fall !== undefined ? fallAnimation(fall, pose.speed)
     : { src: pose.clip!, speed: pose.speed, loop: pose.loop, idle: true, transitionSeconds: pose.blend, sounds: [] };
   if (pose.entered) {
     animation.transitionSeconds = pose.blend;
@@ -250,18 +207,53 @@ function selectAnimation(): MovementAnimation {
   }
   // A published animation that is not idle holds a requested emote back.
   if (emoteWaits(animator, jumpingOrFalling, animationParameters.moveBlend)) animation.idle = false;
-  const sounds = [
-    ...(newJump ? [pickRandom(JUMP_SOUNDS)] : []),
-    ...(justLanded && drop > 0.5 ? [pickRandom(LAND_SOUNDS)] : []),
-  ];
-  if (sounds.length > 0) animation.sounds = [...(animation.sounds ?? []), ...sounds];
+  animation.sounds = avatarSounds.update({
+    time, pose, locomotion, fall, start: animation.playbackTime, played: activeAnimationState, gait: animatedGait,
+    moveBlend: animationParameters.moveBlend, jumpingOrFalling, newJump, height: playerPosition.y, glideProp,
+  });
   return animation;
+}
+
+// A fall state's loop or the slide (animation-parameters.ts), at the state's speed.
+function fallAnimation({ src, speed, playbackTime, transitionSeconds }: LocomotionClip, stateSpeed: number): MovementAnimation {
+  return { src, speed: speed * stateSpeed, loop: true, idle: true, transitionSeconds, playbackTime, sounds: [] };
+}
+
+// --- Glider loops ---
+// The glider's opening and closing sounds go out with the avatar's animation (sounds.ts), so they play on the avatar's
+// audio with the glider's clips. Its idle and moving loops are AudioSources of the scene: their volume changes every
+// tick, which the animation's sounds cannot do. They play for the local player only, on purpose: other players hear
+// the opening and closing sounds.
+const gliderSound = new GliderSound();
+// each loop's entity, and what the scene last wrote to it, set by initGliderLoops
+let gliderLoopEntities: Record<GliderLoopName, Entity>;
+let gliderLoopsWritten: Record<GliderLoopName, GliderLoop>;
+
+// The loops' sources exist from the start, stopped, so no entity is created mid-glide; PRELOAD_ASSETS loads the clips.
+function initGliderLoops() {
+  const sources = gliderLoopSources();
+  gliderLoopEntities = { idle: createGliderLoop(sources.idle), moving: createGliderLoop(sources.moving) };
+  gliderLoopsWritten = { idle: { playing: false, volume: 0 }, moving: { playing: false, volume: 0 } };
+}
+function createGliderLoop({ audioSource, transform }: GliderLoopSource) {
+  const entity = engine.addEntity();
+  Transform.create(entity, transform);
+  AudioSource.create(entity, audioSource);
+  return entity;
+}
+
+// `currentTime` stays unset, so a volume change keeps the loop playing where it is.
+function updateGliderLoops() {
+  writeGliderLoops(gliderSound.update(glideProp, velocity.x, velocity.z, tickTime), gliderLoopsWritten, (name, loop) => {
+    const source = AudioSource.getMutable(gliderLoopEntities[name]);
+    source.playing = loop.playing;
+    source.volume = loop.volume;
+  });
 }
 
 // The clip, its speed, its start and its cross-fade come from the animation parameters, so the ground and the jump
 // states classify the gait alike.
 function locomotionAnimation({ src, speed, playbackTime, transitionSeconds }: LocomotionClip): MovementAnimation {
-  const steps = FOOTSTEPS[src];
   return {
     src,
     speed,
@@ -269,30 +261,14 @@ function locomotionAnimation({ src, speed, playbackTime, transitionSeconds }: Lo
     idle: src === LOCOMOTION.idle,
     transitionSeconds,
     playbackTime,
-    sounds: steps !== undefined ? footstepsFor(src, steps[0], steps[1], playbackTime) : [],
+    sounds: [],
   };
-}
-
-// Detects a footstep trigger crossing for the currently-playing clip. Returns a
-// single-frame sounds list (or empty) so remote clients see each step as an
-// independent transition. A clip that starts part way, at `start` s, counts its steps from there.
-function footstepsFor(src: string, triggers: number[], pool: string[], start = 0): string[] {
-  const s = activeAnimationState;
-  if (s === undefined || s.src !== src) {
-    prevSoundTrackedSrc = src;
-    prevSoundTrackedTime = start;
-    return [];
-  }
-  const cur = s.playbackTime;
-  const prev = prevSoundTrackedSrc === src ? prevSoundTrackedTime : cur;
-  prevSoundTrackedSrc = src;
-  prevSoundTrackedTime = cur;
-  return stepTriggered(prev, cur, s.duration, triggers) ? [pickRandom(pool)] : [];
 }
 
 function writeMovement() {
   const animation = selectAnimation();
-  endEmoteOnInput(animation);
+  endEmoteOnInput(animation, engineMoveVelocity !== undefined);
+  startBlend.update(animation, tickTime);
   AvatarMovement.createOrReplace(engine.PlayerEntity, {
     velocity,
     orientation: -orientation,
@@ -303,16 +279,33 @@ function writeMovement() {
     walkSuccess: consumeWalkResult(),
     animation,
   })
+  // The glider's loops, from the same tick as the animation's sounds above
+  updateGliderLoops();
 
   Vector3.copyFrom(velocity, lastPublished);
 }
 
 
+// Caps the horizontal speed and the vertical speed apart at MAX_SPEED, so the vertical model's limited fall (vertical.ts)
+// goes out in full whatever the sideways speed.
+export function capSpeed(v: Vector3.MutableVector3) {
+  const across = Math.hypot(v.x, v.z);
+  if (across > MAX_SPEED) {
+    v.x *= MAX_SPEED / across;
+    v.z *= MAX_SPEED / across;
+  }
+  v.y = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, v.y));
+}
+
 function applyMovement() {
   updateVerticalVelocity();
-  updateHorizontalVelocity();
+  // the legacy pushes step after the vertical model; their horizontal part goes through the horizontal model's cuts
+  const legacy = stepLegacy(tickTime, grounded, isGliding);
+  updateHorizontalVelocity(legacy);
+  velocity.y += legacy.y;
   const ground = groundSpeed(velocity.x, velocity.z);
   velocity.y += ground.follow;
+  velocity.y = cutLanding(velocity.y, velocity.x, velocity.z);
 
   // Track smoothed turn rate (deg/s) from the change in facing, for glide lean.
   const turnDelta = relativeDegrees(0, orientation - glidePrevOrientation);
@@ -335,16 +328,16 @@ function applyMovement() {
 
   // Scene pushes are already in the velocity of the horizontal and vertical models.
 
-  // The speed cap applies to movement, not to the ground snap's speed down.
-  const speed = Vector3.length(velocity);
-  if (speed > MAX_SPEED) {
-    Vector3.scaleToRef(velocity, MAX_SPEED / speed, velocity);
-  }
+  // The ground snap's speed down is capped with the rest, so the engine applies what the scene sends; a snap longer than
+  // a frame at MAX_SPEED takes the rest on the next ticks, which measure the ground again.
   velocity.y -= ground.snap;
+  capSpeed(velocity);
 
   if (Vector3.length(velocity) < 0.01 || Number.isNaN(Vector3.length(velocity))) {
     Vector3.copyFrom(VEC3_ZERO, velocity);
   }
   recordGroundForNextTick();
+  recordSlideReply(velocity);
+  recordSentSlide(velocity);
   writeMovement();
 }

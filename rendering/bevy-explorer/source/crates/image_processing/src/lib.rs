@@ -3,8 +3,6 @@
 pub mod engine;
 pub use engine::ImageProcessingPlugin;
 mod ktx2;
-mod satellite_tile;
-pub use satellite_tile::{satellite_tile_jpeg, validate_satellite_tile_path};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
 

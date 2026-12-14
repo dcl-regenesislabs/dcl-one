@@ -11,15 +11,15 @@ export type ScrollThumbProps = {
   /** Down the scroller's side (`y`) or along its bottom (`x`). */
   axis?: 'x' | 'y'
   /**
-   * `outline` is a translucent pill with a white rim. `dark` fills the pill, for a scroller over a
-   * light or busy surface. `solid` is a white pill with no rim.
+   * `outline` is a translucent pill with a white rim. `dark` uses the 16px dark Figma scrollbar.
+   * `solid` is a white pill with no rim. `web` uses the 6px translucent web scrollbar.
    */
-  tone?: 'outline' | 'dark' | 'solid'
+  tone?: 'outline' | 'dark' | 'solid' | 'web'
   className?: string
 }
 
 /**
- * A 14px pill drawn beside a scroller whose own scrollbar is hidden. It follows the scroller by
+ * A pill drawn beside a scroller whose own scrollbar is hidden. It follows the scroller by
  * writing its own style on scroll and resize, with no React render, and hides while everything
  * fits. A drag of the pill scrolls, and a press on the track beside it brings the pill under the
  * pointer first. It is hidden from assistive technology: the scroller stays keyboard scrollable.

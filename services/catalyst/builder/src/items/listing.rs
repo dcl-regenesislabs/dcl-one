@@ -89,17 +89,18 @@ pub(crate) async fn item(
     reached: Reached,
     full: bool,
 ) -> Result<FullItemOut, ApiError> {
-    let mut conn = store.pool.acquire().await?;
-    let view = chain_state::for_read(&mut conn, &store.clock, store.network.chain_id).await?;
+    let (mut tx, view) =
+        chain_state::read_catalogue(&store.pool, &store.clock, store.network.chain_id).await?;
     let row = sqlx::query_as::<_, ItemRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM {} WHERE i.id = $1",
         by_id_columns(),
         from(&view)
     )))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| ApiError::not_found("Item not found"))?;
+    tx.commit().await?;
     row.withheld(&store.denylist)
         .out(&store.network, reached, full)
 }
@@ -126,10 +127,7 @@ pub(crate) async fn bodies(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut tx = store.pool.begin().await?;
-    sqlx::query("SET TRANSACTION READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = crate::chain_index::catalogue::read_snapshot(&store.pool).await?;
     sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
     let out = bodies_in(&mut tx, store, ids, reached, full, listing).await?;
     tx.commit().await?;

@@ -121,6 +121,9 @@ impl GlyphShaper<'_> {
                 width,
                 // no line limit
                 None,
+                // no line spacing
+                0.0,
+                atlas.raster_font_size,
                 font_size,
                 false,
                 &mut self.pipeline,

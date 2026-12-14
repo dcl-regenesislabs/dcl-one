@@ -111,11 +111,15 @@ revision in the task report; a matching fingerprint alone does not establish acc
 
 ## Benchmark
 
-A pull request that changes the explorer's web app is measured against main in Chrome on the laptop fleet:
-`.github/workflows/bevy-explorer-benchmark.yml` takes both web apps (`bevy-explorer-web-<sha>`) and
-the `benchmark` runner (`source/local-harness/benchmark`, `bevy-explorer-benchmark-<os>-<arch>-<sha>`)
-from CI's artifacts and writes the report into the pull request's CI status comment. How a run
-starts, how to read the report and how to set up a laptop: [Benchmark](docs/guidelines/benchmark.md).
+With `BEVY_PERF_REMOTE_ENABLED=true`, a successful web build for an open same-repository PR
+that has the `performance-suite` label automatically queues a comparison. The label is
+temporary: the benchmark is meant for every Explorer PR once the laptops can take them.
+A GitHub-hosted job rechecks the full PR head SHA, the label and the web
+artifact ID before `dcl-perf-dispatch` requests a benchmark in `decentraland/performance-testing`.
+That repository runs Chrome on its laptops, compares the PR build with main and updates the
+existing PR CI comment. With the flag unset or false, dcl-one sends no benchmark requests.
+For setup, manual private runs, local CLI usage and report interpretation, see the
+[benchmark guide](docs/guidelines/benchmark.md).
 
 ## Authenticated login events
 

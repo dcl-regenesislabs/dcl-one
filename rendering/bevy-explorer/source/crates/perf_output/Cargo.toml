@@ -12,12 +12,13 @@ workspace = true
 [dependencies]
 common = { workspace = true }
 
-base64 = { workspace = true }
 bevy = { workspace = true }
 web-time = { workspace = true }
 # the query-set and pass-timestamp types of the GPU frame time (gpu.rs), which bevy does not re-export
 wgpu = { workspace = true }
 
 [dev-dependencies]
+# the identity blob of the layer's scrub test
+base64 = { workspace = true }
 # the panic hook main.rs installs, for the end-to-end test
 log-panics = { workspace = true }

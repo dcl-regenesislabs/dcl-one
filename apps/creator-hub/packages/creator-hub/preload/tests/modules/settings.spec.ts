@@ -85,3 +85,34 @@ describe('when nothing usable is stored for the Analytics watchlist', () => {
     expect(await getAnalyticsWatchlist(WALLET)).toEqual([]);
   });
 });
+
+describe('when a screen saves the settings with a copy read before a one-time marker was set', () => {
+  beforeEach(() => {
+    disk.config = {
+      settings: {
+        renderer: 'babylon',
+        bevyRendererPromoted: true,
+        recordingConsentAcknowledged: true,
+      },
+    };
+  });
+
+  it('should keep the markers set on disk', async () => {
+    await updateAppSettings({ renderer: 'babylon', aiAssistant: false } as never);
+
+    expect(disk.config.settings).toMatchObject({
+      renderer: 'babylon',
+      aiAssistant: false,
+      bevyRendererPromoted: true,
+      recordingConsentAcknowledged: true,
+    });
+  });
+});
+
+describe('when a screen sets a one-time marker', () => {
+  it('should write it', async () => {
+    await updateAppSettings({ aiAssistant: true, optimizerConsentAcknowledged: true } as never);
+
+    expect(disk.config.settings).toMatchObject({ optimizerConsentAcknowledged: true });
+  });
+});

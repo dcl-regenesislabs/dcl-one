@@ -30,31 +30,8 @@
   font-weight: 600;
   line-height: 44px;
 }
-.pills {
-  display: flex;
-  gap: 14px;
-}
-.pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 42px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 18px;
-  font-weight: var(--fw-semibold);
-  cursor: pointer;
-}
-.pill:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-.pillOn,
-.pillOn:hover {
-  background: var(--accent);
+.sectionTabs {
+  --hud-section-tab-fill: var(--dcl-transparencies-white-10);
 }
 .tools {
   display: flex;
@@ -135,38 +112,6 @@
 .sortItem svg {
   color: var(--accent);
 }
-.search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 396px;
-  height: 42px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: #fff;
-  color: #16141a;
-}
-/* the input draws no ring of its own: the box shows keyboard focus */
-.search:has(input:focus-visible) {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-.search input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: 18px;
-}
-.search input::placeholder {
-  color: #a09ba8;
-}
-.search input::-webkit-search-cancel-button {
-  appearance: none;
-}
 .categories {
   flex: none;
   display: flex;
@@ -223,4 +168,13 @@
 .more {
   align-self: center;
   margin-top: 20px;
+}
+
+.placeAction {
+  height: 46px;
+}
+
+.placePassword {
+  width: 100%;
+  height: 48px;
 }

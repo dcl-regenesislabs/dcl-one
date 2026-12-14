@@ -1,0 +1,1 @@
+E(L0,L1){return L1===void 0&&(L1=new F0),this.quaternion.vmult(L0,L1),L1}E(L0,L1,L2){return L2===void 0&&(L2=new F0),L0.vmult(L1,L2),L2}

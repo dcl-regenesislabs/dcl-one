@@ -1,0 +1,71 @@
+/* Figma's price-range (product=web): Min and Max, input-semi-transparent's title (body/sm in text/secondary on a
+   24px row), 2px over their 48px fields, 6px either side of a body/sm "to" in Neutrals/Gray; then, 12px below,
+   slider-range-bar and 4px under it the range's two ends, body/sm in white beside the currency's 16px mark. A refused
+   range puts the input's error between the two. */
+@layer dcl.components {
+  /* The inputs and the slider, space/2 apart. */
+  .range {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .inputs {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 6px;
+  }
+  .field {
+    flex: 1;
+    gap: 2px;
+  }
+  .label {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+
+    display: flex;
+    align-items: center;
+    min-height: var(--dcl-space-24);
+    color: var(--dcl-text-secondary);
+  }
+  /* Figma's input error, 8px under the fields as under any input: the column's 2px gap and 6px more. */
+  .error {
+    padding-top: 6px;
+  }
+  .to {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+
+    display: flex;
+    align-items: center;
+    height: 42px;
+    padding: 0 2px;
+    color: var(--dcl-neutrals-gray);
+  }
+  /* A caller may set --price-range-slider-outset to let the slider reach past the fields on both sides: 4px puts
+     the handles' visible 16px (in their 24px hit area) and the two ends on the fields' edges. */
+  .slider {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    margin-inline: calc(-1 * var(--price-range-slider-outset, 0px));
+    padding: var(--dcl-space-12) 0;
+  }
+  /* With no fields over it, the slider starts at its own top. */
+  .slider[data-alone] {
+    padding-top: 0;
+  }
+  .ends {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--dcl-space-4);
+  }
+  .ends > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    color: var(--dcl-neutrals-white);
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 1;
+  }
+}

@@ -419,6 +419,230 @@ mod tests {
         writer.close().await;
     }
 
+    /// Reference projection reading `ws.entity` in every expression; the
+    /// equivalence test holds `list_index_scenes` to its rows and order.
+    /// When the index contract changes, replace this frozen projection with
+    /// explicit expected rows for the new contract.
+    const REFERENCE_INDEX_SCENES_SQL: &str = r#"WITH paged_worlds AS (
+             SELECT DISTINCT ws.world_name
+             FROM worlds.world_scenes ws
+             JOIN worlds.worlds w ON lower(w.name) = lower(ws.world_name)
+             WHERE w.blocked_since IS NULL AND w.name <> ALL($3::text[])
+             ORDER BY ws.world_name
+             LIMIT $1 OFFSET $2
+           )
+           SELECT ws.world_name, ws.entity_id, ws.parcels, ws.deployer, ws.mirror_source,
+                  jsonb_build_object(
+                    'timestamp', ws.entity->'timestamp',
+                    'metadata', jsonb_build_object('display', ws.entity->'metadata'->'display')
+                      || CASE WHEN jsonb_typeof(ws.entity->'metadata') = 'object'
+                                   AND ws.entity->'metadata' ? 'runtimeVersion'
+                              THEN jsonb_build_object('runtimeVersion', ws.entity->'metadata'->'runtimeVersion')
+                              ELSE '{}'::jsonb END,
+                    'content', (SELECT jsonb_agg(c) FROM jsonb_array_elements(
+                                  CASE WHEN jsonb_typeof(ws.entity->'content') = 'array'
+                                       THEN ws.entity->'content' ELSE '[]'::jsonb END) c
+                                WHERE c->>'file' = ws.entity->'metadata'->'display'->>'navmapThumbnail')
+                  ) AS entity
+           FROM worlds.world_scenes ws
+           JOIN paged_worlds pw ON pw.world_name = ws.world_name
+           ORDER BY ws.world_name, ws.created_at DESC"#;
+
+    /// Ordinary worlds, every entity shape the summary handles, a blocked,
+    /// a banned and an empty world. `created_at` is
+    /// distinct within a world so the order is defined.
+    const INDEX_SCENES_SEED: &str = r#"
+        INSERT INTO worlds.worlds(name) VALUES
+          ('alpha.dcl.eth'), ('beta.eth'), ('delta.dcl.eth'), ('gamma.dcl.eth'),
+          ('zz-edge-a.eth'), ('zz-edge-b.eth'), ('zz-empty.eth'), ('banned-b.eth');
+        INSERT INTO worlds.worlds(name, blocked_since) VALUES ('zz-blocked.eth', '2024-01-01');
+        INSERT INTO worlds.world_scenes(world_name, entity_id, deployment_auth_chain, entity,
+                                        deployer, parcels, size, mirror_source, created_at) VALUES
+          ('alpha.dcl.eth', 'a1', '[]', '{"timestamp":1,"metadata":{"display":{"title":"A1","navmapThumbnail":"t.png"},"runtimeVersion":"7"},"content":[{"file":"main.js","hash":"m"},{"file":"t.png","hash":"ta1"}]}', '0x0', '{0,0}', 1, NULL, '2024-01-01'),
+          ('alpha.dcl.eth', 'a2', '[]', '{"timestamp":2,"metadata":{"display":{"title":"A2"}},"content":[{"file":"main.js","hash":"m"}]}', '0x0', '{1,0}', 1, NULL, '2024-01-03'),
+          ('alpha.dcl.eth', 'a3', '[]', '{"timestamp":3,"metadata":{"display":{"title":"A3","description":"d","navmapThumbnail":"img/t.png"}},"content":[{"file":"img/t.png","hash":"ta3"}]}', '0x0', '{2,0}', 1, NULL, '2024-01-02'),
+          ('beta.eth', 'b1', '[]', '{"timestamp":4,"metadata":{"display":{"title":"B1","navmapThumbnail":"t.png"}},"content":[{"file":"t.png","hash":"tb1"}]}', '0x0', '{0,0}', 1, NULL, '2024-02-01'),
+          ('beta.eth', 'b2', '[]', '{"timestamp":5,"metadata":{"display":{"title":"B2"},"runtimeVersion":"6"}}', '0x0', '{5,5}', 1, NULL, '2024-02-02'),
+          ('delta.dcl.eth', 'd1', '[]', '{"timestamp":6,"metadata":{"display":{"title":"D1"}},"content":[]}', '0x0', '{0,0}', 1, 'https://mirror.example', '2024-03-01'),
+          ('delta.dcl.eth', 'd2', '[]', '{"timestamp":7,"metadata":{"display":{"title":"D2","navmapThumbnail":"x.png"}},"content":[{"file":"y.png","hash":"y"}]}', '0x0', '{1,1}', 1, 'https://mirror.example', '2024-03-02'),
+          ('gamma.dcl.eth', 'g1', '[]', '{"timestamp":8,"metadata":{"display":{"title":"G1","navmapThumbnail":"t.png"}},"content":[{"file":"t.png","hash":"tg1"}]}', '0x0', '{0,0}', 1, 'https://mirror.example', '2024-04-01'),
+          ('zz-edge-a.eth', 'e01', '[]', '{"metadata":[1,2],"content":[{"file":"a","hash":"h"}],"timestamp":5}', '0x0', '{0,0}', 1, NULL, '2020-01-01'),
+          ('zz-edge-a.eth', 'e02', '[]', '{"metadata":"str","content":{"file":"a"}}', '0x0', '{0,1}', 1, NULL, '2020-01-02'),
+          ('zz-edge-a.eth', 'e03', '[]', '{"metadata":{"runtimeVersion":null},"content":[{"file":"t.png","hash":"h"}]}', '0x0', '{0,2}', 1, NULL, '2020-01-03'),
+          ('zz-edge-a.eth', 'e04', '[]', '{"metadata":{"display":{"navmapThumbnail":"t.png"},"runtimeVersion":"7"},"content":[{"file":"t.png","hash":"h1"},{"file":"x","hash":"hx"},{"file":"t.png","hash":"h2"},"str",null,{"hash":"nofile"}],"timestamp":null}', '0x0', '{0,3}', 1, NULL, '2020-01-04'),
+          ('zz-edge-a.eth', 'e05', '[]', '{"metadata":{"display":{"navmapThumbnail":5}},"content":[{"file":"5","hash":"s"},{"file":5,"hash":"n"},{"file":"6"}],"timestamp":"12"}', '0x0', '{0,4}', 1, NULL, '2020-01-05'),
+          ('zz-edge-a.eth', 'e06', '[]', '{"metadata":{"display":{"navmapThumbnail":null}},"content":[{"file":null,"hash":"n"}]}', '0x0', '{0,5}', 1, NULL, '2020-01-06'),
+          ('zz-edge-a.eth', 'e07', '[]', '[1,2,3]', '0x0', '{0,6}', 1, NULL, '2020-01-07'),
+          ('zz-edge-a.eth', 'e08', '[]', '"scalar"', '0x0', '{}', 1, NULL, '2020-01-08'),
+          ('zz-edge-a.eth', 'e09', '[]', '{"metadata":{"display":{"title":"T","navmapThumbnail":"m.png"}},"content":[]}', '0x0', '{0,7}', 1, NULL, '2020-01-09'),
+          ('zz-edge-b.eth', 'e10', '[]', '{"metadata":{"display":{"navmapThumbnail":"big.png","title":"é é \"q\""},"runtimeVersion":{"x":[1]}},"content":[{"file":"big.png","hash":"hb"}],"pointers":[]}', '0x0', '{1,1}', 1, NULL, '2020-01-01'),
+          ('zz-blocked.eth', 'e11', '[]', '{}', '0x0', '{9,9}', 1, NULL, '2020-01-01'),
+          ('banned-b.eth', 'e12', '[]', '{}', '0x0', '{9,8}', 1, NULL, '2020-01-01');
+    "#;
+
+    type IndexRow = (
+        String,
+        String,
+        serde_json::Value,
+        Vec<String>,
+        String,
+        Option<String>,
+    );
+
+    async fn index_rows(pool: &sqlx::PgPool, limit: i64, offset: i64) -> Vec<IndexRow> {
+        let banned = ["banned-b.eth".to_string()];
+        crate::queries::list_index_scenes(pool, limit, offset, &banned)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(world, s)| {
+                (
+                    world,
+                    s.entity_id,
+                    s.entity,
+                    s.parcels,
+                    s.deployer,
+                    s.mirror_source,
+                )
+            })
+            .collect()
+    }
+
+    async fn reference_index_rows(pool: &sqlx::PgPool, limit: i64, offset: i64) -> Vec<IndexRow> {
+        use sqlx::Row;
+        sqlx::query(REFERENCE_INDEX_SCENES_SQL)
+            .bind(limit)
+            .bind(offset)
+            .bind(vec!["banned-b.eth".to_string()])
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r.get("world_name"),
+                    r.get("entity_id"),
+                    r.get("entity"),
+                    r.get("parcels"),
+                    r.get("deployer"),
+                    r.get("mirror_source"),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn index_scenes_match_the_reference_statement_row_for_row() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        sqlx::raw_sql(INDEX_SCENES_SEED)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Six listed worlds: alpha, beta, delta, gamma, zz-edge-a, zz-edge-b.
+        for (limit, offset, scenes) in [
+            (MAX_INDEX_LIMIT, 0, 18),
+            (2, 0, 5),
+            (2, 1, 4),
+            (2, 3, 10),
+            (3, 4, 10),
+            (5, 6, 0),
+            (5, 100, 0),
+        ] {
+            let reference = reference_index_rows(&pool, limit, offset).await;
+            assert_eq!(reference.len(), scenes, "limit {limit} offset {offset}");
+            assert_eq!(
+                index_rows(&pool, limit, offset).await,
+                reference,
+                "limit {limit} offset {offset}"
+            );
+        }
+        let rows = index_rows(&pool, MAX_INDEX_LIMIT, 0).await;
+        let e04 = rows.iter().find(|r| r.1 == "e04").unwrap();
+        assert_eq!(
+            e04.2,
+            json!({
+                "timestamp": null,
+                "metadata": { "display": { "navmapThumbnail": "t.png" }, "runtimeVersion": "7" },
+                "content": [{ "file": "t.png", "hash": "h1" }, { "file": "t.png", "hash": "h2" }]
+            })
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn index_scene_with_thousands_of_files_keeps_only_the_thumbnail() {
+        const BUDGET: u64 = 5000;
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        sqlx::raw_sql(
+            r#"INSERT INTO worlds.worlds(name) VALUES ('large.dcl.eth');
+               INSERT INTO worlds.world_scenes(world_name, entity_id, deployment_auth_chain,
+                                               entity, deployer, parcels, size)
+               SELECT 'large.dcl.eth', 'large', '[]', jsonb_build_object(
+                        'timestamp', 42,
+                        'metadata', jsonb_build_object(
+                          'display', jsonb_build_object('title', 'Large', 'navmapThumbnail', 'images/t.png'),
+                          'runtimeVersion', '7',
+                          'scene', jsonb_build_object('parcels', to_jsonb(array_agg(g::text || ',0')))),
+                        'content', to_jsonb(array_agg(jsonb_build_object('file', 'f' || g || '.glb', 'hash', 'h' || g)))
+                                   || jsonb_build_array(jsonb_build_object('file', 'images/t.png', 'hash', 'bafythumb')),
+                        'pointers', to_jsonb(array_agg(g::text || ',0'))),
+                      '0x0', array_agg(g::text || ',0'), 1
+               FROM generate_series(1, 5000) g"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let rows = index_rows(&pool, MAX_INDEX_LIMIT, 0).await;
+        assert_eq!(rows.len(), 1);
+        let (world, entity_id, entity, parcels, _, _) = &rows[0];
+        assert_eq!(
+            (world.as_str(), entity_id.as_str()),
+            ("large.dcl.eth", "large")
+        );
+        assert_eq!(parcels.len(), 5000);
+        assert_eq!(
+            entity,
+            &json!({
+                "timestamp": 42,
+                "metadata": {
+                    "display": { "title": "Large", "navmapThumbnail": "images/t.png" },
+                    "runtimeVersion": "7"
+                },
+                "content": [{ "file": "images/t.png", "hash": "bafythumb" }]
+            })
+        );
+        // A per-entry TOAST lookup visits thousands of shared buffers even with a warm cache.
+        let shared_blocks = async |statement: &str| {
+            let explain =
+                format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {statement}");
+            let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(explain))
+                .bind(MAX_INDEX_LIMIT)
+                .bind(0_i64)
+                .bind(Vec::<String>::new())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let root = &plan[0]["Plan"];
+            root["Shared Hit Blocks"].as_u64().unwrap()
+                + root["Shared Read Blocks"].as_u64().unwrap()
+        };
+        let optimized = shared_blocks(crate::queries::INDEX_SCENES_SQL).await;
+        let reference = shared_blocks(REFERENCE_INDEX_SCENES_SQL).await;
+        assert!(
+            optimized < BUDGET,
+            "optimized query read {optimized} shared blocks"
+        );
+        assert!(
+            reference >= BUDGET,
+            "reference query read only {reference} shared blocks"
+        );
+        pool.close().await;
+    }
+
     #[test]
     fn scene_summary_includes_runtime_version_from_metadata() {
         let scene = WorldScene {

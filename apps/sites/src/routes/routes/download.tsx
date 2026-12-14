@@ -2,6 +2,7 @@ import { redirect } from "react-router";
 
 import { loadDownloadCounts } from "@/data/lib/download/counts.server";
 import { downloadOptions } from "@/data/lib/download/installers";
+import { parseReferrer } from "@/core/lib/referrer";
 import { sidLoader } from "@/core/lib/telemetry/page-loader";
 import { useAnalyticsUserId } from "@/core/lib/telemetry/page-view";
 import DownloadPage from "@/features/download/DownloadPage";
@@ -24,7 +25,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const value = url.searchParams.get(key);
     if (value) params.set(key, value);
   }
-  if (params.size > 0) throw redirect(`/play/?${params.toString()}`);
+  if (params.size > 0) {
+    const referrer = parseReferrer(url.searchParams.get("referrer"));
+    if (referrer) params.set("referrer", referrer);
+    throw redirect(`/play/?${params.toString()}`);
+  }
   const userAgent = request.headers.get("user-agent") ?? "";
   const { sid, wrap } = sidLoader(request, context);
   return wrap({
@@ -33,11 +38,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     android: /android/i.test(userAgent),
     downloads: await loadDownloadCounts(),
     googlePlay: googlePlayHref(url.search),
+    queryReferrer: parseReferrer(url.searchParams.get("referrer")),
   });
 }
 
 export default function Download({ loaderData }: Route.ComponentProps) {
-  const { sid, primary, secondary, android, downloads, googlePlay } = loaderData;
+  const { sid, primary, secondary, android, downloads, googlePlay, queryReferrer } = loaderData;
   const userId = useAnalyticsUserId();
   return (
     <DownloadPage
@@ -48,6 +54,7 @@ export default function Download({ loaderData }: Route.ComponentProps) {
       sid={sid}
       userId={userId}
       googlePlay={googlePlay}
+      queryReferrer={queryReferrer}
     />
   );
 }

@@ -1,7 +1,7 @@
 @layer dcl.components {
   .root {
     display: grid;
-    grid-template-columns: 265px minmax(0, 1fr);
+    grid-template-columns: var(--shop-browse-sidebar, 265px) minmax(0, 1fr);
     gap: 32px;
     align-items: start;
   }
@@ -46,8 +46,5 @@
     .sidebar {
       display: none;
     }
-  }
-  .showItems {
-    width: 100%;
   }
 }

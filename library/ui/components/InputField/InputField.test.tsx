@@ -430,3 +430,16 @@ describe('when InputWebCreatorTools receives a label given as elements with a re
     expect(container.querySelectorAll('label')).toHaveLength(1)
   })
 })
+
+describe('when the caller marks a field invalid without a message', () => {
+  it.each([
+    [true, 'true'],
+    ['true', 'true'],
+    ['grammar', 'true'],
+    ['false', null],
+    [undefined, null]
+  ] as const)('should draw the invalid frame for aria-invalid %s, as the shared select does', (invalid, expected) => {
+    render(<InputWebCreatorTools label="Max" aria-invalid={invalid} />)
+    expect(screen.getByRole('textbox', { name: 'Max' }).parentElement?.getAttribute('data-invalid')).toBe(expected)
+  })
+})

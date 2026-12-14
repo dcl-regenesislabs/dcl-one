@@ -23,6 +23,7 @@ futures-lite = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_bytes = { workspace = true }
 serde_repr = "0.1"
 uuid = { workspace = true }
 reqwest = { workspace = true }
@@ -31,7 +32,9 @@ strum = { workspace = true }
 strum_macros = { workspace = true }
 bevy_kira_audio = { workspace = true }
 image = { workspace = true }
+half = { workspace = true }
 
+base64 = { workspace = true }
 hex = "0.4.3"
 smallvec = "1.11"
 rmp-serde = "1.3"

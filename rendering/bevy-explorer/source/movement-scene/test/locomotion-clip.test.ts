@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AnimationParameters, ModelState, PlayedClip } from '../src/animation-parameters'
+import { AnimationParameters, ENGINE_JOG_SPEED, ENGINE_RUN_SPEED, engineMoveGait, ModelState, PlayedClip } from '../src/animation-parameters'
 import { Animator } from '../src/animator'
-import { CHARACTER_ANIMATOR } from '../src/character-animator'
-import { GlideProp } from '../src/glide-prop'
+import { CHARACTER_ANIMATOR, LOCOMOTION } from '../src/character-animator'
 import { GaitKey, initParameters, jogSpeed, keyGait, sprintSpeed, walkSpeed } from '../src/parameters'
 import { PBInputModifier_StandardInput } from '@dcl/sdk/ecs'
 import { replyVelocity } from '../src/horizontal'
 import { EXTERNAL_ENV_DRAG, EXTERNAL_GROUND_FRICTION } from '../src/constants'
+import { model } from './player'
 
 const DT = 1 / 60
 const name = (src: string | undefined) => src?.replace(/^.*\//, '').replace(/\.glb$/, '')
-
-const model = (o: Partial<ModelState> = {}): ModelState => ({
-  gait: 'idle', horizontalSpeed: 0, verticalSpeed: 0, grounded: true, jumpCount: 0, isDoubleJump: false,
-  jumpStartHeight: undefined, glideProp: GlideProp.CLOSED, stunned: false, ...o,
-})
 
 // Holds a gait at a ground speed for 2 s, as the scene updates the parameters and the base layer, then jumps. Returns
 // the locomotion clip before the jump and the clip the jump takes off on.
@@ -71,18 +66,19 @@ test('a gait a scene makes faster plays its clip faster by its speed over the de
 
 // Gaits held in turn, each [gait, ground speed, ticks], as the scene updates the parameters with the engine's report of
 // the clip of the last tick: played at its rate, from where the scene started it. Each change of clip as
-// [clip replaced, its normalized time at the end of the tick, new clip, the normalized time it starts at].
-function clipChanges(...legs: [ModelState['gait'], number, number][]): [string?, number?, string?, number?][] {
+// [clip replaced, its normalized time at the end of the tick, new clip, the normalized time it starts at, the tick].
+function clipChanges(...legs: [ModelState['gait'], number, number][]): [string?, number?, string?, number?, number?][] {
   const p = new AnimationParameters()
   let played: PlayedClip | undefined
-  const changes: [string?, number?, string?, number?][] = []
+  const changes: [string?, number?, string?, number?, number?][] = []
+  let tick = 0
   for (const [gait, horizontalSpeed, ticks] of legs) {
-    for (let i = 0; i < ticks; i++) {
+    for (let i = 0; i < ticks; i++, tick++) {
       const { src, speed, playbackTime } = p.update(model({ gait, horizontalSpeed }), DT, played, DT).locomotion
       const length = CHARACTER_ANIMATOR.clips[src].length
       const at = played && (played.playbackTime + DT * played.speed) / played.duration % 1
       if (played && src !== played.src) {
-        changes.push([name(played.src), +at!.toFixed(6), name(src), playbackTime === undefined ? undefined : +(playbackTime / length).toFixed(6)])
+        changes.push([name(played.src), +at!.toFixed(6), name(src), playbackTime === undefined ? undefined : +(playbackTime / length).toFixed(6), tick])
       }
       const time = played && src === played.src ? at! * length : playbackTime ?? 0
       played = { src, speed, playbackTime: time, duration: length }
@@ -91,18 +87,48 @@ function clipChanges(...legs: [ModelState['gait'], number, number][]): [string?,
   return changes
 }
 
-test('a gait\'s clip that takes over from another gait\'s starts at the normalized time the engine plays', () => {
+// Run's feet land 0.08 of a cycle before Walk's and Jog's.
+const GAIT_OFFSET: Record<string, number> = { Walk: 0, Jog: 0, Run: -0.08 }
+const wrap01 = (x: number) => ((x % 1) + 1) % 1
+// Where Walk's feet pass each other, and the first of them at or after a gait phase.
+const FEET_PASS = [0.286, 0.784]
+const nextFeetPass = (phase: number) => FEET_PASS.find((p) => p >= phase) ?? FEET_PASS[0]
+// A start from Idle opens half way from that point to the widest stance.
+const startAfter = (phase: number) => wrap01(nextFeetPass(phase) + 0.107)
+
+test('a gait\'s clip that takes over from another gait\'s starts at the gait phase the engine plays', () => {
   const changes = clipChanges(['idle', 0, 10], ['walk', 1.5, 100], ['jog', 8, 70], ['run', 10, 70], ['idle', 0, 60])
   assert.deepEqual(changes.map(([from, , to]) => `${from} -> ${to}`),
     ['Idle -> Walk', 'Walk -> Jog', 'Jog -> Run', 'Run -> Jog', 'Jog -> Walk', 'Walk -> Idle'])
   for (const [from, at, to, start] of changes) {
-    // a start from Idle and a stop to it start the clip at its start
-    const expected = from === 'Idle' || to === 'Idle' ? undefined : at
-    assert.equal(start, expected, `${from} -> ${to}`)
+    // the first start from Idle opens at the first point where the feet pass; a stop starts Idle at its start
+    if (from === 'Idle') {
+      assert.ok(Math.abs(start! - startAfter(0)) < 2e-6, `${from} -> ${to}: ${start}`)
+      continue
+    }
+    if (to === 'Idle') {
+      assert.equal(start, undefined, `${from} -> ${to}`)
+      continue
+    }
+    const expected = wrap01(at! - GAIT_OFFSET[from!] + GAIT_OFFSET[to!])
+    assert.ok(Math.abs(start! - expected) < 2e-6, `${from} -> ${to}: ${start} for ${expected}`)
   }
 })
 
-test('every switch between the locomotion clips, Idle, Walk, Jog and Run, either way, cross-fades over 0.1 s', () => {
+test('a start from Idle opens where the feet pass next after the last stop\'s gait phase, moved on at Idle\'s rate', () => {
+  const idleLength = CHARACTER_ANIMATOR.clips[LOCOMOTION.idle].length
+  for (const [gait, speed] of [['walk', 1.5], ['run', 10]] as const) {
+    const changes = clipChanges(['walk', 1.5, 100], [gait, speed, 100], ['idle', 0, 40], ['walk', 1.5, 10])
+    const [, stoppedAt, , , stopTick] = changes.find(([, , to]) => to === 'Idle')!
+    const [from, , to, start, startTick] = changes[changes.length - 1]
+    assert.equal(`${from} -> ${to}`, 'Idle -> Walk')
+    // Idle plays from the stop's tick to the tick before the start; the phase moves on from the tick after the stop's
+    const expected = startAfter(wrap01(stoppedAt! + (startTick! - stopTick! - 1) * DT / idleLength))
+    assert.ok(Math.abs(start! - expected) < 2e-6, `after ${gait}: ${start} for ${expected}`)
+  }
+})
+
+test('every switch between the locomotion clips, Idle, Walk, Jog and Run, either way, cross-fades over 0.1 s, but a stop that starts on Walk', () => {
   const p = new AnimationParameters()
   const fades: string[] = []
   let prev: string | undefined
@@ -120,6 +146,26 @@ test('every switch between the locomotion clips, Idle, Walk, Jog and Run, either
     'Idle -> Walk 0.1', 'Walk -> Jog 0.1', 'Jog -> Run 0.1', 'Run -> Jog 0.1', 'Jog -> Walk 0.1', 'Walk -> Idle 0.1',
     'Idle -> Walk 0.1', 'Walk -> Jog 0.1', 'Jog -> Run 0.1', 'Run -> Jog 0.1', 'Jog -> Walk 0.1', 'Walk -> Idle 0.1',
   ])
+})
+
+test('a stop that starts on Walk switches to Idle on its first tick, over 0.2 s', () => {
+  const p = new AnimationParameters()
+  for (let i = 0; i < 120; i++) p.update(model({ gait: 'walk', horizontalSpeed: 1.5 }), DT)
+  const { src, transitionSeconds } = p.update(model(), DT).locomotion
+  assert.deepEqual([name(src), transitionSeconds], ['Idle', 0.2])
+  // the next start fades as every switch does
+  const start = p.update(model({ gait: 'walk', horizontalSpeed: 1.5 }), DT).locomotion
+  assert.deepEqual([name(start.src), start.transitionSeconds], ['Walk', 0.1])
+})
+
+test('a tick that cuts the move to zero with the keys held keeps Walk playing, its stride undisturbed', () => {
+  const p = new AnimationParameters()
+  for (let i = 0; i < 120; i++) p.update(model({ gait: 'walk', horizontalSpeed: 1.5 }), DT)
+  // a wall or a steep slope ahead for one tick
+  const cut = p.update(model({ gait: 'walk', horizontalSpeed: 0 }), DT).locomotion
+  assert.equal(name(cut.src), 'Walk')
+  const resumed = p.update(model({ gait: 'walk', horizontalSpeed: 1.5 }), DT).locomotion
+  assert.deepEqual([name(resumed.src), resumed.playbackTime], ['Walk', undefined])
 })
 
 test('a stop eases through the slower gaits\' clips as the movement blend falls', () => {
@@ -198,4 +244,28 @@ test('a scene\'s push against the jog leaves the jog\'s clip: the movement blend
   const wall = replyVelocity(8 * Math.SQRT1_2, 8 * Math.SQRT1_2, 0, 0, null, { x: 0, z: -1 })
   assert.ok(Math.abs(wall.moveSpeed - 8 * (1 - Math.SQRT1_2)) < 1e-9)
   assert.ok(Math.abs(wall.moveSpeed - Math.hypot(wall.x, wall.z)) < 1e-9)
+})
+
+test('a move the engine makes takes its gait from its horizontal speed', () => {
+  assert.equal(engineMoveGait(0.01), 'walk')
+  assert.equal(engineMoveGait(ENGINE_JOG_SPEED), 'walk')
+  assert.equal(engineMoveGait(ENGINE_JOG_SPEED + 0.01), 'jog')
+  assert.equal(engineMoveGait(ENGINE_RUN_SPEED), 'jog')
+  assert.equal(engineMoveGait(ENGINE_RUN_SPEED + 0.01), 'run')
+  assert.equal(engineMoveGait(50), 'run')
+  // a move straight up or down has no gait, nor has a speed that is no number
+  assert.equal(engineMoveGait(0), 'idle')
+  assert.equal(engineMoveGait(NaN), 'idle')
+})
+
+test('a move the engine makes plays the clip of its speed, with no key held', () => {
+  const clip = (speed: number) => held(engineMoveGait(speed), speed)[0]
+  assert.equal(clip(0), 'Idle')
+  assert.equal(clip(2), 'Walk')
+  // a jog short of 6 m/s shows the walk, the tree's dominant child there, as a jog under the keys does
+  assert.equal(clip(5), 'Walk')
+  assert.equal(clip(8), 'Jog')
+  assert.equal(clip(ENGINE_RUN_SPEED), 'Jog')
+  assert.equal(clip(ENGINE_RUN_SPEED + 0.1), 'Run')
+  assert.equal(clip(12), 'Run')
 })

@@ -226,6 +226,60 @@ async fn fixture() -> Option<Fixture> {
     fixture_with(PersonalWorldsPolicy::disabled(), None).await
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn access_log_drops_count_rows_by_queue_and_insert_failure() {
+    let Some(f) = fixture().await else { return };
+    let recorder = super::metrics::metrics_builder().unwrap().build_recorder();
+    let scrape = recorder.handle();
+    let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+    super::metrics::register_series();
+
+    let world = format!("access-log-{}.dcl.eth", Uuid::new_v4());
+    f.state.record_access(&world, "visitor", "join", "room");
+    assert_eq!(f.state.flush_access_log().await.unwrap(), 1);
+    assert!(
+        scrape
+            .render()
+            .contains("worlds_access_log_rows_dropped_total{reason=\"insert_error\"} 0")
+    );
+
+    // A constraint failure discards one whole batch during shutdown. The remaining
+    // two queued rows must still persist after admission has been closed.
+    f.state
+        .record_access(&world, "visitor", "invalid_action", "room");
+    for _ in 1..(super::ACCESS_LOG_BATCH + 2) {
+        f.state.record_access(&world, "visitor", "leave", "room");
+    }
+    let jobs = super::Jobs::new();
+    f.state.spawn_access_log(&jobs);
+    assert!(
+        jobs.shutdown(std::time::Duration::from_secs(10))
+            .await
+            .is_empty()
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM worlds.world_access_log WHERE world_name=$1")
+            .bind(&world)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, 3);
+    f.state.record_access(&world, "visitor", "join", "room");
+    let metrics = scrape.render();
+    assert!(
+        metrics.lines().any(|line| line
+            == format!(
+                "worlds_access_log_rows_dropped_total{{reason=\"insert_error\"}} {}",
+                super::ACCESS_LOG_BATCH
+            )),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("worlds_access_log_rows_dropped_total{reason=\"queue_closed\"} 1"),
+        "{metrics}"
+    );
+}
+
 fn world_name() -> WorldName {
     WorldName::parse(&format!(
         "w{}.dcl.eth",
@@ -2181,10 +2235,29 @@ async fn thumbnail_publication_reuses_one_connection_and_propagates_authority_fa
 
     // A failed authority read must not turn a valid image into an absent setting
     // and then commit the publication. Keep the lock held through that assertion.
-    sqlx::query("SET statement_timeout = '100ms'")
-        .execute(&f.pool)
+    // The caller's shorter budget is its connection's own: outside a read
+    // scope the pool resets a session-level `SET` each time it hands the
+    // connection out, so this caller's pool of one connects with 100 ms.
+    let short = fixture_on_pool(
+        crate::db::connect_pool(
+            &database.url,
+            &crate::db::PoolSettings {
+                max_connections: 1,
+                statement_timeout_ms: 100,
+                ..Default::default()
+            },
+        )
         .await
-        .unwrap();
+        .unwrap(),
+        PersonalWorldsPolicy::disabled(),
+        None,
+        None,
+        test_settings(),
+        "",
+    )
+    .await;
+    short.storage.denylist().bind_authority(short.pool.clone());
+    assert_eq!(store_png(&short).await, thumb);
     let writer = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect_with((*f.pool.connect_options()).clone())
@@ -2207,7 +2280,7 @@ async fn thumbnail_publication_reuses_one_connection_and_propagates_authority_fa
     let error = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         deploy(
-            &f,
+            &short,
             &failed_world,
             &owner,
             &entity_id,
@@ -2227,7 +2300,7 @@ async fn thumbnail_publication_reuses_one_connection_and_propagates_authority_fa
             .is_none()
     );
     let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
-        .fetch_one(&f.pool)
+        .fetch_one(&short.pool)
         .await
         .unwrap();
     assert_eq!(timeout, "100ms");
@@ -2573,6 +2646,38 @@ async fn a_settings_thumbnail_waits_for_an_unlink_batch_and_stores_what_it_remov
         assert_eq!(settings.thumbnail_hash.as_deref(), Some(hash.as_str()));
     }
     assert!(f.storage.exist(&hash).await.unwrap(), "stored again");
+}
+
+#[tokio::test]
+async fn settings_reject_concurrent_claims_to_the_same_realm_override() {
+    let Some(f) = fixture().await else { return };
+    let (first, second, owner) = (world_name(), world_name(), Wallet::random().address);
+    let alias = format!("realm-{}", Uuid::new_v4().simple());
+    let original = WorldSettingsUpdate {
+        realm_name_override: Some(alias.clone()),
+        realm_name_override_provided: true,
+        ..Default::default()
+    };
+    let folded = WorldSettingsUpdate {
+        realm_name_override: Some(alias.to_uppercase()),
+        ..original.clone()
+    };
+    let (left, right) = tokio::join!(
+        store::update_world_settings(&f.pool, &first, &owner, Some(&owner), &original, None),
+        store::update_world_settings(&f.pool, &second, &owner, Some(&owner), &folded, None),
+    );
+    let (winner, refusal) = match (left, right) {
+        (Ok(_), Err(error)) => (&first, error),
+        (Err(error), Ok(_)) => (&second, error),
+        outcomes => panic!("expected one alias claim: {outcomes:?}"),
+    };
+    assert!(refusal.is_bad_request());
+    assert!(refusal.public_message().contains("already assigned"));
+    assert!(
+        store::update_world_settings(&f.pool, winner, &owner, Some(&owner), &original, None)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -4190,19 +4295,30 @@ async fn admin_pages_and_the_index_agree_on_the_scene_count() {
     )
     .await
     .unwrap();
+    let empty_world = world_name();
+    sqlx::query("INSERT INTO worlds.worlds(name) VALUES ($1)")
+        .bind(empty_world.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
     let (page, total) = store::admin_list_worlds_page(&f.pool, 10_000, 0)
         .await
         .unwrap();
     let row = page.iter().find(|w| w.name == world.key()).unwrap();
     assert_eq!(row.scene_count, 1);
+    let empty_row = page.iter().find(|w| w.name == empty_world.key()).unwrap();
+    assert_eq!(empty_row.scene_count, 0);
+    assert!(page.windows(2).all(|pair| pair[0].name < pair[1].name));
     assert_eq!(total, page.len() as i64);
     let (empty, total_past_end) = store::admin_list_worlds_page(&f.pool, 10, 1_000_000)
         .await
         .unwrap();
     assert!(empty.is_empty());
-    // The past-the-end page counts separately, and tests running beside this
-    // one on the shared scratch database only add worlds in between.
+    // Concurrent tests may add worlds between calls.
     assert!(total_past_end >= total, "{total_past_end} < {total}");
+    let (empty, zero_limit_total) = store::admin_list_worlds_page(&f.pool, 0, 0).await.unwrap();
+    assert!(empty.is_empty());
+    assert!(zero_limit_total >= total);
 }
 
 #[tokio::test]
@@ -5403,6 +5519,32 @@ async fn a_worlds_rows_wait_for_a_send_in_flight_and_a_superseded_worker_claims_
     );
     held.release().await;
 
+    // The fenced claim dropped its transaction rather than rolling it back:
+    // sqlx sends that ROLLBACK as the connection returns to the pool, so the
+    // row it locked stays locked a moment longer, and a claim, which skips
+    // locked rows, would pass it over until then. Wait for the lock to go.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut probe = f.pool.begin().await.unwrap();
+        let read = sqlx::query(
+            "SELECT 1 FROM worlds.forward_outbox WHERE entity_id = $1 FOR UPDATE NOWAIT",
+        )
+        .bind(&first.entity_id)
+        .fetch_optional(&mut *probe)
+        .await;
+        probe.rollback().await.unwrap();
+        match read {
+            Ok(_) => break,
+            Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("55P03") => {
+                assert!(
+                    tokio::time::Instant::now() < until,
+                    "the fenced claim's row lock outlived 5 s"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            Err(e) => panic!("probing the first row's lock: {e}"),
+        }
+    }
     let report = forwarder.run_pass(&cancel).await.unwrap();
     assert_eq!((report.accepted, report.total()), (1, 1));
     let mut sent = Vec::new();
@@ -7779,6 +7921,7 @@ async fn a_publish_answers_the_first_failed_check_in_the_old_words() {
     refused(app, &owner, profile, &[file], message).await;
 
     let five = ["0,0", "0,1", "0,2", "0,3", "0,4"];
+    set_limit_override(&f.pool, &world, Some(4), None).await;
     let message = "Deployment failed: Max allowed scene dimensions is 4 parcels.";
     refused(
         app,
@@ -7788,6 +7931,7 @@ async fn a_publish_answers_the_first_failed_check_in_the_old_words() {
         message,
     )
     .await;
+    set_limit_override(&f.pool, &world, None, None).await;
 
     let extra: &[u8] = b"not listed";
     let message = format!(
@@ -7863,6 +8007,20 @@ fn limits_case(world: &WorldName, query: &str) -> Case {
 }
 
 #[tokio::test]
+async fn a_world_scene_can_deploy_more_than_four_parcels_by_default() {
+    let Some(f) = fixture().await else { return };
+    let (world, owner) = (world_name(), Wallet::random());
+    f.names.set(&owner.address, world.label());
+    let five = ["0,0", "0,1", "0,2", "0,3", "0,4"];
+    let d = deployment(&owner, &world, "Five parcels", "0,0", &five).await;
+    post_entity(&f.app, &d, 200).await;
+    assert_eq!(
+        deployed_entity_ids(&f.pool, &world).await,
+        vec![d.entity_id]
+    );
+}
+
+#[tokio::test]
 async fn world_limits_report_what_a_publish_is_checked_against() {
     let Some(f) = fixture().await else { return };
     let (world, owner) = (world_name(), Wallet::random());
@@ -7871,7 +8029,7 @@ async fn world_limits_report_what_a_publish_is_checked_against() {
 
     assert_eq!(
         expect(app, limits_case(&world, ""), 200).await,
-        json!({ "maxSceneSizeInBytes": crate::policy::MAX_SCENE_SIZE_BYTES.to_string(), "maxParcels": 4 })
+        json!({ "maxSceneSizeInBytes": crate::policy::MAX_SCENE_SIZE_BYTES.to_string(), "maxParcels": 90_000 })
     );
     expect(app, limits_case(&world, "?parcels=0,0&parcels=1,0"), 200).await;
     for bad in [
@@ -7894,7 +8052,7 @@ async fn world_limits_report_what_a_publish_is_checked_against() {
     set_limit_override(&f.pool, &unowned, None, Some(1234)).await;
     assert_eq!(
         expect(app, limits_case(&unowned, ""), 200).await,
-        json!({ "maxSceneSizeInBytes": "1234", "maxParcels": 4 }),
+        json!({ "maxSceneSizeInBytes": "1234", "maxParcels": 90_000 }),
         "an override's size needs no owner"
     );
 
@@ -9020,7 +9178,7 @@ async fn an_ens_world_publishes_for_its_holder_under_the_ens_cap() {
     let app = &f.app;
     assert_eq!(
         expect(app, limits_case(&world, ""), 200).await,
-        json!({ "maxSceneSizeInBytes": "10", "maxParcels": 4 })
+        json!({ "maxSceneSizeInBytes": "10", "maxParcels": 90_000 })
     );
     let file: &[u8] = b"twelve bytes";
     let content = json!([{ "file": "a.bin", "hash": hash_bytes_v1(file) }]);
@@ -9039,7 +9197,7 @@ async fn an_ens_world_publishes_for_its_holder_under_the_ens_cap() {
     refused(app, &owner, entity.clone(), &[file], message).await;
     assert_eq!(
         expect(app, limits_case(&world, ""), 200).await,
-        json!({ "maxSceneSizeInBytes": "10", "maxParcels": 4 }),
+        json!({ "maxSceneSizeInBytes": "10", "maxParcels": 90_000 }),
         "ENS_MAX_SIZE wins over an override, as upstream"
     );
     let file: &[u8] = b"tiny";

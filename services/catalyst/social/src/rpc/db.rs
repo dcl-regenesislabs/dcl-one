@@ -222,6 +222,16 @@ fn expiry_bound(now: NaiveDateTime, expiration_ms: i64) -> NaiveDateTime {
     now - ChronoDuration::milliseconds(expiration_ms)
 }
 
+/// Incoming-call lookups and recovery both bind the lifetime in milliseconds at $2.
+pub(super) const INCOMING_PRIVATE_CALL: &str = "
+    EXTRACT(EPOCH FROM ((statement_timestamp() AT TIME ZONE 'UTC') - c.created_at)) * 1000 < $2::bigint
+    AND NOT EXISTS (SELECT 1 FROM social.private_voice_chat_participants p WHERE p.call_id = c.id)
+    AND NOT EXISTS (
+        SELECT 1 FROM social.blocks b
+        WHERE (b.blocker_address = c.caller_address AND b.blocked_address = c.callee_address)
+           OR (b.blocker_address = c.callee_address AND b.blocked_address = c.caller_address)
+    )";
+
 fn private_voice_preflight_sql() -> String {
     format!(
         r#"SELECT
@@ -947,12 +957,15 @@ impl Db {
     pub async fn incoming_private_voice_chat(
         &self,
         callee: &str,
+        expiration_ms: i64,
     ) -> Result<Option<PrivateVoiceChatRow>, DbError> {
-        let row = sqlx::query(
-            "SELECT id, caller_address, callee_address FROM social.private_voice_chats \
-             WHERE callee_address = $1 AND NOT EXISTS (SELECT 1 FROM social.private_voice_chat_participants p WHERE p.call_id=private_voice_chats.id) ORDER BY created_at DESC LIMIT 1",
-        )
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT id, caller_address, callee_address FROM social.private_voice_chats c
+             WHERE callee_address = $1 AND {INCOMING_PRIVATE_CALL}
+             ORDER BY created_at DESC, id LIMIT 1",
+        )))
         .bind(callee.to_lowercase())
+        .bind(expiration_ms)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.as_ref().map(voice_row))
@@ -1022,17 +1035,6 @@ impl Db {
         Ok(active.unwrap_or(false))
     }
 
-    pub async fn friend_addresses(&self, address: &str) -> Result<Vec<String>, DbError> {
-        let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT CASE WHEN address_requester = $1 THEN address_requested ELSE address_requester END \
-             FROM social.friendships WHERE is_active = TRUE AND ($1 IN (address_requester, address_requested))",
-        )
-        .bind(address.to_lowercase())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
-    }
-
     /// Keyset pages bound recipient allocation before fan-out; the address pair indexes
     /// select one wallet's active relationships. No schema/index change is needed.
     pub async fn connectivity_friends_page(
@@ -1061,7 +1063,7 @@ impl Db {
         recipient: &str,
     ) -> Result<bool, DbError> {
         let query = format!(
-            "SELECT EXISTS(SELECT 1 FROM social.friendships f WHERE f.is_active AND $1 IN (f.address_requester, f.address_requested) AND $2 = CASE WHEN f.address_requester = $1 THEN f.address_requested ELSE f.address_requester END AND ({BLOCKING_CONDITION}))"
+            "SELECT EXISTS(SELECT 1 FROM social.friendships f WHERE f.is_active AND {PAIR_COND} AND ({BLOCKING_CONDITION}))"
         );
         Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query))
             .bind(actor.to_lowercase())

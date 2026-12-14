@@ -2,7 +2,7 @@
 import '@/data/lib/creators/test/setup'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TranslationProvider } from '@/data/lib/creators/intl'
 import { fetchCreditsBalance } from '@/data/lib/creators/credits'
@@ -26,7 +26,7 @@ const { rarities } = vi.hoisted(() => ({
 vi.mock('@/data/lib/creators/analytics', () => ({ track: vi.fn(), errorCode: () => 'error' }))
 vi.mock('@/data/lib/creators/credits', async importOriginal => ({
   ...(await importOriginal<typeof import('@/data/lib/creators/credits')>()),
-  fetchCreditsBalance: vi.fn(async () => ({ credits: 500, balanceCents: 5000 }))
+  fetchCreditsBalance: vi.fn(async () => ({ credits: 500, balanceCents: 5000, cardPurchases: 'open' as const }))
 }))
 vi.mock('@/data/lib/creators/mana', async importOriginal => ({
   ...(await importOriginal<typeof import('@/data/lib/creators/mana')>()),
@@ -130,6 +130,21 @@ describe('PaymentStep', () => {
       expect(await screen.findByTestId('payment-method-credits')).toBeInTheDocument()
       expect(screen.getByTestId('payment-method-mana')).toBeInTheDocument()
       await waitFor(() => expect(fetchCreditsBalance).toHaveBeenCalledWith(ADDRESS))
+    })
+  })
+
+  describe('when the creator is short of Credits', () => {
+    it("should offer to buy them only while the node's card switch is on", async () => {
+      for (const card of ['open', 'paused'] as const) {
+        vi.mocked(fetchCreditsBalance).mockResolvedValueOnce({ credits: 0, balanceCents: 0, cardPurchases: card })
+        renderStep()
+        const credits = await screen.findByTestId('payment-method-credits')
+        await waitFor(() => expect(credits).toHaveAttribute('data-disabled'))
+        if (card === 'open') expect(await screen.findByTestId('payment-method-credits-buy')).toBeInTheDocument()
+        else expect(screen.queryByTestId('payment-method-credits-buy')).not.toBeInTheDocument()
+        expect(screen.getByTestId('payment-method-mana')).toBeInTheDocument()
+        cleanup()
+      }
     })
   })
 

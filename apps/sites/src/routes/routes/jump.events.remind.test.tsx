@@ -106,3 +106,33 @@ describe("Remind me on an event's jump page", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 });
+
+describe("Share on an event's jump page", () => {
+  const url = loaderData.shareUrl;
+
+  it("posts the event's link on X in a new tab", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const view = show();
+    await userEvent.click(await view.findByRole("button", { name: "Share" }));
+    await userEvent.click(view.getByRole("menuitem", { name: "Share on X" }));
+    expect(open).toHaveBeenCalledWith(`https://x.com/intent/post?text=Watch%20Party&url=${encodeURIComponent(url)}`, "_blank", "noopener");
+  });
+
+  it("copies the event's link and says so", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const view = show();
+    await userEvent.click(await view.findByRole("button", { name: "Share" }));
+    await userEvent.click(view.getByRole("menuitem", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect((await view.findByRole("status")).textContent).toBe("Link copied to clipboard.");
+  });
+
+  it("shows the link to copy by hand when the clipboard refuses", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+    const view = show();
+    await userEvent.click(await view.findByRole("button", { name: "Share" }));
+    await userEvent.click(view.getByRole("menuitem", { name: "Copy link" }));
+    await vi.waitFor(() => expect(view.getByRole("status").textContent).toBe(`Copy this link to share: ${url}`));
+  });
+});

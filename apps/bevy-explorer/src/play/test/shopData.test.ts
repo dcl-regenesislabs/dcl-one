@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { homeQueries, type OutfitSummary } from '@dcl/one-ui/apps/shop/homeQuery'
 import { fetchItemEntity } from '@dcl/one-ui/apps/shop/itemEntity'
+import { outfitRefKey } from '@shop/discovery/lib/outfitRef'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -26,6 +27,13 @@ describe('an outfit', () => {
     const outfit = (itemId: string): OutfitSummary =>
       ({ id: 'o1', name: 'Neon Night', items: [{ contractAddress: '0xAbC', itemId }] }) as unknown as OutfitSummary
     expect(homeQueries.outfitItems(outfit('1')).queryKey).not.toEqual(homeQueries.outfitItems(outfit('2')).queryKey)
-    expect(homeQueries.outfitItems(outfit('1')).queryKey).toContainEqual(['0xabc-1'])
+    expect(homeQueries.outfitItems(outfit('1')).queryKey).toContainEqual([outfitRefKey({ contractAddress: '0xAbC', itemId: '1' })])
+  })
+
+  it('is read again when it is republished naming only another network for an item', () => {
+    const outfit = (network?: string): OutfitSummary =>
+      ({ id: 'o1', name: 'Neon Night', items: [{ contractAddress: '0xAbC', itemId: '1', ...(network ? { network } : {}) }] }) as unknown as OutfitSummary
+    const keys = [outfit(), outfit('MATIC'), outfit('ETHEREUM')].map((o) => JSON.stringify(homeQueries.outfitItems(o).queryKey))
+    expect(new Set(keys).size).toBe(3)
   })
 })

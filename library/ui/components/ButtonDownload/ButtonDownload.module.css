@@ -1,0 +1,92 @@
+/* Buttons / button-download: the shared CTA face (../CtaButton) at Figma's metrics, with taller faces below 768px,
+   inside the shared 4px frame (../ButtonFrame) ringed white on hover and press. A consumer sets only layout
+   (width, placement) on top. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    composes: frame from '../ButtonFrame/ButtonFrame.module.css';
+    --frame-ring: var(--dcl-neutrals-white);
+    --frame-radius: var(--cta-radius);
+    --download-background: var(--dcl-primary-primary);
+    --download-hover: var(--dcl-primary-primary-light-1);
+    --download-pressed: var(--dcl-primary-primary-dark-1);
+    color: var(--dcl-neutrals-white);
+
+    &:hover:not(:disabled, [data-disabled], [data-loading]) .face {
+      background-color: var(--download-hover);
+    }
+
+    &:active:not(:disabled, [data-disabled], [data-loading]) .face {
+      background-color: var(--download-pressed);
+    }
+  }
+
+  .root[data-variant='secondary'] {
+    --download-background: var(--dcl-neutrals-white);
+    --download-hover: var(--dcl-neutrals-pearl);
+    --download-pressed: var(--dcl-neutrals-gray);
+    color: var(--dcl-neutrals-charcoal);
+  }
+
+  .face {
+    composes: face from '../CtaButton/CtaButton.module.css';
+    composes: face from '../ButtonFrame/ButtonFrame.module.css';
+    background-color: var(--download-background);
+  }
+
+  .xl {
+    composes: xl from '../CtaButton/CtaButton.module.css';
+  }
+
+  .lg {
+    composes: lg from '../CtaButton/CtaButton.module.css';
+  }
+
+  .md {
+    composes: md from '../CtaButton/CtaButton.module.css';
+  }
+
+  .sm {
+    composes: sm from '../CtaButton/CtaButton.module.css';
+  }
+
+  /* Figma draws the Epic Games mark at 24px in xl; every other size matches the primary marks. */
+  .root[data-variant='secondary'].xl {
+    --cta-icon: 24px;
+  }
+
+  /* Figma's mobile viewport: taller faces for touch. A phone button fills its column with its content centred,
+     so its side padding only sets the narrowest it can be: 16px lets a full-width xl fit a 320px screen. */
+  @media (max-width: 767px) {
+    .root.xl,
+    .root.lg,
+    .root.md,
+    .root.sm {
+      --cta-padding: var(--dcl-space-16);
+    }
+
+    .root.lg {
+      --cta-height: 52px;
+    }
+
+    .root.md {
+      --cta-height: 48px;
+    }
+
+    .root.sm {
+      --cta-height: 44px;
+    }
+  }
+
+  .markSlot {
+    display: flex;
+    flex-shrink: 0;
+  }
+
+  .mark {
+    display: block;
+    width: var(--cta-icon);
+    height: var(--cta-icon);
+  }
+}

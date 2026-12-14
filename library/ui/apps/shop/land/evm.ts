@@ -28,36 +28,43 @@ export { erc20Abi };
 
 type RpcResponse = { result?: unknown; error?: { code?: number; message?: string } };
 
+type ReadMethod = "eth_call" | "eth_getTransactionReceipt" | "eth_getBlockByNumber";
+
 let rpcId = 0;
 
 /** The relay's network names (src/ops/rpc: `POST /rpc/{network}`). */
 const RPC_NETWORK: Record<number, string> = { 1: "mainnet", 11155111: "sepolia", 137: "polygon", 80002: "amoy" };
 
 /** Reads through the node's read-only JSON-RPC relay for `chainId` (rpc.decentraland.org's contract). */
-export function rpcReader(chainId: number, opts: { base?: string; fetchImpl?: typeof fetch } = {}): ChainReader {
+export function rpcReader(chainId: number, opts: { base?: string; fetchImpl?: typeof fetch } = {}): ChainReader & { request(method: ReadMethod, params: unknown[], signal?: AbortSignal): Promise<unknown> } {
   const network = RPC_NETWORK[chainId];
   if (!network) throw new RangeError(`No read relay for chain ${chainId}`);
   const url = `${catalystBase(opts.base)}/rpc/${network}`;
   const doFetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  async function request(method: ReadMethod, params: unknown[], signal?: AbortSignal): Promise<unknown> {
+    const res = await doFetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+      signal,
+    });
+    if (!res.ok) {
+      // The unread body is released, not left holding the connection; a stream that already failed can't
+      // be, and that mustn't replace the status.
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`The chain reader answered ${res.status}`);
+    }
+    const body = (await res.json()) as RpcResponse;
+    if (body.error) throw new Error(body.error.message ?? "The chain read failed");
+    return body.result;
+  }
   return {
     chainId,
+    request,
     async call(to, data, signal) {
-      const res = await doFetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "eth_call", params: [{ to, data }, "latest"] }),
-        signal,
-      });
-      if (!res.ok) {
-        // The unread body is released, not left holding the connection; a stream that already failed can't
-        // be, and that mustn't replace the status.
-        void res.body?.cancel().catch(() => {});
-        throw new Error(`The chain reader answered ${res.status}`);
-      }
-      const body = (await res.json()) as RpcResponse;
-      if (body.error) throw new Error(body.error.message ?? "The chain read failed");
-      if (typeof body.result !== "string" || !body.result.startsWith("0x")) throw new Error("The chain read returned no data");
-      return body.result as Hex;
+      const result = await request("eth_call", [{ to, data }, "latest"], signal);
+      if (typeof result !== "string" || !result.startsWith("0x")) throw new Error("The chain read returned no data");
+      return result as Hex;
     },
   };
 }

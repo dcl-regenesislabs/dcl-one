@@ -1,5 +1,6 @@
 //! Persistence and due-order reads for failed content deployments.
 //! Publication removes records in its existing transaction; retry scheduling stays in sync.
+//! The operator console's retry, removal and counts are the free functions at the end.
 
 use crate::shared::casts::{ApproxF64, clamp_i32, count_u64, f64_to_i64, len_i64, sat_i32};
 use crate::sync_types::{FailedDeployment, FailureReason, SyncError};
@@ -130,6 +131,12 @@ pub struct EvictedRecord {
 
 pub struct LiveFailedDeploymentsStore {
     pool: PgPool,
+}
+
+pub struct FailureCounts {
+    pub total: u64,
+    pub undecided: u64,
+    pub waiting: u64,
 }
 
 impl LiveFailedDeploymentsStore {
@@ -302,29 +309,21 @@ impl LiveFailedDeploymentsStore {
         Ok(count_u64(count))
     }
 
-    /// Records waiting for a verdict.
-    pub async fn count_undecided(&self) -> Result<u64, SyncError> {
-        let (count,): (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM content.failed_deployments WHERE reason = 'Validation undecided'",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| SyncError::Storage(e.to_string()))?;
-        Ok(count_u64(count))
-    }
-
-    /// Records whose deadline is still ahead of `now_ms`: the backlog gauge of the cycle report.
-    /// An index-only range over `failed_deployments_due_idx`; it counts at-cap rows still inside
-    /// their last backoff too, since the cap lives in the heap.
-    pub async fn count_waiting(&self, now_ms: i64) -> Result<u64, SyncError> {
-        let (count,): (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM content.failed_deployments WHERE next_retry_at > $1",
+    /// One statement samples all cycle counters from the same snapshot.
+    pub async fn cycle_counts(&self, now_ms: i64) -> Result<FailureCounts, SyncError> {
+        let (total, undecided, waiting): (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE reason = 'Validation undecided'), \
+                    count(*) FILTER (WHERE next_retry_at > $1) FROM content.failed_deployments",
         )
         .bind(naive_utc(now_ms))
         .fetch_one(&self.pool)
         .await
         .map_err(|e| SyncError::Storage(e.to_string()))?;
-        Ok(count_u64(count))
+        Ok(FailureCounts {
+            total: count_u64(total),
+            undecided: count_u64(undecided),
+            waiting: count_u64(waiting),
+        })
     }
 
     /// Drops the entries that have burned through the retry cap, answering which ones actually
@@ -420,4 +419,78 @@ mod tests {
             "Deployment error"
         );
     }
+}
+
+/// The operator's retry of one record: due now with its count reset, and a recorded refusal
+/// retried as an error. Runs on `conn`, the transaction that also audits the action; answers
+/// the rows changed.
+pub async fn rearm(conn: &mut sqlx::PgConnection, entity_id: &str) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE content.failed_deployments
+             SET next_retry_at = '1970-01-01 00:00:00'::timestamp, retry_count = 0,
+                 reason = CASE WHEN reason = 'Deployment rejected' THEN 'Deployment error' ELSE reason END
+             WHERE entity_id = $1",
+    )
+    .bind(entity_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// The operator's removal of one record, or of every record when `entity_id` is `None`, on
+/// `conn`, the transaction that also audits the action; answers the rows removed.
+pub async fn clear(conn: &mut sqlx::PgConnection, entity_id: Option<&str>) -> sqlx::Result<u64> {
+    let result = match entity_id {
+        None => {
+            sqlx::query("DELETE FROM content.failed_deployments")
+                .execute(conn)
+                .await?
+        }
+        Some(entity_id) => {
+            sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1")
+                .bind(entity_id)
+                .execute(conn)
+                .await?
+        }
+    };
+    Ok(result.rows_affected())
+}
+
+/// What the operator console shows of the records at `now`.
+#[derive(sqlx::FromRow)]
+pub struct OperatorCounts {
+    pub total: i64,
+    /// Due, not refused, and with an auth chain to retry with.
+    pub due_now: i64,
+    pub waiting: i64,
+    pub without_auth_chain: i64,
+}
+
+/// One statement counts every [`OperatorCounts`] field from the same snapshot.
+pub async fn operator_counts(
+    pool: &PgPool,
+    now: chrono::NaiveDateTime,
+) -> sqlx::Result<OperatorCounts> {
+    sqlx::query_as(concat!(
+        "SELECT count(*)::bigint AS total,
+                    count(*) FILTER (WHERE next_retry_at <= $1 AND reason <> 'Deployment rejected'
+                        AND ",
+        has_auth_chain!(),
+        ")::bigint AS due_now,
+                    count(*) FILTER (WHERE next_retry_at > $1)::bigint AS waiting,
+                    count(*) FILTER (WHERE NOT ",
+        has_auth_chain!(),
+        ")::bigint AS without_auth_chain
+             FROM content.failed_deployments",
+    ))
+    .bind(now)
+    .fetch_one(pool)
+    .await
+}
+
+/// Every record, for the operator console's overview.
+pub async fn count(pool: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT count(*)::bigint FROM content.failed_deployments")
+        .fetch_one(pool)
+        .await
 }

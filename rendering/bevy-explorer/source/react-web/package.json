@@ -17,7 +17,7 @@
     "test:e2e": "playwright test",
     "test:visual": "playwright test --config playwright.visual.config.ts",
     "test:visual:update": "playwright test --config playwright.visual.config.ts --update-snapshots",
-    "test:shared-inputs": "node --test scripts/shared-inputs.test.mjs",
+    "test:shared-inputs": "node scripts/run-shared-inputs-tests.mjs",
     "gen:shared-inputs": "node scripts/shared-inputs.mjs --write",
     "check:shared-inputs": "node scripts/shared-inputs.mjs --check"
   },

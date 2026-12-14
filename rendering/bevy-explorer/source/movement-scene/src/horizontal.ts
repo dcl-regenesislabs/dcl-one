@@ -8,9 +8,11 @@ import {
 } from './constants';
 import { horizontalResync, playerRotation, prevActualVelocity, prevExternalVelocity, tickTime, velocity } from '.';
 import { grounded, GROUNDED_ANGLE_Y_LEN, groundNormal, groundRayNormal } from './ground';
+import { moveTowards } from './math';
 import { disableOrientation, GaitKey, glidingSpeed, jogSpeed, keyGait, sprintSpeed, walkSpeed } from './parameters';
 import type { Gait } from './animation-parameters';
-import { airLaunchTime, isGliding, leftEdge, steepAhead, stunEndTime, stunned, wallContact } from './vertical';
+import { airLaunchTime, isGliding, leftEdge, slideVelocity, steepAhead, stunEndTime, stunned, wallContact } from './vertical';
+import { NO_SLOPE, Slope, slope } from './slope';
 import { getWalkAxis } from './walk';
 import { oneStep, stepsFor, tickAdvance } from './clock';
 import { settings } from './settings';
@@ -21,10 +23,13 @@ export var orientation = 0;
 export var gait: Gait = 'idle';
 // World-space unit direction of the movement input (zero when there is none).
 export var movementAxis = Vector3.Zero();
-// Horizontal speed of the move alone, without the scene's pushes, cut by a steep slope or a wall as the velocity is
-// (the animation's movement blend).
+// Horizontal speed of the move alone, without the scene's pushes or the slide down a steep face, cut by a steep slope, a
+// wall or the steep face the avatar rests on as the velocity is (the animation's movement blend).
 export var moveSpeed = 0;
-var horizontalVelocity = Vector3.Zero();
+// The reply's horizontal velocity and the slide in it as composed, before the scene caps the published velocity
+// (composeHorizontalReply, recordSentSlide).
+const horizontalVelocity = { x: 0, z: 0 };
+const composedSlide = { x: 0, z: 0 };
 
 // ---------------------------------------------------------------- input
 
@@ -112,10 +117,6 @@ var launchTime = -1e9;
 var stunEnd = -1e9;
 const EPS = 1e-6;
 
-function moveTowards(current: number, target: number, maxDelta: number): number {
-  return Math.abs(target - current) <= maxDelta ? target : current + Math.sign(target - current) * maxDelta;
-}
-
 function accelCurve(w: number): number {
   if (w <= ACCEL_CURVE_START) return 0;
   if (w >= ACCEL_CURVE_END) return 1;
@@ -142,7 +143,7 @@ function smoothDamp(current: number, target: number, rate: number, smoothTime: n
   return out;
 }
 
-function step(s: State, c: StepInput, h: number) {
+function step(s: State, c: StepInput, h: number, pushGrounded: boolean) {
   const prevT0 = s.t0;
   const t0 = s.t;
   s.t0 = t0;
@@ -195,7 +196,7 @@ function step(s: State, c: StepInput, h: number) {
   // step after the stun.
   if (stun) { s.vx = 0; s.vz = 0; }
 
-  const damping = c.grounded ? EXTERNAL_ENV_DRAG + EXTERNAL_GROUND_FRICTION : EXTERNAL_ENV_DRAG;
+  const damping = pushGrounded ? EXTERNAL_ENV_DRAG + EXTERNAL_GROUND_FRICTION : EXTERNAL_ENV_DRAG;
   const ef = Math.exp(-damping * h);
   s.ex *= ef; s.ez *= ef;
   const es = s.ex * s.ex + s.ez * s.ez;
@@ -224,62 +225,134 @@ function airLaunch(s: State, c: StepInput) {
   s.vz = right.z * s.ax + fwd.z * s.az;
 }
 
-function advance(s: State, c: StepInput, time: number) {
+function advance(s: State, c: StepInput, time: number, pushGrounded: boolean) {
   const n = stepsFor(time);
-  for (let k = 0; k < n; k++) step(s, c, time / n);
+  for (let k = 0; k < n; k++) step(s, c, time / n, pushGrounded);
 }
 
-export function updateHorizontalVelocity() {
+// `push`: a push velocity for this tick only, which the reply carries through the cuts with the pushes this model fades
+// (state.ex, state.ez)
+export function updateHorizontalVelocity(push: { x: number, z: number } = { x: 0, z: 0 }) {
   readInput();
   launchTime = airLaunchTime();
   stunEnd = stunEndTime();
 
-  if (horizontalResync) {
-    state.vx = prevActualVelocity.x; state.vz = prevActualVelocity.z;
-    state.ax = state.vx * right.x + state.vz * right.z;
-    state.az = state.vx * fwd.x + state.vz * fwd.z;
-    state.adx = 0; state.adz = 0; state.ex = 0; state.ez = 0;
-  }
+  if (horizontalResync) horizontalResyncMove(prevActualVelocity);
   state.ex += prevExternalVelocity.x;
   state.ez += prevExternalVelocity.z;
 
   // The steps up to this frame use the previous tick's keys, but leaving an edge applies to them at once, so a release a
   // frame before an edge is a release in the air past it.
   if (leftEdge) prevInput.grounded = false;
-  advance(state, prevInput, tickAdvance);
+  // The pushes fade as on the ground only while the avatar was on it last tick and, after the vertical model that ran
+  // before, still is: from the tick it leaves the ground (a launching push, a step off its support, a jump) they fade as
+  // in the air.
+  advance(state, prevInput, tickAdvance, prevInput.grounded && grounded);
 
-  const out = replyVelocity(state.vx, state.vz, state.ex, state.ez,
-    input.grounded ? steepAhead() : null, input.grounded ? wallContact() : null);
-  velocity.x = out.x;
-  velocity.z = out.z;
-  moveSpeed = out.moveSpeed;
+  composeHorizontalReply(state.vx, state.vz, state.ex + push.x, state.ez + push.z,
+    input.grounded ? steepAhead() : null, input.grounded ? wallContact() : null, slope, velocity.y, slideVelocity());
 
   copyInput(input, prevInput);
 
-  Vector3.multiplyToRef(velocity, VEC3_HORIZONTAL_MASK, horizontalVelocity);
   // the move velocity alone, without pushes and before the cuts: the avatar faces its heading
   setOrientation(state.vx, state.vz, stunned());
 }
 
 export type SteepAhead = { x: number, z: number, distance: number };
 export type WallContact = { x: number, z: number };
+export type HorizontalVelocity = { x: number, z: number };
 const reply = { x: 0, z: 0, moveSpeed: 0 };
 const cut = { x: 0, z: 0 };
+const resynced = { x: 0, z: 0 };
+const NO_SLIDE: HorizontalVelocity = { x: 0, z: 0 };
 
 // The reply's horizontal velocity from the move velocity (vx, vz) and the scene's pushes (ex, ez), and the speed of the
-// move alone, which the animation's movement blend reads. Both are cut by a steep slope ahead and a wall on the ground.
+// move alone, which the animation's movement blend reads. Both are cut by a steep slope ahead and a wall on the ground,
+// and by the steep face `slope` the avatar rests on (src/slope.ts), unless the reply's vertical speed `vy` lifts it off
+// the face: while a jump rises, the move into the face is not cut. The reply adds the slide's horizontal velocity down
+// the face, `slide` (slideVelocity), which the move's speed leaves out.
 export function replyVelocity(
   vx: number, vz: number, ex: number, ez: number, steep: SteepAhead | null, wall: WallContact | null,
+  slope: Slope = NO_SLOPE, vy = 0, slide: HorizontalVelocity = NO_SLIDE,
 ): { x: number, z: number, moveSpeed: number } {
-  cutMove(vx + ex, vz + ez, steep, wall);
-  reply.x = cut.x;
-  reply.z = cut.z;
-  cutMove(vx, vz, steep, wall);
+  const face = slope.angle > 0 && vy <= 0 ? slope.normal : null;
+  cutMove(vx + ex, vz + ez, steep, wall, face);
+  reply.x = cut.x + slide.x;
+  reply.z = cut.z + slide.z;
+  cutMove(vx, vz, steep, wall, face);
   reply.moveSpeed = Math.hypot(cut.x, cut.z);
   return reply;
 }
 
-function cutMove(x: number, z: number, steep: SteepAhead | null, wall: WallContact | null) {
+// Sets this tick's reply: its horizontal velocity (replyVelocity) into the scene's velocity, the move's speed into
+// moveSpeed, and both that velocity and its slide `slide` as composed, for recordSentSlide.
+export function composeHorizontalReply(
+  vx: number, vz: number, ex: number, ez: number, steep: SteepAhead | null, wall: WallContact | null,
+  slope: Slope, vy: number, slide: HorizontalVelocity,
+) {
+  const out = replyVelocity(vx, vz, ex, ez, steep, wall, slope, vy, slide);
+  velocity.x = out.x;
+  velocity.z = out.z;
+  moveSpeed = out.moveSpeed;
+  horizontalVelocity.x = out.x;
+  horizontalVelocity.z = out.z;
+  composedSlide.x = slide.x;
+  composedSlide.z = slide.z;
+}
+
+// The horizontal velocity down a steep face that the last published reply sent (recordSentSlide).
+const sentSlide: HorizontalVelocity = { x: 0, z: 0 };
+
+// Records the slide's part of the published velocity `v` (sentSlideOf).
+export function recordSentSlide(v: Vector3) {
+  sentSlideOf(composedSlide, horizontalVelocity, v, sentSlide);
+}
+
+// Below this horizontal speed the composed reply gives no scale for its slide (m/s).
+const COMPOSED_MIN = 1e-6;
+
+// The slide's part of a published reply, into `out`: the slide `slide` scaled as the reply's composed horizontal velocity
+// `composed` was on its way out to the published velocity `published` (capSpeed, the zero snap). A composed velocity of
+// about zero, or one that is not a number, gives none.
+export function sentSlideOf(
+  slide: HorizontalVelocity, composed: HorizontalVelocity, published: HorizontalVelocity,
+  out: HorizontalVelocity = { x: 0, z: 0 },
+): HorizontalVelocity {
+  const size = Math.hypot(composed.x, composed.z);
+  const f = size > COMPOSED_MIN ? Math.hypot(published.x, published.z) / size : 0;
+  out.x = slide.x * f;
+  out.z = slide.z * f;
+  return out;
+}
+
+// The move velocity the horizontal model goes on from after the engine took the move over (horizontalResync): the
+// velocity the avatar moved at, `actual`, less the slide the last reply sent, `sent` (recordSentSlide); the vertical
+// model takes the slide's speed from `actual.y` (slideResync) and this tick's reply sends its own. An approximation: the
+// engine applied a request other than the last reply, so only the part of `actual` along `sent` goes, at most the speed
+// of `sent`, and none while the avatar rises, as a reply with a slide never rises.
+export function resyncMove(actual: Vector3, sent: HorizontalVelocity): HorizontalVelocity {
+  resynced.x = actual.x;
+  resynced.z = actual.z;
+  const size = Math.hypot(sent.x, sent.z);
+  if (size > 0 && actual.y <= 0) {
+    const along = Math.min(size, Math.max(0, (actual.x * sent.x + actual.z * sent.z) / size));
+    resynced.x -= along * sent.x / size;
+    resynced.z -= along * sent.z / size;
+  }
+  return resynced;
+}
+
+// The takeover's step (horizontalResync): the move goes on from what the avatar moved at, `actual`, less the slide the
+// last published reply sent (resyncMove, recordSentSlide), its axes from that move, and with no pushes.
+export function horizontalResyncMove(actual: Vector3) {
+  const move = resyncMove(actual, sentSlide);
+  state.vx = move.x; state.vz = move.z;
+  state.ax = state.vx * right.x + state.vz * right.z;
+  state.az = state.vx * fwd.x + state.vz * fwd.z;
+  state.adx = 0; state.adz = 0; state.ex = 0; state.ez = 0;
+}
+
+function cutMove(x: number, z: number, steep: SteepAhead | null, wall: WallContact | null, face: Vector3 | null) {
   // Slope limit: on the ground, cut the speed into a steep slope ahead so that the avatar reaches it no sooner than the
   // next reply lands.
   if (steep !== null) {
@@ -296,6 +369,13 @@ function cutMove(x: number, z: number, steep: SteepAhead | null, wall: WallConta
     const speed = Math.hypot(x, z);
     const into = speed > 0 ? -(x * wall.x + z * wall.z) / speed : 0;
     if (into > 0) { x *= 1 - into; z *= 1 - into; }
+  }
+  // On a steep face, the move into the face is cut whole: collide-and-slide would turn it into a climb up the face.
+  // `face` is null while a jump rises (replyVelocity).
+  if (face !== null) {
+    const h = Math.hypot(face.x, face.z);
+    const into = h > 1e-6 ? -(x * face.x + z * face.z) / h : 0;
+    if (into > 0) { x += into * face.x / h; z += into * face.z / h; }
   }
   cut.x = x; cut.z = z;
 }

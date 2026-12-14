@@ -36,7 +36,7 @@ const option = (osKey: "macos" | "windows", arch: "arm64" | "amd64", archLabel: 
   fileName,
   url: `${BASE}/${fileName}`,
 });
-const appleSilicon = option("macos", "arm64", "Apple Silicon", "hub-mac-arm64.dmg");
+const appleSilicon = option("macos", "arm64", "Apple silicon", "hub-mac-arm64.dmg");
 const intel = option("macos", "amd64", "Intel", "hub-mac-x64.dmg");
 const windows = option("windows", "amd64", "x64", "hub-win-x64.exe");
 
@@ -71,7 +71,7 @@ it("offers the installer for the visitor's system, and the other builds under it
   expect(main()).toHaveProperty("href", windows.url);
   expect(main().getAttribute("title")).toBeNull();
   expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toContain("Download for Windows");
-  expect(screen.getByRole("link", { name: "Download for macOS (Apple Silicon)" })).toHaveProperty("href", appleSilicon.url);
+  expect(screen.getByRole("link", { name: "Download for macOS (Apple silicon)" })).toHaveProperty("href", appleSilicon.url);
   expect(screen.getByRole("link", { name: "Download for macOS (Intel)" })).toHaveProperty("href", intel.url);
 });
 
@@ -79,7 +79,7 @@ it("puts the Intel build first on a Mac the browser can tell is an Intel one", (
   vi.mocked(detectMacChip).mockReturnValue("intel");
   render(<HeroDownload downloads={onMac} sid="s1" />);
   expect(main()).toHaveProperty("href", intel.url);
-  expect(screen.getByRole("link", { name: "Download for macOS (Apple Silicon)" })).toHaveProperty("href", appleSilicon.url);
+  expect(screen.getByRole("link", { name: "Download for macOS (Apple silicon)" })).toHaveProperty("href", appleSilicon.url);
 });
 
 it("keeps the server's pick when the browser cannot tell the Mac's chip", () => {

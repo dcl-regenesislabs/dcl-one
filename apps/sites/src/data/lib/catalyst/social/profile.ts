@@ -2,8 +2,9 @@ import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avat
 
 import { profileFaceUrl, profileSnapshotUrl } from "../../auth/profile-face-url";
 import { siteUrl } from "../bases";
-import { getJSON } from "../client";
+import { getJSON, postPublicJSON } from "../client";
 import type { GetOptions } from "../client";
+import { withDeadline } from "../../request-deadline";
 import { z } from "zod";
 import { absentWhenNull } from "../absent";
 import { NameColorSchema } from "../generated-schemas/communities";
@@ -79,6 +80,41 @@ export async function fetchProfile(
   );
   const env = parseProfileEnvelope(raw);
   return env.avatars[0] ?? null;
+}
+
+const PROFILE_CHECK_TIMEOUT_MS = 5_000;
+
+export type ProfileCheckResult = "new" | "existing" | "unknown";
+
+/**
+ * Checks `/content/entities/active` for `address`. Returns `"new"` only on `200 []`, `"existing"`
+ * on a non-empty array, and `"unknown"` on any error or non-array response (fails closed). Throws
+ * only when the caller's `signal` aborts.
+ */
+export async function checkNoProfile(
+  address: string,
+  opts: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<ProfileCheckResult> {
+  const account = normalizeAddress(address);
+  if (!account) return "unknown";
+  try {
+    return await withDeadline(
+      async (deadline) => {
+        const body = await postPublicJSON(
+          "/content/entities/active",
+          { pointers: [account] },
+          { signal: deadline, fetchImpl: opts.fetchImpl },
+        );
+        if (!Array.isArray(body)) return "unknown";
+        return body.length === 0 ? "new" : "existing";
+      },
+      PROFILE_CHECK_TIMEOUT_MS,
+      opts.signal,
+    );
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    return "unknown";
+  }
 }
 
 type ProfileInfoField = { key: string; label: string; value: string; icon: string };

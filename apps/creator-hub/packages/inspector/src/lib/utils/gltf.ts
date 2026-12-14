@@ -17,6 +17,18 @@ function readGlbJsonChunk(bytes: Uint8Array): string | null {
   return new TextDecoder().decode(bytes.subarray(start, end));
 }
 
+/**
+ * How many bytes from the start of a GLB its header and JSON chunk span, read from its first
+ * 20 bytes; null when `head` does not start like a GLB whose first chunk is JSON.
+ */
+export function getGlbJsonChunkEnd(head: Uint8Array): number | null {
+  if (head.byteLength < GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES) return null;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  if (view.getUint32(0, true) !== GLB_MAGIC) return null;
+  if (view.getUint32(GLB_HEADER_BYTES + 4, true) !== GLB_CHUNK_JSON) return null;
+  return GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES + view.getUint32(GLB_HEADER_BYTES, true);
+}
+
 /** The JSON document of a GLB or glTF file; null when it is malformed. */
 export function parseGltfJson(bytes: Uint8Array): GltfJson | null {
   const text = readGlbJsonChunk(bytes) ?? new TextDecoder().decode(bytes);

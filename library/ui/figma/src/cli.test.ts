@@ -240,3 +240,30 @@ describe('when the CLI receives an explicit configuration outside its working di
     ).rejects.toMatchObject({ stderr: expect.stringContaining('names no snapshotLock') })
   })
 })
+
+describe('when a caller reads a report longer than the pipe buffer', () => {
+  let result: { stdout: string; stderr: string; message?: string }
+
+  beforeEach(async () => {
+    result = await execute(
+      process.execPath,
+      [
+        '--import',
+        import.meta.resolve('tsx'),
+        path.join(import.meta.dirname, 'cli.ts'),
+        'check-mappings',
+        '--mapping-only'
+      ],
+      { cwd: path.join(import.meta.dirname, '..'), maxBuffer: 1 << 28 }
+    ).catch((error: typeof result) => error)
+  })
+
+  // The library's own mapping report is longer than a 64 KiB pipe buffer, which is what this case needs.
+  it('should receive the whole report before the process exits', () => {
+    expect(
+      result.stdout.length,
+      result.stderr || result.stdout.slice(0, 4000) || result.message
+    ).toBeGreaterThan(1 << 16)
+    expect(JSON.parse(result.stdout)).toHaveProperty('results')
+  })
+})

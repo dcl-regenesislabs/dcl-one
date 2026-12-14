@@ -33,6 +33,8 @@ describe("/play's Credits balance", () => {
     shell.request.mockResolvedValue({ v: SHOP_PROTOCOL, credits: 1250 })
     expect(await credits.balance()).toBe(1250)
     expect(shell.request.mock.calls.map(([method]) => method)).toEqual(['shop.balance'])
+    // The Credits alone: no MANA read from the chain for the counter.
+    expect(shell.request.mock.calls[0]?.[1]).toEqual({ mana: false })
   })
 
   it('is none for a guest or nobody, another protocol version, a malformed answer, and a shell that fails', async () => {

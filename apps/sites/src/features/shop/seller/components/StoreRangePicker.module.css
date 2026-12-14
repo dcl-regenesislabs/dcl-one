@@ -1,0 +1,209 @@
+/* from: shop@053885fd:app/src/components/RangePicker/RangePicker.styles.ts, app/src/styles/darkSurface.ts (darkCard),
+   app/src/styles/datePicker.ts (calendarPopup)
+   The store's period picker: a dark card under its trigger, react-datepicker repainted on it. */
+
+.root {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--dcl-radius-md);
+  /* The Shop's washed field purple, which no token carries. */
+  background: #3c1556;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  color: var(--dcl-neutrals-snow);
+}
+
+.root :global(.react-datepicker) {
+  display: flex;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dcl-neutrals-snow);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.root :global(.react-datepicker__header) {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  padding-top: var(--dcl-space-12);
+}
+
+.root :global(.react-datepicker__current-month),
+.root :global(.react-datepicker__day-name) {
+  color: var(--dcl-neutrals-snow);
+}
+
+.root :global(.react-datepicker__month-container + .react-datepicker__month-container) {
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.root :global(.react-datepicker__day) {
+  width: 2rem;
+  margin: 0.1rem 0;
+  border-radius: 0;
+  color: var(--dcl-neutrals-snow);
+  line-height: 2rem;
+}
+
+.root :global(.react-datepicker__day:hover) {
+  background: var(--dcl-transparencies-white-10);
+}
+
+.root :global(.react-datepicker__day--disabled) {
+  opacity: 0.35;
+}
+
+.root :global(.react-datepicker__day--in-range),
+.root :global(.react-datepicker__day--in-selecting-range) {
+  background: rgba(255, 255, 255, 0.3);
+  color: var(--dcl-neutrals-snow);
+}
+
+.root :global(.react-datepicker__day--range-start),
+.root :global(.react-datepicker__day--range-end),
+.root :global(.react-datepicker__day--selecting-range-start),
+.root :global(.react-datepicker__day--selected) {
+  background: var(--dcl-neutrals-snow);
+  color: #3c1556;
+}
+
+.root :global(.react-datepicker__day--range-start),
+.root :global(.react-datepicker__day--selecting-range-start) {
+  border-radius: var(--dcl-radius-sm) 0 0 var(--dcl-radius-sm);
+}
+
+.root :global(.react-datepicker__day--range-end) {
+  border-radius: 0 var(--dcl-radius-sm) var(--dcl-radius-sm) 0;
+}
+
+.root :global(.react-datepicker__day--range-start.react-datepicker__day--range-end) {
+  border-radius: var(--dcl-radius-sm);
+}
+
+.root :global(.react-datepicker__day--outside-month) {
+  visibility: hidden;
+}
+
+.root :global(.react-datepicker__navigation-icon)::before {
+  border-color: var(--dcl-neutrals-snow);
+}
+
+/* The month is the shared WebSelect, clear of the previous-month arrow at the column's left. */
+.select {
+  flex: none;
+}
+
+.headerRow[data-first] {
+  padding: 0 28px;
+}
+
+.root option {
+  background: var(--dcl-neutrals-white);
+  color: var(--dcl-neutrals-shadow);
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 0;
+}
+
+.body {
+  display: flex;
+}
+
+.presets {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 2px;
+  min-width: 132px;
+  padding: 10px var(--dcl-space-8);
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.preset {
+  min-height: 36px;
+  padding: 0 var(--dcl-space-12);
+  border: 0;
+  border-radius: var(--dcl-radius-sm);
+  background: transparent;
+  color: var(--dcl-neutrals-snow);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.preset:hover {
+  background: var(--dcl-transparencies-white-10);
+}
+
+.preset[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.preset:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-12);
+  padding: 10px var(--dcl-space-12);
+  border-top: 0.5px solid var(--dcl-transparencies-white-20);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.actions {
+  display: flex;
+  gap: var(--dcl-space-8);
+}
+
+
+@media (max-width: 720px) {
+  .root {
+    left: 0;
+  }
+
+  .body {
+    flex-direction: column;
+  }
+
+  .presets {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .preset {
+    min-height: 44px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--dcl-radius-full);
+  }
+
+  .headerRow {
+    min-height: 40px;
+  }
+}

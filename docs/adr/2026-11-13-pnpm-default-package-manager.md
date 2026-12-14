@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-13
-- Updated: 2026-11-21
+- Updated: 2026-12-06
 
 ## Context
 
@@ -29,8 +29,10 @@ decisions; the rest of both stands.
   (`packageManagerDependencies`), and a frozen install fails until it does.
   CI and the build scripts install with `--frozen-lockfile` on that version, through corepack
   (`corepack enable`, or `corepack pnpm@12.21.0`, the `PNPM` default of the SDK and protocol
-  Makefiles) or through the development shell's pnpm, which switches to the pinned version. The
-  Nix builds run the Nix package set's pnpm and ignore the pin.
+  Makefiles) or through the development shell's pnpm. The development shells and the Nix builds
+  run `pnpm-fleet` (`infra/packages/pnpm-fleet.nix`) and ignore the pin: pnpm 12.21.0 from pnpm's
+  release archives, each held to a hash, while the Nix package set's `pnpm_12` is older, and that
+  `pnpm_12` once it is not.
 - `library/ui`'s `package.json` is an input of its generated components, so changing its pin is a
   component regeneration (`pnpm figma port prepare`, then `port verify`).
 - pnpm does not read `package-lock.json`. A project moves with `pnpm import`, which writes
@@ -101,7 +103,11 @@ What stays on npm:
 - The electron-builder setting depends on that tool's internals and is checked on each upgrade.
 - Another pnpm version is one change: each project's pin and the record at the top of its lockfile
   (`pnpm install --lockfile-only`), the workflows, the Makefiles' `PNPM` defaults and
-  `PNPM_VERSION` with `PNPM_SHA512`, which the guard then holds everything to.
+  `PNPM_VERSION` with `PNPM_SHA512`, which the guard then holds everything to. While the Nix
+  package set is behind it, `infra/packages/pnpm-fleet.nix` moves too (its version and archive
+  hashes), and so do the `fetchPnpmDeps` hashes of `infra/packages/sites.nix`,
+  `infra/packages/ui-gallery.nix` and `infra/dev/service-test/default.nix` when the new pnpm
+  archives a different store.
 - CI fetches pnpm through the corepack Node 24 ships. Node 25 and later do not ship corepack, so a
   move of CI past Node 24 needs another way to fetch the pinned pnpm. The development shell
   provides pnpm itself.

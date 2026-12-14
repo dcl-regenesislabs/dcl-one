@@ -48,7 +48,7 @@ export async function setThirdPartyKind(address: string, thirdPartyId: string, i
 
 /**
  * Drops the virtual third party once it exists on chain: DELETE /thirdParties/{id}. builder-server answers 400 until
- * the subgraph has indexed the registration, so callers retry on that status.
+ * the registry index holds the registration, so callers retry on that status.
  */
 export async function deleteVirtualThirdParty(address: string, thirdPartyId: string): Promise<void> {
   await request<unknown>(address, 'DELETE', `/thirdParties/${encodeURIComponent(thirdPartyId)}`, '', undefined, false)

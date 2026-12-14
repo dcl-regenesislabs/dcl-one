@@ -27,6 +27,7 @@ use bevy::platform::time::Instant;
 use common::sync::MutexExt;
 use dcl_component::proto_components::{kernel::comms::rfc4, pulse};
 
+pub mod grant;
 pub(crate) mod movement_pacing;
 pub mod pacing;
 pub mod plugin;
@@ -533,7 +534,9 @@ impl PulseDecoder {
         self.handle_at(msg, Instant::now())
     }
 
-    fn handle_at(&mut self, msg: pulse::ServerMessage, now: Instant) -> Vec<PulseEvent> {
+    /// [`Self::handle`] at `now` on the connection's monotonic clock, which schedules any resync
+    /// the message starts, for a caller that keeps its own clock.
+    pub fn handle_at(&mut self, msg: pulse::ServerMessage, now: Instant) -> Vec<PulseEvent> {
         self.resync_now = now;
         use pulse::server_message::Message;
 
@@ -966,6 +969,15 @@ impl PulseDecoder {
         }
     }
 
+    /// The wallets whose subject has an emote playing.
+    pub(crate) fn emoting(&self) -> Vec<Address> {
+        self.subjects
+            .values()
+            .filter(|subject| subject.emote.active.is_some())
+            .map(|subject| subject.wallet)
+            .collect()
+    }
+
     /// Forget every subject and return each wallet that was held, once. For a new connection: the
     /// server starts it with an empty view set and re-announces everyone, and the ids it hands out
     /// are its own, so nothing from the previous connection can be trusted — least of all the
@@ -1151,7 +1163,7 @@ fn signed_angle(deg: f32) -> f32 {
 /// enable flag is set (matching Unity's `WritePlayerState`). Fields with no Pulse equivalent
 /// (`is_jumping`, `is_emoting`, `scene_driven_animation`) are dropped — animation stays on LiveKit.
 /// `None` outside the parcel grid: the server would refuse the input for good.
-pub(crate) fn from_movement(
+pub fn from_movement(
     movement: &rfc4::Movement,
     grid: &PulseParcelGrid,
 ) -> Option<pulse::PlayerState> {

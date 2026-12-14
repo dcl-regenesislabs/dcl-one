@@ -208,8 +208,8 @@ fn update_chat_history(
                  mut tab_mgr: TabManager| {
                     if let Ok(mut style) = container.single_mut() {
                         if style.display == Display::None {
-                            commands.send_event(SystemAudio(
-                                "embedded://sounds/ui/toggle_enable.wav".to_owned(),
+                            commands.send_event(SystemAudio::new(
+                                "embedded://sounds/ui/toggle_enable.wav",
                             ));
                             style.display = Display::Flex;
                         };

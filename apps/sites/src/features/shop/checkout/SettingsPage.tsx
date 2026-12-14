@@ -227,8 +227,9 @@ function SettingsScreen() {
   const eth = ethereumChainId();
   const pol = settlementChainId();
   const [copied, markCopied] = useCopied(1200);
-  // Bidding, renting, selling and the marketplaces' buying approvals are the Marketplace's (market/access.tsx).
-  const marketplace = useMarketplace();
+  // Bidding, renting, selling and the marketplaces' buying approvals are the Marketplace's (market/access.tsx), granted
+  // here by a web3 wallet: a web2 account's Polygon bid approves its MANA in the bid itself, and it has no Ethereum ones.
+  const marketplace = useMarketplace("web3");
 
   const buying = useMemo(() => buyingGrants(eth, pol, marketplace), [eth, pol, marketplace]);
   const allBidding = useMemo(() => [...(BIDS[eth] ? [mana(eth, BIDS[eth]!, "Bids", "bidding")] : []), ...(BIDS[pol] ? [mana(pol, BIDS[pol]!, "Bids", "bidding")] : [])], [eth, pol]);

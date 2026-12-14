@@ -27,6 +27,7 @@ import { rpc } from '../../../../../sites/src/features/shop/market/lib/rpc'
 import { isTxReverted, waitForReceipt } from '../../../../../sites/src/features/shop/market/lib/tx'
 import type { ChainId } from '@shop/model/chain'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
+import { bestEffortCommerceAnalytics, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { forwardUntil } from '@explorer-core/features/donate/tip'
 import { siteUrl } from '../../lib/baseDomain'
 import {
@@ -128,6 +129,7 @@ export interface ShellDonateDeps {
   ui: ShellDonateUi
   /** To the app frame. */
   post(event: DonateEvent): void
+  analytics?: ShellCommerceAnalytics
   openExternal(url: string): void
   /** Whether another dialog (the Shop's) is up over the app: Donate waits its turn. */
   otherDialogOpen(): boolean
@@ -356,6 +358,7 @@ interface PendingRecord {
 interface Pending {
   record: PendingRecord
   onSettle: ((outcome: Outcome) => void) | null
+  reportOutcome?: (outcome: Outcome) => void
   /** Shows the tip as processing in the panel that sent it, when a check sends it on to the watch. */
   onShowProcessing?: () => void
   /** Lets the account's tip lock go, once the tip settles. */
@@ -385,6 +388,7 @@ const storeKey = (account: string): string => `dcl:donate:pending:v2:${account}`
 
 export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
   const svc: ShellDonateServices = { ...LIVE, ...deps.services }
+  const analytics = deps.analytics && bestEffortCommerceAnalytics(deps.analytics)
   /**
    * The open panel, or null. Each opening is its own session: a late answer for an older one draws nothing. It is
    * claimed before the first read, so the Shop (and a second Donate) see the dialog as taken from the start.
@@ -470,6 +474,7 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
   function settle(who: string, p: Pending, outcome: Outcome): void {
     if (p.settled) return
     p.settled = true
+    p.reportOutcome?.(outcome)
     if (pending.get(who) === p) pending.delete(who)
     // Only this tip's record: another tab may since have stored a newer one (where it has no tip lock).
     if (load(who)?.id === p.record.id) save(who, null)
@@ -792,6 +797,10 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
       owned: { lock: (() => void) | null },
       pin: bigint | undefined
     ): Promise<void> {
+      analytics?.(who, 'donation_started', {})
+      const reportOutcome = (outcome: Outcome | 'cancelled'): void => {
+        analytics?.(who, 'donation_ended', { outcome, ...(outcome === 'unknown' ? {} : { success: outcome === 'sent' }) })
+      }
       // What left the wallet decides what a failure means: before the signature did, nothing can have reached the
       // chain. Tracked on the real wallet, under the guard: a request the guard refused never reached it. The tip is
       // pending from the moment it is signed, with the nonce it signed.
@@ -820,6 +829,7 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
             // The signed tip holds the lock now, until it settles.
             owned.lock = null
             const p = tip
+            p.reportOutcome = reportOutcome
             p.onShowProcessing = () => show({ step: 'processing', amount, creator: form.creator })
             p.onSettle = (outcome) => {
               if (outcome === 'sent') return sent(form.creator)
@@ -844,7 +854,10 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
         hash = await svc.sendGasless(wallet, token, encodeManaTransfer(intent.to, wei), relayFetch, pin, { live })
       } catch (e) {
         const p = signed()
-        if (!p) return cancelled() ? undefined : failed(amount)
+        if (!p) {
+          reportOutcome(cancelled() ? 'cancelled' : 'failed')
+          return cancelled() ? undefined : failed(amount)
+        }
         // Signed but never handed to the relay (the signature unusable, say): nothing was sent.
         if (!posted) return settle(who, p, 'failed')
         // Refused by the relay: failed only once the chain shows the signature unused.
@@ -853,7 +866,7 @@ export function createShellDonate(deps: ShellDonateDeps): ShellDonate {
         return watch(who, p, token, login)
       }
       const p = signed()
-      if (!p) return
+      if (!p) return reportOutcome('unknown')
       p.record.hash = hash
       save(who, p.record)
       try {

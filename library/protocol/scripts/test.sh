@@ -10,5 +10,8 @@ node protoc-gen-bitwise/test/generator.test.js
 
 bash "$(dirname "$0")/generate.sh"
 
+echo "> Checking encoders take messages that lack fields"
+node --test scripts/encode-missing-fields.test.cjs
+
 echo "> Checking room recovery wire compatibility"
 node --test scripts/room-recovery.test.cjs

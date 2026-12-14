@@ -16,8 +16,8 @@
 //!   then [`record`]: a sent row marks its request notified in the same
 //!   statement (`WHERE status = 'pending'`, so a redelivery never
 //!   re-notifies); a transient failure backs off (30 s doubling to an
-//!   hour, five attempts then failed); an unconfigured sender ends the row
-//!   `skipped`, never a silent success.
+//!   hour, five attempts then failed). An explicit fleet skip policy ends the row
+//!   `skipped`; otherwise a replica needs a configured mailer to take this work.
 
 use crate::shared::now_utc;
 use std::time::Duration;
@@ -404,7 +404,15 @@ pub enum Outcome {
 
 /// The state transition for one claimed row's send result.
 pub fn outcome_of(claimed: &Claimed, result: Result<Option<String>, SendFailure>) -> Outcome {
-    outcome_after(claimed.attempts, result)
+    match result {
+        Err(SendFailure::NotConfigured | SendFailure::NoSigningKey) => outcome_after(
+            claimed.attempts,
+            Err(SendFailure::Transient(
+                "email delivery not configured".to_owned(),
+            )),
+        ),
+        result => outcome_after(claimed.attempts, result),
+    }
 }
 
 /// The state transition for a send result on the `attempts`-th claim, shared
@@ -524,28 +532,57 @@ pub struct PassSummary {
     pub lost: usize,
 }
 
-/// One pass: claim, send each outside any transaction, record. A row whose
-/// request is no longer pending (unsubscribed, or notified by another
-/// delivery) is `skipped` without a send. The sends of a batch can outlast
-/// the claim's lease, so each row's claim and request are read again just
-/// before its send: a row another pass claimed meanwhile is left to it, and
-/// an outcome lands only on the claim that produced it.
+/// Only a capable sender or an explicit fleet skip policy can claim an alert.
+#[derive(Clone, Copy)]
+pub(super) enum DeliveryPolicy {
+    Send,
+    Skip,
+}
+
+impl DeliveryPolicy {
+    pub(super) fn for_replica(
+        mailer: &dyn AvailabilityMailer,
+        skip_delivery: bool,
+    ) -> Option<Self> {
+        if skip_delivery {
+            Some(Self::Skip)
+        } else if mailer.is_configured() {
+            Some(Self::Send)
+        } else {
+            None
+        }
+    }
+}
+
+/// Run the default delivery policy. A replica without mail credentials leaves all attempts pending.
 pub async fn run_pass(
     pool: &PgPool,
     mailer: &dyn AvailabilityMailer,
     shop_base_url: &str,
+) -> anyhow::Result<PassSummary> {
+    match DeliveryPolicy::for_replica(mailer, false) {
+        Some(policy) => run_eligible_pass(pool, mailer, shop_base_url, policy).await,
+        None => Ok(PassSummary::default()),
+    }
+}
+
+/// Recheck each claim before sending and record the outcome against its original attempt.
+pub(super) async fn run_eligible_pass(
+    pool: &PgPool,
+    mailer: &dyn AvailabilityMailer,
+    shop_base_url: &str,
+    policy: DeliveryPolicy,
 ) -> anyhow::Result<PassSummary> {
     let claimed = claim(pool, now_utc(), BATCH).await?;
     let mut summary = PassSummary {
         claimed: claimed.len(),
         ..Default::default()
     };
-    let configured = mailer.is_configured();
     for row in &claimed {
         let outcome = if !row.request_pending {
             Outcome::Skipped("the request is no longer pending".to_string())
-        } else if !configured {
-            outcome_of(row, Err(SendFailure::NotConfigured))
+        } else if matches!(policy, DeliveryPolicy::Skip) {
+            Outcome::Skipped("availability email disabled by fleet policy".to_owned())
         } else {
             match claim_at_dispatch(pool, row).await? {
                 None => {

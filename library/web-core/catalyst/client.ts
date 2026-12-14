@@ -73,6 +73,7 @@ type ServiceName =
   | "cameraReel"
   | "map"
   | "satellite"
+  | "satelliteMaps"
   | "market";
 
 const SERVICE_PATHS: Record<ServiceName, string> = {
@@ -85,6 +86,7 @@ const SERVICE_PATHS: Record<ServiceName, string> = {
   cameraReel: "/camera-reel",
   map: "",
   satellite: "/satellite",
+  satelliteMaps: "/satellite-maps",
   market: "/market",
 };
 
@@ -102,6 +104,7 @@ function serviceEnv(service: ServiceName): string | undefined {
     cameraReel: import.meta.env?.VITE_CAMERA_REEL_URL,
     map: import.meta.env?.VITE_MAP_URL,
     satellite: import.meta.env?.VITE_SATELLITE_URL,
+    satelliteMaps: import.meta.env?.VITE_SATELLITE_MAPS_URL,
     market: import.meta.env?.VITE_MARKET_URL,
   };
   return env[service];

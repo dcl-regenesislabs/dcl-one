@@ -69,7 +69,7 @@ class ResolveTests(unittest.TestCase):
             f'repos/{REPO}/pulls/194/files': [{'filename': 'services/catalyst/src/main.rs'}, {'filename': 'apps/bevy-explorer/e2e/specs/chat.test.ts'}],
             f'repos/{REPO}/pulls/195/files': [{'filename': 'services/catalyst/src/main.rs'}, {'filename': 'apps/sites/package.json'}],
         })
-        inputs.bench.api = self.api
+        inputs.api = self.api
         self.waits = []
         self.deleted = []
         inputs.api_delete = self.deleted.append
@@ -169,7 +169,7 @@ class ResolveTests(unittest.TestCase):
                   {'workflow_runs': [run(30, SHA_PR, 'pull_request', status='in_progress', conclusion=None)]},
                   {'workflow_runs': [run(30, SHA_PR, 'pull_request', status='in_progress', conclusion=None)]},
                   {'workflow_runs': [run(30, SHA_PR, 'pull_request')]}]
-        inputs.bench.api = lambda path, raw=False: states.pop(0)
+        inputs.api = lambda path: states.pop(0)
         clock = iter(range(0, 10_000, 30))
         slept = []
         found = inputs.wait_for_ci(REPO, SHA_PR, 600, poll_seconds=30, sleep=slept.append, clock=lambda: next(clock))
@@ -177,12 +177,12 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(slept, [2, 4, 8])
 
     def test_wait_for_ci_gives_up_on_a_commit_that_started_no_run(self):
-        inputs.bench.api = lambda path, raw=False: {'workflow_runs': [run(40, SHA_PR, 'pull_request', branch='x') | {'head_sha': SHA_NEW}]}
+        inputs.api = lambda path: {'workflow_runs': [run(40, SHA_PR, 'pull_request', branch='x') | {'head_sha': SHA_NEW}]}
         clock = iter(range(0, 10_000, 60))
         self.assertIsNone(inputs.wait_for_ci(REPO, SHA_PR, 600, sleep=lambda _: None, clock=lambda: next(clock)))
 
     def test_wait_for_ci_raises_past_the_wait_for_a_run_still_going(self):
-        inputs.bench.api = lambda path, raw=False: {'workflow_runs': [run(30, SHA_PR, 'pull_request', status='in_progress', conclusion=None)]}
+        inputs.api = lambda path: {'workflow_runs': [run(30, SHA_PR, 'pull_request', status='in_progress', conclusion=None)]}
         clock = iter(range(0, 10_000, 100))
         with self.assertRaises(inputs.StillRunning) as caught:
             inputs.wait_for_ci(REPO, SHA_PR, 300, sleep=lambda _: None, clock=lambda: next(clock))
@@ -200,6 +200,28 @@ class ResolveTests(unittest.TestCase):
     def test_the_schedule_takes_mains_newest(self):
         result = inputs.resolve('schedule', {}, REPO)
         self.assertEqual((result['run'], result['sha'], result['web_run_id'], result['pr']), (True, SHA_MAIN, '20', ''))
+
+    def test_schedule_finds_an_older_main_push_when_the_newest_lacks_one_unexpired_web_build(self):
+        main_web = f'bevy-explorer-web-{SHA_MAIN}'
+        lookup = f'repos/{REPO}/actions/runs/20/artifacts'
+        for listing in (artifacts(main_web, expired=(main_web,)), artifacts(main_web, f'bevy-explorer-web-{SHA_NEW}')):
+            with self.subTest(listing=listing):
+                self.api.responses[lookup] = listing
+                result = inputs.resolve('schedule', {}, REPO)
+                self.assertEqual((result['sha'], result['web_run_id']), (SHA_OLD, '10'))
+        self.api.responses[lookup] = {'total_count': 101, 'artifacts': []}
+        with self.assertRaisesRegex(ValueError, 'more artifacts than one page'):
+            inputs.resolve('schedule', {}, REPO)
+
+    def test_the_main_build_search_uses_successful_same_repository_main_pushes(self):
+        for invalid in ({'event': 'pull_request'}, {'path': 'other.yml'}, {'head_branch': 'topic'},
+                        {'head_repository': {'full_name': 'another/repo'}}, {'head_sha': 'short'},
+                        {'status': 'in_progress'}, {'conclusion': 'failure'}):
+            with self.subTest(invalid=invalid):
+                self.main_runs['workflow_runs'][0] = run(20, SHA_MAIN, 'push') | invalid
+                result = inputs.resolve('schedule', {}, REPO)
+                self.assertEqual((result['sha'], result['web_run_id']), (SHA_OLD, '10'))
+        self.assertFalse(any('/runs/20/artifacts' in call for call in self.api.calls))
 
     def test_a_manual_run_takes_the_named_commit(self):
         result = inputs.resolve('workflow_dispatch', {'inputs': {'sha': SHA_OLD}}, REPO)
@@ -223,7 +245,7 @@ class ResolveTests(unittest.TestCase):
             f'repos/{REPO}/pulls/7/files?per_page=100&page=1': [{'filename': f'services/catalyst/src/{index}.rs'} for index in range(100)],
             f'repos/{REPO}/pulls/7/files?per_page=100&page=2': [{'filename': 'tooling/bevy-e2e-report.py'}],
         }
-        inputs.bench.api = lambda path, raw=False: pages[path]
+        inputs.api = lambda path: pages[path]
         self.assertEqual(inputs.changes_suite(REPO, 7), True)
         pages[f'repos/{REPO}/pulls/7/files?per_page=100&page=2'] = [{'filename': 'tooling/bevy-ci.py'}]
         self.assertEqual(inputs.changes_suite(REPO, 7), False)

@@ -25,8 +25,8 @@ type ProfileBadgesProps = {
   errorText?: string
 }
 
-/** The widest the tip's text gets before it wraps: with the tip's 8px padding on each side, a 240px tip. */
-const TIP_MAX_WIDTH = 224
+/** The widest the tip gets, padding included: the 240px it had before the dark-bold surface. */
+const TIP_MAX_WIDTH = 240
 
 function Badge({ badge }: { badge: ProfileBadgeItem }) {
   // The slot is the tip's anchor, so the open tip describes the focused slot itself.
@@ -36,7 +36,7 @@ function Badge({ badge }: { badge: ProfileBadgeItem }) {
       <Tooltip
         anchor={slot}
         side="top"
-        gap={8}
+        surface="dark-bold"
         keepInViewport
         maxWidth={TIP_MAX_WIDTH}
         tipClassName={styles.tip}

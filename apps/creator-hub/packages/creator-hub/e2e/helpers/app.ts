@@ -100,7 +100,13 @@ export async function launchApp(
   writeFileSync(
     join(userDataDir, SETTINGS_DIRECTORY, CONFIG_FILE_NAME),
     JSON.stringify({
-      settings: { scenesPath: join(userDataDir, SCENES_DIRECTORY), scenesPathPromoted: true },
+      // Scenes open in Bevy, the renderer creators get by default.
+      settings: {
+        scenesPath: join(userDataDir, SCENES_DIRECTORY),
+        scenesPathPromoted: true,
+        renderer: 'bevy',
+        bevyRendererPromoted: true,
+      },
     }),
   );
 

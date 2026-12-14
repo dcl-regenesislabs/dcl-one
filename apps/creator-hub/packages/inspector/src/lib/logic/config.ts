@@ -12,6 +12,12 @@ export type InspectorConfig = {
   projectId: string | null;
   catalystBaseUrl: string | null;
   /**
+   * Serves the Marketplace catalog contract (`GET /v1/catalog`), which the AvatarShape panel
+   * searches for wearables and emotes by name. The Shop serves the same contract, so a host can
+   * point this at it.
+   */
+  marketplaceApiUrl: string;
+  /**
    * Realm the Bevy renderer loads its scene from — an HTTP URL to a running
    * content server (e.g. a headless `sdk-commands start --no-browser
    * --no-client`). The Bevy engine fetches /about + the scene bundle from here.
@@ -52,6 +58,11 @@ export const CONTENT_URL = version.includes('commit')
 
 export const CATALYST_BASE_URL = 'https://peer.decentraland.org';
 
+/** The default `marketplaceApiUrl`: testnet in development builds, as `CONTENT_URL` is. */
+export const MARKETPLACE_API_URL = version.includes('commit')
+  ? 'https://marketplace-api.decentraland.zone'
+  : 'https://marketplace-api.decentraland.org';
+
 function readBoolParam(
   params: URLSearchParams,
   key: string,
@@ -81,6 +92,8 @@ export function getConfig(): InspectorConfig {
     segmentKey: params.get('segmentKey') || config?.segmentKey || null,
     projectId: params.get('projectId') || config?.projectId || null,
     catalystBaseUrl: params.get('catalystBaseUrl') || config?.catalystBaseUrl || CATALYST_BASE_URL,
+    marketplaceApiUrl:
+      params.get('marketplaceApiUrl') || config?.marketplaceApiUrl || MARKETPLACE_API_URL,
     bevyRealm: params.get('bevyRealm') || config?.bevyRealm || null,
     bevyPosition: params.get('bevyPosition') || config?.bevyPosition || null,
     bevySystemScene: params.get('bevySystemScene') || config?.bevySystemScene || null,

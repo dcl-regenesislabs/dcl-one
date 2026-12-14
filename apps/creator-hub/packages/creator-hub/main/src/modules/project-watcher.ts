@@ -21,9 +21,9 @@ import { getWindow } from './window';
  * "Refresh assets" button used to cover.
  *
  * One watcher per open project path, started when the editor opens a project and stopped
- * when it closes (or on app quit via {@link stopAllProjectWatchers}). The signal is a
- * content-free nudge — the inspector re-lists the catalog itself — so a lost event just
- * means the next change reports again.
+ * when it closes (or on app quit via {@link stopAllProjectWatchers}). The signal names the
+ * changed files but carries no content — the inspector re-lists the catalog itself — so a
+ * lost event just means the next change reports again.
  */
 
 // Mirrors the inspector's asset-catalog extension filter
@@ -57,7 +57,12 @@ const IGNORED_DIRS = ['node_modules', '.git', 'dist', 'bin', 'coverage', '.edito
 // Collapse a burst of changes (a multi-file drop, or a folder copy) into one refresh.
 const DEBOUNCE_MS = 400;
 
-type Watch = { watcher: FSWatcher; timer?: ReturnType<typeof setTimeout> };
+type Watch = {
+  watcher: FSWatcher;
+  timer?: ReturnType<typeof setTimeout>;
+  /** Project-relative paths changed since the last event. */
+  changed: Set<string>;
+};
 
 const watches: Map<string, Watch> = new Map();
 
@@ -120,7 +125,7 @@ export function startProjectWatcher(projectPath: string): void {
     awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
   });
 
-  const entry: Watch = { watcher };
+  const entry: Watch = { watcher, changed: new Set() };
   watches.set(projectPath, entry);
 
   const onChange = (changed: string) => {
@@ -131,10 +136,15 @@ export function startProjectWatcher(projectPath: string): void {
       return;
     }
     if (!isCatalogAsset(projectPath, changed)) return;
+    // Named so the inspector can drop what it read from these files before (the catalog
+    // itself is re-listed whole).
+    entry.changed.add(normalize(path.relative(projectPath, changed)));
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
-      const payload: ProjectAssetsChangedEvent = { path: projectPath };
+      const files = [...entry.changed];
+      entry.changed.clear();
+      const payload: ProjectAssetsChangedEvent = { path: projectPath, files };
       sendToMainWindow(PROJECT_ASSETS_CHANGED_EVENT, payload);
     }, DEBOUNCE_MS);
   };

@@ -57,8 +57,13 @@ pub enum RendererResponse {
         count: usize,
         explicit_ids: Option<Vec<u32>>,
     },
+    /// Note where the scene's script time goes over the next `millis` of its time. Replies with
+    /// [`SceneResponse::Profile`], once the scene has ticked past them.
+    Profile { millis: u32 },
 }
 
+/// Maximum open reply channels for one scene in the native host and web relay.
+pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
 /// Ceiling on the RpcCalls a scene may enqueue in one tick. RpcCalls are drained into the
 /// outbound `SceneResponse` at the crdt_send flush, so an unbounded count means an unbounded
 /// frame (and unbounded engine-side work for side-effectful calls) — none of it requiring
@@ -263,6 +268,26 @@ pub enum SceneResponse {
     /// Advisory periodic snapshot of the scene's cumulative resource counters. Dropped
     /// (never blocks) when the channel is full.
     Stats(SceneResourceCounters),
+    /// Response to [`RendererResponse::Profile`], or why there is none to give.
+    Profile(Result<SceneProfile, String>),
+}
+
+/// Where a scene's script time went, as the guest it runs in noted it
+/// (`scene-runtime/js-guest/src/profile.rs`). Times are milliseconds.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct SceneProfile {
+    /// the updates the scene completed while it was noted
+    pub ticks: u32,
+    /// the time the guest counted
+    pub counted_ms: f64,
+    /// of that, the time under no stack that was kept
+    pub unplaced_ms: f64,
+    /// how many times the stack was noted
+    pub samples: u32,
+    /// the time under each stack. A stack is text as the guest's interpreter writes one, a
+    /// frame to a line, the running function first: `at <function> (<file>:<line>:<column>)`,
+    /// or `at <function> (<why it has no place>)`
+    pub stacks: Vec<(f64, String)>,
 }
 
 /// Cumulative per-scene resource counters, incremented by the scene-side ops and flushed

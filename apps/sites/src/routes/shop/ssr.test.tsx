@@ -5,10 +5,13 @@ import { renderToString } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { PRIMARY_WEARABLE } from "@/features/shop/discovery/fixtures";
+import { CAMPAIGN_KEYS } from "@shop/discovery/campaign";
 import { SHOP_ROUTES } from "@shop/route-pages";
 
 import { defaultShopSeo, type ShopPageData } from "@/data/lib/shop/pages";
 import { loadShopPage, serverShopClient } from "@/data/lib/shop/pages.server";
+import { campaignFixture } from "@/features/shop/discovery/fixtures";
 
 import { useMyStoreAccess } from "@dcl/one-ui/apps/shop/capabilities";
 import { REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "@dcl/one-ui/apps/shop/remote-flags";
@@ -90,6 +93,15 @@ describe("server-read answers reach the first paint", () => {
   }) as typeof fetch;
   const client = serverShopClient({ CATALYST_URL: "http://node.test" }, fetchImpl);
 
+  it("renders the public Collectibles results while the visitor's session is unresolved", async () => {
+    const pattern = "/shop/items";
+    const read = serverShopClient({ CATALYST_URL: "http://node.test" }, async () => Response.json({ data: [PRIMARY_WEARABLE], total: 1 }));
+    const { data } = await loadShopPage("items", { request: new Request("https://sites.test/shop/items"), params: {}, client: read, env: {} });
+    const html = render(pattern, pattern, byPattern.get(pattern)!.mod.default, data);
+    expect(html).toContain(PRIMARY_WEARABLE.name);
+    expect(html).not.toContain('data-testid="skeleton-card"');
+  });
+
   it("renders a loading grid for an out-of-range Collectibles URL", async () => {
     const pattern = "/shop/items";
     const url = `${pattern}?page=8`;
@@ -114,6 +126,28 @@ describe("server-read answers reach the first paint", () => {
 
     const unprimed = render(pattern, url, mod.default, { ...data, queries: [] });
     expect(unprimed).not.toContain("Pirate Hat");
+  });
+});
+
+describe("the chrome's campaign tab during server rendering", () => {
+  const OVERVIEW = "/shop/overview";
+  const ITEM = "/shop/item/:contractAddress/:itemId";
+  const TAB = 'data-accent="campaign"';
+  const overview = (): ShopPageData => ({ page: "overview", seo: defaultShopSeo("overview"), queries: [[CAMPAIGN_KEYS.active, campaignFixture(), Date.now()]] });
+
+  it("draws the document's own campaign tab", () => {
+    const html = render(OVERVIEW, OVERVIEW, byPattern.get(OVERVIEW)!.mod.default, overview());
+    expect(html).toContain(TAB);
+    expect(html).toContain("JollyDays");
+  });
+
+  it("never draws the previous document's campaign in a document without one, with or without loader data", () => {
+    const item = byPattern.get(ITEM)!.mod.default;
+    const bare: ShopPageData = { page: "itemDetail", seo: defaultShopSeo("itemDetail"), queries: [] };
+    expect(render(OVERVIEW, OVERVIEW, byPattern.get(OVERVIEW)!.mod.default, overview())).toContain(TAB);
+    expect(render(ITEM, urlOf(ITEM), item, bare)).not.toContain(TAB);
+    expect(render(OVERVIEW, OVERVIEW, byPattern.get(OVERVIEW)!.mod.default, overview())).toContain(TAB);
+    expect(render(ITEM, urlOf(ITEM), item, null)).not.toContain(TAB);
   });
 });
 

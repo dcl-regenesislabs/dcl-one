@@ -3,9 +3,17 @@
   position: relative;
   width: 100%;
   overflow: hidden;
-  padding-top: var(--dcl-space-24);
   touch-action: pan-y;
   cursor: grab;
+  --carousel-slide-width: calc(100% - var(--dcl-space-32));
+  --carousel-gap: var(--dcl-space-32);
+}
+
+/* Room above and below the slides for the current slide's shadow, which the fade would otherwise clip.
+   The bottom room overlaps the dots' top padding, so the layout keeps its height. */
+.viewport {
+  padding: var(--dcl-space-24) 0;
+  margin-bottom: calc(-1 * var(--dcl-space-24));
 }
 
 /* The current slide in the middle; its neighbours overflow at the sides, clipped by the section. */
@@ -13,8 +21,6 @@
   display: flex;
   user-select: none;
   align-items: stretch;
-  --carousel-slide-width: calc(100% - var(--dcl-space-32));
-  --carousel-gap: var(--dcl-space-32);
   gap: var(--carousel-gap);
   transform: translateX(
     calc(
@@ -53,7 +59,7 @@
   min-width: 0;
 }
 
-/* Source's nav buttons show on hover only (and here on focus); phones and tablets have none. */
+/* Source's nav buttons show on hover only; phones and tablets have none. */
 .arrow {
   position: absolute;
   top: 45%;
@@ -64,8 +70,7 @@
   transition: opacity 250ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.carousel:hover .arrow,
-.arrow:focus-within {
+.carousel:hover .arrow {
   opacity: 1;
 }
 
@@ -98,23 +103,45 @@
   right: var(--dcl-space-24);
 }
 
+/* Pagination centred under the slide. */
 .dots {
   position: relative;
   z-index: 3;
+  display: flex;
+  justify-content: center;
   padding-top: var(--dcl-space-24);
 }
 
-/* Source's sm breakpoint: neighbours fade and shrink, masked at their outer edge; the current slide
-   lifts. */
+/* Source's sm breakpoint: neighbours fade and shrink and the current slide lifts. The neighbours peek
+   from the sides, where the screen or the section cuts them: each one fades out from its inner edge to
+   the carousel's edge, so no slide ends in a hard edge. */
 @media (min-width: 600px) {
-  .track {
+  .carousel {
     --carousel-slide-width: 70%;
     --carousel-gap: var(--dcl-space-16);
+    --carousel-peek-scale: 0.8;
+  }
+
+  /* The fade spans what shows of a neighbour: the room beside the current slide, less the gap and what
+     the neighbour's scale takes off its inner side. */
+  .viewport {
+    --carousel-peek-trim: calc(var(--carousel-slide-width) * (1 - var(--carousel-peek-scale)) / 2);
+    --carousel-fade: max(
+      0px,
+      (100% - var(--carousel-slide-width)) / 2 - var(--carousel-gap) - var(--carousel-peek-trim)
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--carousel-fade),
+      black calc(100% - var(--carousel-fade)),
+      transparent
+    );
   }
 
   .slide {
     opacity: 0;
-    transform: scale(0.8);
+    transform: scale(var(--carousel-peek-scale));
   }
 
   .slide > * {
@@ -131,19 +158,11 @@
   .peekEnd {
     opacity: 0.7;
   }
-
-  .peekStart {
-    mask-image: linear-gradient(to right, transparent 0%, black 50%);
-  }
-
-  .peekEnd {
-    mask-image: linear-gradient(to right, black 50%, transparent 100%);
-  }
 }
 
 /* Source's desktop (useDesktopMediaQuery, 991px): the 750px slide and the arrows. */
 @media (min-width: 991px) {
-  .track {
+  .carousel {
     --carousel-slide-width: 750px;
     --carousel-gap: var(--dcl-space-24);
   }
@@ -157,7 +176,8 @@
   .track,
   .track[data-animated='true'],
   .slide,
-  .active {
+  .active,
+  .arrow {
     transition: none;
   }
 }

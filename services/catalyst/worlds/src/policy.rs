@@ -87,8 +87,8 @@ pub const MAX_SCENE_SIZE_BYTES: i64 = 500 * 1024 * 1024;
 /// `ENS_MAX_SIZE`'s default (36 MiB), as the old service's.
 pub const DEFAULT_ENS_MAX_SIZE_BYTES: i64 = 36 * 1024 * 1024;
 pub const DEFAULT_PERSONAL_WORLD_MAX_SIZE_BYTES: i64 = 50 * 1024 * 1024;
-/// `MAX_PARCELS`' default, as the old service's.
-pub const DEFAULT_MAX_PARCELS: u32 = 4;
+/// Default parcel allowance for a world scene, configurable with `MAX_PARCELS`.
+pub const DEFAULT_MAX_PARCELS: u32 = 90_000;
 /// How long admission waits on the name authority before deciding without it.
 pub const ADMISSION_OWNER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 /// The name authority's own budget for one owner lookup, shorter than an

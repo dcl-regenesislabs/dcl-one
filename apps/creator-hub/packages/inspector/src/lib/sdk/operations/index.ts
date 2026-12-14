@@ -18,6 +18,7 @@ import getSelectedEntities from './get-selected-entities';
 import addAsset from './add-asset';
 import addComponent from './add-component';
 import removeComponent from './remove-component';
+import resetComponent, { resetScript } from './reset-component';
 import duplicateEntity from './duplicate-entity';
 import setGround from './set-ground';
 import lock from './lock';
@@ -39,6 +40,8 @@ export function createOperations(engine: IEngine) {
     reorder: reorder(engine),
     addComponent: addComponent(engine),
     removeComponent: removeComponent(engine),
+    resetComponent: resetComponent(engine),
+    resetScript: resetScript(engine),
     updateSelectedEntity: updateSelectedEntity(engine),
     getPreferredGizmo: getPreferredGizmo(engine),
     setPreferredGizmo: setPreferredGizmo(engine),

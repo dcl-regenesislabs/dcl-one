@@ -630,9 +630,13 @@ impl ScenesInRange {
 /// its scene's content is first shown, when the scene leaves its band, or when the realm's
 /// pointers no longer name it. A far LOD's parcels are those it was spawned with. The far LOD's
 /// edge follows the imposter tiles with no hysteresis: see `FAR_LOD_MAX_TILE_LEVEL`.
+/// A scene that refuses the local player as banned (`bans`) has no stand-in, near or far: it is
+/// never live, so a stand-in would show the place, and block the player, for as long as the ban
+/// stands. One it has goes with the refusal and comes back with a fresh admission.
 fn update_scene_lods(
     mut commands: Commands,
     preview: Res<PreviewMode>,
+    bans: comms::SceneBanGate,
     focus: Query<&GlobalTransform, With<PrimaryUser>>,
     pointers: Res<ScenePointers>,
     live_scenes: Res<LiveScenes>,
@@ -675,6 +679,7 @@ fn update_scene_lods(
     for (entity, mut lod) in &mut lods {
         let scene = scenes.get_key_value(lod.hash.as_str());
         let keep = !shown(&lod.hash)
+            && !bans.is_banned(&lod.hash)
             && match lod.level {
                 LodLevel::Near => scene.is_some_and(|(_, scene)| scene.ring <= rings.near_keep),
                 LodLevel::Far => {
@@ -700,7 +705,7 @@ fn update_scene_lods(
     }
 
     for (hash, scene) in scenes {
-        if shown(hash) {
+        if shown(hash) || bans.is_banned(hash) {
             continue;
         }
         let near = scene.ring <= rings.near_keep;
@@ -2074,6 +2079,7 @@ mod tests {
     fn a_waiting_stand_in_follows_its_parcels_in_range() {
         let mut world = World::new();
         world.init_resource::<PreviewMode>();
+        init_ban_gate(&mut world);
         world.init_resource::<LiveScenes>();
         world.init_resource::<ImposterTiling>();
         world.insert_resource(ipfs_resource_with_base());
@@ -2177,9 +2183,17 @@ mod tests {
 
     /// A world with the player in parcel (0,0) and one scene there, based there, live but not
     /// yet shown.
+    /// What `SceneBanGate` reads beside the preview mode: a realm, a wallet and no refusal.
+    fn init_ban_gate(world: &mut World) {
+        world.init_resource::<common::structs::CurrentRealm>();
+        world.init_resource::<wallet::Wallet>();
+        world.init_resource::<comms::SceneAdmission>();
+    }
+
     fn world_with_live_scene() -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<PreviewMode>();
+        init_ban_gate(&mut world);
         world.init_resource::<ImposterTiling>();
         world.insert_resource(ipfs_resource_with_base());
         world.init_resource::<AppConfig>();
@@ -2259,6 +2273,41 @@ mod tests {
         assert_eq!(stand_ins(&mut world), 0);
     }
 
+    /// A scene that refuses the local player as banned is never live, so it must not be shown or
+    /// made solid by a stand-in: the ones it has go with the refusal, none starts while it
+    /// stands, and they come back once the refusal is gone.
+    #[test]
+    fn a_refused_scene_has_no_stand_in() {
+        let (mut world, _) = world_with_live_scene();
+        // a refused scene is unloaded
+        world.resource_mut::<LiveScenes>().scenes.clear();
+        let mut wallet = wallet::Wallet::default();
+        wallet.finalize_as_guest_with_seed([1; 32]);
+        let address = wallet.address().unwrap();
+        world.insert_resource(wallet);
+
+        world.run_system_once(update_scene_lods).unwrap();
+        assert_eq!(stand_ins(&mut world), 2);
+
+        world.insert_resource(
+            comms::SceneAdmission::from_refusal(
+                403,
+                Some("User is banned from this scene"),
+                false,
+                "scene",
+            )
+            .for_session("", address),
+        );
+        world.run_system_once(update_scene_lods).unwrap();
+        assert_eq!(stand_ins(&mut world), 0);
+        world.run_system_once(update_scene_lods).unwrap();
+        assert_eq!(stand_ins(&mut world), 0);
+
+        world.insert_resource(comms::SceneAdmission::allowed("scene").for_session("", address));
+        world.run_system_once(update_scene_lods).unwrap();
+        assert_eq!(stand_ins(&mut world), 2);
+    }
+
     /// A stand-in's colliders block as soon as its colliders part registers them, while nothing
     /// of the stand-in is drawn: a player backing into a loading scene is stopped by it.
     #[test]
@@ -2270,7 +2319,9 @@ mod tests {
         use dcl_component::proto_components::sdk::components::ColliderLayer;
 
         use crate::{
-            update_world::mesh_collider::{update_colliders, CtCollider, MeshCollider},
+            update_world::mesh_collider::{
+                update_colliders, ColliderShapes, CtCollider, MeshCollider,
+            },
             ContainerEntity,
         };
 
@@ -2281,6 +2332,7 @@ mod tests {
             .init_asset::<GltfMesh>()
             .init_asset::<GltfNode>()
             .init_resource::<FrameCount>()
+            .init_resource::<ColliderShapes>()
             .insert_resource(ipfs_resource())
             .add_systems(Update, update_colliders::<CtCollider>);
 

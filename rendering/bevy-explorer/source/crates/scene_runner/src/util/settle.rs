@@ -5,7 +5,8 @@
 use bevy::{diagnostic::FrameCount, prelude::*};
 use common::{
     rpc::RpcResultReceiver,
-    structs::{OutOfWorld, PrimaryUser, ReturnedToWorld},
+    runtime_analytics::LoadingEvent,
+    structs::{OutOfWorld, PrimaryUser},
 };
 use serde_json::{json, Value};
 
@@ -19,27 +20,39 @@ use crate::{
 /// Frames waited once the scene is ready, so the frame it first drew in has been presented: the
 /// render world draws a frame while the main world runs the next one.
 const PRESENT_FRAMES: u32 = 2;
-const DEFAULT_TIMEOUT_SECONDS: f32 = 60.0;
+/// How long a scene wait waits when `--timeout-seconds` is not given.
+pub const DEFAULT_TIMEOUT_SECONDS: f32 = 60.0;
 const MAX_TIMEOUT_SECONDS: f32 = 300.0;
 
-/// The `--wait [--timeout-seconds S]` pair of a settling command, checked: how long to wait, or
-/// `None` for a command that does not wait.
-pub fn wait_timeout(wait: bool, timeout_seconds: Option<f32>) -> Result<Option<f32>, String> {
-    if !wait {
-        return Ok(None);
-    }
-    let timeout = timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS);
+/// The `--wait [--timeout-seconds S]` pair of a waiting command, checked: how long to wait, or
+/// `None` for a command that does not wait. See [`timeout`].
+pub fn wait_timeout(
+    wait: bool,
+    timeout_seconds: Option<f32>,
+    default_seconds: f32,
+) -> Result<Option<f32>, String> {
+    wait.then(|| timeout(timeout_seconds, default_seconds))
+        .transpose()
+}
+
+/// How long a command that always waits waits: `--timeout-seconds`, checked, or else the
+/// command's own `default_seconds`. A default is not a value the caller gave, so it is never
+/// refused, but it is held to the flag's cap all the same.
+pub fn timeout(timeout_seconds: Option<f32>, default_seconds: f32) -> Result<f32, String> {
+    let Some(timeout) = timeout_seconds else {
+        return Ok(default_seconds.min(MAX_TIMEOUT_SECONDS));
+    };
     if !timeout.is_finite() || timeout <= 0.0 || timeout > MAX_TIMEOUT_SECONDS {
         return Err(format!(
             "--timeout-seconds takes more than 0 and at most {MAX_TIMEOUT_SECONDS}; got {timeout}"
         ));
     }
-    Ok(Some(timeout))
+    Ok(timeout)
 }
 
 enum Target {
     /// The parcel scene the player lands in after a teleport. `landed` once a
-    /// [`ReturnedToWorld`] was seen since the teleport.
+    /// [`LoadingEvent::Returned`] was seen since the teleport.
     Arrival { parcel: IVec2, landed: bool },
     /// A new instance of a reloaded scene: any entity for the hash but the one replaced.
     Reload { hash: String, replaced: Entity },
@@ -70,7 +83,7 @@ struct Outcome {
 struct Frame {
     count: u32,
     dt: f32,
-    /// A [`ReturnedToWorld`] arrived this frame.
+    /// A [`LoadingEvent::Returned`] arrived this frame.
     landed: bool,
     out_of_world: bool,
 }
@@ -172,7 +185,7 @@ impl SceneWaits {
 
 pub(super) fn settle_scenes(
     mut waits: ResMut<SceneWaits>,
-    mut returned: EventReader<ReturnedToWorld>,
+    mut returned: EventReader<LoadingEvent>,
     time: Res<Time<Real>>,
     frame: Res<FrameCount>,
     containing: ContainingScene,
@@ -180,7 +193,11 @@ pub(super) fn settle_scenes(
     player: Query<Has<OutOfWorld>, With<PrimaryUser>>,
     scenes: Scenes,
 ) {
-    let landed = returned.read().last().is_some();
+    let landed = returned
+        .read()
+        .filter(|event| matches!(event, LoadingEvent::Returned { .. }))
+        .last()
+        .is_some();
     if waits.0.is_empty() {
         return;
     }
@@ -423,7 +440,7 @@ mod tests {
             .init_resource::<wallet::Wallet>()
             .init_resource::<FrameCount>()
             .init_resource::<Time<Real>>()
-            .add_event::<ReturnedToWorld>()
+            .add_event::<LoadingEvent>()
             .add_systems(Update, settle_scenes);
         app.world_mut().spawn((
             PrimaryUser::default(),
@@ -476,6 +493,22 @@ mod tests {
         rx.try_recv()
             .ok()
             .map(|r| serde_json::from_str(&r.unwrap()).unwrap())
+    }
+
+    #[test]
+    fn a_given_timeout_is_checked_and_a_default_is_held_to_the_cap() {
+        assert_eq!(wait_timeout(false, None, 60.0), Ok(None));
+        assert_eq!(wait_timeout(true, None, 60.0), Ok(Some(60.0)));
+        assert_eq!(wait_timeout(true, Some(2.5), 60.0), Ok(Some(2.5)));
+        // a command's default past the cap is not refused: it waits the cap
+        assert_eq!(wait_timeout(true, None, 305.0), Ok(Some(300.0)));
+        assert_eq!(timeout(None, 5.0), Ok(5.0));
+        for refused in [0.0, -1.0, 301.0, f32::NAN, f32::INFINITY] {
+            assert!(
+                wait_timeout(true, Some(refused), 60.0).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -698,7 +731,12 @@ mod tests {
         assert!(step(&mut app, &mut rx, 0.1).is_none());
 
         app.world_mut().entity_mut(player).remove::<OutOfWorld>();
-        app.world_mut().send_event(ReturnedToWorld::SceneReady);
+        app.world_mut().send_event(LoadingEvent::returned(
+            Entity::PLACEHOLDER,
+            Vec3::ZERO,
+            common::structs::ReturnedToWorld::SceneReady,
+            false,
+        ));
         let reply = step(&mut app, &mut rx, 0.1).unwrap();
         assert_eq!(reply["arrived"], true);
         assert_eq!(reply["sceneReady"], false);
@@ -739,7 +777,12 @@ mod tests {
         assert!(step(&mut app, &mut rx, 0.1).is_none());
 
         // the teleport's release lands the player there without a scene
-        app.world_mut().send_event(ReturnedToWorld::SceneReady);
+        app.world_mut().send_event(LoadingEvent::returned(
+            Entity::PLACEHOLDER,
+            Vec3::ZERO,
+            common::structs::ReturnedToWorld::SceneReady,
+            false,
+        ));
         let reply = step(&mut app, &mut rx, 0.1).unwrap();
         assert_eq!(reply["arrived"], true);
         assert_eq!(reply["sceneReady"], false);
@@ -766,7 +809,12 @@ mod tests {
             request,
             json!({}),
         );
-        app.world_mut().send_event(ReturnedToWorld::SceneReady);
+        app.world_mut().send_event(LoadingEvent::returned(
+            Entity::PLACEHOLDER,
+            Vec3::ZERO,
+            common::structs::ReturnedToWorld::SceneReady,
+            false,
+        ));
         scene(&mut app, "h", 2);
         assert!(step(&mut app, &mut rx, 0.1).is_none());
 
@@ -804,7 +852,12 @@ mod tests {
             request,
             json!({}),
         );
-        app.world_mut().send_event(ReturnedToWorld::SceneReady);
+        app.world_mut().send_event(LoadingEvent::returned(
+            Entity::PLACEHOLDER,
+            Vec3::ZERO,
+            common::structs::ReturnedToWorld::SceneReady,
+            false,
+        ));
         // landed, and the parcel's scene has not spawned
         assert!(step(&mut app, &mut rx, 0.1).is_none());
 

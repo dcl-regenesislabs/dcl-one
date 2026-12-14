@@ -41,8 +41,6 @@ pub enum Source {
     RentalsIndex,
     /// The Polygon third-party registry after a published fold.
     ThirdPartyRegistryIndex,
-    /// The same registry on a reader whose API chain cannot serve it.
-    ThirdPartyRegistryChain,
     /// The CouponManager state reader (`coupons`).
     CouponManager,
     /// Wert's partner keys and API (`POST /v1/wert/sign`).
@@ -70,9 +68,7 @@ impl Source {
             Self::CommitteeIndex => "committee-index",
             Self::TradeEventsIndex => "trade-events-index",
             Self::RentalsIndex => "rentals-index",
-            Self::ThirdPartyRegistryIndex | Self::ThirdPartyRegistryChain => {
-                "third-party-registry-index"
-            }
+            Self::ThirdPartyRegistryIndex => "third-party-registry-index",
             Self::CouponManager => "coupon-manager",
             Self::Wert => "wert",
             Self::Transak => "transak",
@@ -102,7 +98,6 @@ impl Source {
             Self::TradeEventsIndex => Some("MARKETPLACE_TRADE_EVENTS_INDEX_ENABLED"),
             Self::RentalsIndex => Some("SHOP_RENTALS_INDEX_ENABLED"),
             Self::ThirdPartyRegistryIndex => Some("MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED"),
-            Self::ThirdPartyRegistryChain => Some("ETH_NETWORK"),
             Self::CouponManager => Some("TRADE_RPC_URLS"),
             Self::Wert => Some(
                 "WERT_PRIVATE_KEY_FILE, WERT_PUBLICATION_FEES_PRIVATE_KEY_FILE, WERT_API_URL, WERT_API_KEY",

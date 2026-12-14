@@ -375,6 +375,13 @@ pub fn set_ui_background(
                     .id(),
             };
 
+            // the lowest z-index draws the background behind the node's text and child nodes
+            // wherever it sits among the children: the text also inserts at 0, in no fixed
+            // order against this system, and a child node may carry a negative z-index
+            commands
+                .commands()
+                .entity(background_entity)
+                .try_insert(ZIndex(i32::MIN));
             commands.insert_children(0, &[background_entity]);
         } else if let Some(color) = background.color {
             let background_color = color.with_alpha(color.alpha() * link.opacity.0);

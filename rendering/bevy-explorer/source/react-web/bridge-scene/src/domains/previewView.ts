@@ -18,8 +18,11 @@ export const SHOP_NAMES_FRAMING: Framing = { range: 5.33, centerY: 2.26 }
  *  (54.066 / 942) / (31.78 × 0.00075) ≈ 2.41. */
 export const SHOP_NAMETAG_SCALE = 2.41
 
-/** The view's centre moved `shift` metres up at zoom `z`, kept inside the framing (none at zoom 1). */
-export function shiftWithin(f: { range: number }, z: number, shift: number): number {
+/** The view's centre moved `shift` metres up at zoom `z`: kept inside the framing zoomed in (none at zoom 1); zoomed
+ *  out (`z` under 1), wherever keeps the feet (height 0) where the framing shows them, so the avatar shrinks onto the
+ *  stage's floor and the wider view gains room above and beside it. */
+export function shiftWithin(f: Framing, z: number, shift: number): number {
+  if (z < 1) return f.centerY / z - f.centerY
   const room = (f.range - f.range / z) / 2
   return Math.max(-room, Math.min(room, shift))
 }
@@ -32,6 +35,14 @@ export const BACKPACK_FOV = { body: 26.5, widest: 27, tightest: 8, pan: 20, rece
 const SCROLL_DEGREES = Math.pow(6, 0.7) / 6
 /** How fast the view follows the wheel: the share of the way left that it covers is 1 − e^(−this × seconds). */
 export const SCROLL_FOLLOW = 3.5
+
+/** The flat ambient light of an avatar picture with no light of its own (the Backpack's, an
+ *  outfit's thumbnail, a passport's), as a camera layer's `ambientBrightnessOverride`: light
+ *  units at the player's default ambient setting, which scales it. These pictures are drawn with
+ *  no tonemapping or bloom. The toon avatar is fully lit from a quarter of a unit up. An emote's
+ *  prop is a PBR mesh, which flat ambient lights at 0.45 of its base colour for each unit, so 2.2
+ *  units draw it in its own colours. */
+export const FLAT_PREVIEW_AMBIENT = 2.2
 /** Metres the view's centre moves per pixel dragged (on the 1080-high canvas, the avatar at twice its size). */
 const PAN_PER_PX = (0.3 / 60) * 2
 

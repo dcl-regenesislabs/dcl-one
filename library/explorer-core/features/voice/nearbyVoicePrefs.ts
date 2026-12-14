@@ -1,5 +1,5 @@
-// Nearby voice preferences kept on this device: whether you hear others (off mutes incoming voice
-// by zeroing the Voice volume, which comes back on re-enable).
+// Nearby voice preferences kept on this device. Whether you hear others is the engine's
+// `Hear Nearby Voice` setting; a device that still stores that choice here hands it over once.
 
 import { getPref, PREF, setPref } from '../../lib/prefs'
 
@@ -10,22 +10,13 @@ const USED_KEY = PREF.voiceUsed
 const read = getPref
 const write = setPref
 
-export function hearOthers(): boolean {
-  return read(DISABLED_KEY) !== 'true'
-}
-
-export function setHearOthers(on: boolean): void {
-  write(DISABLED_KEY, String(!on))
-}
-
-/** The Voice volume to restore when hearing others again. */
-export function savedVolume(): number {
+/** When this device stores "hear others" as off: the Voice volume to give back to the engine,
+ *  which was zeroed with it. Answers once; null otherwise. */
+export function takeStoredHearingOff(): number | null {
+  if (read(DISABLED_KEY) !== 'true') return null
+  write(DISABLED_KEY, 'false')
   const v = Number(read(VOLUME_KEY))
   return Number.isFinite(v) && v > 0 ? v : 100
-}
-
-export function saveVolume(volume: number): void {
-  write(VOLUME_KEY, String(volume))
 }
 
 export function markVoiceUsed(): void {

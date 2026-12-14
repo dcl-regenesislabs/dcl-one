@@ -1,6 +1,7 @@
 // TODO(figma-ds): replace with the generated BlogArticle template when the DCL UI library lands
 import { useId } from 'react'
-import { GeneralLeftArrow } from '../../../foundations/icons/general'
+import { Alert } from '../../../components/Alert/Alert'
+import { TextArrow } from '../../../components/TextArrow/TextArrow'
 import { ProfilePic } from '../../../components/ProfilePic/ProfilePic'
 import { BlogBadge } from './BlogBadge'
 import { BlogCover } from './BlogCover'
@@ -20,17 +21,26 @@ import {
 } from './blogModel'
 import styles from './BlogArticlePage.module.css'
 
-export type BlogArticlePageProps = {
-  post: BlogArticle
+type PublishedArticle = {
+  preview?: false
   /** The post's absolute public URL, for sharing. */
   shareUrl: string
   /** Null when they could not be read: like an empty list, no related section. */
   related: readonly BlogRelatedCard[] | null
-  categories: readonly BlogCategory[]
 }
 
+/** A CMS draft: a banner says so, and it has no share links or related posts, as it has no public URL yet. */
+type PreviewArticle = { preview: true }
+
+export type BlogArticlePageProps = {
+  post: BlogArticle
+  categories: readonly BlogCategory[]
+} & (PublishedArticle | PreviewArticle)
+
 /** One post: header, byline and share, the hero, the standfirst, the body, then related posts. */
-export function BlogArticlePage({ post, shareUrl, related, categories }: BlogArticlePageProps) {
+export function BlogArticlePage(props: BlogArticlePageProps) {
+  const { post, categories } = props
+  const related = props.preview ? null : props.related
   const relatedId = useId()
   const date = formatBlogDate(post.publishedAt)
   const sameCategory = related?.every((r) => r.category.slug === post.category.slug)
@@ -43,10 +53,19 @@ export function BlogArticlePage({ post, shareUrl, related, categories }: BlogArt
         query=""
       />
       <article className={styles.article}>
-        <BlogLink className={styles.back} href={BLOG_HOME}>
-          <GeneralLeftArrow size={20} aria-hidden="true" />
-          Back to blog
-        </BlogLink>
+        {props.preview ? (
+          <Alert className={styles.previewBanner} tone="warning" title="Preview Mode">
+            You are viewing an unpublished post from Contentful
+          </Alert>
+        ) : null}
+        <TextArrow
+          as={BlogLink}
+          className={styles.back}
+          href={BLOG_HOME}
+          label="Back to blog"
+          arrow="start"
+          viewport="responsive"
+        />
         <p className={styles.meta}>
           <BlogBadge category={post.category} />
           <span>
@@ -80,9 +99,11 @@ export function BlogArticlePage({ post, shareUrl, related, categories }: BlogArt
               )}
             </p>
           ) : null}
-          <div className={styles.share}>
-            <BlogShare title={post.title} url={shareUrl} />
-          </div>
+          {props.preview ? null : (
+            <div className={styles.share}>
+              <BlogShare title={post.title} url={props.shareUrl} />
+            </div>
+          )}
         </div>
         <BlogCover className={styles.hero} image={post.image} hue={post.hue} priority />
         <p className={styles.lead}>{post.description}</p>

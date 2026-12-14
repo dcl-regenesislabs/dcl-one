@@ -83,8 +83,27 @@
   background-image: url("../frames/assets/hero-credits-outfits.webp");
 }
 
+/* Until a client navigation's first campaign answer: the hero's box, empty, so neither hero is drawn and swapped. */
+.shop-chrome .shop-overview > .shop-overview__hero[data-state="pending"] {
+  background: var(--dcl-bg-surface);
+}
+
+/* The campaign's banner spans the window as the Shop's own hero does (frames/shoptheme.css), its action on the page's
+   content edge: the 1760px column's inset plus its gutter, the line the section titles below start on. */
+.shop-chrome .shop-overview > .shop-overview__campaign {
+  width: 100cqw;
+  margin: 0 0 50px calc(50% - 50cqw);
+  --campaign-banner-inset: calc(max(0px, (100% - 1760px) / 2) + var(--shop-gutter, 54px));
+}
+
 @media (max-width: 768px) {
-  .shop-chrome .shop-overview > .shop-overview__hero {
+  .shop-chrome .shop-overview > .shop-overview__campaign {
+    margin-top: calc(-1 * var(--dcl-space-16));
+  }
+}
+
+@media (max-width: 768px) {
+  .shop-chrome .shop-overview > .shop-overview__hero:not([data-state="pending"]) {
     background-image: url("../frames/assets/hero-credits-mobile.webp");
   }
 }

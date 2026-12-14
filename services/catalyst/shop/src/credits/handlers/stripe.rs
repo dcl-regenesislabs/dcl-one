@@ -12,13 +12,17 @@
 //! claimed; without a secret key there is no mode to compare, and the
 //! endpoint's signing secret alone decides. A dispute opened as an inquiry
 //! (`warning_*`) revokes nothing until `charge.dispute.funds_withdrawn`.
+//! A dispute Stripe closes as `won` (`charge.dispute.closed`) restores what
+//! its reversal revoked, once, and no later delivery of that dispute
+//! revokes again; a lost one keeps the reversal.
 //!
 //! The Stripe endpoint must deliver every event handled below, among them
 //! `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
 //! `checkout.session.async_payment_failed`, `payment_intent.succeeded`,
-//! `charge.refunded`, `charge.dispute.created` and
+//! `payment_intent.canceled`, `charge.refunded`, `charge.dispute.created`,
 //! `charge.dispute.funds_withdrawn` (without it an inquiry that escalates is
-//! never revoked). A delayed payment method completes its session unpaid,
+//! never revoked) and `charge.dispute.closed` (without it a won dispute's
+//! Credits are never restored). A delayed payment method completes its session unpaid,
 //! which records the session's payment intent on the order. When the payment
 //! clears, whichever of `async_payment_succeeded` and
 //! `payment_intent.succeeded` lands first credits it, through the same grant,
@@ -42,7 +46,9 @@ use crate::credits::alerts;
 use crate::credits::errors::ApiError;
 use crate::credits::events;
 use crate::credits::metrics::{Facts, PurchaseOutcome, ReversalKind};
-use crate::credits::packs::{Charge, MarkPaidOutcome, ReversalOutcome, SettledPurchase};
+use crate::credits::packs::{
+    Charge, DisputeWonOutcome, MarkPaidOutcome, ReversalOutcome, SettledPurchase,
+};
 use crate::credits::receipts;
 use crate::credits::store::Credits;
 use crate::credits::stripe::{
@@ -146,6 +152,15 @@ pub async fn webhook(
             granted = settle_session(&state, &mut tx, &object, &event_id, &event_type, &mut facts)
                 .await?;
         }
+        "payment_intent.canceled" => {
+            let pi = object
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ApiError::bad_request("payment_intent missing id"))?;
+            Credits::lock_payment_in_tx(&mut tx, pi).await?;
+            sqlx::query("UPDATE credits.purchases SET status = 'failed', stripe_event_id = $2, updated_at = timezone('UTC',now()) WHERE stripe_payment_intent = $1 AND status IN ('pending','abandoned')")
+                .bind(pi).bind(&event_id).execute(&mut *tx).await?;
+        }
         "checkout.session.expired" => {
             mark_session_terminal(&mut tx, &object, &event_id, "abandoned", None).await?;
         }
@@ -166,6 +181,15 @@ pub async fn webhook(
         "charge.dispute.created" | "charge.dispute.funds_withdrawn" => {
             apply_full_reversal(&state, &mut tx, &object, &event_id, "disputed", &mut facts)
                 .await?;
+        }
+        "charge.dispute.closed"
+            if object.get("status").and_then(JsonValue::as_str) == Some("won") =>
+        {
+            restore_won_dispute(&state, &mut tx, &object, &event_id, &mut facts).await?;
+        }
+        "charge.dispute.closed" => {
+            // Lost: the reversal stands. A closed inquiry revoked nothing.
+            tracing::info!(event_id = %event_id, status = object.get("status").and_then(|v| v.as_str()).unwrap_or(""), "dispute closed without a win; nothing restored");
         }
         _ => {}
     }
@@ -505,12 +529,59 @@ async fn apply_full_reversal(
         return Ok(());
     };
 
+    let dispute_id = object.get("id").and_then(|v| v.as_str());
     let outcome = state
         .credits
-        .record_full_reversal_in_tx(tx, pi_id, status, event_id)
+        .record_full_reversal_in_tx(tx, pi_id, dispute_id, status, event_id)
         .await?;
     log_reversal(&outcome, event_id, pi_id, status, facts);
     alerts::record_reversal(tx, &outcome, event_id, pi_id, "chargeback").await?;
+    Ok(())
+}
+
+/// `charge.dispute.closed` as `won`: the purchase the dispute revoked gets
+/// its Credits back ([`Credits::record_dispute_won_in_tx`]), and a refund
+/// recorded meanwhile is applied after.
+async fn restore_won_dispute(
+    state: &SharedState,
+    tx: &mut Tx<'_>,
+    object: &JsonValue,
+    event_id: &str,
+    facts: &mut Facts,
+) -> Result<(), ApiError> {
+    let (Some(pi_id), Some(dispute_id)) = (
+        object.get("payment_intent").and_then(|v| v.as_str()),
+        object.get("id").and_then(|v| v.as_str()),
+    ) else {
+        tracing::warn!(event_id = %event_id, "won dispute has no payment_intent or id; nothing restored");
+        return Ok(());
+    };
+    match state
+        .credits
+        .record_dispute_won_in_tx(tx, pi_id, dispute_id, event_id)
+        .await?
+    {
+        DisputeWonOutcome::Restored {
+            address,
+            restored,
+            refund,
+        } => {
+            tracing::info!(event_id = %event_id, payment_intent = %pi_id, dispute = %dispute_id, address = %address, restored = %restored, "dispute won: restored the credits its reversal removed (atomic)");
+            if let Some(outcome) = refund {
+                log_reversal(
+                    &outcome,
+                    event_id,
+                    pi_id,
+                    "refund recorded during the dispute",
+                    facts,
+                );
+                alerts::record_reversal(tx, &outcome, event_id, pi_id, "refund").await?;
+            }
+        }
+        DisputeWonOutcome::NothingToRestore => {
+            tracing::info!(event_id = %event_id, payment_intent = %pi_id, dispute = %dispute_id, "dispute won with no unrestored reversal; recorded, nothing restored");
+        }
+    }
     Ok(())
 }
 

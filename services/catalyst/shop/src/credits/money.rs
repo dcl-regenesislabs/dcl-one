@@ -67,9 +67,8 @@ impl CreditAmount {
     ///
     /// Zero is admitted so the *caller* can decide what a zero amount means
     /// rather than having the parser turn a legitimate request into a 400. The
-    /// only caller that wants this is `spend`, where a zero-total checkout (an
-    /// empty or all-free cart, `COALESCE(SUM(...), 0)` in `ports/checkout.rs`)
-    /// is a genuine no-op.
+    /// only caller that wants this is `spend`, where a zero total is a genuine
+    /// no-op.
     ///
     /// `-0` and `-0.000` are accepted as zero: PostgreSQL agrees they equal
     /// `0::numeric`, and the caller must short-circuit on [`Self::is_zero`].
@@ -389,12 +388,11 @@ mod tests {
 
 /// Characterizes `CreditAmount` on the shared edge-input set used across all
 /// decimal-string validators in this crate (see the sibling
-/// `characterization_*` tests in ports/pricing.rs, ports/checkout.rs,
-/// purchase_intent.rs, and handlers/packs.rs). This is the ONLY validator
-/// here that accepts scientific notation (`1e18`/`1E18`), has NO `.trim()`
-/// (surrounding whitespace is a hard reject), and enforces a magnitude bound
-/// instead of a digit-count cap -- so a 50-digit plain integer is rejected
-/// here but accepted by `charge_is_positive` / `parse_nonneg_decimal`.
+/// `characterization_*` tests in the pricing and pack modules). This is the
+/// ONLY validator here that accepts scientific notation (`1e18`/`1E18`), has
+/// NO `.trim()` (surrounding whitespace is a hard reject), and enforces a
+/// magnitude bound instead of a digit-count cap -- so a 50-digit plain
+/// integer is rejected here but accepted by `charge_is_positive`.
 #[cfg(test)]
 mod characterization_credit_amount {
     use super::CreditAmount;

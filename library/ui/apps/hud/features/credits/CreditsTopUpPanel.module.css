@@ -1,38 +1,41 @@
 /* The Buy Credits panel over the app (shell/credits/overlay). Sizes are reference px: the overlay applies the
    HUD's scale. */
-.title {
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-  color: var(--text);
-}
-.loading {
-  display: flex;
-  justify-content: center;
-  padding: 48px 0;
-}
+/* A step's status (role=status): its header and text, the modal's 32px apart (ShopModal's column). */
 .status {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 32px 24px;
-  text-align: center;
+  gap: 32px;
+  width: 100%;
 }
-.note {
+/* A step's text, as the Shop's steps write it: body/md in Text/Secondary on the brand card, centred. */
+.text {
+  width: 100%;
   margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-dim);
+  font-size: var(--type-16);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--dcl-text-secondary-on-brand);
 }
-/* A message with the panel's actions right under it. */
-.message {
-  margin: 0 0 16px;
-  font-size: var(--fs-sm);
-  color: var(--text-dim);
-}
+/* The payment page's link under the text, as the Shop's text actions: body/md, underlined. */
 .link {
-  color: var(--lavender);
-  font-size: var(--fs-sm);
+  color: var(--text);
+  font-size: var(--type-16);
+  line-height: 1.5;
   text-decoration: underline;
+}
+.link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* The loading step's spinner in the packs' place (the Shop's Processing height). */
+.working {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 139px;
 }
 .balance {
   display: flex;
@@ -47,68 +50,160 @@
   width: 20px;
   height: 20px;
 }
+/* A pack's Credits mark (Figma shop/credits): the 20px outline coin in the text's colour, beside its amount. */
+.mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text);
+}
 .balanceValue {
   font-weight: var(--fw-semibold);
   color: var(--text);
 }
+/* The packs' header (Figma Header): the title (heading/3) and the balance under it, 8px apart, centred. */
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.heading {
+  margin: 0;
+  font-size: var(--type-22);
+  font-weight: var(--fw-semibold);
+  line-height: 1.25;
+  text-align: center;
+  color: var(--text);
+}
+/* The balance (body/md on brand, then the price: the 16px coin and its amount in body/md-strong). */
+.headerBalance {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--type-16);
+  line-height: 1.5;
+  color: var(--dcl-text-secondary-on-brand);
+}
+.headerBalance .coin {
+  width: 16px;
+  height: 16px;
+}
+/* The packs, four across and 16px apart (Figma Packs, 752px): wider than the modal's 672px column, they reach into its
+   padding, centred. 16px above them is room for a Recommended tag, half over a card's top edge. */
 .packs {
   display: flex;
-  gap: 16px;
-  margin: 16px 0 0;
-  padding: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 28px 16px;
+  width: max-content;
+  max-width: calc(4 * 176px + 3 * 16px);
+  margin: 0;
+  padding: 16px 0 0;
   list-style: none;
 }
+/* A pack (Figma credits-card, explorer, md): 176 wide, the amount and the picture on top and the price's button at
+   the bottom, on a 20% black that turns 10% white under the pointer (state=hover). The whole card buys it. */
 .pack {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
   box-sizing: border-box;
-  min-width: 0;
-  padding: 24px 16px 16px;
-  border: 1px solid var(--white-10);
-  border-radius: var(--r-md);
-  background: var(--fill-3);
+  width: 176px;
+  height: 281px;
+  padding: 16px 12px 12px;
+  border-radius: var(--r-lg);
+  /* Transparencies/Black 20, which has no HUD alias. */
+  background: var(--dcl-transparencies-black-20);
+  backdrop-filter: blur(12.5px);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease;
 }
-.pack[data-best] {
-  border-color: var(--brand);
+.pack:hover {
+  background: var(--white-10);
 }
-.badge {
+/* Selected (the design's state=selected): Brand/Purple inside a 4px rim of Gradients/Button Primary. A pack's button
+   buys it at once, so the pack is selected while its button has the keyboard's focus or is being pressed. */
+.pack:has(:focus-visible),
+.pack:active {
+  background: var(--brand-purple);
+}
+.pack:has(:focus-visible)::after,
+.pack:active::after {
+  content: '';
   position: absolute;
-  top: -10px;
-  padding: 2px 8px;
-  border-radius: var(--r-pill);
-  background: var(--brand);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--text);
+  inset: 0;
+  padding: 4px;
+  border-radius: inherit;
+  background: var(--shop-option-ring);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.recommended {
+  position: absolute;
+  z-index: 1;
+  top: -13px;
+  left: 50%;
+  transform: translateX(-50%);
   white-space: nowrap;
 }
-.art {
-  width: 88px;
-  height: 88px;
-  object-fit: contain;
+.amount {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .credits {
-  font-size: var(--fs-lg);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--type-24);
   font-weight: var(--fw-semibold);
+  line-height: 1.25;
   color: var(--text);
 }
 .unit {
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
-}
-.price {
-  margin: 8px 0;
-  font-size: var(--fs-md);
+  font-size: var(--type-12);
   font-weight: var(--fw-semibold);
+  line-height: 1.25;
+  letter-spacing: 0.5px;
   color: var(--text);
 }
-.granted {
+/* The picture fills the card's width less 16px a side, square. */
+.art {
   width: 120px;
   height: 120px;
+  object-fit: contain;
+}
+/* The selected pack's rim shows where the keyboard is, in place of the button's own focus ring. Forced colours drop the
+   rim's gradient and the purple fill, so there the button draws a system-coloured ring again. */
+.buy:focus-visible {
+  outline: none;
+}
+@media (forced-colors: active) {
+  .buy:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.buy {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  font-size: var(--type-14);
+}
+/* The Credits granted: the pack's picture over the title, as the Shop's Purchase successful sets its illustration. */
+.granted {
+  width: 96px;
+  height: 96px;
   object-fit: contain;
 }
 .grantedCredits {

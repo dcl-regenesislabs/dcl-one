@@ -61,6 +61,14 @@ export function getHudScale(): number {
   return scale
 }
 
+/**
+ * Wake the subscribers as a change of the scale does, for a change of the scaled layout the scale didn't make: a lobby
+ * modal's frame taking its own scale, or moving while the scale holds at its floor. Call it once that change is in the DOM.
+ */
+export function notifyHudScaleSubscribers(): void {
+  listeners.forEach((l) => l())
+}
+
 /** Wake `onChange` after `--ui-scale` has been written, so it can measure the scaled layout. */
 export function subscribeHudScale(onChange: () => void): () => void {
   listeners.add(onChange)

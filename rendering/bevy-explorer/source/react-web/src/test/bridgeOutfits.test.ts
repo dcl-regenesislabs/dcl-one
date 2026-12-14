@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import type { OutfitsData } from '@explorer-core/engine/generated'
@@ -79,14 +79,6 @@ vi.mock('../../bridge-scene/src/domains/avatarPreview', () => ({
   renderOutfitPicture: (look: Partial<AvatarLook>) => renderOutfitPicture(look),
   waitFrames: () => waitFrames()
 }))
-let accountChanged: () => void = () => {}
-vi.mock('../../bridge-scene/src/identity', () => ({
-  identity: {
-    onChange: (listener: () => void) => {
-      accountChanged = listener
-    }
-  }
-}))
 vi.mock('../../bridge-scene/src/domains/wearables', () => ({ sendEquipped: async () => {} }))
 
 const grey = { color: { r: 0.5, g: 0.5, b: 0.5 } }
@@ -113,6 +105,8 @@ type Handler = (msg: PageToScene) => Promise<unknown>
 async function bridge() {
   vi.resetModules()
   const { registerOutfits } = await import('../../bridge-scene/src/domains/outfits')
+  const { identity } = await import('../../bridge-scene/src/identity')
+  identity.observe(player?.userId ?? null)
   const sent: SceneToPage[] = []
   const handlers = new Map<string, Handler>()
   const ctx: Ctx = {
@@ -127,7 +121,7 @@ async function bridge() {
   const failures = (): SceneToPage[] => sent.filter((m) => m.kind === 'outfitSaveFailed')
   /** What the page is told of the outfits, without the busy marks around each request. */
   const settled = (): SceneToPage[] => sent.filter((m) => m.kind !== 'outfitBusy')
-  return { request, lastOutfits, failures, settled, sent }
+  return { request, lastOutfits, failures, settled, sent, identity }
 }
 
 describe('the bridge outfits domain', () => {
@@ -256,7 +250,11 @@ describe('the bridge outfits domain', () => {
     describe('and the read succeeds by the next save', () => {
       it('should keep every stored outfit', async () => {
         const { request } = await bridge()
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        onTestFinished(() => logged.mockRestore())
         await request({ kind: 'getOutfits' })
+        expect(logged.mock.calls).toEqual([['[outfits] read failed', expect.any(Error)]])
+        logged.mockRestore()
         getJson.mockResolvedValue({ metadata: stored })
         await request({ kind: 'saveOutfit', slot: 4 })
         expect(deployOutfits.mock.calls[0]?.[1].outfits.map((o) => o.slot)).toEqual([0, 4])
@@ -647,11 +645,12 @@ describe('the bridge outfits domain', () => {
 
     describe('and another account signs in before it has opened', () => {
       it('should not show the earlier account its pictures', async () => {
-        const { request, sent } = await bridge()
+        const { request, sent, identity } = await bridge()
         const opened = closedUntilOpened()
         const asked = request({ kind: 'getOutfits' })
         await vi.waitFor(() => expect(waitFrames).toHaveBeenCalled())
-        accountChanged()
+        player = { userId: '0xB', isGuest: false }
+        identity.observe(player.userId)
         opened()
         await asked
         expect(sent.filter((m) => m.kind === 'outfits')).toHaveLength(1)
@@ -787,8 +786,11 @@ describe('the bridge outfits domain', () => {
 
       it('should equip nothing without failing', async () => {
         const { request } = await bridge()
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        onTestFinished(() => logged.mockRestore())
         await expect(request({ kind: 'equipOutfit', slot: 0 })).resolves.toBeUndefined()
         expect(pictureWrites).toEqual([])
+        expect(logged.mock.calls).toEqual([['[outfits] read failed', expect.any(Error)]])
       })
     })
   })
@@ -1028,7 +1030,10 @@ describe('the bridge outfits domain', () => {
         return PICTURE
       })
       await request({ kind: 'equipOutfit', slot: 0 })
-      expect(toldBeforePicture.at(-1)).toEqual({ kind: 'outfitBusy', slot: 0, action: 'equip', busy: false })
+      expect(toldBeforePicture.slice(-2)).toEqual([
+        { kind: 'outfitBusy', slot: 0, action: 'equip', busy: false },
+        { kind: 'outfitEquipped' }
+      ])
     })
 
     describe('and the look changes while the picture is taken', () => {
@@ -1221,9 +1226,10 @@ describe('the bridge outfits domain', () => {
 
     describe('and the account changes', () => {
       it('should not put the earlier account\'s look back', async () => {
-        const { request } = await bridge()
+        const { request, identity } = await bridge()
         await request({ kind: 'previewOutfit', slot: 0 })
-        accountChanged()
+        player = { userId: '0xB', isGuest: false }
+        identity.observe(player.userId)
         editLook.mockClear()
         await request({ kind: 'restoreOutfitPreview' })
         expect(editLook).not.toHaveBeenCalled()

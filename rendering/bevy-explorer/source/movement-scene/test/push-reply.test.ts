@@ -5,6 +5,8 @@ import { PBAvatarLocomotionSettings } from '@dcl/sdk/ecs'
 import { GRAVITY, GLIDE_FALL_SPEED, MAX_SPEED, VERTICAL_DAMP_TIME } from '../src/constants'
 import { glidingFallingSpeed, initParameters } from '../src/parameters'
 import { GlideProp, initialVState, verticalTick, VState } from '../src/vertical'
+import { capSpeed } from '../src/index'
+import { Vector3 } from '@dcl/sdk/math'
 
 const G = -GRAVITY.y
 const RATES = [30, 60, 144]
@@ -150,4 +152,61 @@ test('a push on the tick a jump leaves the ground lifts about as high at every f
       close(jump(fps, (i) => (i === 1 ? pad : 0), 4).top, reference, 0.01, `a ${pad} m/s push with the jump at ${fps} fps`)
     }
   }
+})
+
+test('a long fall stops speeding up at the speed the reply is capped at, and the model falls as far as the avatar', () => {
+  for (const across of [0, 10, 50]) {
+    for (const fps of RATES) {
+      initParameters(undefined, undefined)
+      const dt = 1 / fps
+      const s: VState = initialVState()
+      let y = 0, speed = 0
+      for (let i = 0; i < 10 * fps; i++) {
+        beginTick(dt, dt)
+        // the scene caps the speed it sends (src/index.ts), here while moving sideways at `across`
+        const v = Vector3.create(across, verticalTick(s, 0, false, false, false, false, false, dt, dt), 0)
+        capSpeed(v)
+        speed = v.y
+        y += speed * dt
+      }
+      const reach = MAX_SPEED / G
+      close(y, -(0.5 * G * reach * reach + MAX_SPEED * (10 - reach)), 1e-6, `${across} m/s sideways, the avatar at ${fps} fps`)
+      close(s.y, y, 1e-6, `${across} m/s sideways, the model at ${fps} fps`)
+      close(speed, -MAX_SPEED, 1e-9, `${across} m/s sideways, the speed at ${fps} fps`)
+    }
+  }
+})
+
+test('a fall at the cap holds the capped speed under a steady upward force, at every frame rate', () => {
+  // a force of g that starts once the fall is at the cap, and half of g from rest
+  for (const [force, start, seconds] of [[G, 6, 12], [G / 2, 0, 14]]) {
+    for (const fps of RATES) {
+      initParameters(undefined, undefined)
+      const dt = 1 / fps
+      const s: VState = initialVState()
+      let y = 0, speed = 0
+      for (let i = 0; i < seconds * fps; i++) {
+        beginTick(dt, dt)
+        speed = Math.max(-MAX_SPEED, verticalTick(s, i * dt >= start - 1e-9 ? force * dt : 0, false, false, false, false, false, dt, dt))
+        y += speed * dt
+      }
+      // the fall speeds up at g - force from the force's start, and at g before it
+      const a = start > 0 ? G : G - force
+      const reach = MAX_SPEED / a
+      close(y, -(0.5 * a * reach * reach + MAX_SPEED * (seconds - reach)), 1e-6, `${force} m/s² from ${start} s, the avatar at ${fps} fps`)
+      close(s.y, y, 1e-6, `${force} m/s² from ${start} s, the model at ${fps} fps`)
+      close(speed, -MAX_SPEED, 1e-9, `${force} m/s² from ${start} s, the speed at ${fps} fps`)
+    }
+  }
+})
+
+test('the speed sent is capped horizontally and vertically apart', () => {
+  const v = Vector3.create(60, -70, 80)
+  capSpeed(v)
+  close(v.x, 30, 1e-12, 'x')
+  close(v.y, -MAX_SPEED, 1e-12, 'y')
+  close(v.z, 40, 1e-12, 'z')
+  const slow = Vector3.create(3, 20, -4)
+  capSpeed(slow)
+  assert.deepEqual([slow.x, slow.y, slow.z], [3, 20, -4])
 })

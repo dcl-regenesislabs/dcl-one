@@ -4,12 +4,13 @@
 // (the browser host, the /play web host's shop/api/host.ts, reads `window.__SHOP_PEERS__ = { amoy: "https://peer.decentraland.zone" }`).
 
 import type { CatalogItem } from "../../discovery/lib/catalogItem";
-import { CHAIN } from "../../model/chain";
+import { CHAIN, isPolygon } from "../../model/chain";
 
 export type UrnNetwork = "matic" | "amoy";
 
 export function itemUrn(item: Pick<CatalogItem, "contractAddress" | "itemId" | "chainId">): `urn:decentraland:${string}` | null {
-  if (!item.itemId) return null;
+  // A collections-v2 URN names a Polygon item: an Ethereum item at the same address and ID is another item, with its own URN.
+  if (!item.itemId || !isPolygon(item.chainId)) return null;
   const net = item.chainId === CHAIN.AMOY ? "amoy" : "matic";
   return `urn:decentraland:${net}:collections-v2:${item.contractAddress.toLowerCase()}:${item.itemId}`;
 }

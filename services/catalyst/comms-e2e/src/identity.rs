@@ -307,6 +307,7 @@ impl Identity {
                     auth_chain: self.pulse_auth_chain(timestamp_ms),
                     aoi: area_of_interest,
                     protocol_features: 0,
+                    grant: None,
                 },
             )),
         }

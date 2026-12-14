@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppSettings } from '/shared/types/settings';
+import { RENDERER, type AppSettings } from '/shared/types/settings';
 import type { EditorConfig } from '/shared/types/config';
 
 import { TestProviders } from '../../../../../../tests/utils/TestProviders';
@@ -15,20 +15,21 @@ vi.mock('/@/modules/store/translation/utils', async importOriginal => ({
 const VS_CODE: EditorConfig = { name: 'VS Code', path: '/apps/code', isDefault: true };
 const ZED: EditorConfig = { name: 'Zed', path: '/apps/zed' };
 
-const SETTINGS = { previewOptions: {} } as AppSettings;
+const SETTINGS = { previewOptions: {}, renderer: RENDERER.BEVY } as unknown as AppSettings;
 
 describe('EditorTab', () => {
   let onSetDefaultEditor: ReturnType<typeof vi.fn<(path: string) => void>>;
   let onAddEditor: ReturnType<typeof vi.fn<(path: string) => void>>;
   let onRemoveEditor: ReturnType<typeof vi.fn<(path: string) => void>>;
   let onSelectEditorPath: ReturnType<typeof vi.fn<() => Promise<string | null>>>;
+  let updateSettings: ReturnType<typeof vi.fn<(settings: AppSettings) => void>>;
 
-  function renderTab(editors: EditorConfig[]) {
+  function renderTab(editors: EditorConfig[], settings: AppSettings = SETTINGS) {
     render(
       <TestProviders>
         <EditorTab
-          settings={SETTINGS}
-          updateSettings={vi.fn()}
+          settings={settings}
+          updateSettings={updateSettings}
           editors={editors}
           loading={false}
           onSetDefaultEditor={onSetDefaultEditor}
@@ -45,6 +46,7 @@ describe('EditorTab', () => {
     onAddEditor = vi.fn<(path: string) => void>();
     onRemoveEditor = vi.fn<(path: string) => void>();
     onSelectEditorPath = vi.fn<() => Promise<string | null>>().mockResolvedValue('/apps/new');
+    updateSettings = vi.fn<(settings: AppSettings) => void>();
   });
 
   afterEach(cleanup);
@@ -105,6 +107,48 @@ describe('EditorTab', () => {
 
       expect(onRemoveEditor).toHaveBeenCalledExactlyOnceWith('/apps/zed');
       expect(within(list).getAllByRole('button')).toHaveLength(2);
+    });
+  });
+
+  describe('when the scene renderer is Bevy', () => {
+    it('should show the Bevy switch on', () => {
+      renderTab([]);
+
+      const toggle = screen.getByRole('switch', {
+        name: 'modal.app_settings.fields.renderer.toggle',
+      });
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('should switch to Babylon when the switch is turned off', () => {
+      renderTab([]);
+
+      fireEvent.click(
+        screen.getByRole('switch', { name: 'modal.app_settings.fields.renderer.toggle' }),
+      );
+
+      expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+        ...SETTINGS,
+        renderer: RENDERER.BABYLON,
+      });
+    });
+  });
+
+  describe('when the scene renderer is Babylon', () => {
+    it('should switch to Bevy when the switch is turned on', () => {
+      const babylon = { ...SETTINGS, renderer: RENDERER.BABYLON };
+      renderTab([], babylon);
+
+      const toggle = screen.getByRole('switch', {
+        name: 'modal.app_settings.fields.renderer.toggle',
+      });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(toggle);
+
+      expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+        ...babylon,
+        renderer: RENDERER.BEVY,
+      });
     });
   });
 });

@@ -1234,11 +1234,9 @@ async fn status(state: &SharedState) -> String {
         Ok(_) => "running (desired)",
         Err(_) => "unavailable",
     };
-    let failed: Option<i64> =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM content.failed_deployments")
-            .fetch_one(&state.pool)
-            .await
-            .ok();
+    let failed: Option<i64> = crate::content::failed_deployments_store::count(&state.pool)
+        .await
+        .ok();
     let fleet = super::fleet_jobs::read(&state.pool).await;
     let jobs = fleet
         .as_ref()
@@ -1350,7 +1348,7 @@ async fn status(state: &SharedState) -> String {
                 if report.snapshot_intent.requested_generation > report.snapshot_intent.completed_generation { "pending; requires an enabled, ready worker" } else { "complete" },
                 report.cache_epoch,
             ));
-            b.push_str("<p>Each row is one process and job. Samples become stale after 30 seconds and eligible for pruning after 24 hours; at most 128 processes and 4,096 rows are shown.</p>");
+            b.push_str(&format!("<p>Each row is one process and job. Process heartbeats become stale after {} seconds. Job details refresh every {} seconds and on changes to job membership, restarts, state, errors, fleet-wide status or lease ownership. Details become stale when the heartbeat is stale or the details are over {} seconds old. Processes become eligible for pruning after 24 hours; at most 128 processes and 4,096 rows are shown.</p>", super::fleet_jobs::HEARTBEAT_STALE.num_seconds(), super::fleet_jobs::FULL_INTERVAL.as_secs(), super::fleet_jobs::DETAIL_STALE.num_seconds()));
             if let Some(cleanup) = &report.worlds_cleanup {
                 b.push_str(&format!(
                     "<p>Worlds cleanup observation: <code>{}</code></p>",
@@ -1362,12 +1360,13 @@ async fn status(state: &SharedState) -> String {
             if report.truncated {
                 b.push_str("<p>Job observations truncated.</p>");
             }
-            b.push_str("<table><thead><tr><th>Process</th><th>Job</th><th>Reported state</th><th>Sample / freshness</th><th>Lease observed</th><th>Progress</th><th>Last error</th></tr></thead><tbody>");
+            b.push_str("<table><thead><tr><th>Process</th><th>Job</th><th>Reported state</th><th>Heartbeat / freshness</th><th>Job details / freshness</th><th>Lease observed</th><th>Progress</th><th>Last error</th></tr></thead><tbody>");
             for j in jobs {
                 b.push_str(&format!(
-                    "<tr><td class=\"mono\">{}<br>{}</td><td class=\"mono\">{}</td><td>{}</td><td>{} / {}</td><td>{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>",
+                    "<tr><td class=\"mono\">{}<br>{}</td><td class=\"mono\">{}</td><td>{}</td><td>{} / {}</td><td>{} / {}</td><td>{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>",
                     esc(&j.process_label), j.process_id, esc(&j.job.name), esc(&j.job.state),
-                    j.sampled_at, if j.stale { "stale" } else { "recent" }, esc(&j.lease_observation),
+                    j.heartbeat_at, if j.stale { "stale" } else { "recent" },
+                    j.detail_sampled_at, if j.detail_stale { "stale" } else { "recent" }, esc(&j.lease_observation),
                     esc(j.job.progress.as_deref().unwrap_or("")), esc(j.job.last_error.as_deref().unwrap_or(""))
                 ));
             }

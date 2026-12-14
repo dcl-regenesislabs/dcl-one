@@ -46,10 +46,10 @@ describe("Shop pages hydrate what the server rendered", () => {
     </ShopHarness>
   );
 
-  it("/shop/names under reduced motion keeps the static placeholder", async () => {
+  it("/shop/names hydrates with the nametag's placeholder in the NAME field", async () => {
     const page = await hydrate(names(), names(), () => setMatches(true));
     expect(page.errors).toEqual([]);
-    expect(page.container.querySelector("input")?.placeholder).toBe("yourname");
+    expect(page.container.querySelector("input")?.placeholder).toBe("YourName");
     page.unmount();
   });
 

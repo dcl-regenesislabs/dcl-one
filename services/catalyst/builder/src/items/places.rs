@@ -272,6 +272,15 @@ impl Places {
             .unwrap_or_else(|e| e.into_inner())
             .total
     }
+
+    /// Uploads holding a place whose body has brought bytes.
+    #[cfg(test)]
+    pub fn receiving(&self) -> usize {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .count(|p| p.received.load(Ordering::SeqCst) > 0)
+    }
 }
 
 fn timed_out() -> ApiError {

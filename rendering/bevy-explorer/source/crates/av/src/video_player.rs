@@ -9,10 +9,12 @@ use bevy::{
 };
 use common::{
     debug_panic,
+    runtime_analytics::{MediaSourceType, RuntimeAnalytics},
+    sets::SceneSets,
     structs::{AudioSettings, MonotonicTimestamp, PrimaryUser},
     util::ReportErr,
 };
-use dcl_component::proto_components::sdk::components::{PbAudioEvent, PbVideoEvent};
+use dcl_component::proto_components::sdk::components::{PbAudioEvent, PbVideoEvent, VideoState};
 use ipfs::IpfsResource;
 use livestream_manager::{
     ReceiverImage, ReceiverVolume, SelectedVideoReceiver, VideoTrackSource, LIVEKIT_CURRENT_STREAM,
@@ -28,13 +30,15 @@ use scene_runner::{
 use crate::{
     plugin::push_state_to_crdt,
     video_stream::{av_sinks, noop_sinks},
-    AVPlayer, AVPlayerConfig, AVSinks, AudioStream, ShouldBePlaying, Stream, VideoPlayer,
+    AVPlayer, AVPlayerConfig, AVSinks, AudioStream, EngineVideo, ShouldBePlaying, Stream,
+    VideoPlayer,
 };
 
 pub struct VideoPlayerPlugin;
 
 impl Plugin for VideoPlayerPlugin {
     fn build(&self, app: &mut App) {
+        app.add_event::<RuntimeAnalytics>();
         app.add_systems(Update, play_videos.before(update_materials));
         app.add_systems(
             Update,
@@ -42,7 +46,8 @@ impl Plugin for VideoPlayerPlugin {
                 publish_av_player_state::<AudioStream>,
                 publish_av_player_state::<VideoPlayer>,
                 publish_stream_state,
-            ),
+            )
+                .in_set(SceneSets::Input),
         );
         app.add_systems(
             Update,
@@ -450,14 +455,43 @@ fn play_videos(
 
 const EVENT_REPORT_FREQUENCY: f64 = 1.0;
 
+fn newly_opened_source(
+    previous: VideoState,
+    current: VideoState,
+    source: &str,
+) -> Option<MediaSourceType> {
+    let open = |state| {
+        matches!(
+            state,
+            VideoState::VsReady | VideoState::VsPlaying | VideoState::VsPaused
+        )
+    };
+    if open(previous) || !open(current) || source.is_empty() {
+        return None;
+    }
+    Some(match reqwest::Url::parse(source) {
+        Ok(url) if url.scheme() == "https" => MediaSourceType::Https,
+        Ok(url) if url.scheme() == "http" => MediaSourceType::Http,
+        Ok(_) => MediaSourceType::Other,
+        Err(_) if !source.contains(':') => MediaSourceType::SceneContent,
+        Err(_) => MediaSourceType::Other,
+    })
+}
+
 fn publish_av_player_state<T: AVPlayer>(
-    mut q: Query<(&mut AVSinks<T>, &ContainerEntity)>,
+    mut q: Query<(
+        &mut AVSinks<T>,
+        &T::Source,
+        &ContainerEntity,
+        Has<EngineVideo>,
+    )>,
     mut scenes: Query<&mut RendererSceneContext>,
     time: Res<Time>,
     audio_timestamp: Res<MonotonicTimestamp<PbAudioEvent>>,
     video_timestamp: Res<MonotonicTimestamp<PbVideoEvent>>,
+    mut opened: EventWriter<RuntimeAnalytics>,
 ) {
-    for (mut video_player_sinks, container) in q.iter_mut() {
+    for (mut video_player_sinks, source, container, is_engine_video) in q.iter_mut() {
         let AVSinks {
             #[cfg(feature = "ffmpeg")]
                 audio: _,
@@ -478,11 +512,21 @@ fn publish_av_player_state<T: AVPlayer>(
         };
 
         let new_state = *state.borrow_and_update();
+        if let Some(source_type) = newly_opened_source(*sent_state, new_state, source) {
+            opened.write(RuntimeAnalytics::MediaStreamOpened {
+                scene: container.root,
+                video: T::HAS_VIDEO,
+                source_type,
+            });
+        }
         if &new_state != sent_state
             || time.elapsed_secs_f64() >= *sent_event + EVENT_REPORT_FREQUENCY
         {
             *sent_event = time.elapsed_secs_f64();
             *sent_state = new_state;
+            if is_engine_video {
+                continue;
+            }
             push_state_to_crdt::<T>(
                 &mut context,
                 container,
@@ -536,7 +580,159 @@ fn publish_stream_state(
 mod snapshot_tests {
     use super::*;
     use bevy::diagnostic::FrameCount;
-    use dcl_component::{proto_components::sdk::components::VideoState, SceneEntityId};
+    use dcl_component::SceneEntityId;
+
+    #[test]
+    fn only_a_transition_into_an_open_state_reports_the_source_category() {
+        let source = "https://user:secret@example.net/stream?token=secret";
+        assert_eq!(
+            newly_opened_source(VideoState::VsNone, VideoState::VsLoading, source),
+            None
+        );
+        assert_eq!(
+            newly_opened_source(VideoState::VsLoading, VideoState::VsError, source),
+            None
+        );
+        assert_eq!(
+            newly_opened_source(VideoState::VsLoading, VideoState::VsReady, source),
+            Some(MediaSourceType::Https)
+        );
+        assert_eq!(
+            newly_opened_source(VideoState::VsReady, VideoState::VsPlaying, source),
+            None
+        );
+        assert_eq!(
+            newly_opened_source(VideoState::VsNone, VideoState::VsPaused, "media.ogg"),
+            Some(MediaSourceType::SceneContent)
+        );
+    }
+
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn source_replacement_reports_the_scene_root_and_source_category() {
+        fn scene(world: &mut World) -> Entity {
+            let root = world.spawn_empty().id();
+            world.entity_mut(root).insert(RendererSceneContext::new(
+                dcl_types::SceneId(root),
+                "media-test".to_owned(),
+                String::new(),
+                false,
+                0,
+                String::new(),
+                IVec2::ZERO,
+                default(),
+                Vec::new(),
+                default(),
+                Vec::new(),
+                root,
+                0.,
+                false,
+                "",
+                false,
+                false,
+            ));
+            root
+        }
+
+        fn ready<T: AVPlayer>(world: &mut World, root: Entity, source: T::Source) -> Entity {
+            let mut sinks = noop_sinks::<T>(String::new(), None);
+            sinks.state = tokio::sync::watch::channel(VideoState::VsReady).1;
+            world
+                .spawn((
+                    sinks,
+                    source,
+                    ContainerEntity {
+                        container: root,
+                        root,
+                        container_id: SceneEntityId::ROOT,
+                    },
+                ))
+                .id()
+        }
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<MonotonicTimestamp<PbAudioEvent>>()
+            .init_resource::<MonotonicTimestamp<PbVideoEvent>>()
+            .add_event::<RuntimeAnalytics>()
+            .add_systems(
+                Update,
+                (
+                    publish_av_player_state::<VideoPlayer>,
+                    publish_av_player_state::<AudioStream>,
+                ),
+            );
+        let root = scene(app.world_mut());
+        let first = ready::<VideoPlayer>(
+            app.world_mut(),
+            root,
+            crate::VideoPlayerSource("https://example.net/original".to_owned()),
+        );
+        ready::<VideoPlayer>(
+            app.world_mut(),
+            root,
+            crate::VideoPlayerSource("https://example.net/another-first-open".to_owned()),
+        );
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<Events<RuntimeAnalytics>>()
+                .drain()
+                .collect::<Vec<_>>(),
+            vec![
+                RuntimeAnalytics::MediaStreamOpened {
+                    scene: root,
+                    video: true,
+                    source_type: MediaSourceType::Https,
+                };
+                2
+            ]
+        );
+
+        app.world_mut().despawn(first);
+        for path in ["replacement", "another"] {
+            ready::<VideoPlayer>(
+                app.world_mut(),
+                root,
+                crate::VideoPlayerSource(format!("https://example.net/{path}")),
+            );
+        }
+        ready::<AudioStream>(
+            app.world_mut(),
+            root,
+            crate::AudioStreamSource("https://example.net/audio".to_owned()),
+        );
+        let second_scene = scene(app.world_mut());
+        ready::<VideoPlayer>(
+            app.world_mut(),
+            second_scene,
+            crate::VideoPlayerSource("https://example.net/video".to_owned()),
+        );
+        ready::<VideoPlayer>(
+            app.world_mut(),
+            root,
+            crate::VideoPlayerSource("video.mp4".to_owned()),
+        );
+        app.update();
+        let events: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Events<RuntimeAnalytics>>()
+            .drain()
+            .collect();
+        assert_eq!(events.len(), 5);
+        for (scene, video, source_type) in [
+            (root, true, MediaSourceType::Https),
+            (root, false, MediaSourceType::Https),
+            (second_scene, true, MediaSourceType::Https),
+            (root, true, MediaSourceType::SceneContent),
+        ] {
+            assert!(events.contains(&RuntimeAnalytics::MediaStreamOpened {
+                scene,
+                video,
+                source_type
+            }));
+        }
+    }
 
     #[test]
     fn playback_config_preserves_the_frame_rate_from_video_metadata() {

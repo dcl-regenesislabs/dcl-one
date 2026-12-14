@@ -64,6 +64,10 @@ pub struct PeerState {
     /// handle rather than the parcel sets.
     pub scene_listener: Option<Arc<SceneListenerState>>,
 
+    /// The grant a scene listener was admitted with, pinned for the session; its updates are
+    /// clipped to it. `None` for a listener admitted without one.
+    pub scene_listener_scope: Option<Arc<crate::pulse::listener_grant::ListenerScope>>,
+
     /// Latched by accepted realm changes until this observer is simulated.
     pub observer_views_invalidated: bool,
     pub resync_requests: Option<HashMap<u32, u32>>,
@@ -82,6 +86,7 @@ impl PeerState {
             ip: None,
             features: 0,
             scene_listener: None,
+            scene_listener_scope: None,
             observer_views_invalidated: false,
             resync_requests: None,
         }
@@ -1157,6 +1162,34 @@ impl PeerSimulation {
             .iter_mut()
             .filter_map(|(&observer, views)| views.remove(&peer_id).map(|_| observer))
             .collect()
+    }
+
+    /// Clear the avatar from both directions while its authenticated connection stays up.
+    pub(crate) fn retire_avatar_views(&mut self, peer_id: u32, outbox: &mut Vec<OutgoingMessage>) {
+        let mut departures = self
+            .observer_views
+            .remove(&peer_id)
+            .into_iter()
+            .flat_map(|views| views.into_keys().map(move |subject| (peer_id, subject)))
+            .collect::<Vec<_>>();
+        departures.extend(
+            self.cleanup_observer_views(peer_id)
+                .into_iter()
+                .map(|observer| (observer, peer_id)),
+        );
+        outbox.extend(
+            departures
+                .into_iter()
+                .map(|(target, subject_id)| OutgoingMessage {
+                    target,
+                    message: ServerMessage {
+                        message: Some(server_message::Message::PlayerLeft(PlayerLeft {
+                            subject_id,
+                        })),
+                    },
+                    mode: PacketMode::Reliable,
+                }),
+        );
     }
 
     fn sweep_stale_views(&mut self, observer_id: u32, tick_counter: u32) {

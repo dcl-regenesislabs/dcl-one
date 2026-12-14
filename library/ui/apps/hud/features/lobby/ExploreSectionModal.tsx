@@ -2,6 +2,7 @@
 // over from the modal.
 
 import { useEffect } from 'react'
+import { sectionOpened } from '@explorer-core/features/lobby/lobbyAnalytics'
 import { openPopup } from '../../design'
 import closeIcon from '../../assets/events/close-icn-thin.png'
 import { CommunitiesPage } from '../communities/CommunitiesPage'
@@ -76,6 +77,7 @@ function ExploreSectionModal({ section, onClose }: { section: ExploreSection; on
 export function openExploreSection(section: ExploreSection): void {
   if (shown != null) return
   shown = section
+  if (section === 'places' || section === 'events') sectionOpened(section)
   openPopup((close) => <ExploreSectionModal section={section} onClose={close} />, {
     className: styles.scrim,
     onClose: () => {

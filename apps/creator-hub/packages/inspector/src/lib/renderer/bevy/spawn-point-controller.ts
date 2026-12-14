@@ -51,6 +51,12 @@ export interface BevySpawnPointController extends SpawnPointController {
    * the handle tracks the data — the inspector never pushes on those paths.
    */
   refreshHandle(): void;
+  /**
+   * Clear a selection whose spawn point is gone (an undo, or the settings form
+   * rewriting the list). Call when the Scene metadata changes. Babylon's
+   * spawn-point manager does the same when it rebuilds.
+   */
+  dropMissingSelection(): void;
 }
 
 export function createSpawnPointController(
@@ -69,16 +75,18 @@ export function createSpawnPointController(
   let gizmoTarget: SpawnPointTarget = 'position';
   let onPositionChange: ((index: number, position: Vector3) => void) | null = null;
 
+  const select = (index: number | null) => {
+    selectedIndex = index;
+    selectedTarget = index === null ? null : 'position';
+    events.emit('selectionChange', { index, target: selectedTarget });
+  };
+
   return {
     getSelectedIndex: () => selectedIndex,
     getSelectedTarget: () => selectedTarget,
     isHidden: (name: string) => hiddenNames.has(name),
 
-    select: (index: number | null) => {
-      selectedIndex = index;
-      selectedTarget = index === null ? null : 'position';
-      events.emit('selectionChange', { index, target: selectedTarget });
-    },
+    select,
     selectCameraTarget: (index: number) => {
       selectedIndex = index;
       selectedTarget = 'cameraTarget';
@@ -130,6 +138,11 @@ export function createSpawnPointController(
     refreshHandle: () => {
       if (gizmoIndex === null) return;
       poster.show(resolvePosition(gizmoIndex, gizmoTarget));
+    },
+
+    dropMissingSelection: () => {
+      if (selectedIndex === null || resolvePosition(selectedIndex, 'position') !== null) return;
+      select(null);
     },
   };
 }

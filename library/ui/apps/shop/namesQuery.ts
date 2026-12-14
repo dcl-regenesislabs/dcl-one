@@ -53,12 +53,21 @@ export interface NameResale {
 /** The key every page of RESALE NAME is cached under. */
 export const NAME_RESALES_KEY = ['shop', 'names', 'resales'] as const
 
-/** A page of RESALE NAME: the NAMEs on sale, most recently listed first. */
-export const nameResalesQuery = (page: number) =>
+/** The NAME browse filters RESALE NAME's FILTERS popover sets: on sale only, and a MANA price range as typed. */
+export type NameResaleFilters = { onlyOnSale: boolean; minPrice: string; maxPrice: string }
+
+/** RESALE NAME's filters before any is picked: the NAMEs on sale, at any price. */
+export const DEFAULT_NAME_RESALE_FILTERS: NameResaleFilters = { onlyOnSale: true, minPrice: '', maxPrice: '' }
+
+/**
+ * A page of RESALE NAME: the NAMEs `filters` pick (those on sale, without any) whose name holds `search` (all of them
+ * without one), most recently listed first.
+ */
+export const nameResalesQuery = (page: number, search = '', filters: NameResaleFilters = DEFAULT_NAME_RESALE_FILTERS) =>
   queryOptions({
-    queryKey: [...NAME_RESALES_KEY, page] as const,
+    queryKey: [...NAME_RESALES_KEY, search, filters, page] as const,
     queryFn: async ({ signal }): Promise<{ items: NameResale[]; total: number }> => {
-      const { results, total } = await fetchNameResales({ search: '', sort: 'recently_listed', onlyOnSale: true, minPrice: '', maxPrice: '', page: page + 1 }, { client: shopClient(), signal })
+      const { results, total } = await fetchNameResales({ search, sort: 'recently_listed', ...filters, page: page + 1 }, { client: shopClient(), signal })
       const items = results.map((result) => ({
         name: nameOf(result),
         contract: result.nft.contractAddress.toLowerCase(),
@@ -76,8 +85,8 @@ export const nameResalesQuery = (page: number) =>
 /** How many pages RESALE NAME has, of `total` NAMEs. */
 export const resalePageCount = (total: number): number => pageCount(total, NAMES_PAGE_SIZE)
 
-export function useNameResales(page: number, enabled: boolean) {
-  return useQuery({ ...nameResalesQuery(page), enabled })
+export function useNameResales(page: number, enabled: boolean, search = '', filters: NameResaleFilters = DEFAULT_NAME_RESALE_FILTERS) {
+  return useQuery({ ...nameResalesQuery(page, search, filters), enabled })
 }
 
 export interface NameCheck {

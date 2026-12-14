@@ -1,0 +1,1 @@
+E(L0,L1){return!(!(L0.collisionFilterGroup&L1.collisionFilterMask)||!(L1.collisionFilterGroup&L0.collisionFilterMask)||(L0.type&F0.STATIC||L0.sleepState===F0.SLEEPING)&&(L1.type&F0.STATIC||L1.sleepState===F0.SLEEPING))}

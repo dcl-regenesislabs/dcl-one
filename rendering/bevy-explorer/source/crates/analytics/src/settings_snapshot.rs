@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
-use common::structs::{DmPrivacy, WindowSetting};
+use common::structs::{
+    AaSetting, AppConfig, BloomSetting, DmPrivacy, GraphicsSettings, ShadowSetting, WindowSetting,
+    UNCAPPED_FPS,
+};
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use system_bridge::settings::{
     cache_size::CacheSizeSetting, max_downloads::MaxDownloadsSetting,
@@ -99,42 +102,102 @@ fn changed_settings<'a>(settings: impl IntoIterator<Item = &'a SettingInfo>) -> 
     changed.into_iter().collect()
 }
 
-/// Decides when a snapshot is sent: at once the first time, then once the changed settings have
-/// stayed the same for [`SETTLE`] and differ from the last map sent.
-#[derive(Default)]
-struct Reporter {
-    sent: Option<ChangedSettings>,
-    /// The map waiting to settle and the time it was first seen.
-    pending: Option<(ChangedSettings, Duration)>,
+/// Saved graphics controls. The HUD computes its preset from a wider set of controls.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct QualitySettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fps_limit: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vsync: Option<bool>,
+    resolution_scale: f64,
+    msaa: &'static str,
+    anti_aliasing: &'static str,
+    bloom: bool,
+    avatar_outline: bool,
+    sun_shadows: bool,
+    sun_lens_flare: bool,
+    max_scene_lights: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shadow_quality: Option<&'static str>,
+    shadow_distance: f32,
+    spring_bone_simulation: bool,
 }
 
-impl Reporter {
-    /// `current` is the map on frames it was recomputed, `now` the elapsed time. Returns the
-    /// event's reason and map when one is due.
-    fn observe(
-        &mut self,
-        current: Option<ChangedSettings>,
-        now: Duration,
-    ) -> Option<(&'static str, ChangedSettings)> {
-        let Some(sent) = &self.sent else {
-            let map = current?;
-            self.sent = Some(map.clone());
-            return Some(("startup", map));
+impl From<&GraphicsSettings> for QualitySettings {
+    fn from(g: &GraphicsSettings) -> Self {
+        // Keep the wire values stable when the settings UI renames a choice.
+        let (anti_aliasing, msaa) = match g.msaa {
+            AaSetting::Off => ("Off", "Off"),
+            AaSetting::FxaaLow => ("FXAA (Low)", "Off"),
+            AaSetting::FxaaHigh => ("FXAA (High)", "Off"),
+            AaSetting::Msaa2x => ("MSAA 2x", "X2"),
+            AaSetting::Msaa4x => ("MSAA 4x", "X4"),
+            AaSetting::Msaa8x => ("MSAA 8x", "X8"),
         };
-        if let Some(map) = current {
-            if &map == sent {
+        let shadow_quality = match g.shadow_settings {
+            ShadowSetting::Off => None,
+            ShadowSetting::Low => Some("Low"),
+            ShadowSetting::High => Some("High"),
+        };
+        Self {
+            fps_limit: (g.fps_target != 0 && g.fps_target != UNCAPPED_FPS).then_some(g.fps_target),
+            vsync: system_bridge::settings::vsync_setting::AVAILABLE.then_some(g.vsync),
+            resolution_scale: f64::from(g.render_scale_steps())
+                / f64::from(GraphicsSettings::RENDER_SCALE_STEPS),
+            msaa,
+            anti_aliasing,
+            bloom: g.bloom == BloomSetting::On,
+            avatar_outline: g.avatar_outline,
+            sun_shadows: shadow_quality.is_some(),
+            sun_lens_flare: g.lens_flare,
+            max_scene_lights: g.light_count,
+            shadow_quality,
+            shadow_distance: g.shadow_distance,
+            spring_bone_simulation: g.spring_bones,
+        }
+    }
+}
+
+/// Decides when a snapshot is sent: at once the first time, then once the values have
+/// stayed the same for [`SETTLE`] and differ from the last value sent.
+struct Reporter<T = ChangedSettings> {
+    sent: Option<T>,
+    /// The value waiting to settle and the time it was first seen.
+    pending: Option<(T, Duration)>,
+}
+
+impl<T> Default for Reporter<T> {
+    fn default() -> Self {
+        Self {
+            sent: None,
+            pending: None,
+        }
+    }
+}
+
+impl<T: PartialEq + Clone> Reporter<T> {
+    /// `current` is the value on frames it was recomputed, `now` the elapsed time. Returns the
+    /// event's reason and value when one is due.
+    fn observe(&mut self, current: Option<T>, now: Duration) -> Option<(&'static str, T)> {
+        let Some(sent) = &self.sent else {
+            let value = current?;
+            self.sent = Some(value.clone());
+            return Some(("startup", value));
+        };
+        if let Some(value) = current {
+            if &value == sent {
                 self.pending = None;
-            } else if self.pending.as_ref().map(|(pending, _)| pending) != Some(&map) {
-                self.pending = Some((map, now));
+            } else if self.pending.as_ref().map(|(pending, _)| pending) != Some(&value) {
+                self.pending = Some((value, now));
             }
         }
         let (_, since) = self.pending.as_ref()?;
         if now.saturating_sub(*since) < SETTLE {
             return None;
         }
-        let (map, _) = self.pending.take()?;
-        self.sent = Some(map.clone());
-        Some(("changed", map))
+        let (value, _) = self.pending.take()?;
+        self.sent = Some(value.clone());
+        Some(("changed", value))
     }
 }
 
@@ -145,19 +208,25 @@ fn report_snapshot(
     time: Res<Time<Real>>,
     mut metrics: ResMut<SegmentMetricsEvents>,
     mut reporter: Local<Reporter>,
+    app_config: Res<AppConfig>,
+    mut quality: Local<Reporter<QualitySettings>>,
 ) {
     let current = (reporter.sent.is_none() || settings.is_changed()).then(|| snapshot(&settings));
-    let Some((reason, changed)) = reporter.observe(current, time.elapsed()) else {
-        return;
-    };
-    metrics.add_event(
-        SegmentEvent::SettingsSnapshot(SegmentEventSettingsSnapshot {
-            reason,
-            changed_count: changed.len() as u32,
-            changed,
-        }),
-        config.common(),
-    );
+    if let Some((reason, changed)) = reporter.observe(current, time.elapsed()) {
+        metrics.add_event(
+            SegmentEvent::SettingsSnapshot(SegmentEventSettingsSnapshot {
+                reason,
+                changed_count: changed.len() as u32,
+                changed,
+            }),
+            config.common(),
+        );
+    }
+    let current = (quality.sent.is_none() || app_config.is_changed())
+        .then(|| QualitySettings::from(&app_config.graphics));
+    if let Some((_, report)) = quality.observe(current, time.elapsed()) {
+        metrics.add_event(SegmentEvent::QualitySettings(report), config.common());
+    }
 }
 
 /// Show which settings differ from their defaults, as `Settings Snapshot` reports them.
@@ -288,6 +357,7 @@ mod tests {
         settings.add_int_setting::<WalkSpeedSetting>(&AppConfig::default());
         app.insert_resource(metrics)
             .insert_resource(settings)
+            .init_resource::<AppConfig>()
             .insert_resource(SegmentConfig::new(
                 "user".into(),
                 "s".into(),
@@ -309,6 +379,13 @@ mod tests {
         assert_eq!(got.event, "Settings Snapshot");
         assert_eq!(got.properties["reason"], "startup");
         assert_eq!(got.properties["changed_count"], 0);
+        let quality = receiver.try_recv().unwrap();
+        assert_eq!(quality.event, "quality_settings_report");
+        assert_eq!(quality.properties["fps_limit"], 60);
+        #[cfg(target_arch = "wasm32")]
+        assert!(quality.properties.get("vsync").is_none());
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(quality.properties["vsync"], true);
         assert!(receiver.try_recv().is_err());
 
         let mut config = AppConfig::default();
@@ -324,6 +401,36 @@ mod tests {
         let got = receiver.try_recv().unwrap();
         assert_eq!(got.properties["reason"], "changed");
         assert_eq!(got.properties["changed"]["Walk Speed"], 1.3);
+        app.update();
+        assert!(receiver.try_recv().is_err());
+    }
+    #[test]
+    fn quality_changes_once_after_settling_and_preserves_wire_units() {
+        let (mut app, mut receiver) = app();
+        app.update();
+        while receiver.try_recv().is_ok() {}
+        {
+            let mut config = app.world_mut().resource_mut::<AppConfig>();
+            let g = &mut config.graphics;
+            g.fps_target = UNCAPPED_FPS;
+            g.msaa = AaSetting::Msaa4x;
+            g.shadow_settings = ShadowSetting::Off;
+            g.set_render_scale_steps(7);
+        }
+        app.update();
+        assert!(receiver.try_recv().is_err());
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(SETTLE);
+        app.update();
+        let event = receiver.try_recv().unwrap();
+        assert_eq!(event.event, "quality_settings_report");
+        assert!(event.properties.get("fps_limit").is_none());
+        assert!(event.properties.get("shadow_quality").is_none());
+        assert_eq!(event.properties["sun_shadows"], false);
+        assert_eq!(event.properties["msaa"], "X4");
+        assert_eq!(event.properties["anti_aliasing"], "MSAA 4x");
+        assert!((event.properties["resolution_scale"].as_f64().unwrap() - 0.7).abs() < 1e-6);
         app.update();
         assert!(receiver.try_recv().is_err());
     }

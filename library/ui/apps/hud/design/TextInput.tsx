@@ -11,8 +11,9 @@ export interface TextInputProps extends Omit<React.InputHTMLAttributes<HTMLInput
   onChange?: (value: string) => void
   /** Light = the white field used on solid panels (Settings, the passport's edit mode). */
   variant?: 'dark' | 'light'
-  /** lg: display-sized text, for a field that is the page's point (a name the player picks). */
-  size?: 'md' | 'lg'
+  /** lg: display-sized text, for a field that is the page's point (a name the player picks). control: the box
+   *  and type of the shared Dropdown's control, for a field in a row with one (the passport's editor). */
+  size?: 'md' | 'lg' | 'control'
   /** Red border + `aria-invalid`, for a value the user still has to fix. */
   invalid?: boolean
   /** An icon action inside the field's right edge (e.g. a dice that picks another value); `disabled`

@@ -11,10 +11,10 @@ import { BASE_FEMALE, BASE_MALE, requiredShape } from "@shop/detail/lib/bodyShap
 import AvatarStage from "../../detail/components/AvatarStage";
 import { fetchEmoteBase64 } from "../../detail/lib/emoteBase64";
 import { itemUrn } from "@shop/detail/lib/urn";
-import { assetKey } from "@shop/model/asset";
+import { assetKey, sameAsset } from "@shop/model/asset";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
-import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
+import { fetchCatalogRowsByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "../components/AssetCard";
 
@@ -28,7 +28,7 @@ import { categoryIcon, genderIcon } from "../lib/itemIcons";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
 import { rarityColor, rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { detailRouteFor } from "@shop/discovery/lib/routes";
-import { classifyOutfitItem, fetchOutfit, isListingUnavailable, outfitItemKey, outfitRadialGradient, thumbnailUrl, type Outfit, type OutfitItemState } from "./outfits";
+import { classifyOutfitItem, fetchOutfit, isListingUnavailable, outfitItemKey, outfitRadialGradient, outfitRefKey, resolveOutfitItem, thumbnailUrl, type Outfit, type OutfitItemState } from "./outfits";
 import "./outfitdetail.css";
 import { listingTypeFor } from "@shop/market/access-rule";
 import { shopReads } from "@/data/lib/shop/reads";
@@ -43,6 +43,8 @@ const COPY = {
   generic: "Something went wrong. Please try again.",
   retry: "Try again",
   unavailable: "No longer available",
+  // A reference saved without its network, to an address with an item on both: neither is shown or sold in its place.
+  ambiguous: "Listed on more than one network",
   yourListing: "Your listing",
   inCart: "In your cart",
   addFailed: "We couldn't check these items right now. Nothing was added — please try again.",
@@ -95,7 +97,7 @@ export default function OutfitDetail() {
   if (serviceMissing || unavailable) {
     return (
       <div className="shop-page shop-outfit" data-testid="outfit-unavailable">
-        <IndexNotice freshness={unavailable ?? { kind: "unavailable", source: "outfits", message: t("outfit.unavailableService"), configure: null }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
+        <IndexNotice freshness={unavailable ?? { kind: "unavailable", displayMessage: t("outfit.unavailableService") }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
       </div>
     );
   }
@@ -143,7 +145,7 @@ export default function OutfitDetail() {
   return <OutfitContent outfit={outfit} />;
 }
 
-type ItemRow = { key: string; item: CatalogItem | null; state: OutfitItemState | "missing" };
+type ItemRow = { key: string; item: CatalogItem | null; state: OutfitItemState | "missing" | "ambiguous" };
 
 function ItemChips({ item }: { item: CatalogItem }) {
   const catIco = categoryIcon(item);
@@ -198,9 +200,9 @@ function OutfitRow({ row, loading }: { row: ItemRow; loading: boolean }) {
             </span>
           ) : (
             <>
-              <span className="shop-outfit__name">{COPY.unavailable}</span>
+              <span className="shop-outfit__name">{row.state === "ambiguous" ? COPY.ambiguous : COPY.unavailable}</span>
               <span className="shop-outfit__pricerow">
-                <span className="shop-outfit__badge">{COPY.unavailable}</span>
+                <span className="shop-outfit__badge">{row.state === "ambiguous" ? COPY.ambiguous : COPY.unavailable}</span>
               </span>
             </>
           )}
@@ -218,7 +220,7 @@ function OutfitRow({ row, loading }: { row: ItemRow; loading: boolean }) {
         <span className="shop-outfit__name">{item.name}</span>
         {item.creator ? <ItemAuthor address={item.creator} /> : null}
         <span className="shop-outfit__pricerow">
-          {row.state !== "unavailable" ? <PriceTag price={cardPrice(item, session)} network={network} compactView /> : null}
+          {row.state !== "unavailable" ? <PriceTag price={cardPrice(item, session)} network={network} /> : null}
           {row.state === "unavailable" ? (
             <span className="shop-outfit__badge">{COPY.unavailable}</span>
           ) : row.state === "own_listing" ? (
@@ -236,11 +238,12 @@ function OutfitRow({ row, loading }: { row: ItemRow; loading: boolean }) {
 function OutfitContent({ outfit }: { outfit: Outfit }) {
   const { session, account } = useShopWallet();
   // A resale is the Marketplace's (market/access.tsx): without it the outfit adds creators' primary sales only.
-  const marketplace = useMarketplace();
+  const marketplace = useMarketplace("mana");
   const lines = useCart((s) => s.lines);
   const keys = useMemo(() => [...new Set(outfit.items.map(outfitItemKey))].sort(), [outfit]);
-  const itemsQ = useShopQuery(keys.length ? ["outfit-items", ...keys] : null, (signal) => fetchCatalogByIds(keys, shopReads(signal)), { staleMs: 60_000 });
-  const byKey = useMemo(() => new Map((itemsQ.data ?? []).map((item) => [item.id.toLowerCase(), item])), [itemsQ.data]);
+  // Every network's row: a reference names its own, or, saved without a network, the only one (lib resolveOutfitItem).
+  const itemsQ = useShopQuery(keys.length ? ["outfit-item-rows", ...keys] : null, (signal) => fetchCatalogRowsByIds(keys, shopReads(signal)), { staleMs: 60_000 });
+  const catalogRows = itemsQ.data;
   const loading = keys.length > 0 && itemsQ.isLoading && !itemsQ.data;
   const cartAssets = useMemo(() => new Set(lines.map((l) => assetKey(l.asset))), [lines]);
   const [adding, setAdding] = useState(false);
@@ -249,19 +252,46 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
   const rows: ItemRow[] = useMemo(
     () =>
       outfit.items.map((ref) => {
-        const key = outfitItemKey(ref);
-        const item = byKey.get(key) ?? null;
+        // The reference's identity: an outfit can name both networks' items at a shared address.
+        const key = outfitRefKey(ref);
+        const resolved = resolveOutfitItem(ref, catalogRows ?? []);
+        if (resolved === "ambiguous") return { key, item: null, state: "ambiguous" as const };
         const inCart = (i: CatalogItem) => {
           const asset = assetOf(i);
           return !!asset && cartAssets.has(assetKey(asset));
         };
-        return { key, item, state: item ? classifyOutfitItem(item, { address: account, inCart }) : "missing" };
+        return { key, item: resolved, state: resolved ? classifyOutfitItem(resolved, { address: account, inCart }) : "missing" };
       }),
-    [outfit, byKey, account, cartAssets],
+    [outfit, catalogRows, account, cartAssets],
   );
 
-  const resolved = useMemo(() => rows.map((r) => r.item).filter((i): i is CatalogItem => !!i), [rows]);
-  const purchasable = rows.filter((r) => r.state === "purchasable").map((r) => r.item!);
+  // Each item once, however many of the outfit's references name it (one saved without a network, and one with it): the
+  // two networks' items at a shared address are two items, and both count.
+  const resolved = useMemo(() => {
+    const seen = new Set<string>();
+    return rows.flatMap((r) => {
+      if (!r.item) return [];
+      const asset = assetOf(r.item);
+      if (asset) {
+        if (seen.has(assetKey(asset))) return [];
+        seen.add(assetKey(asset));
+      }
+      return [r.item];
+    });
+  }, [rows]);
+  // An item once, however many of the outfit's references name it (one saved without a network, and one with it).
+  const purchasable = useMemo(() => {
+    const seen = new Set<string>();
+    return rows.flatMap((r) => {
+      if (r.state !== "purchasable" || !r.item) return [];
+      const asset = assetOf(r.item);
+      if (asset) {
+        if (seen.has(assetKey(asset))) return [];
+        seen.add(assetKey(asset));
+      }
+      return [r.item];
+    });
+  }, [rows]);
   const inCartCount = rows.filter((r) => r.state === "in_cart").length;
   const ownCount = rows.filter((r) => r.state === "own_listing").length;
   const allCredits = resolved.length > 0 && resolved.every((i) => cardEligibility(i, session)?.allowed.includes("credits") && i.priceCredits > 0);
@@ -293,8 +323,14 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
     try {
       const live = await Promise.all(
         purchasable.map(async (item) => {
-          const page = await fetchShopItems({ contractAddress: item.contractAddress, itemId: item.itemId ?? "", first: 1, listingType: listingTypeFor(marketplace) }, shopReads());
-          const fresh = page.items[0];
+          // Read again by the shown item's own asset: at an address Ethereum and Polygon share, the item's rows include the
+          // other network's. A shown item that is gone is declined, never replaced by another row.
+          const shown = assetOf(item);
+          const page = await fetchShopItems({ contractAddress: item.contractAddress, itemId: item.itemId ?? "", first: 5, listingType: listingTypeFor(marketplace) }, shopReads());
+          const fresh = shown ? page.items.find((row) => {
+            const asset = assetOf(row);
+            return !!asset && sameAsset(asset, shown);
+          }) : undefined;
           return fresh && !isListingUnavailable(fresh) ? fresh : null;
         }),
       );

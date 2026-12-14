@@ -1,8 +1,8 @@
 // from: catalyrst/crates/catalyrst-economy/src/ports/abi.rs, transactions-server src/ports/transaction/validation/checkSalePrice.ts
 //! The calldata shapes the relay decodes (both `executeMetaTransaction`
-//! overloads, the sale calls behind the minimum-price rule) and the broker
-//! encodes (store buy, marketplace order, escrow forward, NAME
-//! register/transfer, MANA approve).
+//! overloads, the sale calls behind the minimum-price rule) and the node
+//! encodes (store buy, marketplace order, NAME register/transfer, MANA
+//! approve).
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -43,9 +43,6 @@ sol! {
         uint256 _price,
         uint256 _duration
     ) external;
-
-    function reclaim(address collection, uint256 tokenId) external;
-    function release(address collection, uint256 tokenId, address buyer) external;
 
     function safeTransferFrom(address from, address to, uint256 tokenId, bytes data) external;
 

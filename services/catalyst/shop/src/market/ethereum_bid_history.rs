@@ -237,6 +237,9 @@ pub(super) async fn step(
         sqlx::query_as::<_, (i64, i64, Option<String>, i32)>(
             // A preceding binary can finish its atomic refold during takeover.
             // Retire that completed checkpoint on the first new-owner pass.
+            // No owner check: it deletes only a checkpoint whose marker
+            // reached its ceiling, which is the same delete for any process,
+            // a superseded one included.
             "WITH retired AS (
                DELETE FROM shop.ethereum_bid_refold r USING shop.worker_progress m
                WHERE m.worker=r.worker AND m.scope=r.scope AND m.position=m.ceiling

@@ -69,6 +69,7 @@ fn media_state(
         &SceneEntity,
         Has<InScene>,
         Has<ShouldBePlaying<VideoPlayer>>,
+        Has<EngineVideo>,
     )>,
     audio: Query<(
         Entity,
@@ -102,12 +103,13 @@ fn media_state(
         json!({"type":kind, "entity":entity.id.to_string(), "scene":scenes.get(entity.root).ok().map(|ctx| &ctx.title),
                "inScene":here, "requested":config.playing(), "scheduled":scheduled, "volume":config.volume(), "loop":config.r#loop(), "rate":config.playback_rate()})
     };
-    for (_ent, player, entity, here, scheduled) in &video {
-        if Some(entity.root) == parcel {
+    for (_ent, player, entity, here, scheduled, engine) in &video {
+        if Some(entity.root) == parcel && !engine {
             parcel_video += 1;
             parcel_external += usize::from(is_external(player.url()));
         }
-        let mut item = row("video", entity, here, scheduled, &player.config());
+        let kind = if engine { "engine video" } else { "video" };
+        let mut item = row(kind, entity, here, scheduled, &player.config());
         item["source"] = json!(source_label(player.url()));
         #[cfg(any(feature = "ffmpeg", feature = "html"))]
         add_sink(&mut item, video_sinks.get(_ent).ok(), &images);

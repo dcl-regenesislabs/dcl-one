@@ -69,11 +69,11 @@ async fn page() -> Html<String> {
     document(PAGE)
 }
 
-/// A world page is one document with nothing to fetch: the ui3 elements, the
+/// A world page is one document with nothing to fetch: the companion controls, the
 /// CLI tokens and the sheet both world pages share go ahead of its own rules.
 pub(crate) fn document(page: &str) -> Html<String> {
-    use crate::start::chrome::{TOKENS, ui3};
-    let shared = format!("<style>{}{TOKENS}{}", ui3(), include_str!("world_page.css"));
+    use crate::start::chrome::{TOKENS, UI};
+    let shared = format!("<style>{UI}{TOKENS}{}", include_str!("world_page.css"));
     Html(page.replacen("<style>", &shared, 1))
 }
 
@@ -425,8 +425,8 @@ load();
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_page_is_built_from_the_ui3_elements() {
-        crate::world_access::assert_built_from_ui3(super::PAGE, &["btn btn--primary btn--lg"]);
+    fn the_page_embeds_its_companion_controls() {
+        crate::world_access::assert_companion_controls(super::PAGE, &["btn btn--primary btn--lg"]);
     }
 
     /// The signing page reads `DCL_SCENE_CLI_LINKER_HOST` as `deploy` does:

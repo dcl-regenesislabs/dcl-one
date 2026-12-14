@@ -2,10 +2,10 @@
 //       app/src/components/CreatorBadge/CreatorBadge.tsx;
 //       shop@2d3bf62:app/src/hooks/useFavoriteCount.ts, app/src/components/CreatorName/CreatorName.tsx
 
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopCardFavorite, ShopCreatorBadge, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopCart, ShopCreatorBadge, ShopView, shopCreditsCoinUrl, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
@@ -18,30 +18,27 @@ import { favoriteKey } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress } from "@shop/model/address";
-import { formatMana } from "@shop/model/money";
 import { cardPrice, type CardPrice } from "@shop/discovery/cardPrice";
 import { useAfterHydration, useCreatorProfile, useSaleActive } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { genderIcon } from "../lib/itemIcons";
+import { categoryIcon, genderIcon } from "../lib/itemIcons";
 import { isListingForSale } from "@shop/discovery/lib/pricing";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { detailRouteFor } from "@shop/discovery/lib/routes";
-import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
+import { saleDiscountPct } from "@shop/discovery/lib/sale";
 import Icon from "./Icon";
-import CategoryFlap from "./CategoryFlap";
 import PriceTag, { formatCredits, formatCreditsFull } from "./PriceTag";
 import SaleTag from "./SaleTag";
 
 
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
-import coin from "./assets/credits-coin.svg?url";
 import styles from "./AssetCard.module.css";
 import accessibility from "../../ShopAccessibility.module.css";
 
 export type CardSource =
-  "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
+  "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search" | "campaign";
 
 export type AssetCardProps = {
   item: CatalogItem;
@@ -49,6 +46,8 @@ export type AssetCardProps = {
   source?: CardSource;
   position?: number;
   creatorName?: string | null;
+  /** Why the card is shown (a suggestion's reason): the card's note, under the creator. */
+  note?: ReactNode;
 };
 
 export function assetOf(item: CatalogItem): AssetId | null {
@@ -149,7 +148,7 @@ export function CardCreator({
   return <ShopCreatorBadge size="card" name={shown} picture={face} fallback={{initial: avatarInitial(name || own, address), color: addressAvatarColor(address)}} accessibleLabel={t("search.byCreator", {name: shown})}/>;
 }
 
-export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName }: AssetCardProps) {
+export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName, note }: AssetCardProps) {
   const thumbnailBase = useThumbnailPublicBase();
   const { session } = useShopWallet();
   const lines = useCart((s) => s.lines);
@@ -180,8 +179,8 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
   // assistive tech and out of the tab order: the overlay link is the one announced navigation.
   const viewPath = buyable ? null : detailPath;
   const genderIco = genderIcon(item.gender);
+  const flapIco = categoryIcon(item);
 
-  const unitsLeft = showSale ? saleUnitsHint(item.saleUnitsLeft) : null;
   const network = item.chainId === 1 || item.chainId === 11155111 ? "ethereum" : "polygon";
 
   const add = (e: MouseEvent) => {
@@ -194,19 +193,13 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
     else shopCartDrawer.open();
   };
 
-  // Web3 sessions also see MANA (AGENTS.md), on sale cards as on the rest.
-  const manaLine =
-    price.kind === "credits" && price.mana ? (
-      <span className="shop-price__or" data-testid="card-price-mana">
-        {t("assetCard.orMana", { amount: formatMana(price.mana, { group: true }) })}
-      </span>
-    ) : null;
+  // A card shows the Credits price only, a web3 session's too: MANA is offered as a way to pay at checkout.
   const priceNode =
     price.kind === "credits" ? (
       showSale && price.compareAt ? (
         <span className={styles.price} data-variant="sale">
           <span className={styles.pricenow} data-testid="card-price-now" title={formatCreditsFull(price.credits)}>
-            <img className={styles.coin} src={coin} alt="" aria-hidden />
+            <img className={styles.coin} src={shopCreditsCoinUrl} alt="" aria-hidden />
             <span aria-hidden>{formatCredits(price.credits)}</span>
             <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
           </span>
@@ -214,18 +207,16 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
             <span aria-hidden>{formatCredits(price.compareAt)}</span>
             <span className={accessibility.visuallyHidden}>{t("assetCard.wasCredits", { count: price.compareAt })}</span>
           </span>
-          {manaLine}
         </span>
       ) : (
         <span className={styles.price} data-testid="card-price" title={formatCreditsFull(price.credits)}>
-          <img className={styles.coin} src={coin} alt="" aria-hidden />
+          <img className={styles.coin} src={shopCreditsCoinUrl} alt="" aria-hidden />
           <span aria-hidden>{formatCredits(price.credits)}</span>
           <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: price.credits })}</span>
-          {manaLine}
         </span>
       )
     ) : (
-      <PriceTag price={price} network={network} compactView />
+      <PriceTag price={price} network={network} />
     );
 
   // The links preload the detail page's code once the card is in view, so a click does not wait for its
@@ -239,12 +230,14 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         data-position={position}
         data-sale={showSale || undefined}
         name={item.name}
+        note={note}
         href={detailPath ?? undefined}
         linkComponent={CardLink}
         favorite={<CardFav item={item} />}
+        // The design system's item-card flap (size=large), in the rarity's colour, with the category's glyph.
+        categoryIcon={flapIco ? <Icon name={flapIco} data-testid="card-flap-icon" /> : <span />}
         mediaBadges={
           <>
-            <CategoryFlap item={item} testId="card-flap" />
             {showSale && price.kind === "credits" && price.compareAt ? (
               <SaleTag pct={saleDiscountPct(price.compareAt, price.credits)} testId="card-sale-badge" />
             ) : null}
@@ -356,27 +349,28 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
               disabled={cartFull}
               aria-label={cartFull ? `${t("itemDetail.inCart")}: ${item.name}` : `${t("itemDetail.addToCart")}: ${item.name}`}
             >
-              <Icon name="cart" />
+              <ShopCart size={20} aria-hidden="true" />
               <span>{cartFull ? t("itemDetail.inCart") : t("itemDetail.addToCart")}</span>
             </button>
           ) : viewPath ? (
-            <Link
-              className={styles.cart}
-              data-variant="view"
-              data-testid="card-view"
-              to={viewPath}
-              state={{ item }}
-              prefetch="viewport"
-              aria-hidden
-              tabIndex={-1}
-            >
-              <Icon name="eye" size={20} />
-              <span>{t("assetCard.view")}</span>
-            </Link>
+            <CardViewLink to={viewPath} state={{ item }} />
           ) : null
         }
-        footer={unitsLeft != null ? <p className={styles.units}>{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
       />
     </DetailItem.Provider>
+  );
+}
+
+/**
+ * VIEW on a card with nothing to buy, standing where Add to cart would: a link to the item's page with Add to
+ * cart's look, as upstream's ViewCtaLink. Hidden from assistive tech and out of the tab order, since the card's
+ * own link is the announced one.
+ */
+export function CardViewLink({ to, state }: { to: string; state?: unknown }) {
+  return (
+    <Link className={styles.cart} data-variant="view" data-testid="card-view" to={to} state={state} prefetch="viewport" aria-hidden tabIndex={-1}>
+      <ShopView size={20} aria-hidden="true" />
+      <span>{t("assetCard.view")}</span>
+    </Link>
   );
 }

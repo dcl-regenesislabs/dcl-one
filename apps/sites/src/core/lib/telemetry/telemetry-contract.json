@@ -2696,6 +2696,15 @@
       "loose": false,
       "props": {}
     },
+    "cast_token_unreachable": {
+      "loose": false,
+      "props": {
+        "reason": {
+          "kind": "string",
+          "optional": false
+        }
+      }
+    },
     "cast_token_valid": {
       "loose": false,
       "props": {
@@ -2738,7 +2747,13 @@
       "loose": false,
       "props": {
         "reason": {
-          "kind": "string",
+          "kind": "enum-string",
+          "values": [
+            "duplicate",
+            "ended",
+            "network",
+            "removed"
+          ],
           "optional": false
         }
       }
@@ -2771,6 +2786,10 @@
     "cast_went_live": {
       "loose": false,
       "props": {
+        "rejoin": {
+          "kind": "boolean",
+          "optional": false
+        },
         "room_id": {
           "kind": "string",
           "optional": true
@@ -3692,6 +3711,59 @@
         },
         "step": {
           "kind": "string",
+          "optional": false
+        }
+      }
+    },
+    "signing_intent_mismatch": {
+      "loose": false,
+      "props": {
+        "intent_kind": {
+          "kind": "enum-string",
+          "values": [
+            "bid",
+            "listing",
+            "name",
+            "purchase",
+            "transfer",
+            "unknown"
+          ],
+          "optional": false
+        },
+        "reason": {
+          "kind": "enum-string",
+          "values": [
+            "account",
+            "allowedRoot",
+            "call",
+            "checks",
+            "contract",
+            "credits",
+            "domain",
+            "expiration",
+            "externalChecks",
+            "from",
+            "intent",
+            "kind",
+            "message",
+            "received",
+            "sent",
+            "spent",
+            "types",
+            "unconfirmed",
+            "units",
+            "uses"
+          ],
+          "optional": false
+        },
+        "typed_kind": {
+          "kind": "enum-string",
+          "values": [
+            "legacy",
+            "purchase",
+            "trade",
+            "transfer"
+          ],
           "optional": false
         }
       }

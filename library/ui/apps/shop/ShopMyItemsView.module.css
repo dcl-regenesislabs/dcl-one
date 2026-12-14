@@ -42,14 +42,17 @@
   }
 }
 
+/* The Shop's card grid, as the catalogue's (Sites' .shop-grid): columns of 220px at least that share the row,
+   16px apart; two columns 12px apart on a phone. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
 }
 @media (max-width: 720px) {
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
 }
 .more {
@@ -72,4 +75,17 @@
   margin: 0;
   color: var(--dcl-neutrals-gray);
   font-size: 13px;
+}
+
+/* The search over the owned grid: the design system's searchbar-semi-transparent (product=web), a 2px
+   White/40 border at radius/md, 10px by 12px insets and body/md in Neutrals/Silver for the placeholder. */
+.searchInput {
+  padding-block: 10px;
+  border: 2px solid var(--dcl-transparencies-white-40);
+  border-radius: var(--dcl-radius-md);
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+}
+.searchInput::placeholder {
+  color: var(--dcl-neutrals-silver);
 }

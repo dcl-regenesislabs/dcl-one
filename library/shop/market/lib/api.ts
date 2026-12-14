@@ -57,6 +57,8 @@ export type MyAsset = {
   listing?: { tradeId: string | null; orderId: string; price: ListingPrice | null };
   /** A LAND/estate rented out through the rentals contract. */
   openRentalId: string | null;
+  /** That rental's state: "open" while it is listed for rent, "executed" while a tenant holds it. */
+  rentalStatus?: string | null;
 };
 
 function rarityOf(data: NftResult["nft"]["data"]): string | undefined {
@@ -89,6 +91,7 @@ export function toMyAsset(r: NftResult): MyAsset {
     isOnSale: r.order != null,
     listing: r.order ? { tradeId: r.order.tradeId, orderId: r.order.id, price: orderPrice(r.order) } : undefined,
     openRentalId: r.nft.openRentalId,
+    rentalStatus: r.rental?.status ?? null,
   };
 }
 
@@ -196,11 +199,6 @@ export async function fetchSales(
 export async function fetchAccountMetrics(client: ShopClient, addresses: string[], opts: { network?: "ETHEREUM" | "MATIC" } = {}): Promise<Account[]> {
   const res = await client.market.accounts({ address: addresses.map((a) => a.toLowerCase()), network: opts.network });
   return res.data;
-}
-
-/** marketplace account `GET /collections`: a creator's published collections. */
-export async function fetchAccountCollections(client: ShopClient, creator: string, opts: { first?: number; skip?: number } = {}): Promise<{ data: Collection[]; total: number }> {
-  return client.market.collections({ creator: creator.toLowerCase(), first: opts.first ?? 24, skip: opts.skip ?? 0, sortBy: "newest" });
 }
 
 export type AnalyticsTimeframe = "day" | "week" | "month" | "all";

@@ -684,6 +684,11 @@ const RESET_TABLES: &[&str] = &[
     "explore.seen_nonces",
     "explore.signed_actions",
     "explore.poster",
+    "explore.world_scene_place",
+    // Must follow `explore.world_scene_place`: its AFTER DELETE trigger appends here.
+    "explore.world_scene_binding",
+    "worlds.world_scenes",
+    "worlds.worlds",
 ];
 
 /// A profile deployment this node holds for `address`, as the content
@@ -740,6 +745,10 @@ async fn reseed(
             .await
             .unwrap_or_else(|e| panic!("reset {table}: {e}"));
     }
+    sqlx::query("DELETE FROM explore_api.lists_local WHERE list = 'pois'")
+        .execute(pool)
+        .await
+        .expect("reset pois");
     for table in ["content.active_pointers", "content.deployments"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE entity_type = 'profile'"
@@ -823,6 +832,72 @@ async fn reseed(
                 .expect("seed world")
         );
     }
+
+    sqlx::query(
+        "INSERT INTO worlds.worlds (name, owner, title, description, show_in_places) \
+         VALUES ($1, $2, 'Harbour', 'Harbour world', true)",
+    )
+    .bind(WORLD_LISTED)
+    .bind("0x00000000000000000000000000000000000000bb")
+    .execute(pool)
+    .await
+    .expect("seed worlds.worlds");
+    let scene_entity_id = "bafkreiharnessworldscene000000000000000000000000000000000000";
+    let scene_parcels = vec!["0,0".to_string()];
+    sqlx::query(
+        "INSERT INTO worlds.world_scenes (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size) \
+         VALUES ($1, $2, '[]', $3, $4, $5, 1)",
+    )
+    .bind(WORLD_LISTED)
+    .bind(scene_entity_id)
+    .bind(json!({
+        "metadata": {
+            "scene": { "base": "0,0" },
+            "display": { "title": "Harbour Scene", "description": "Harbour Scene description" }
+        }
+    }))
+    .bind("0x00000000000000000000000000000000000000bb")
+    .bind(&scene_parcels)
+    .execute(pool)
+    .await
+    .expect("seed worlds.world_scenes");
+    let mut tx = pool.begin().await.expect("world scene tx");
+    catalyst::explore::places::scene_identity::assign(
+        &mut tx,
+        WORLD_LISTED,
+        scene_entity_id,
+        &scene_parcels,
+    )
+    .await
+    .expect("seed world_scene_place")
+    .expect("world scene place id");
+    tx.commit().await.expect("commit world scene tx");
+
+    sqlx::query(
+        "INSERT INTO explore_api.lists_local (list, value, present) VALUES ('pois', '10,10', true)",
+    )
+    .execute(pool)
+    .await
+    .expect("seed pois");
+
+    use sha2::{Digest, Sha256};
+    let report_token_hash = Sha256::digest(b"0123456789abcdef0123456789abcdef").to_vec();
+    sqlx::query(
+        "INSERT INTO explore.place_reports (id, filename, entity_id, reporter, signed_url, upload_token_hash, payload, status, created_at) \
+         OVERRIDING SYSTEM VALUE \
+         VALUES (1, 'harness-report-open.json', $1, $2, 'https://places.example.org/api/report/upload/harness-report-open.json', $3, $4, 'open', timezone('UTC', now()))",
+    )
+    .bind(PLACE_ENABLED)
+    .bind(ids.address("user").to_ascii_lowercase())
+    .bind(report_token_hash)
+    .bind(json!({ "entity_id": PLACE_ENABLED, "reason": "other" }))
+    .execute(pool)
+    .await
+    .expect("seed place_reports");
+    sqlx::query("SELECT setval(pg_get_serial_sequence('explore.place_reports', 'id'), 1, true)")
+        .execute(pool)
+        .await
+        .expect("advance place_reports id sequence");
 
     let mut events = vec![
         event_json(
@@ -2018,7 +2093,7 @@ fn is_skipped(id: &str) -> bool {
 /// code `RP` upstream's PUT schema refuses, and `GET /api/status` with the
 /// node's mirror state). They are checked like every
 /// other entry but are never a known gap: a failure is a regression.
-const ACCEPTED_ENTRIES: [&str; 11] = [
+const ACCEPTED_ENTRIES: [&str; 43] = [
     "places.status.shape",
     "events.status.envelope",
     "events.sitemap.events_page_negative",
@@ -2030,6 +2105,38 @@ const ACCEPTED_ENTRIES: [&str; 11] = [
     "events.schedules.post_image_not_http",
     "places.put_rating.rp_accepted",
     "worlds.put_rating.rp_accepted",
+    "worlds.get_scenes.ok",
+    "worlds.get_scenes.missing",
+    "worlds.get_scenes.invalid_limit",
+    "places.patch_disable.disable",
+    "places.patch_disable.enable",
+    "places.patch_disable.no_auth",
+    "places.patch_disable.missing",
+    "pois.get.ok",
+    "pois.get.no_auth",
+    "pois.post.ok",
+    "pois.post.empty_position",
+    "pois.post.no_auth",
+    "pois.patch.ok",
+    "pois.patch.missing",
+    "pois.patch.no_auth",
+    "pois.delete.ok",
+    "pois.delete.missing",
+    "pois.delete.no_auth",
+    "reports.get.ok",
+    "reports.get.no_auth",
+    "reports.patch.resolve",
+    "reports.patch.invalid_status",
+    "reports.patch.missing",
+    "reports.patch.no_auth",
+    "report.upload.capability_ok",
+    "report.upload.signed_user_ok",
+    "report.upload.no_auth",
+    "report.upload.wrong_reporter_404",
+    "report.upload.missing_404",
+    "events.get_moderation.ok",
+    "events.get_moderation.no_auth",
+    "events.get_moderation.unconfigured",
 ];
 
 /// Masks the values that differ between runs (uuids, timestamps, long numbers)

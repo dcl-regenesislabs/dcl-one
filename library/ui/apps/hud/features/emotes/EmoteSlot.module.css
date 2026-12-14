@@ -24,3 +24,26 @@
   font-weight: 500;
   color: rgba(15, 12, 22, 0.85);
 }
+
+/* On the wheel, under the pointer: the thumbnail grows about its own centre, a little more than
+   the card does around it, and the rim takes the brand gradient at once. */
+.thumb {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--dur-hover) var(--ease-inout);
+}
+.thumbHighlighted {
+  transform: scale(1.05);
+}
+.rimFrom {
+  stop-color: var(--brand);
+}
+.rimTo {
+  stop-color: var(--lavender);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thumb {
+    transition: none;
+  }
+}

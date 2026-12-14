@@ -1,18 +1,27 @@
 use base64::{prelude::BASE64_STANDARD, Engine};
+use bevy::log::Level;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::Screenshot;
 use bevy::tasks::IoTaskPool;
 use bevy_console::ConsoleCommand;
-use common::frame::{self, Encoding, Scale};
-use console::{DoAddConsoleCommand, PendingConsoleResponses};
+use common::{
+    frame::{self, Encoding, Scale},
+    util::RingBuffer,
+};
+use console::{
+    log_ring::{self, LogLine, LogQuery, SceneLabel, SceneLines, Source},
+    DoAddConsoleCommand, PendingConsoleResponses,
+};
 use dcl_component::{
     component_name_registry::InspectFn, ComponentNameRegistry, SceneComponentId, SceneEntityId,
 };
-use dcl_types::interface::CrdtStore;
+use dcl_types::{interface::CrdtStore, SceneLogLevel};
 use ipfs::IpfsResource;
 use scene_runner::{
-    initialize_scene::SuperUserScene, renderer_context::RendererSceneContext,
-    update_world::material::VideoTextureOutput, ContainerEntity,
+    initialize_scene::SuperUserScene,
+    renderer_context::{RendererSceneContext, SceneLogLine},
+    update_world::material::VideoTextureOutput,
+    ContainerEntity,
 };
 use texture_camera::TextureCamera;
 
@@ -158,16 +167,73 @@ fn scene_target_cmd(
 
 // --- /scene_logs ---
 
-/// Print recent log entries from the active scene
+/// Exact rendered byte budget for `--all-scenes` replies so chatty scenes cannot blow up reply
+/// size on the engine thread.
+const ALL_SCENES_MAX_BYTES: usize = 512 * 1024;
+
+/// Print the active scene's (or all loaded scenes' with `--all-scenes`) recent log lines from the
+/// log ring, oldest first, after a header `latestSeq=N dropped=N source=scene|scene+client`: pass
+/// a read's latestSeq as --since to get only newer lines. Each line reads
+/// `<seq> [<time>] [scene]|[scene:<label>]|[client:<target>] <severity> <text>`
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/scene_logs")]
 struct SceneLogsCommand {
     /// Read logs from the world debug panel's parcel.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "all_scenes")]
     panel: bool,
-    /// Number of entries to show (default 20)
-    #[arg(default_value = "20")]
-    count: usize,
+    /// Read logs from every loaded scene (labelled as [scene:<label>]), and with `--client`
+    /// include client info lines too, bounded by a 512 KiB reply budget.
+    #[arg(long, conflicts_with = "panel")]
+    all_scenes: bool,
+    /// Lines to show, the newest (20 by default; every new line with --since)
+    count: Option<usize>,
+    /// Only lines after this seq (a read's latestSeq)
+    #[arg(long)]
+    since: Option<u64>,
+    /// The least severity shown: trace, debug, info, warn or error. A scene's lines are info or
+    /// error; client lines are warn/error (plus info with `--all-scenes --client`).
+    #[arg(long)]
+    severity: Option<Level>,
+    /// Include the client's logs as [client:<target>]
+    #[arg(long)]
+    client: bool,
+}
+
+fn collect_scene_lines(
+    logs: &RingBuffer<SceneLogLine>,
+    label: Option<SceneLabel>,
+    since: u64,
+    min: Level,
+    keep: usize,
+    max_bytes: Option<usize>,
+) -> SceneLines {
+    let oldest = logs.iter().next().map(|line| line.seq);
+    let mut matched = 0usize;
+    let mut copied_bytes = 0usize;
+    let mut selected = Vec::new();
+    for line in logs.iter().rev() {
+        if line.seq > since && scene_log_level(line.log.level) <= min {
+            matched += 1;
+            if selected.len() < keep && max_bytes.is_none_or(|limit| copied_bytes <= limit) {
+                let text = log_ring::copy_line_text(&line.log.message);
+                copied_bytes = copied_bytes.saturating_add(text.len());
+                selected.push(LogLine {
+                    seq: line.seq,
+                    level: scene_log_level(line.log.level),
+                    source: Source::Scene(label.clone()),
+                    time: line.log.timestamp,
+                    text,
+                });
+            }
+        }
+    }
+    selected.reverse();
+    SceneLines {
+        evicted: logs.missed() as u64,
+        oldest,
+        omitted: matched - selected.len(),
+        lines: selected,
+    }
 }
 
 fn scene_logs_cmd(
@@ -176,6 +242,30 @@ fn scene_logs_cmd(
     panel: Res<crate::panel::InspectionParcel>,
 ) {
     if let Some(Ok(cmd)) = input.take() {
+        let min = cmd.severity.unwrap_or(Level::TRACE);
+        let count = cmd.count.or(cmd.since.is_none().then_some(20));
+        let since = cmd.since.unwrap_or(0);
+        let keep = count.unwrap_or(usize::MAX);
+        let query = LogQuery {
+            client: cmd.client,
+            client_info: cmd.all_scenes && cmd.client,
+            since: cmd.since,
+            min,
+            count,
+            max_bytes: cmd.all_scenes.then_some(ALL_SCENES_MAX_BYTES),
+        };
+        if cmd.all_scenes {
+            let scenes = resolver
+                .scenes
+                .iter()
+                .map(|(entity, ctx)| {
+                    let label = scene_label(ctx, resolver.super_user.contains(entity));
+                    collect_scene_lines(&ctx.logs, Some(label), since, min, keep, query.max_bytes)
+                })
+                .collect();
+            input.reply_ok(log_ring::read_many(scenes, &query).render());
+            return;
+        }
         let target = if cmd.panel {
             panel.resolve(&resolver).and_then(|root| {
                 resolver
@@ -189,26 +279,40 @@ fn scene_logs_cmd(
         match target {
             Err(e) => input.reply_failed(e),
             Ok((_, ctx)) => {
-                let (missed, entries, _) = ctx.logs.read();
-                let entries: Vec<_> = entries.into_iter().rev().take(cmd.count).rev().collect();
-                if entries.is_empty() {
-                    input.reply_ok("(no logs)");
-                    return;
-                }
-                let mut out = String::new();
-                if missed > 0 {
-                    out.push_str(&format!("(+{missed} older entries not retained)\n"));
-                }
-                for entry in &entries {
-                    out.push_str(&format!(
-                        "[{:.2}] {:?}: {}\n",
-                        entry.timestamp, entry.level, entry.message
-                    ));
-                }
-                input.reply_ok(out.trim_end());
+                let scene = collect_scene_lines(&ctx.logs, None, since, min, keep, query.max_bytes);
+                input.reply_ok(log_ring::read(scene, &query).render());
             }
         }
     }
+}
+
+fn scene_log_level(level: SceneLogLevel) -> Level {
+    match level {
+        SceneLogLevel::Log => Level::INFO,
+        SceneLogLevel::SceneError | SceneLogLevel::SystemError => Level::ERROR,
+    }
+}
+
+fn scene_label(ctx: &RendererSceneContext, super_user: bool) -> SceneLabel {
+    let title = ctx.title.trim();
+    let raw = if super_user {
+        if title.is_empty() {
+            "bridge".to_owned()
+        } else {
+            format!("bridge:{title}")
+        }
+    } else if ctx.is_portable {
+        if title.is_empty() {
+            "portable".to_owned()
+        } else {
+            format!("portable:{title}")
+        }
+    } else if title.is_empty() {
+        format!("{},{}", ctx.base.x, ctx.base.y)
+    } else {
+        format!("{title} ({},{})", ctx.base.x, ctx.base.y)
+    };
+    SceneLabel::new(&raw)
 }
 
 // --- /scene_entities ---
@@ -972,5 +1076,42 @@ mod tests {
         assert_eq!(root["ExplorerItemPurchaseResult"][0]["urn"], "urn:item");
         assert_eq!(root["ExplorerItemPurchaseResult"][0]["requestId"], 7);
         assert!(root.get("1222").is_none());
+    }
+
+    #[test]
+    fn collect_scene_lines_cuts_lines_and_stops_copying_past_max_bytes() {
+        let mut ring: RingBuffer<SceneLogLine> = RingBuffer::new(1000, 100);
+        let huge = "a".repeat(8 * 1024);
+        for seq in 1..=1000u64 {
+            ring.send(SceneLogLine {
+                seq,
+                log: dcl_types::SceneLogMessage {
+                    timestamp: seq as f64,
+                    level: SceneLogLevel::Log,
+                    message: huge.clone(),
+                },
+            });
+        }
+
+        let collected = collect_scene_lines(
+            &ring,
+            Some(SceneLabel::new("chatty (0,0)")),
+            0,
+            Level::INFO,
+            1000,
+            Some(ALL_SCENES_MAX_BYTES),
+        );
+
+        let max_copied_line = log_ring::MAX_LINE_BYTES + '…'.len_utf8();
+        assert!(collected
+            .lines
+            .iter()
+            .all(|line| line.text.len() == max_copied_line && line.text.ends_with('…')));
+        // 128 lines * 4099 bytes = 524,672 > 524,288 (512 KiB), so copying stops at 128 lines.
+        assert_eq!(collected.lines.len(), 128);
+        assert_eq!(collected.omitted, 1000 - 128);
+        assert_eq!(collected.oldest, Some(1));
+        assert_eq!(collected.lines.first().unwrap().seq, 873);
+        assert_eq!(collected.lines.last().unwrap().seq, 1000);
     }
 }

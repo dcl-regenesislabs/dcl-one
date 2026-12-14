@@ -42,6 +42,15 @@
   background: color-mix(in srgb, var(--brand) 16%, transparent);
 }
 
+.RendererFormGroup {
+  gap: 4px;
+}
+
+.RendererHint {
+  margin-left: 44px;
+  max-width: 480px;
+}
+
 .PreviewOptionsFormGroup {
   gap: 4px;
 }

@@ -1,0 +1,71 @@
+.host {
+  position: fixed;
+  right: calc(10px * var(--ui-scale, 1));
+  bottom: calc(10px * var(--ui-scale, 1));
+  z-index: var(--z-popup);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+  /* The limits are divided by the scale because the transform below shrinks the box after layout. */
+  max-width: calc((100vw - 20px * var(--ui-scale, 1)) / var(--ui-scale, 1));
+  max-height: calc((100vh - 20px * var(--ui-scale, 1)) / var(--ui-scale, 1));
+  overflow: hidden;
+  transform: scale(var(--ui-scale, 1));
+  transform-origin: bottom right;
+  pointer-events: none;
+}
+.pill {
+  display: flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.avatar {
+  flex: none;
+  margin-right: 8px;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag {
+  flex: none;
+  margin-left: 1px;
+  color: var(--photo-tag);
+  font-weight: var(--fw-regular);
+}
+.mark {
+  flex: none;
+  margin-left: 2px;
+}
+.official {
+  display: inline-flex;
+  flex: none;
+  margin-left: 4px;
+}
+.text {
+  flex: none;
+  margin-left: 9px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pill {
+    animation: fadeIn var(--dur-mid) ease-out;
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}

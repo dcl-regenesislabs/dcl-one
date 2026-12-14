@@ -21,6 +21,8 @@ type NavProfileCopy = {
     switchAccount: string;
   };
   walletNetwork: string;
+  /** The header MANA balances' tooltips, naming the currency and its network. */
+  manaTips: { ethereum: string; polygon: string };
 };
 
 export const navProfileCopy = {
@@ -44,6 +46,7 @@ export const navProfileCopy = {
       switchAccount: "Switch account",
     },
     walletNetwork: "Wallet network",
+    manaTips: { ethereum: "MANA on Ethereum", polygon: "MANA on Polygon" },
   },
   es: {
     labels: {
@@ -65,6 +68,7 @@ export const navProfileCopy = {
       switchAccount: "Cambiar de cuenta",
     },
     walletNetwork: "Red de la billetera",
+    manaTips: { ethereum: "MANA en Ethereum", polygon: "MANA en Polygon" },
   },
   fr: {
     labels: {
@@ -86,6 +90,7 @@ export const navProfileCopy = {
       switchAccount: "Changer de compte",
     },
     walletNetwork: "Réseau du portefeuille",
+    manaTips: { ethereum: "MANA sur Ethereum", polygon: "MANA sur Polygon" },
   },
   zh: {
     labels: {
@@ -107,6 +112,7 @@ export const navProfileCopy = {
       switchAccount: "切换账户",
     },
     walletNetwork: "钱包网络",
+    manaTips: { ethereum: "Ethereum 上的 MANA", polygon: "Polygon 上的 MANA" },
   },
   ko: {
     labels: {
@@ -128,6 +134,7 @@ export const navProfileCopy = {
       switchAccount: "계정 전환",
     },
     walletNetwork: "지갑 네트워크",
+    manaTips: { ethereum: "Ethereum의 MANA", polygon: "Polygon의 MANA" },
   },
   ja: {
     labels: {
@@ -149,5 +156,6 @@ export const navProfileCopy = {
       switchAccount: "アカウントを切り替える",
     },
     walletNetwork: "ウォレットネットワーク",
+    manaTips: { ethereum: "Ethereum の MANA", polygon: "Polygon の MANA" },
   },
 } satisfies Record<SitesLocale, NavProfileCopy>;

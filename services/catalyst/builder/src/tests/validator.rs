@@ -24,8 +24,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, FakeOracle, FakeRegistry, OWNER_KEY, address, call, contents_of, registry_index,
-    save_collection, saved_item, temp_storage, unique, upload,
+    FakeCommittee, FakeOracle, FakeRegistry, OWNER_KEY, address, call, contents_of,
+    index_without_subgraphs, save_collection, saved_item, temp_storage, unique, upload,
 };
 use crate::shared::validator_signature::{SIGNATURE_HEADER, TIMESTAMP_HEADER, sign};
 
@@ -182,7 +182,7 @@ pub(super) async fn node_over(pool: PgPool, options: Options) -> Node {
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         storage.clone(),
-        Some(registry_index(&options.committee, &options.registry).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: options.writes,
             polygon_rpc_url: Some(oracle.url().await),
@@ -207,7 +207,10 @@ pub(super) async fn node_over(pool: PgPool, options: Options) -> Node {
         },
     )
     .await;
-    let app = options.registry.published(&pool, app);
+    options.committee.publish(&pool).await;
+    let app = options
+        .committee
+        .published(&pool, options.registry.published(&pool, app));
     Node {
         pool,
         storage,
@@ -1597,7 +1600,16 @@ async fn unclaimed_requests_expire_after_seven_days_and_settled_ones_are_deleted
     set_clock(settled + Duration::days(30) - Duration::milliseconds(1));
     sweep(&node).await;
     assert_eq!(requests(&node.pool, id).await.len(), 1);
+    // A restored database can hold many already settled requests. Each pass
+    // prunes a bounded batch and a later pass completes the backlog.
+    sqlx::query("INSERT INTO builder.validation_requests (id,collection_id,trigger,item_ids,created_at,settled_at,outcome)
+        SELECT gen_random_uuid(),collection_id,trigger,item_ids,created_at,settled_at,outcome
+        FROM builder.validation_requests CROSS JOIN generate_series(1,1000)
+        WHERE collection_id=$1 AND settled_at IS NOT NULL")
+        .bind(id).execute(&node.pool).await.unwrap();
     set_clock(settled + Duration::days(30));
+    sweep(&node).await;
+    assert_eq!(requests(&node.pool, id).await.len(), 1);
     sweep(&node).await;
     assert_eq!(
         requests(&node.pool, id).await,

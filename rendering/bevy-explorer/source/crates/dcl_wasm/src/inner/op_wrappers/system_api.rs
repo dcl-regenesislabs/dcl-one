@@ -205,6 +205,14 @@ pub async fn op_get_official_wallets(state: &WorkerContext) -> Result<JsValue, W
 }
 
 #[wasm_bindgen]
+pub async fn op_get_feature_flags(
+    state: &WorkerContext,
+    names: Vec<String>,
+) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_get_feature_flags(state.rc(), names).await)
+}
+
+#[wasm_bindgen]
 pub async fn op_get_welcome(state: &WorkerContext) -> Result<JsValue, WasmError> {
     serde_result!(dcl_js::system_api::op_get_welcome(state.rc()).await)
 }
@@ -324,8 +332,16 @@ pub fn op_send_chat_reaction(
     message_id: String,
     emoji: String,
     remove: bool,
+    participation: i32,
 ) {
-    dcl_js::system_api::op_send_chat_reaction(state.rc(), channel, message_id, emoji, remove)
+    dcl_js::system_api::op_send_chat_reaction(
+        state.rc(),
+        channel,
+        message_id,
+        emoji,
+        remove,
+        participation,
+    )
 }
 
 #[wasm_bindgen]
@@ -611,6 +627,24 @@ pub async fn op_read_platform_ban_stream(
     rid: u32,
 ) -> Result<JsValue, WasmError> {
     serde_result!(dcl_js::system_api::op_read_platform_ban_stream(state.rc(), rid).await)
+}
+
+#[wasm_bindgen]
+pub async fn op_check_platform_ban(state: &WorkerContext) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_check_platform_ban(state.rc()).await)
+}
+
+#[wasm_bindgen]
+pub async fn op_get_scene_ban_stream(state: &WorkerContext) -> u32 {
+    dcl_js::system_api::op_get_scene_ban_stream(state.rc()).await
+}
+
+#[wasm_bindgen]
+pub async fn op_read_scene_ban_stream(
+    state: &WorkerContext,
+    rid: u32,
+) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_read_scene_ban_stream(state.rc(), rid).await)
 }
 
 #[wasm_bindgen]

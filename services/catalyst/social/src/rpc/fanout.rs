@@ -9,7 +9,8 @@ use futures::StreamExt;
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 pub(crate) const MAX_BYTES: usize = 64 * 1024 - SOCIAL_EVENTS_SUBJECT.len();
@@ -63,6 +64,8 @@ pub(crate) enum Event {
     Reference {
         event_id: Uuid,
     },
+    /// A replica restored its Social subscription. Peers check their open private streams.
+    PrivateRingCatchUp {},
 }
 
 #[derive(Serialize, Deserialize)]
@@ -236,7 +239,9 @@ impl Event {
             Self::FriendshipAccepted { actor, friend } => {
                 address(actor) && address(friend) && actor != friend
             }
-            Self::CommunityDeleted { .. } | Self::Reference { .. } => true,
+            Self::CommunityDeleted { .. }
+            | Self::Reference { .. }
+            | Self::PrivateRingCatchUp {} => true,
         }
     }
     pub(crate) fn encode(&self, source: Uuid) -> Option<Vec<u8>> {
@@ -337,6 +342,9 @@ impl Event {
         }
         match self {
             Self::Target { .. } => unreachable!("target delivered synchronously"),
+            Self::PrivateRingCatchUp {} => {
+                unreachable!("catch-up signalled in the broker callback")
+            }
             Self::CommunityVoice {
                 scope,
                 exclude,
@@ -397,6 +405,38 @@ impl Event {
     }
 }
 
+pub(super) async fn wait_for_ready(bus: &dyn NatsBus) {
+    let mut delay = Duration::from_millis(10);
+    while !bus.is_ready() {
+        tokio::time::sleep(delay).await;
+        delay = delay.saturating_mul(2).min(Duration::from_secs(1));
+    }
+}
+
+async fn announce_private_ring_catch_up(bus: &dyn NatsBus, source: Uuid) {
+    use crate::comms::gatekeeper::bus::PublishOutcome;
+    let bytes = Event::PrivateRingCatchUp {}
+        .encode(source)
+        .expect("fixed catch-up envelope");
+    let mut retried_local_rejection = false;
+    loop {
+        wait_for_ready(bus).await;
+        match bus.publish(SOCIAL_EVENTS_SUBJECT, bytes.clone()).await {
+            PublishOutcome::Submitted => return,
+            // A revision can invalidate readiness between the check and submission.
+            PublishOutcome::NoConnection => {}
+            // A locally rejected hint cannot have started a peer scan.
+            PublishOutcome::Failed if !retried_local_rejection => retried_local_rejection = true,
+            PublishOutcome::Failed | PublishOutcome::Unconfirmed => {
+                dcl_metrics::counter!("social_event_delivery_dropped", "reason" => "bus")
+                    .increment(1);
+                return;
+            }
+        }
+        tokio::time::sleep(super::private_rings::CATCH_UP_COOLDOWN).await;
+    }
+}
+
 impl State {
     /// Every serve consumes the same subject without a queue group. The connection is comms'
     /// existing link; social owns only these bounded application queues and local delivery.
@@ -405,19 +445,31 @@ impl State {
         if admission.is_some() {
             return;
         }
+        if bus.is_enabled() {
+            self.ctx
+                .pubsub()
+                .enable_ring_recovery(self.ctx.db().pool().options().get_max_connections());
+        }
         let (outbound, mut outgoing) = mpsc::channel::<Event>(OUTBOUND_QUEUE);
         self.ctx.pubsub().attach_outbound(outbound);
         let (incoming, inbound) = mpsc::channel::<Event>(INBOUND_QUEUE);
         let source = Uuid::new_v4();
         let target_context = self.ctx.clone();
-        let subscription = bus.subscribe(SOCIAL_EVENTS_SUBJECT, None, Arc::new(move |_, payload| {
+        let restored = Arc::new(Notify::new());
+        let catch_up = Arc::new(Notify::new());
+        let peer_catch_up = catch_up.clone();
+        let subscription = bus.subscribe_with_restore(SOCIAL_EVENTS_SUBJECT, None, Arc::new(move |_, payload| {
             if let Some(event) = Event::decode(payload, source) {
+                if matches!(event, Event::PrivateRingCatchUp {}) {
+                    peer_catch_up.notify_one();
+                    return;
+                }
                 if event.deliver_target(&target_context) { return; }
                 if incoming.try_send(event).is_err() {
                     dcl_metrics::counter!("social_event_delivery_dropped", "reason" => "inbound_queue").increment(1);
                 }
             }
-        }));
+        }), restored.clone());
         // Register first: readiness covers the revision containing Social's subject.
         let first_ready = Arc::new(std::sync::atomic::AtomicBool::new(!bus.is_enabled()));
         *admission = Some(first_ready.clone());
@@ -435,11 +487,7 @@ impl State {
         jobs.spawn("social-event-fanout", move |job| async move {
             let _subscription = subscription;
             let initial_readiness = async {
-                let mut delay = std::time::Duration::from_millis(10);
-                while !bus.is_ready() {
-                    tokio::time::sleep(delay).await;
-                    delay = delay.saturating_mul(2).min(std::time::Duration::from_secs(1));
-                }
+                wait_for_ready(bus.as_ref()).await;
                 first_ready.store(true, std::sync::atomic::Ordering::Release);
                 // A later outage retains the source's transient pub/sub behavior.
                 std::future::pending::<()>().await;
@@ -459,6 +507,18 @@ impl State {
                     }
                 }
             };
+            let announce_restore = async {
+                loop {
+                    restored.notified().await;
+                    catch_up.notify_one();
+                    // Even a replica with no private subscribers can be the caller's publisher.
+                    let _ = tokio::time::timeout(
+                        super::private_rings::recovery_window(&context),
+                        announce_private_ring_catch_up(bus.as_ref(), source),
+                    ).await;
+                    tokio::time::sleep(super::private_rings::CATCH_UP_COOLDOWN).await;
+                }
+            };
             let deliver = futures::stream::unfold(inbound, |mut receiver| async move {
                 receiver.recv().await.map(|event| (event, receiver))
             }).for_each_concurrent(concurrency, |event| {
@@ -469,11 +529,22 @@ impl State {
                     }
                 }
             });
-            tokio::select! { _ = job.cancel.cancelled() => {}, _ = publish => {}, _ = deliver => {}, _ = initial_readiness => {} }
+            tokio::select! {
+                _ = job.cancel.cancelled() => {},
+                _ = publish => {},
+                _ = deliver => {},
+                _ = initial_readiness => {},
+                _ = announce_restore => {},
+                _ = super::private_rings::reconcile(&context, bus.as_ref(), &catch_up) => {},
+            }
             Ok(())
         });
     }
 }
+
+#[cfg(test)]
+#[path = "tests/private_ring_hint.rs"]
+mod private_ring_hint;
 
 #[cfg(test)]
 mod tests {

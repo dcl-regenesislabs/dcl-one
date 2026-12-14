@@ -112,6 +112,36 @@ CREATE TABLE explore_api.auth_requests (
 
 CREATE INDEX auth_requests_expiration_idx ON explore_api.auth_requests (expiration);
 
+-- The one relayed call of an approval request whose call goes through the
+-- node's transactions relay: of the posts for one request, from any device,
+-- only the one that takes this row is ever submitted. The relay writes it
+-- through catalyst-shared's auth_relays; the auth API reads it. It goes with
+-- its request, which the auth API's sweep and eviction keep while it has this
+-- row, until an hour past the later of its expiry and in_flight_until
+-- (DATABASE.md, "Auth API relay state workload").
+CREATE TABLE explore_api.auth_request_relays (
+    request_id text PRIMARY KEY
+        REFERENCES explore_api.auth_requests (request_id) ON DELETE CASCADE,
+    -- keccak256 of the signed call: its sender, contract and calldata.
+    call_hash text NOT NULL,
+    -- keccak256 of the call the request reviewed (its contract and inner
+    -- call): a later post is answered only for the same call.
+    reviewed_call text NOT NULL,
+    -- What the relay verified the call's signature against (its own
+    -- encoding), to authenticate a later post without the chain's state.
+    verified_as text NOT NULL,
+    -- The relay session that took it: only that session settles it.
+    token text NOT NULL,
+    state text NOT NULL CHECK (state IN ('in_flight', 'sent', 'unknown')),
+    tx_hash text,
+    -- When the claim was taken, for diagnosis: nothing reads it.
+    claimed_at timestamp without time zone NOT NULL,
+    -- Past it, a claim still in flight reads as unknown: the session that
+    -- took it can no longer be sending.
+    in_flight_until timestamp without time zone NOT NULL,
+    CHECK ((state = 'sent') = (tx_hash IS NOT NULL))
+);
+
 -- A signed identity parked for one pickup within an hour; the pickup deletes
 -- the row. It holds an ephemeral private key, never logged: like every row it
 -- reaches the WAL, the replicas and the backups (DATABASE.md, "Auth API relay
@@ -152,36 +182,6 @@ CREATE TABLE explore_api.magic_deletion_attempts (
 
 CREATE INDEX magic_deletion_attempts_requested_idx ON explore_api.magic_deletion_attempts (requested_at);
 
--- POST /onboarding/checkpoint: one row per (user, checkpoint 1-7), the
--- auth server's onboarding_checkpoints. reached_at is the first `reached`
--- and never moves; completed_at is set once (by `completed`, or by reaching
--- the next checkpoint). id is the insertion order: the order of
--- GET /onboarding/pending-nudges and the tie-break of a wallet's resolution.
--- Rows older than the retention (DATABASE.md, "Onboarding checkpoints
--- workload") are deleted by the writers in small batches.
-CREATE TABLE explore_api.onboarding_checkpoints (
-    id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-    user_id text NOT NULL CHECK (char_length(user_id) BETWEEN 1 AND 255),
-    checkpoint smallint NOT NULL CHECK (checkpoint BETWEEN 1 AND 7),
-    email text CHECK (char_length(email) <= 255),
-    wallet text CHECK (char_length(wallet) <= 255 AND wallet = lower(wallet)),
-    reached_at timestamp with time zone NOT NULL,
-    completed_at timestamp with time zone,
-    metadata jsonb CHECK (jsonb_typeof(metadata) = 'object'),
-    CONSTRAINT onboarding_checkpoints_user_checkpoint_key UNIQUE (user_id, checkpoint)
-);
-
--- A wallet-identified checkpoint resolves to the lowest checkpoint (then the
--- oldest row) bound to that wallet with an email.
-CREATE INDEX onboarding_checkpoints_wallet_idx
-    ON explore_api.onboarding_checkpoints (wallet, checkpoint, id)
-    WHERE wallet IS NOT NULL AND email IS NOT NULL;
-
--- The nudge candidates: open rows with an email, by age.
-CREATE INDEX onboarding_checkpoints_pending_idx
-    ON explore_api.onboarding_checkpoints (reached_at)
-    WHERE email IS NOT NULL AND completed_at IS NULL;
-
 -- Sites' phone pairing sessions (/auth/pair, /internal/pair), shared by every
 -- Sites replica: written and read only by apps/sites
 -- (src/data/lib/auth/pair-store.server.ts). A row lives five minutes; the
@@ -199,3 +199,55 @@ CREATE TABLE explore_api.pair_sessions (
     completed_signature text,
     CHECK ((completed_signer IS NULL) = (completed_signature IS NULL))
 );
+
+CREATE TRIGGER feature_flags_projection_insert
+    AFTER INSERT ON explore_api.feature_flags REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,document');
+CREATE TRIGGER feature_flags_projection_update
+    AFTER UPDATE ON explore_api.feature_flags REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,document');
+CREATE TRIGGER feature_flags_projection_delete
+    AFTER DELETE ON explore_api.feature_flags REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,document');
+CREATE TRIGGER feature_flags_projection_truncate
+    AFTER TRUNCATE ON explore_api.feature_flags
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,document');
+
+CREATE TRIGGER feature_flags_local_projection_insert
+    AFTER INSERT ON explore_api.feature_flags_local REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,name,value');
+CREATE TRIGGER feature_flags_local_projection_update
+    AFTER UPDATE ON explore_api.feature_flags_local REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,name,value');
+CREATE TRIGGER feature_flags_local_projection_delete
+    AFTER DELETE ON explore_api.feature_flags_local REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,name,value');
+CREATE TRIGGER feature_flags_local_projection_truncate
+    AFTER TRUNCATE ON explore_api.feature_flags_local
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('flags', 'app,name,value');
+
+CREATE TRIGGER denylist_users_projection_insert
+    AFTER INSERT ON explore_api.denylist_users REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,wallet_raw');
+CREATE TRIGGER denylist_users_projection_update
+    AFTER UPDATE ON explore_api.denylist_users REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,wallet_raw');
+CREATE TRIGGER denylist_users_projection_delete
+    AFTER DELETE ON explore_api.denylist_users REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,wallet_raw');
+CREATE TRIGGER denylist_users_projection_truncate
+    AFTER TRUNCATE ON explore_api.denylist_users
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,wallet_raw');
+
+CREATE TRIGGER denylist_users_local_projection_insert
+    AFTER INSERT ON explore_api.denylist_users_local REFERENCING NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,present');
+CREATE TRIGGER denylist_users_local_projection_update
+    AFTER UPDATE ON explore_api.denylist_users_local REFERENCING OLD TABLE AS changed_old NEW TABLE AS changed_new
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,present');
+CREATE TRIGGER denylist_users_local_projection_delete
+    AFTER DELETE ON explore_api.denylist_users_local REFERENCING OLD TABLE AS changed_old
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,present');
+CREATE TRIGGER denylist_users_local_projection_truncate
+    AFTER TRUNCATE ON explore_api.denylist_users_local
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.advance_projection_revision('explorer-denylist', 'wallet,present');

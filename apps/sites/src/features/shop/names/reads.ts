@@ -19,6 +19,6 @@ export function listsTransport(fetchImpl: typeof fetch = (...a) => fetch(...a)):
 }
 
 /** The banned-names list from this host's node, lowercased. */
-export function readBannedNames(signal?: AbortSignal): Promise<string[]> {
-  return fetchBannedNames({ base: catalystBase(), transport: listsTransport(), signal });
+export function readBannedNames(signal?: AbortSignal, { strict = false }: { strict?: boolean } = {}): Promise<string[]> {
+  return fetchBannedNames({ base: catalystBase(), transport: listsTransport(), signal, strict });
 }

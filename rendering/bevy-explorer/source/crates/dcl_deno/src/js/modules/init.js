@@ -158,6 +158,12 @@ const console = {
 globalThis.require = require;
 globalThis.console = console;
 globalThis.self = {};
+// A browser has `FormData`, and a library written for more than browsers writes its own where
+// there is none, to Node's name for the global object (`global.FormData = class {}`), which a
+// scene does not have. An empty class is what such a library would have made. There is no
+// `global`: an SDK 6 scene's module loader puts `define` on one when it finds it, and its
+// modules look for it on `self`, which is where the loader puts it otherwise.
+globalThis.FormData = class FormData {};
 
 // The deno_web and deno_fetch scripts load lazily; everything the scene uses is loaded here,
 // before `sealRealm` removes the internals they read.

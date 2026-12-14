@@ -1,0 +1,51 @@
+{
+  "events": {
+    "credits_topup_opened": { "fields": ["source"] },
+    "Shop Started Buy Credits": { "fields": ["source", "pack_usd", "credits", "provider"] },
+    "Shop Redirected To Stripe": { "fields": ["pack_usd", "credits"] },
+    "Shop Completed Buy Credits": { "fields": ["pack_usd", "credits", "provider"] },
+    "Shop Buy Credits Pending": { "fields": ["step", "pack_usd"] },
+    "Shop Buy Credits Failed": { "fields": ["step", "error_code", "pack_usd"] },
+    "Shop Buy Credits Cancelled": { "fields": ["pack_usd", "credits", "provider", "mode"] },
+    "credits_topup_retry_clicked": { "fields": ["pack_usd"] },
+    "credits_topup_packs_load_failed": { "fields": ["reason"] },
+    "Shop Started Checkout": { "fields": ["source", "checkout_source", "cart_size", "has_sufficient_credits"] },
+    "Shop Buy Credits Prompted": { "fields": ["from"] },
+    "Shop Started Purchase": { "fields": ["payment_type"] },
+    "Shop Completed Purchase": { "fields": ["items_count", "payment_type", "partial", "no_crypto_step", "duration_sec"] },
+    "Shop Purchase Failed": { "fields": ["step", "payment_type", "cart_size"] },
+    "Shop Purchase Cancelled": { "fields": ["stage", "step", "cart_size", "payment_type"] },
+    "credits_purchase_nav_clicked": { "fields": ["destination", "stage"] },
+    "credits_purchase_retry_clicked": { "fields": ["checkout_source"] },
+    "credits_buy_fallback_web": { "fields": ["source", "reason"], "page_only": true },
+    "donation_started": { "fields": [], "omit_platform": true },
+    "donation_ended": { "fields": ["outcome", "success"], "omit_platform": true }
+  },
+  "fields": {
+    "pack_usd": { "type": "number", "nullable": true },
+    "credits": { "type": "number" },
+    "items_count": { "type": "number" },
+    "cart_size": { "type": "number" },
+    "duration_sec": { "type": "number" },
+    "has_sufficient_credits": { "type": "boolean" },
+    "partial": { "type": "boolean" },
+    "no_crypto_step": { "type": "boolean" },
+    "success": { "type": "boolean" },
+    "error_code": {
+      "type": "label",
+      "http_code": true,
+      "values": ["checkout_failed", "invalid_redirect", "abandoned", "initiated", "grant_failed", "payment_failed", "order_failed", "order_missing"]
+    },
+    "source": { "type": "label", "values": ["hud", "checkout", "cart_checkout", "in_world", "shop"] },
+    "provider": { "type": "label", "values": ["stripe"] },
+    "step": { "type": "label", "values": ["checkout", "payment", "grant", "poll_timeout", "purchase"] },
+    "mode": { "type": "label", "values": ["background_handoff"] },
+    "reason": { "type": "label", "values": ["request_failed", "empty_response", "checkout_unavailable"] },
+    "checkout_source": { "type": "label", "values": ["cart"] },
+    "from": { "type": "label", "values": ["checkout", "cart_checkout"] },
+    "payment_type": { "type": "label", "nullable": true, "values": ["credits", "mana", "credits_and_mana"] },
+    "stage": { "type": "label", "values": ["checkout", "purchase", "insufficient_funds", "success"] },
+    "destination": { "type": "label", "values": ["get_credits", "backpack"] },
+    "outcome": { "type": "label", "values": ["sent", "failed", "unknown", "cancelled"] }
+  }
+}

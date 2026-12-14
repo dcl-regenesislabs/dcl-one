@@ -1,6 +1,6 @@
 use crate::scene::Project;
 use anyhow::{Context, Result};
-pub use dcl_scene_authoring::compact_loader;
+pub use dcl_scene_authoring::{SMART_REGISTRY_KEYS, compact_loader};
 use std::path::{Path, PathBuf};
 
 const LOADER_TEMPLATE: &str = include_str!("templates/split-loader.js");
@@ -65,19 +65,6 @@ const REGISTRY_KEYS: &[&str] = &[
     "~sdk/script-utils",
 ];
 
-/// What the *smart-item* chunk publishes, on top of the core registry.
-///
-/// `~sdk/script-utils` is deliberately in both lists. The core chunk carries
-/// the no-op stub (`_initializeScripts` does nothing); the smart chunk carries
-/// the real `runScripts` runtime and must shadow it. That shadowing is what the
-/// loader's later-chunk-wins overlay exists for — without it a smart-item scene
-/// loads the smart chunk and still never runs a script.
-const SMART_REGISTRY_KEYS: &[&str] = &[
-    "@dcl/asset-packs",
-    "@dcl/asset-packs/dist/scene-entrypoint",
-    "~sdk/script-utils",
-];
-
 /// Wildcards for everything the *core* chunk owns. Broader than the registry on
 /// purpose (design section 4): a specifier that matches here but is not a
 /// registry key fails loudly in the loader instead of being silently inlined
@@ -137,11 +124,29 @@ pub fn core_registry_keys(project: &Project) -> Vec<&'static str> {
 /// The keys of the single mono SDK chunk built from source — the npm flow,
 /// where `@dcl/asset-packs` is in the scene's own `node_modules` and lands in
 /// the same chunk as the SDK.
-pub fn registry_keys(project: &Project) -> Vec<&'static str> {
+///
+/// The extra `@dcl/asset-packs/dist/*` script modules (admin-toolkit UI,
+/// triggers, events, …) are added only when `include_script_modules` is true
+/// (a scene with composite scripts), so scriptless npm-flow scenes keep their
+/// smaller SDK chunk size.
+pub fn registry_keys(project: &Project, include_script_modules: bool) -> Vec<&'static str> {
     let mut keys = core_registry_keys(project);
-    if has_asset_packs(project) {
-        keys.push("@dcl/asset-packs");
-        keys.push("@dcl/asset-packs/dist/scene-entrypoint");
+    let packs = project
+        .node_module("@dcl/asset-packs")
+        .or_else(|| project.node_module("@dcl/inspector/node_modules/@dcl/asset-packs"));
+    if let Some(packs) = packs {
+        if include_script_modules {
+            // An older `@dcl/asset-packs` has fewer of these modules.
+            keys.extend(SMART_REGISTRY_KEYS.iter().copied().filter(|key| {
+                key.strip_prefix("@dcl/asset-packs").is_some_and(|module| {
+                    let module = packs.join(module.trim_start_matches('/'));
+                    module.is_dir() || module.with_extension("js").is_file()
+                })
+            }));
+        } else {
+            keys.push("@dcl/asset-packs");
+            keys.push("@dcl/asset-packs/dist/scene-entrypoint");
+        }
     }
     keys
 }
@@ -167,13 +172,16 @@ pub fn smart_externals() -> Vec<String> {
         .collect()
 }
 
-pub fn write_generated(project: &Project, dir: &Path) -> Result<()> {
+pub fn write_generated(project: &Project, dir: &Path, include_script_modules: bool) -> Result<()> {
     let slot = dir.join("composite-slot.js");
     std::fs::write(&slot, "export const compositeFromLoader = {}\n")
         .with_context(|| format!("writing {}", slot.display()))?;
     let entry = dir.join("sdk-runtime-entry.js");
-    std::fs::write(&entry, registry_module(&registry_keys(project)))
-        .with_context(|| format!("writing {}", entry.display()))?;
+    std::fs::write(
+        &entry,
+        registry_module(&registry_keys(project, include_script_modules)),
+    )
+    .with_context(|| format!("writing {}", entry.display()))?;
     Ok(())
 }
 
@@ -299,7 +307,7 @@ pub struct Loader {
 }
 
 impl Loader {
-    pub fn write(&self) -> Result<()> {
+    pub fn render(&self) -> String {
         let stub = loader_stub(
             &self.paths.sdk,
             self.smart_installed.then_some(self.paths.smart.as_str()),
@@ -308,9 +316,13 @@ impl Loader {
             self.mp,
         );
         match self.compact {
-            true => write_loader_stub(&self.outfile, &compact_loader(&stub))?,
-            false => write_loader_stub(&self.outfile, &stub)?,
+            true => compact_loader(&stub),
+            false => stub,
         }
+    }
+
+    pub fn write(&self) -> Result<()> {
+        write_loader_stub(&self.outfile, &self.render())?;
         tracing::info!("loader stub saved {}", self.outfile.display());
         Ok(())
     }
@@ -429,6 +441,71 @@ mod tests {
         assert!(current.contains(&"@dcl/sdk/network/events"));
         assert!(current.contains(&"@dcl/sdk/server"));
         assert!(current.contains(&"@dcl/sdk/cast"));
+    }
+
+    #[test]
+    fn an_older_asset_packs_publishes_only_the_modules_it_has() {
+        let dir = crate::scene::Tmp::new("split-packs-modules");
+        for module in ["events.js", "admin-toolkit-ui/index.js"] {
+            dir.write(&format!("node_modules/@dcl/asset-packs/dist/{module}"), "");
+        }
+        let project = Project {
+            root: dir.0.clone(),
+            scene_json: serde_json::json!({}),
+        };
+        let mut with_scripts = registry_keys(&project, true);
+        with_scripts.retain(|key| key.contains("asset-packs"));
+        assert_eq!(
+            with_scripts,
+            [
+                "@dcl/asset-packs",
+                "@dcl/asset-packs/dist/admin-toolkit-ui",
+                "@dcl/asset-packs/dist/events"
+            ]
+        );
+
+        let mut without_scripts = registry_keys(&project, false);
+        without_scripts.retain(|key| key.contains("asset-packs"));
+        assert_eq!(
+            without_scripts,
+            ["@dcl/asset-packs", "@dcl/asset-packs/dist/scene-entrypoint"],
+            "scriptless npm-flow scenes must not pull extra asset-packs script modules"
+        );
+    }
+
+    /// A module that a catalogue script imports and the smart chunk does not
+    /// publish stops the scene when it loads.
+    #[test]
+    fn the_catalogue_scripts_import_only_published_modules() {
+        let packs = concat!(
+            env!("DCL_ONE_ROOT"),
+            "/apps/creator-hub/packages/asset-packs/packs"
+        );
+        let mut imports = 0;
+        for entry in ignore::WalkBuilder::new(packs).build().flatten() {
+            let path = entry.path();
+            if !path.extension().is_some_and(|e| e == "ts" || e == "tsx") {
+                continue;
+            }
+            let code = std::fs::read_to_string(path).unwrap();
+            let modules =
+                [("from '", '\''), ("from \"", '"')]
+                    .into_iter()
+                    .flat_map(|(delim, quote)| {
+                        code.split(delim)
+                            .skip(1)
+                            .filter_map(move |rest| rest.split(quote).next())
+                    });
+            for module in modules.filter(|module| module.starts_with("@dcl/asset-packs")) {
+                imports += 1;
+                assert!(
+                    SMART_REGISTRY_KEYS.contains(&module),
+                    "{}: {module} is not a smart registry key",
+                    path.display()
+                );
+            }
+        }
+        assert!(imports > 0, "no script under {packs}");
     }
 
     #[test]

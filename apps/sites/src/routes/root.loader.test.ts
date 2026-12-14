@@ -5,6 +5,11 @@ import { markPublicResponse } from "@/core/lib/telemetry/session";
 
 import { loader } from "./root";
 
+const LAMBDAS = "http://127.0.0.1:5212/lambdas/";
+const nodeAbout = vi.hoisted(() => vi.fn());
+vi.mock("@/data/lib/catalyst/node-network.server", () => ({ nodeAbout }));
+beforeEach(() => nodeAbout.mockReset().mockResolvedValue({ networkId: 11155111, lambdasUrl: LAMBDAS }));
+
 afterEach(() => vi.unstubAllEnvs());
 
 const load = async () => {
@@ -33,35 +38,41 @@ it("hands the page no Pulse host when the deployment sets none", async () => {
   expect((await load()).pulseServer).toBe("");
 });
 
+it("hands the page the Intercom workspace the deployment sets, for the Create pages' help chat", async () => {
+  vi.stubEnv("INTERCOM_APP_ID", "app-example123");
+  expect((await load()).intercomAppId).toBe("app-example123");
+});
+
+it("hands the page no Intercom workspace when the deployment turned the chat off", async () => {
+  vi.stubEnv("INTERCOM_APP_ID", "");
+  expect((await load()).intercomAppId).toBe("");
+});
+
 describe("when the root loader reads the node's network", () => {
   const loadFrom = (url: string) => {
     const context = new RouterContextProvider();
     markPublicResponse(context);
     return loader({ request: new Request(url), params: {}, context } as never);
   };
-  let reads: string[];
 
-  beforeEach(() => {
-    reads = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        reads.push(String(input instanceof Request ? input.url : input));
-        return new Response(JSON.stringify({ configurations: { networkId: 11155111 } }), {
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
+  it("should neither ask the node nor hand a network to a page on a Decentraland host", async () => {
+    expect((await loadFrom("https://decentraland.org/create")).nodeNetworkId).toBeUndefined();
+    expect(nodeAbout).not.toHaveBeenCalled();
   });
-  afterEach(() => vi.unstubAllGlobals());
 
-  it.each(["https://decentraland.org/create", "http://localhost:5212/create", "http://127.0.0.1:5212/create"])(
-    "should neither ask the node nor hand a network to a page on %s",
+  it.each(["http://localhost:5212/create", "http://127.0.0.1:5212/create"])(
+    "should hand a page on %s the node's lambdas address, its token metadata base, and no network",
     async (url) => {
-      expect((await loadFrom(url)).nodeNetworkId).toBeUndefined();
-      expect(reads).toEqual([]);
+      const data = await loadFrom(url);
+      expect(data.nodeNetworkId).toBeUndefined();
+      expect(data.nodeLambdasUrl).toBe(LAMBDAS);
     },
   );
+
+  it("should hand a local page no lambdas address while its node is down, so the page falls back to its own base", async () => {
+    nodeAbout.mockResolvedValue(undefined);
+    expect((await loadFrom("http://127.0.0.1:5212/create")).nodeLambdasUrl).toBeUndefined();
+  });
 
   it.each([
     "https://dcl.dev/create",

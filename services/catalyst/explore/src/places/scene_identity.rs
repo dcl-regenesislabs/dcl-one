@@ -58,9 +58,16 @@ pub async fn assign(
         return Ok(None);
     }
     lock_worlds(conn, std::slice::from_ref(&world.to_string())).await?;
+    // A world can hold tens of thousands of active parcels, and this runs
+    // under the locks taken above, so its parcels are probed against this
+    // footprint as a hash semi-join. `FOR UPDATE` cannot take `DISTINCT`,
+    // hence `identity IN (…)`, bounded to the world's active rows on both
+    // sides so that a generic plan cannot read other worlds.
     let overlapped: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT identity FROM explore.world_scene_place \
-         WHERE world_name = $1 AND active AND parcels && $2::text[] ORDER BY identity FOR UPDATE",
+        "SELECT identity FROM explore.world_scene_place WHERE world_name = $1 AND active AND identity IN ( \
+           SELECT p.identity FROM explore.world_scene_place p CROSS JOIN LATERAL unnest(p.parcels) AS x(parcel) \
+           WHERE p.world_name = $1 AND p.active AND x.parcel IN (SELECT unnest($2::text[]))) \
+         ORDER BY identity FOR UPDATE",
     )
     .bind(world)
     .bind(parcels)
@@ -130,4 +137,93 @@ pub async fn retire_orphans(
     .execute(conn)
     .await?
     .rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A footprint overlaps an identity of its world when they share any
+    /// parcel, wherever it sits in either array and however often it repeats;
+    /// another world's identity and a retired one never count.
+    #[tokio::test]
+    async fn assign_overlaps_an_active_identity_of_its_world_on_any_shared_parcel() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let world = "overlap.dcl.eth";
+        let seed = |world: &'static str, parcels: &'static [&'static str], active: bool| {
+            let pool = pool.clone();
+            async move {
+                let identity = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO explore.world_scene_place (world_name, identity, parcels, entity_id, active) \
+                     VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(world)
+                .bind(identity)
+                .bind(parcels.iter().map(|p| p.to_string()).collect::<Vec<_>>())
+                .bind(active.then(|| format!("seed-{identity}")))
+                .bind(active)
+                .execute(&pool)
+                .await
+                .unwrap();
+                identity
+            }
+        };
+        // Shares only its last parcel with the first footprint below.
+        let a = seed(world, &["0,0", "0,1", "0,2", "0,9"], true).await;
+        let b = seed(world, &["5,5", "5,6"], true).await;
+        let elsewhere = seed("other.dcl.eth", &["0,9", "9,9", "7,7"], true).await;
+        let retired = seed(world, &["0,9", "9,9", "7,7"], false).await;
+        let active = |identity: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT active FROM explore.world_scene_place WHERE identity = $1",
+                )
+                .bind(identity)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let footprint =
+            |parcels: &[&str]| parcels.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+
+        // One overlapped (`a`, on its last parcel, named twice here): it is kept.
+        let mut tx = pool.begin().await.unwrap();
+        let kept = assign(&mut tx, world, "e1", &footprint(&["9,9", "0,9", "0,9"]))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(kept, Some(a));
+
+        // Two overlapped (`a` now on 9,9 and `b` on 5,6): a new identity, both retired.
+        let mut tx = pool.begin().await.unwrap();
+        let minted = assign(&mut tx, world, "e2", &footprint(&["5,6", "9,9"]))
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(minted != a && minted != b);
+        assert_eq!((active(a).await, active(b).await), (false, false));
+
+        // None of its world overlapped: a new identity.
+        let mut tx = pool.begin().await.unwrap();
+        let fresh = assign(&mut tx, world, "e3", &footprint(&["7,7"]))
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(![a, b, minted, elsewhere, retired].contains(&fresh));
+        assert_eq!(
+            (
+                active(elsewhere).await,
+                active(retired).await,
+                active(minted).await
+            ),
+            (true, false, true)
+        );
+    }
 }

@@ -20,8 +20,8 @@ import {
   type SubmissionClaim,
   type SubmissionOutcome,
 } from "./auth-relayed-submissions";
-import { RELAY_POST_DEADLINE_MS } from "./auth-request-relay";
-import type { ReadyRequest } from "./auth-request-recovery";
+import { awaitRelaySettled, RELAY_POST_DEADLINE_MS } from "./auth-request-relay";
+import type { ReadyRequest, RelayView } from "./auth-request-recovery";
 import type { TransactionRoute } from "./auth-request-route";
 import { failureCode } from "./auth-request-signer";
 import type { MetaTransactionError } from "@/data/lib/creators/chain/metaTransaction";
@@ -36,6 +36,8 @@ export type SubmissionPhase =
   | "unconfirmed"
   | "submitting_elsewhere"
   | "still_submitting"
+  | "relaying_elsewhere"
+  | "still_relaying_elsewhere"
   | "recovery_unavailable";
 
 // What the app is told when a relayed call went to the relayer and nothing says it wasn't sent.
@@ -106,12 +108,31 @@ export function useRelayedSubmission({
   // page shown earlier in this document claimed (`adopted`), whose outcome then decides what this page shows. The page
   // only subscribes to it: leaving the page leaves the owner to finish telling the app and to let go of the lock.
   const [owned, setOwned] = useState<{ owner: SubmissionOwner; adopted: boolean } | null>(null);
+  // The page shows an owner from the moment it claims: this holds its place until the effect below subscribes.
+  const claimedRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      claimedRef.current?.();
+      claimedRef.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (!owned) return;
     const { owner, adopted } = owned;
     const follow = (view: OwnerView) => {
       setDelivery(view.delivery === "delivered" ? "delivered" : view.delivery === "failed" ? "failed" : "delivering");
       if (!adopted) return;
+      // The page that claimed the request let go without an outcome: the request was answered elsewhere, or is looked up
+      // again (pending, or with another device's call at the node's relay).
+      if (view.abandoned === "answered") {
+        moveTo("fulfilled");
+        return;
+      }
+      if (view.abandoned) {
+        onLookAgain();
+        return;
+      }
       if (!view.settlement) {
         moveTo("submitting_elsewhere");
         return;
@@ -120,14 +141,21 @@ export function useRelayedSubmission({
       moveTo(ENDING_PHASE[ending], ending === "failed" && "error" in outcome ? outcome.error.message : undefined);
     };
     follow(owner.view());
-    return owner.subscribe(follow);
-  }, [owned, moveTo]);
+    const unsubscribe = owner.subscribe(follow);
+    claimedRef.current?.();
+    claimedRef.current = null;
+    return unsubscribe;
+  }, [owned, moveTo, onLookAgain]);
 
   // Hands a claim on the request to its owner for this document, and shows it here.
   const own = useCallback(
     (claim: SubmissionClaim, sender: string) => {
       const owner = ownSubmission(id, claim, sender, (to, outcome) => authApi.deliverOutcome(id, { sender: to, ...outcome }));
-      if (mountedRef.current) setOwned({ owner, adopted: false });
+      if (mountedRef.current) {
+        claimedRef.current?.();
+        claimedRef.current = owner.subscribe(() => {});
+        setOwned({ owner, adopted: false });
+      }
       return owner;
     },
     [authApi, id, mountedRef],
@@ -204,6 +232,56 @@ export function useRelayedSubmission({
     [showSubmission, onLookAgain, id, mountedRef, moveTo],
   );
 
+  // A request whose call the node's relay took, from another device or in an earlier post: the node holds that call's
+  // claim and tells the app its outcome, so nothing is signed, sent or told from here. The page shows the call's state,
+  // following one still being sent until it settles; one the node let go (it proved nothing was sent) is looked up
+  // again.
+  const followingRelayRef = useRef(false);
+  const followAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => followAbortRef.current?.abort(), []);
+  const followRelay = useCallback(
+    async (relay: RelayView) => {
+      // A page that left follows nothing: an answer reaching it late (its post's, say) shows nothing and asks nothing.
+      // A page that adopted its claim looks the request up for itself.
+      if (!mountedRef.current) return;
+      followingRelayRef.current = true;
+      setDelivery("delivered");
+      if (relay.state === "sent") {
+        moveTo("done");
+        return;
+      }
+      if (relay.state === "unknown") {
+        moveTo("unconfirmed");
+        return;
+      }
+      moveTo("relaying_elsewhere");
+      // One follow at a time; leaving the page stops it, the request in flight included.
+      followAbortRef.current?.abort();
+      const follow = new AbortController();
+      followAbortRef.current = follow;
+      const settled = await awaitRelaySettled(id, authApi.loadRequest, { signal: follow.signal });
+      if (!mountedRef.current || follow.signal.aborted) return;
+      switch (settled.kind) {
+        case "sent":
+          moveTo("done");
+          return;
+        case "unknown":
+          moveTo("unconfirmed");
+          return;
+        case "fulfilled":
+          moveTo("fulfilled");
+          return;
+        case "released":
+          followingRelayRef.current = false;
+          onLookAgain();
+          return;
+        case "pending":
+          moveTo("still_relaying_elsewhere");
+      }
+    },
+    [authApi, id, mountedRef, moveTo, onLookAgain],
+  );
+
   // A wallet's answer to a request that isn't relayed, kept once the wallet gave it: the app is told it, and told it
   // again from here if that report didn't get through, without asking the wallet again.
   const directAnswerRef = useRef<{ sender: string; result: unknown } | null>(null);
@@ -218,9 +296,13 @@ export function useRelayedSubmission({
     if (mountedRef.current) setDelivery(delivered ? "delivered" : "failed");
   }, [authApi, id, mountedRef]);
 
-  // "Tell the app again" and "Check again": an outcome this page or this document's owner holds is told again; any other
-  // is followed.
+  // "Tell the app again" and "Check again": an outcome this page or this document's owner holds is told again; a call the
+  // node's relay holds is asked about again; any other is followed.
   const onFollowSubmission = useCallback(() => {
+    if (followingRelayRef.current) {
+      void followRelay({ state: "in_flight" });
+      return;
+    }
     if (directAnswerRef.current) {
       void deliverDirectAnswer();
       return;
@@ -231,7 +313,7 @@ export function useRelayedSubmission({
       return;
     }
     void followSubmission(request?.sender ?? "");
-  }, [owned, followSubmission, request, deliverDirectAnswer]);
+  }, [owned, followSubmission, followRelay, request, deliverDirectAnswer]);
 
   // Gives the request a terminal answer that sends nothing through the relayer: a denial, the wallet's refusal, a
   // failure. For a relayed request, the page first claims the request (auth-relayed-submissions.ts): a page that loses
@@ -277,6 +359,7 @@ export function useRelayedSubmission({
     markDeliveryFailed,
     own,
     followSubmission,
+    followRelay,
     answerRequest,
     keepDirectAnswer,
     deliverDirectAnswer,

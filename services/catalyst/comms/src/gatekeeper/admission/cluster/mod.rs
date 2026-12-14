@@ -149,6 +149,38 @@ pub fn fence_for(
     }
 }
 
+/// The connector's side of a leased role: what the process that takes the lease opens and what
+/// it closes when it loses it.
+#[async_trait::async_trait]
+pub trait ConnectorTerm: Send + Sync + 'static {
+    /// Admit sockets. Resolves once the previous term's sockets are gone; dropped before that,
+    /// it admits none.
+    async fn open(self: Arc<Self>);
+    /// Refuse upgrades and close this term's sockets.
+    async fn close(self: Arc<Self>);
+}
+
+/// The subscriber's upkeep until `cancel`.
+async fn upkeep(
+    subscriber: &Arc<subscriber::ClusterSubscriber>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    let discovery = subscriber.recover_selection_views();
+    tokio::pin!(discovery);
+    loop {
+        tokio::select! {
+            _=cancel.cancelled()=>break,
+            _ = &mut discovery => break,
+            _=tokio::time::sleep(std::time::Duration::from_secs(1))=>{},
+            _=subscriber.maintenance_capacity_changed()=>{},
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            _ = subscriber.replay_due() => {},
+        }
+    }
+}
+
 impl ClusterRuntime {
     /// The subscriber over `bus` and `gateway` (the ban store and the LiveKit API it mints and
     /// checks rooms through).
@@ -178,22 +210,40 @@ impl ClusterRuntime {
         self.subscriber.start();
         let subscriber = self.subscriber.clone();
         jobs.spawn("comms-cluster-subscriber", move |ctx| async move {
-            let discovery = subscriber.recover_selection_views();
-            tokio::pin!(discovery);
-            loop {
-                tokio::select! {
-                    _=ctx.cancel.cancelled()=>break,
-                    _ = &mut discovery => break,
-                    _=tokio::time::sleep(std::time::Duration::from_secs(1))=>{},
-                    _=subscriber.maintenance_capacity_changed()=>{},
-                }
-                tokio::select! {
-                    _ = ctx.cancel.cancelled() => break,
-                    _ = subscriber.replay_due() => {},
-                }
-            }
+            upkeep(&subscriber, &ctx.cancel).await;
             subscriber.stop().await;
             Ok(())
+        });
+    }
+
+    /// Runs the subscriber and the connector's `term` while this process holds the lease
+    /// `name`. Each acquisition opens a term and starts the subscriber; losing the lease, or
+    /// shutdown, closes the term's sockets and then stops the subscriber. The process then
+    /// stands by for the lease again.
+    pub fn start_leased(
+        &self,
+        jobs: &crate::jobs::Jobs,
+        name: &'static str,
+        term: Arc<dyn ConnectorTerm>,
+    ) {
+        let subscriber = self.subscriber.clone();
+        jobs.spawn_leased(name, move |ctx| {
+            let subscriber = subscriber.clone();
+            let term = term.clone();
+            async move {
+                tokio::select! {
+                    _ = ctx.cancel.cancelled() => return Ok(()),
+                    _ = term.clone().open() => {},
+                }
+                subscriber.start();
+                tracing::info!("connector role held: admitting sockets");
+                upkeep(&subscriber, &ctx.cancel).await;
+                ctx.cancel.cancelled().await;
+                term.close().await;
+                subscriber.stop().await;
+                tracing::info!("connector role released: sockets closed");
+                Ok(())
+            }
         });
     }
 }

@@ -916,16 +916,19 @@
           ]
         },
         "library/ui/figma/review/scripts/capture-browser.d.mts": {
-          "sha256": "b72ded8f482da4a137ddcf77c080c74a4d2da8627c6fc99be2e3d3e6e8790ed7",
+          "sha256": "407f25731dad9dd14ea970b36f57ce8239968c5a72cbb9767a7dedc39dbff871",
           "fds": null,
           "deviation": [
             "capture-removed",
             "navigation-settle",
-            "start-time-limit"
+            "start-time-limit",
+            "shared-browser-candidates",
+            "capture-browser-socket",
+            "capture-launch-flags"
           ]
         },
         "library/ui/figma/review/scripts/capture-browser.mjs": {
-          "sha256": "6ea566de496ee5b90d88ea27befe10aad27fb8593e9810cd9721635b8bcdf834",
+          "sha256": "0cdec82aeac54523f31676b47c83d82ad0152feea25d5b0eecee803966d246c4",
           "fds": null,
           "deviation": [
             "bot-review-279-b",
@@ -934,7 +937,10 @@
             "request-scope-hardening",
             "start-time-limit",
             "startup-diagnostics",
-            "capture-port-readiness"
+            "capture-port-readiness",
+            "shared-browser-candidates",
+            "capture-browser-socket",
+            "capture-launch-flags"
           ]
         },
         "library/ui/figma/review/scripts/capture-teardown.mjs": {
@@ -951,14 +957,15 @@
           ]
         },
         "library/ui/figma/review/scripts/check-build.mjs": {
-          "sha256": "f903ff082456fcb9893d59b93fd10b4411d8264c070b58273eba7aa7ff89ee8b",
+          "sha256": "de8d6e4b1e2369e15734d6abdd3350bf89ccb27a3a237559658f5893c650a687",
           "fds": null,
           "deviation": [
             "bot-review-279-c",
             "dcl-one-only",
             "navigation-settle",
             "request-scope-hardening",
-            "review-followup-2"
+            "review-followup-2",
+            "shared-browser-candidates"
           ]
         },
         "library/ui/figma/review/src/components/StateMatrix.module.css": {
@@ -2252,7 +2259,7 @@
           }
         },
         "library/ui/figma/review/test/capture-browser.test.ts": {
-          "sha256": "f1e301814d8021c6b9c2ffe8d6b20ac75369795a95fe0387108c5e96780cc74e",
+          "sha256": "9006ccc1e15432027c4542243fa46faf77f6dbe04e3f35aae73a64e9a12b9ecb",
           "fds": null,
           "deviation": [
             "bot-review-279-b",
@@ -2260,7 +2267,10 @@
             "dcl-one-only",
             "headless-desktop-pointer",
             "start-time-limit",
-            "startup-diagnostics"
+            "startup-diagnostics",
+            "shared-browser-candidates",
+            "capture-browser-socket",
+            "capture-launch-flags"
           ]
         },
         "library/ui/figma/review/test/capture-teardown.test.ts": {
@@ -2327,7 +2337,7 @@
           "deviation": "dcl-one-only"
         },
         "library/ui/figma/review/test/runtime-cascade.test.ts": {
-          "sha256": "be44aa5ba723b62043c515e2fe2bdb9a953989b11df880dc5b15ec303c012ca9",
+          "sha256": "cdcd586c811bf6123c8b6d732071654647e9066d5dae033441a5d7011e7fadea",
           "fds": null,
           "deviation": "dcl-one-only"
         },
@@ -2496,7 +2506,7 @@
           "note": "differed from figma-design-system before this pull request; this pull request restores its live read path or its cache check"
         },
         "library/ui/figma/src/cli.test.ts": {
-          "sha256": "f16b9d9eaa0c0c183b0365f271a391d98bdb929a078626c214fff6356c2ea559",
+          "sha256": "5d73f4e9d4d8668da01593fb3117e04c3df9b6e0031c447d9eee40dcf830087b",
           "fds": {
             "path": "dcl-mcp-figma/src/cli.test.ts",
             "sha256": "e0a6f001d53d1eb8e69c5601873d52c348bff503c067b3804f749e834ff8acd5"
@@ -2506,11 +2516,13 @@
             "live-read-restored",
             "port:9c6dfbe6",
             "seal-removed",
-            "component-install-integrity"
+            "component-install-integrity",
+            "cli-exit-flush",
+            "cli-flush-report-only"
           ]
         },
         "library/ui/figma/src/cli.ts": {
-          "sha256": "3f4459bb8f839652d19a153f6f8342114732a19217b89ea19199c9e527ac70bc",
+          "sha256": "3e38550671b9ea2bb6f8e4c36864817e40424be7cb2638b1b618a4361c31c0c0",
           "fds": {
             "path": "dcl-mcp-figma/src/cli.ts",
             "sha256": "e90f73241aaa4750f564e48c836d169a903a24cbcc53fb2b2d55952aa5b9eda4"
@@ -2530,7 +2542,8 @@
             "resolver-followups",
             "generation-import-closure",
             "preview-selection-cleanup",
-            "mapping-manifest"
+            "mapping-manifest",
+            "cli-exit-flush"
           ]
         },
         "library/ui/figma/src/component-generation.test.ts": {
@@ -2648,15 +2661,23 @@
             "skill-kit-followups"
           ]
         },
+        "library/ui/figma/src/contract/library-paths.test.ts": {
+          "sha256": "d68bd7d7243d5199e0f27bebc8d0c851d377cdc0b83a0a39121fb040b296ff55",
+          "fds": null,
+          "deviation": [
+            "contract-posix-paths"
+          ]
+        },
         "library/ui/figma/src/contract/library.ts": {
-          "sha256": "854bbc13986a32583d0fda8451392f17f4d42ee55de648e6a54f3a4f045e19ef",
+          "sha256": "388c9b109a6139119c991f6f62b6e21cd21341fc3ac316df3ab7c6038549f75e",
           "fds": {
             "path": "dcl-mcp-figma/src/contract/library.ts",
             "sha256": "1f2980c104eb9fe6605e9af63931f52a7629cf73376ea088bfe6be88947ea7ae"
           },
           "deviation": [
             "resolver-contract",
-            "resolver-followups"
+            "resolver-followups",
+            "contract-posix-paths"
           ]
         },
         "library/ui/figma/src/contract/manifest-refresh.test.ts": {
@@ -2713,12 +2734,13 @@
           ]
         },
         "library/ui/figma/src/contract/name-identity.ts": {
-          "sha256": "9a13c4bd35f1696db42e30b1de189dc72d7f89fdf3cd31d3f0dcf4f91e3612de",
+          "sha256": "fd345835dd6f83d98e679a58e6298666c8716b7ceb14ad7dc78238808d69de35",
           "fds": null,
           "deviation": [
             "name-identity",
             "skill-kit-followups",
-            "resolver-followups"
+            "resolver-followups",
+            "contract-posix-paths"
           ]
         },
         "library/ui/figma/src/contract/resolve.test.ts": {
@@ -2737,7 +2759,7 @@
           ]
         },
         "library/ui/figma/src/contract/resolve.ts": {
-          "sha256": "625e4cd8c53aefbaf719bde48bf37d0e1e549d1491dc00361dd410405ac562ae",
+          "sha256": "e927688f843fc180416d28e61dec1064fb937090215332e26b5b8d08471a2d84",
           "fds": {
             "path": "dcl-mcp-figma/src/contract/resolve.ts",
             "sha256": "cac48b26148bef9db5d087d2857a7e9eaf89ae33745125d47957678de71dc596"
@@ -2749,7 +2771,8 @@
             "accepted-limits",
             "skill-kit-followups",
             "resolver-followups",
-            "mapping-manifest"
+            "mapping-manifest",
+            "contract-posix-paths"
           ]
         },
         "library/ui/figma/src/contract/test-fixtures.ts": {
@@ -2761,14 +2784,15 @@
           "deviation": "predates"
         },
         "library/ui/figma/src/contract/validate.ts": {
-          "sha256": "982d1e0dbd5393def27b5d3c64e5a71633c43952e0523d980b2f2db4b1a5ef5a",
+          "sha256": "5d4765f0432fc3cb6eae2ca6585eb99bf12d46dec5162936d24ee1f32a5def61",
           "fds": {
             "path": "dcl-mcp-figma/src/contract/validate.ts",
             "sha256": "69353e7bcb258082797fffb4dee35c1d2f5a430161f37db389daa0074b9a2f80"
           },
           "deviation": [
             "predates",
-            "resolver-contract"
+            "resolver-contract",
+            "contract-posix-paths"
           ]
         },
         "library/ui/figma/src/figma/client.test.ts": {
@@ -3829,9 +3853,10 @@
             "single-component-module-pin",
             "resolver-followups",
             "generation-import-closure",
-            "hand-written-components"
+            "hand-written-components",
+            "hand-written-icons"
           ],
-          "sha256": "3de62510504712a6ed8a43259d97c20a739c0228caaf5b897b320c91a5e39959"
+          "sha256": "48b3c6b055de585ec2a72eeb3414964cd9339a35b83c4f877797f81cc402ef3a"
         },
         "library/ui/figma/src/public-foundations.test.ts": {
           "fds": null,
@@ -4428,7 +4453,7 @@
           }
         },
         "library/ui/figma/test/image-metadata.test.ts": {
-          "sha256": "d22b53fcdf285cde112333706ef769c8993e8fe1d26e53fb5e67ae1f3bac749b",
+          "sha256": "33df78511068469d2613bebed18230526a0ba0f6e448507a083ab59733a4c04c",
           "fds": null,
           "deviation": [
             "dcl-one-only",
@@ -4437,7 +4462,7 @@
           ]
         },
         "library/ui/figma/test/key-scan-workflow.test.ts": {
-          "sha256": "38de885f382014ea4f876eb3de0fb9058e81c0f60a73dc985e5fb1c3815628ac",
+          "sha256": "b59673aeca35e984a8acf6bb649f07be062c53a35132d97046b26be4aa1a2b5b",
           "fds": null,
           "deviation": [
             "dcl-one-only",
@@ -4446,7 +4471,8 @@
             "bot-review-279-c",
             "key-scan-repair",
             "key-guard-integrity",
-            "key-download-identity"
+            "key-download-identity",
+            "key-scan-maintenance-race"
           ]
         },
         "library/ui/figma/test/key-step.ts": {
@@ -4506,10 +4532,15 @@
         "bot-review-279-c": "Bot review follow-up on the review build server: check-build answers a malformed percent-encoded path with 400 instead of throwing URIError, and serves only files inside the build directory (path.relative containment, 403 otherwise) so a sibling directory sharing the prefix is not disclosed; the key-scan workflow test drops a dead SKIP_CONCLUSION assignment.",
         "button-figma-name": "Resolve the verified lower-case Figma button set name to the existing Button export.",
         "cache-hardening": "A capture marker that is not a JSON object is an FdsCacheError; the Figma token comes from the environment only, with no .env file; retire refuses a config whose snapshotDir is not the figma/figma-snapshot it reads; retirement writing stays (figma-design-system is retired after the POC) and runs only on a staged copy of a cache that runSync or retire verified first, proven by retirement-verified.test.ts.",
+        "capture-browser-socket": "openSession's session also names the browser target's DevTools socket (browserSocketUrl), read from the second line of the same DevToolsActivePort record, or undefined when that line is not a /devtools/browser/ path. The screen-capture tool (library/ui/captures) intercepts requests and new windows at the browser level, which this tab's socket cannot reach (Target.attachToBrowserTarget is not allowed there, and a page's Fetch misses the popups it opens). The session itself is unchanged. capture-browser.test.ts covers both records.",
+        "capture-launch-flags": "openSession takes args, launch flags of the caller's own appended after browser-args.mjs; without them it launches exactly as before. The screen-capture tool (library/ui/captures) passes --disable-partial-raster, --disable-checker-imaging and --disable-gpu-rasterization, because partial raster, late image decoding and GPU rasterization each changed the same commit's captures from run to run. browser-args.mjs stays verbatim. capture-browser.test.ts checks the launch with and without them.",
         "capture-port-readiness": "Capture startup polls empty, partial and invalid DevTools port records with 100 ms waits within the 30-second elapsed deadline, configurable through startTimeoutMs, and reaches the endpoint only after a complete numeric port in 1..65535. Fake process and CDP regressions check readiness, exhaustion, cancellation identity and profile cleanup.",
         "capture-removed": "The Figma capture and everything derived from its imagery leave this tree (owner decision): figma/figma-snapshot, the frozen test copy figma/test/fixtures/figma-snapshot, the Review evidence (references, renders, Figma icon exports, fidelity.json), the generated image-fill assets, references.json and promotion.json. Two pins: revision stays the code base the ported files and their deviations are compared against, and snapshot.revision is the capture commit. pnpm figma fetch-source (figma/src/sources/fds-source.ts) fetches the capture commit into a temporary repository, rewrites each capture file keyless (stripFileKey, stripImageMetadata, encodePageFileName, this tree's paths), overlays this tree's orphan ledger figma/ledger/orphaned-assets.json, and accepts the result only when it matches the snapshot digest table above; at 9c6dfbe6 it reproduces the removed capture byte for byte except pages.json, which differs only in how it escapes non-ASCII text, and orphaned-assets.json, which fetch-source takes from this tree, and regeneration from it changes nothing but the image fills. Generated components take imageFills from figma.config.json: the Review uses a neutral placeholder instead of an exported image fill. The Review is a gallery of the generated components; its icons render through the generated icon components. Relocated guard, both halves named: lock-digests.mjs fails on any tracked file under figma/ that differs from, is missing from or is not pinned in files; port-verification.mjs requires library/ui/port-verification.json, the record of the real-capture checks (fetch-source, diff, check-mappings, review-manifest, navbar-bounds) for this exact lock, FDS commit and figma/ tree, whenever the lock changes. figma diff, figma guard against the base, check-mappings, promotion-verify, review-manifest and review:check no longer run in this repository's CI; they run where the capture lives. Follow-up: figma-design-system CI publishes a verdict per candidate commit and replaces the local record. Removed with the evidence they produced or checked: capture-review.mjs, capture-scope.mjs (so the aad3791 port above no longer applies), capture-animations.mjs, check-evidence.mjs, check-review.mjs, review-signature.mjs, scripts/freeze-test-snapshot.mjs, capture-retry.mjs (the staged renders/fidelity publisher) and their tests; capture-browser.mjs (which now defines its own CaptureTimeout), browser-args.mjs and capture-teardown.mjs stay for the build checks. Promotion is reduced to its eligibility rule (figma/src/promotion/eligibility.ts, used by check-mappings): the seal, its verification, promote-reviewed, their mappings and scope modules, the CLI commands promotion-manifest, promotion-verify and promote-reviewed, the guard's seal check and their tests are removed, because their input lives in figma-design-system. Unit tests read the hand-written figma/test/fixtures/synthetic-snapshot.",
+        "cli-exit-flush": "The CLI exits only after stdout and stderr have flushed: process.exit dropped what a pipe had not taken yet, so port verify read the check-mappings report cut at the 64 KiB pipe buffer and failed. A test reads the library's own mapping report, which is longer than that buffer, through a pipe.",
+        "cli-flush-report-only": "The CLI pipe flush test reads the library's own check-mappings report whatever its exit code and checks only that the whole report arrived; whether the mappings pass is the check-mappings step's, so a mapping error fails there with its report instead of in pnpm test as an empty Command failed.",
         "component-install-integrity": "Install components through the verified-cache transaction and check emitted output provenance, complete input identities, CSS Modules exports and internal registry lifecycle.",
         "consumer-skill": "dcl-one owns the consumer skill and the agent kit (owner decision). The skill leads a contributor from a Figma link to library code with the CLI first and the MCP optional, both with --mapping-only: preflight, read the design without persisting the link or key, resolve each instance, follow each diagnostic's action, stop and report a missing mapping to the contributor with name, code, variant properties, library version and capture revision, compose per docs/ui-standards.md, repeat limits, and report the screenshot comparison as non-blocking and relative to the pinned capture. The kit installs the skill into the repository root (committed, checked in CI); the .agents/skills link is opt-in, an existing entry that is not the kit's link is a conflict refused before any write (--force replaces only a foreign symlink, never a directory), check reports agents-link-mismatch, and a repeated install leaves matching skills untouched. Review follow-up: check reports agents-link-mismatch only when an install asked for the link (recorded as agentsLink in the manifest), so a consumer-owned .agents/skills never fails it; the link is compared by resolved path, and an .agents that is a symlink or a file is a conflict. The skill reports any failure in one Unresolved component form filled from context, names the result fields under resolved, uses component set ids, and points at the mappings for the supported set.",
+        "contract-posix-paths": "The contract modules report every path relative to the library root through relativeToLibrary, which reuses the guard module's toPosix, so check-mappings, resolve and their diagnostics give POSIX paths on Windows too (#4112). library-paths.test.ts covers it with path.win32.",
         "dcl-one-only": "Files with no counterpart in figma-design-system at the code base: this tree's own tooling (key guard, LFS prefetch, lock digests, port verification, fetch-source, check-build), its orphan ledger, its allowlists, the synthetic test capture and the tests built on it.",
         "evidence-removed": "The guard no longer knows the removed Review evidence: the references, renders and fidelity aggregates, owned paths and image rules are gone, and the whole of review/public/dcl-ui-review is a guarded directory with no owned file, so any file planted there (a PNG in references/, renders/, icons/ or at its root) is unowned and rejected. capture-retry.mjs (the staged renders/fidelity publisher) is removed and capture-browser.mjs defines its own CaptureTimeout. Comments that described comparison renders and fidelity metrics are reworded.",
         "foundation-review": "Foundation review hardening regenerates source.json from the verified capture and committed generator identities while preserving the owner bindings. An uncommitted generator or edited provenance template fails before publication.",
@@ -4517,6 +4548,7 @@
         "generated": "Generated Review output (figma/review/src/generated and figma/review/src/review/catalog.json) is regenerated here by this tree's generator and figma.config.json from the pinned capture: it differs from figma-design-system's committed output wherever the ports above, the keyless context or the imageFills placeholder differ. figma diff against the fetched cache reports no change.",
         "generation-import-closure": "components/generation.json binds the import closure of the install process instead of every tooling module (docs/adr/2026-11-11-generation-binds-installer-import-closure.md). module-graph.mjs computes the closure without dependencies and fails closed on any import it cannot resolve to one tracked file or a sanctioned package; componentModulePaths selects the fixed inputs, that closure and non-code files under figma/src from lock-verified bytes, and the generation record is schema 2. dcl-figma install runs in its own process (src/install-main.ts), so the modules it loads are the closure; createApp moves to src/app-context.ts so that process does not load the sync tooling. The install and offline inventories still require every candidate module to be tracked and pinned.",
         "hand-written-components": "Hand-written public components are plain tracked source in library/ui/components: a top-level directory the public component table does not name. The installer carries them into the published tree byte for byte and refuses a plan that writes into one; the common inspector checks them as tracked, materialized TypeScript and CSS with no Figma URL or key-shaped value, LFS pointer or known generator marker (a mapping header is not one), and the lock never pins them. lock-digests --write regenerates the public foundation and component tables from the staged manifests, keeps a table whose manifest does not validate and then exits 1.",
+        "hand-written-icons": "Hand-written icons are plain tracked source in library/ui/foundations (icon-additions.tsx): foundations/index.ts exports each one in place of the generated icon of the same name, which stays in the generated files, iconComponents and the Review, or as an icon the pinned capture predates (GeneralClock, design system node 3846:32331; GeneralCloseThick, 3770:60735), which has no generated counterpart until a capture bump brings it. The public foundation table pins them as dcl-one source, so the materialized foundation count includes them.",
         "hand-written-public-components": "Public library components are written by hand from templates/component/ per docs/ui-standards.md; generation backs the Review previews only. The maintainer skill covers the Figma pipeline (port and Review) and sends a new public component to the template instead of components/promotion.json or promotion.include, the consumer skill attributes a difference to the capture the mappings follow, and MAINTENANCE.md describes components/ as hand-written components and previews as not public components.",
         "headless-desktop-pointer": "Headless captures initialize a desktop pointer independently of physical input devices on the runner; explicit touch emulation overrides it. Browser tests assert the primary and restored input capabilities without changing component styles or hover assertions.",
         "icon-paint-scope": "Local fix, not yet in figma-design-system: paint inside a clipPath or a mask no longer counts as an icon color when the generator decides whether an icon is monochrome. A clip path uses only geometry and a mask only luminance, so a single-color icon drawn through either now follows currentColor instead of keeping a fixed #fcfcfc (17 foundations icons, among them general/secondary-bar-wearables and general/controls, which kept their white fill on a dark-labelled TitleBar section). Paint inside a mask is still written unchanged. The public foundations icons and foundations/source.json are regenerated through the supported installer.",
@@ -4524,6 +4556,7 @@
         "internal-components": "Keep incomplete generated components internal, omit their public mappings, and derive CSS declarations from selectors only. Public export waits for source controls and semantic data props.",
         "key-download-identity": "Key jobs download each artifact under its one name and from its one run: the scan inputs only from the run itself, the Review build only from the triggering run. The root checkout key step template, not yet used by a workflow, runs against the real guard.",
         "key-guard-integrity": "Key guard integrity: the key scan runs in two jobs. prepare holds no secret: it validates the triggering run, fetches the scanned commits and prefetches their LFS objects, checks the Review artifact, posts the failed check for every skip or failure, and uploads the commits as a git bundle (prerequisites: the parents of the default branch commit it checked out) and the LFS objects as the key-scan-input artifact. key-scan holds FIGMA_FILE_KEY and has only pinned actions/checkout of the default branch into trusted/ without persisted credentials, actions/setup-node, actions/download-artifact into runner.temp, the key step and a report step. The policy test requires a key step's run to equal, once trimmed, one of the fixed templates in figma/test/key-step.ts (the trusted/ scan, or an artifact scan over a workspace root checkout with the build in .preview/input), and its env to hold exactly FIGMA_FILE_KEY, TRUSTED_SHA (github.sha or github.workflow_sha), GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL and GIT_NO_REPLACE_OBJECTS at their hardening values, and the template's data variables, each from an allowlisted expression; the optional report step must equal the report template and come last. Any other step, action, action input or step key in a key job is rejected, so no shell runs before the key step and no command is parsed. The key step copies key-guard.mjs from TRUSTED_SHA by object id with --no-replace-objects before it fetches the bundle (into refs/key-scan/ only), reads the url allowlist from TRUSTED_SHA, names it with --revision, and reads LFS objects from the downloaded store (--lfs-store), each verified against its oid. Key jobs run on GitHub-hosted runners, and the import check covers export from and dynamic loads.",
+        "key-scan-maintenance-race": "Key scan test cleanup: the privileged-scan fixture repo sets maintenance.auto false and the forge clone fetches with -c maintenance.auto=false, so no detached git maintenance repack writes into a test repo while afterEach removes it.",
         "key-scan-repair": "Key scan repair: the privileged key-scan job reads FIGMA_FILE_KEY from the repository secret with no environment, mapped only into the scan step env, and the Review artifact check counts matching artifacts with a gh call gh accepts (one id per line, counted with wc) instead of --slurp with --jq, which gh rejects before calling the API; a test runs the real jq filter over a sample page. The secret policy test finds readers by any reference form (any case, toJSON(secrets), secrets[...]), allows only the key scan and the web preview publisher, limits their triggers to workflow_run and push to main (deployment events run the deployed commit's workflow file), counts secrets: inherit and secrets maps naming the key as reads, reports reusable-workflow calls by key readers, and requires every key-holding job to declare no environment outside an empty allowlist, check out only the default branch or workflow_sha without persisted credentials, use only SHA-pinned allowlisted actions, have no container, services or defaults, and have only the steps the key guard integrity entry lists.",
         "live-access-removed": "Live Figma access and capture ingest are removed: figma-design-system owns every read of Figma. Gone are pull-live and its automation modules, the REST source and its mappers, the Figma REST client, probe, the figma_screenshot MCP tool, the --source rest option, the capture-ingest and capture-merge commands with merge-component-chunks and split-icon-frames, the figma/capture plugin scripts and ingest-text-metrics, and their tests. The MCP tools that read the fetch-source cache stay. ingest-chunks and png-decode go too: strip-image-metadata keeps its own copy of the transport checksum, and its test proves byte equality instead of decoding. The key guard is the only reader of FIGMA_FILE_KEY: stripFileKey, stripFileKeyText and the CLI and MCP error text replace fileKey fields and Figma file URLs by pattern and read no environment, which also makes fetch-source's keyless transform independent of the environment. image-metadata-scan and its gate (figma/test/image-metadata.test.ts) stay: they check that no raster under library/ui/figma or in the public component assets carries non-rendering metadata, which covers product assets.",
         "live-read-restored": "Owner decision: stored captures leave this tree, live Figma read access stays for local inspection. Restored from before the removal: the Figma REST client and token provider, the REST source and its mappers (their two helpers, download and svgProblem, now live in sources/rest-assets.ts because the live pull and chunk ingest stay removed), probe, `--source rest` for diff and the MCP read tools, figma_screenshot (the PNG is returned to the caller in memory, never written), and the env-only file-key readers (readFileKey, requireFileKey, redactFileKey), with error text redacting the key again. Shipped output comes from the pinned capture only: sync refuses the live source, figma_export_icons refuses to write live icons to disk, and no CI job runs live code or sets FIGMA_TOKEN. pull-live and the chunk ingest stay removed: they write captures. The verified-cache boundary: createApp requires snapshotLock unless a test opts out explicitly, sync and retire verify the cache before reading anything derived from it, and an unreadable marker or capture is an FdsCacheError; test fixtures carry their own lock and marker.",
@@ -4551,6 +4584,7 @@
         "review-followup-2": "Second review follow-up on the capture-free head: retirement cleanup never writes the fetch-source cache (publication skips figma/figma-snapshot, apply-retirements changes only tracked outputs, and the guard treats cache artifacts as identity only, since generation already drops retired items through the committed ledger); runtime propagates every load failure of a configured capture instead of an empty map; the trusted key scan concludes failure when it cannot run on a fork head; check-build rejects a failed server close, closes open connections, and declares its open and createServer test options.",
         "review-followup-3": "Review follow-up after the capture-free port: the fetch-source cache swap moves the old cache into a fresh mkdtemp backup instead of a pid-named one, so a backup left by a killed run never blocks or is reused, and when the move back also fails it throws an FdsCacheError that keeps the original failure as cause and names the backup path; tests: base64 -d instead of base64 --decode, explicit timeouts for the census and the review server path tests, a real 302 redirect chain and an escape after the final audit render in check-build, and an own deviation code named constructor accepted by lock-digests.",
         "seal-removed": "port:9c6dfbe6 installs foundations through the installation subset of promotion/promote.ts. The seal is removed together with promotion manifests, promotion verification and release publication. The shared command generates only from the verified cache, preserves maintained files, stages a complete target, detects concurrent changes and rolls back failed publication. Dev2 extends this same command with components.",
+        "shared-browser-candidates": "The Chromium candidate list lives once in capture-browser.mjs (browserCandidates, the default of findBrowser), and the dcl-one browser tests and check scripts use it instead of their own copies.",
         "single-component-module-pin": "The public component table pins components/generation.json once: output origins name the source and transform and do not repeat the generator module list, and the policy checks every module in that record against the source lock and the index. A table that still carries a per-output module map is refused.",
         "skill-kit-followups": "Consumer skill and kit follow-ups: the skill's plugin script reads boolean and text component properties, skips text layers of nested instances, collects only visible text (a TEXT property only when a visible layer shows it), drops a name two visible texts disagree on and reports it and refuses a node without a main component; design text goes in single quotes, never double quotes; the mapping-only scope and the preflight's expected exit 1 are stated. The kit refuses every conflict (foreign or unreadable skill, newer or unordered version, symlinked .claude or .claude/skills) before it writes, orders versions by semver, hashes paths with / and CRLF as LF with framed entries, and check names install --force for a newer install. resolve --batch reads a relative path from the directory the package's figma script was run in. Figma BOOLEAN properties travel apart from variants as booleanProperties (batch, MCP, --boolean): one the mapping does not read is an unmapped-figma-property warning, one it reads as a variant does not fit, an unread variant still refuses a name match, and usageFor and propTranslation report the booleans given. check reports an install hashed by an earlier kit as stale, not as edited; an unreadable manifest or one from another library's kit is refused without --force.",
         "start-time-limit": "openSession waits for the DevTools port file up to a time limit of 30 seconds, which a caller sets with startTimeoutMs, in place of 100 polls of 100 ms. On a loaded CI runner Chrome was alive after 10 seconds and had not written the file, and the Sites header geometry suite failed. This replaces the polling budget that startup-diagnostics names; the launch flags, the abort behavior and the failure messages are unchanged.",
@@ -4606,6 +4640,13 @@
       },
       "foundations.css": {
         "sha256": "72952f308af54e070814a26604417de430c857f164f3e05ac324a296abc87689",
+        "origin": {
+          "kind": "source",
+          "repository": "https://github.com/decentraland/dcl-one"
+        }
+      },
+      "icon-additions.tsx": {
+        "sha256": "97de865e4ec3c5a30323a1bcac53f3daeffbddf45e76f5e6c3d3e68fc42d5e88",
         "origin": {
           "kind": "source",
           "repository": "https://github.com/decentraland/dcl-one"
@@ -4724,7 +4765,7 @@
         }
       },
       "index.ts": {
-        "sha256": "6c15f297f674102b40311679a4eb2ffd01cde5f4edf280d7bce03fdd4574be0f",
+        "sha256": "8bce94d8c7aa8c924b77a68738ce3e1aa81b47ba3f50cd22181fd98b8e079bb5",
         "origin": {
           "kind": "source",
           "repository": "https://github.com/decentraland/dcl-one"

@@ -41,6 +41,8 @@ Inter variable normal faces (weights 100–900) come from `@fontsource-variable/
 
 Monochrome icons inherit `currentColor`, and active-state pairs expose `active`. Icons preserve their captured intrinsic dimensions unless `size` is supplied. Give informative icons an accessible name with SVG attributes such as `role="img"` and `aria-label`; mark decorative icons `aria-hidden="true"`. Skipped source records are listed in `skippedIcons` rather than silently substituted.
 
+`GeneralPaste` is a hand-written library addition (`foundations/icon-additions.tsx`): it draws the current general/paste glyph in `currentColor`, while the pinned capture's drawing is older and paints in fixed white. The generated icon stays in `iconComponents` and the Review, which show the capture.
+
 ## Button
 
 Import `Button` and `ButtonProps` from `@dcl/one-ui`. Labelled primary and outline actions accept `tone="danger"`. Without `href` it renders a native button (`type="button"` by default); with `href` it renders an anchor and forwards cancellable native events. Links targeting a new or named browsing context retain the supplied `rel` tokens and add `noopener noreferrer`, including case-insensitive special targets.
@@ -63,7 +65,27 @@ pnpm review                  # Review gallery on http://localhost:6019/dcl-ui-re
 pnpm review:build --base <BASE>  # static Review; BASE is / (default), ./, or an absolute nested prefix
 pnpm review:check-build      # the built gallery navigates and renders in Chromium
 pnpm exec vite --config gallery/vite.config.ts  # runtime gallery on http://127.0.0.1:6020/
+pnpm exec tsx captures/capture.ts  # every screen of captures/views.tsx as PNGs in captures/out (see Screen captures)
 ```
+
+## Screen captures
+
+`pnpm exec tsx captures/capture.ts` photographs app screens in each of their states: the real components, built for production from the working tree and drawn in Chrome from fixed data, at 1440×900 and 390×844 CSS pixels, twice the pixels by default. It writes `<viewport>/<id>.png` (`.webp` with `--format webp`) and a `manifest.json` to `captures/out`: the commit, whether `library/ui` differed from it when the run started (the output folder aside), the browser, and each image's size and sha256. A folder without the manifest holds a run that stopped.
+
+Animations are settled before each capture: one that ends is drawn ended, and one that loops (a spinner) at its start. Chrome draws in software, with partial raster and checker imaging off, since each changed a capture from one run to the next. Two runs on the same machine and browser then give the same bytes.
+
+The screens are the views in [captures/views.tsx](captures/views.tsx), one per state, named `<area>/<flow>/<state>` (three or more segments of lowercase words). Each names the texts that tell its state apart, and a run fails when a view lacks one, throws, logs an error, misses a request or lays out at another width. Add a view where a screen or state is built. Pictures come from the gallery's (`gallery/src/examples/assets`, served at `/assets/`), since cards load only https or root-relative images.
+
+```sh
+pnpm exec tsx captures/capture.ts --views shop/ethereum  # one flow (or several, comma-separated id prefixes)
+pnpm exec tsx captures/capture.ts --viewports mobile --scale 3  # one viewport, at three device pixels per CSS pixel
+pnpm exec tsx captures/capture.ts --format webp --quality 80  # smaller files
+pnpm exec tsx captures/capture.ts --backdrop page.png --out shots  # an image behind every view, as the page a dialog opens over
+```
+
+A view is a flow of one step. A longer flow is captured step by step, each step reached through real input: a click (a tap on a phone) on what has a given role and name, typed text or a key. Each step names the texts it shows, and its image is `<viewport>/<flow id>/<NN>-<step>.png`, numbered from 01 in the flow's order. The page's HTTP(S) requests, and those of a window it opens, get answers only from the flow's own: any other one fails the run, and going where the app hands off (a link, a window it opens) is recorded as that step's handoff and not loaded. WebSocket connections are not held. Each flow's page is closed, with the windows it opened, before the next flow empties the origin's storage and loads, and what it does until it is gone fails its flow. A flow can also name what it did (the calls it sent, the receipts it got), which the run compares once its last step is captured. Another app brings its own build and flows, as a target of the runner (`captures/runner.ts`, which imports no target, so the app's typecheck reads none of library/ui's build tooling through it): Sites' buy, in each payment variant, is in `apps/sites/src/captures` (`pnpm exec tsx src/captures/run.ts` from `apps/sites`).
+
+Each run empties its `--out` folder first, and refuses a non-empty folder it did not write. One run writes a folder at a time: a second one into the same folder fails until the first ends.
 
 ## The capture lives in figma-design-system
 

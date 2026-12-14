@@ -500,25 +500,6 @@ impl ItemsComponent {
         if let (Some((_, Some(old))), Some(new)) = (&stored, save.urn.as_deref())
             && old != new
         {
-            access::content_knows_items(&mut tx, edit.own_content()).await?;
-            let deployed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM builder.items i \
-                   JOIN content.active_pointers ap ON ap.pointer = lower($2 || substr(i.urn_suffix, length($3) + 1)) \
-                   JOIN content.deployments d ON d.entity_id = ap.entity_id \
-                   WHERE i.collection_id = $1 AND lower(left(i.urn_suffix, length($3) + 1)) = lower($3 || ':') \
-                     AND d.deleter_deployment IS NULL)",
-            )
-            .bind(id)
-            .bind(new)
-            .bind(old)
-            .fetch_one(&mut *tx)
-            .await?;
-            if deployed {
-                return Err(ApiError::conflict(
-                    "The collection's items would take URNs the catalyst already holds",
-                )
-                .with_data(json!({ "id": id, "urn": new })));
-            }
             sqlx::query(
                 "UPDATE builder.items SET urn_suffix = $2 || substr(urn_suffix, length($3) + 1) \
                  WHERE collection_id = $1 AND lower(left(urn_suffix, length($3) + 1)) = lower($3 || ':')",

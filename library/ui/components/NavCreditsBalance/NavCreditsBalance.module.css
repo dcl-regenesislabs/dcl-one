@@ -1,22 +1,33 @@
-/* sites@17b3535a LandingNavbar.styled.ts CreditsChip: the bar's 14px text, the mark at 16px.
-   Font weight and line-height have no token; the text styles do not match (line-height 1.5, not 1). */
+/* The Figma component has one size at every width: a 20px mark beside a body/md-strong label. The mark is the
+   full-colour Credits coin the Shop's cards draw, so the Credits stand out from the MANA balances beside them. */
 @layer dcl.components {
   .root {
-    all: unset;
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
     display: flex;
     align-items: center;
     gap: var(--dcl-space-4);
     flex-shrink: 0;
-    color: var(--dcl-neutrals-white);
-    font-size: var(--dcl-font-size-body-sm);
-    font-weight: 600;
-    line-height: 1;
+    color: var(--dcl-text-primary);
+    white-space: nowrap;
+    text-decoration: none;
     border-radius: 4px;
-    cursor: pointer;
+    outline: none;
     transition: opacity 0.15s ease;
   }
 
-  .root:hover {
+  a.root {
+    position: relative;
+    cursor: pointer;
+  }
+
+  /* The visible chip is 24px tall; on touch screens it is how people buy credits, so the tap area reaches 44px. */
+  a.root::before {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+
+  a.root:hover {
     opacity: 0.8;
   }
 
@@ -25,45 +36,9 @@
     outline-offset: 2px;
   }
 
-  .root svg {
+  .coin {
     flex-shrink: 0;
-  }
-
-  .shop {
-    box-sizing: border-box;
-    min-inline-size: 44px;
-    min-block-size: 44px;
-    padding: var(--dcl-space-8);
-    line-height: normal;
-    color: var(--dcl-text-primary);
-    font-family: Inter, Helvetica, Arial, sans-serif;
-    font-weight: 600;
-    font-size: var(--dcl-font-size-body-md);
-    letter-spacing: -0.8px;
-  }
-
-  span.shop {
-    cursor: default;
-  }
-
-  span.shop:hover {
-    opacity: 1;
-  }
-
-  .shop svg {
-    width: 20px;
-    height: 20px;
-  }
-
-  @media (max-width: 991px) {
-    .shop {
-      font-size: var(--dcl-font-size-body-xs);
-      letter-spacing: -0.6px;
-    }
-
-    .shop svg {
-      width: 14px;
-      height: 14px;
-    }
+    display: block;
+    object-fit: contain;
   }
 }

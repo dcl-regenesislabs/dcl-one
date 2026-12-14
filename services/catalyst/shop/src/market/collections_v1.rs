@@ -393,16 +393,12 @@ pub async fn project_in(
         unrepresented += f.unrepresented.len();
         folded.push((f.collection, f.items));
     }
-    sqlx::query("DELETE FROM shop.items WHERE network = $1")
-        .bind(net.db_name())
-        .execute(&mut *conn)
-        .await?;
     sqlx::query("DELETE FROM shop.collections WHERE network = $1")
         .bind(net.db_name())
         .execute(&mut *conn)
         .await?;
     let written_from = crate::shared::now_utc();
-    super::collections_projection::write(conn, net, &folded).await?;
+    super::collections_projection::write(conn, net, net.chain_id(), &folded, None).await?;
     // The v1 royalty catalogue follows the rows the projection wrote, as it
     // follows a completed mirror pass (`shop.publish_v1_royalty_catalogue`,
     // which the mirror's pass marker triggers): the rows of this write, and
@@ -578,15 +574,20 @@ impl ChainIndex for CollectionsV1Index {
 
     /// Projects the log into the catalogue when this process owns Ethereum's,
     /// in the transaction that publishes the fold at `upto`.
-    async fn publish(&self, conn: &mut PgConnection, upto: i64) -> anyhow::Result<()> {
+    async fn publish(&self, conn: &mut PgConnection, upto: i64) -> anyhow::Result<Option<String>> {
         if self.project {
             if !self.rebuilt.load(Ordering::SeqCst) {
                 // In the publishing transaction: no reader sees the block
                 // cleared, only the rebuilt rows.
                 super::collections_projection::invalidate(conn, ChainNet::Ethereum).await?;
             }
-            let out =
-                super::collections_projection::project_in(conn, ChainNet::Ethereum, upto).await?;
+            let out = super::collections_projection::project_in(
+                conn,
+                ChainNet::Ethereum,
+                ChainNet::Ethereum.chain_id(),
+                upto,
+            )
+            .await?;
             if out.rebuilt {
                 tracing::info!(
                     upto,
@@ -596,7 +597,8 @@ impl ChainIndex for CollectionsV1Index {
                 );
             }
         }
-        Ok(())
+        // The closed v1 set waits for no creation read.
+        Ok(None)
     }
 }
 
@@ -853,10 +855,14 @@ mod tests {
 
     async fn project(pool: &PgPool, upto: i64) -> Projected {
         let mut tx = pool.begin().await.unwrap();
-        let out =
-            super::super::collections_projection::project_in(&mut tx, ChainNet::Ethereum, upto)
-                .await
-                .unwrap();
+        let out = super::super::collections_projection::project_in(
+            &mut tx,
+            ChainNet::Ethereum,
+            ChainNet::Ethereum.chain_id(),
+            upto,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         out
     }
@@ -1033,6 +1039,42 @@ mod tests {
         .unwrap();
         assert!(!hand_back().await.unwrap());
         assert_eq!(counts().await.unwrap(), (1, 1));
+    }
+
+    /// A rebuild over rows it wrote before, unchanged, keeps the v1 royalty
+    /// catalogue: every row it writes is stamped inside the window the
+    /// publication keeps, so no royalty row of an unchanged item goes.
+    #[tokio::test]
+    async fn a_second_rebuild_keeps_the_v1_royalty_rows() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let upto = 26_499_473;
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Ethereum, &walked())
+            .await
+            .unwrap();
+        drop(conn);
+        let royalty = || async {
+            sqlx::query_as::<_, (String, String, String)>(
+                "SELECT urn, contract_address, creator FROM shop.v1_royalty_item \
+                 UNION ALL SELECT urn, contract_address, creator FROM shop.v1_royalty_collection \
+                 ORDER BY 1",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        assert!(project(&pool, upto).await.rebuilt);
+        let first = royalty().await;
+        assert_eq!(first.len(), 11);
+        let mut conn = pool.acquire().await.unwrap();
+        super::super::collections_projection::invalidate(&mut conn, ChainNet::Ethereum)
+            .await
+            .unwrap();
+        drop(conn);
+        assert!(project(&pool, upto).await.rebuilt);
+        assert_eq!(royalty().await, first);
     }
 
     /// A walk rebuilds the rows at each publication until one that rebuilt

@@ -35,10 +35,71 @@ fn parsed_with_flags(pairs: &[(&str, &str)], flags: &[&str]) -> Config {
     Config::parse_env_with_flags_for_tests(all, flags).unwrap()
 }
 
+#[test]
+fn translation_requires_explicit_settings_under_every_posture() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    for pairs in [
+        vec![db],
+        vec![db, (ENV, "mirror")],
+        vec![db, (ENV, "island")],
+        vec![db, (ENV, "journey")],
+    ] {
+        let config = parsed(&pairs).social;
+        assert!(config.translate_backend.is_empty(), "{pairs:?}");
+        assert!(config.translate_backend_url.is_empty(), "{pairs:?}");
+    }
+}
+
+#[test]
+fn translation_explicit_settings_override_posture_defaults() {
+    for posture in Posture::ALL {
+        for (backend, url) in [
+            ("http", "https://translate.example.org"),
+            ("", "https://translate.example.org"),
+            ("disabled", "https://translate.example.org"),
+            ("disabled", ""),
+            ("", ""),
+        ] {
+            let config = parsed(&[
+                ("DATABASE_URL", "postgres:///catalyst"),
+                (ENV, posture.name()),
+                ("TRANSLATE_BACKEND", backend),
+                ("TRANSLATE_BACKEND_URL", url),
+            ])
+            .social;
+            assert_eq!(config.translate_backend, backend);
+            assert_eq!(config.translate_backend_url, url);
+        }
+    }
+}
+
+#[test]
+fn worlds_mirror_filters_are_opt_in() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let defaults = parsed(&[db, (ENV, "mirror")]).worlds_content;
+    assert!(defaults.worlds_content_mirror_scheduled_names.is_empty());
+    assert!(!defaults.worlds_content_mirror_public_only);
+    let configured = parsed(&[
+        db,
+        (ENV, "mirror"),
+        (
+            "WORLDS_CONTENT_MIRROR_SCHEDULED_NAMES",
+            "a.dcl.eth,b.dcl.eth",
+        ),
+        ("WORLDS_CONTENT_MIRROR_PUBLIC_ONLY", "true"),
+    ])
+    .worlds_content;
+    assert_eq!(
+        configured.worlds_content_mirror_scheduled_names,
+        "a.dcl.eth,b.dcl.eth"
+    );
+    assert!(configured.worlds_content_mirror_public_only);
+}
+
 /// The posture expands from the environment before the arguments are
 /// parsed. A command-line override that hands a network back to the mirror
 /// after the posture took it as owned (its mirror left off; on mainnet its
-/// source stays set for the Builder routes) would leave that catalogue with
+/// source stays set for the catalogue's fallback) would leave that catalogue with
 /// no writer: refused, naming the way out. The same hand-back in the
 /// environment keeps the mirror, as does passing the mirror switch with it,
 /// the effective source being set already.
@@ -132,10 +193,14 @@ fn a_bounded_mainnet_walk_retains_its_mirror() {
             let vars = expanded(Posture::Mirror, &values);
             assert_eq!(vars["MARKETPLACE_COLLECTIONS_INDEX_OWNS"], owned, "{key}");
             assert_eq!(vars["MARKETPLACE_MIRRORS_ENABLED"], "true", "{key}");
-            // The bounded network keeps its mirror's source; the owned one
-            // keeps its own for the Builder routes.
-            assert!(vars.contains_key(mirrored_url), "{key}");
-            assert!(vars.contains_key(owned_url), "{key}");
+            assert!(
+                vars.contains_key(mirrored_url),
+                "the bounded network keeps its mirror's source ({key})"
+            );
+            assert!(
+                vars.contains_key(owned_url),
+                "the owned one keeps its own for the catalogue's fallback ({key})"
+            );
             check(&parsed(&values), &lookup(&env(&values))).unwrap();
             // Both networks listed explicitly: the bounded one still keeps its
             // mirror and source, so the posture's own defaults start.
@@ -183,8 +248,7 @@ fn a_parsed_replay_bound_with_ownership_and_no_mirror_is_refused() {
 
 /// On mainnet the collections index owns both networks by default, so the
 /// mirror posture runs no mirror, but it keeps both collections subgraphs
-/// for the Builder's on-chain routes (Builder and the web Shop's Sell page)
-/// until they read the collections index (#2806). A network handed back to
+/// for the lambdas catalogue's fallback. A network handed back to
 /// the mirror (in the environment) gets the mirror too, as does a disabled
 /// projection. A testnet chain pair reads its own subgraphs and mirrors them.
 #[test]
@@ -255,10 +319,18 @@ fn the_mirror_sources_follow_the_catalogue_chain_pair() {
         cfg["MATIC_COLLECTIONS_SUBGRAPH_URL"],
         "https://subgraph.decentraland.org/collections-matic-amoy"
     );
+    let unknown = expanded(Posture::Mirror, &[("ETH_NETWORK", "goerli")]);
+    assert_eq!(
+        unknown["MARKETPLACE_COLLECTIONS_INDEX_OWNS"], "matic,ethereum",
+        "only sepolia takes the testnet pair: an unknown ETH_NETWORK walks the mainnet chains \
+         index_chain_ids resolves it to"
+    );
+    assert_eq!(unknown["ETH_COLLECTIONS_SUBGRAPH_URL"], ETH_MAIN);
+    assert_eq!(unknown["MATIC_COLLECTIONS_SUBGRAPH_URL"], MATIC_MAIN);
 }
 
 /// The startup line names each mainnet subgraph fallback still on and why:
-/// both collections subgraphs for the Builder's on-chain routes by default,
+/// both collections subgraphs for the catalogue's fallback by default,
 /// the mirror's for a network handed back, and "set explicitly" for anything
 /// the posture would leave off. Off mainnet there is no such line.
 #[test]
@@ -274,7 +346,7 @@ fn the_startup_line_names_each_subgraph_fallback_and_why() {
         "MATIC_COLLECTIONS_SUBGRAPH_URL",
     ] {
         assert!(
-            default.contains(&format!("{key} ({BUILDER_READS_COLLECTIONS})")),
+            default.contains(&format!("{key} ({CATALOGUE_FALLBACK_READS})")),
             "{default}"
         );
     }
@@ -292,7 +364,7 @@ fn the_startup_line_names_each_subgraph_fallback_and_why() {
     );
     assert!(
         handed.contains(&format!(
-            "MATIC_COLLECTIONS_SUBGRAPH_URL ({BUILDER_READS_COLLECTIONS})"
+            "MATIC_COLLECTIONS_SUBGRAPH_URL ({CATALOGUE_FALLBACK_READS})"
         )),
         "{handed}"
     );
@@ -724,18 +796,19 @@ fn a_mirror_weighs_place_likes_with_snapshot_scores() {
 }
 
 /// A node that takes user writes without a score API is warned about at
-/// startup; a stock mirror (writes off) and a node with the URL set are not.
+/// startup, off the mirror posture; a stock mirror (writes off) and a node
+/// with the URL set are not.
 #[test]
 fn user_writes_without_a_score_api_are_warned_about() {
     let db = ("DATABASE_URL", "postgres:///catalyst");
     let writes = ("DATA_WRITES_ENABLED", "true");
     let mirror = (ENV, "mirror");
-    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs));
+    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs)).unwrap();
 
     for pairs in [
         &[db, writes][..],
         &[db, writes, ("SNAPSHOT_SCORE_URL", " ")][..],
-        &[db, writes, mirror, ("SNAPSHOT_SCORE_URL", "")][..],
+        &[db, writes, (ENV, "island")][..],
         &[db, (ENV, "journey")][..],
     ] {
         let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
@@ -744,9 +817,87 @@ fn user_writes_without_a_score_api_are_warned_about() {
     for pairs in [
         &[db][..],
         &[db, mirror][..],
+        &[db, mirror, ("SNAPSHOT_SCORE_URL", "")][..],
         &[db, (ENV, "island")][..],
         &[db, writes, mirror][..],
         &[db, writes, ("SNAPSHOT_SCORE_URL", "https://score.example/")][..],
+    ] {
+        assert_eq!(run(pairs), None, "{pairs:?}");
+    }
+}
+
+/// A mirror's score API is its default, so one that takes user writes with
+/// the URL blanked would store every local vote unweighted: refused, naming
+/// the three ways out. Another score API starts.
+#[test]
+fn a_mirror_refuses_user_writes_without_a_score_api() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let writes = ("DATA_WRITES_ENABLED", "true");
+    let mirror = (ENV, "mirror");
+    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs));
+
+    assert_eq!(run(&[db, writes, mirror]).unwrap(), None);
+    for blank in ["", " "] {
+        let err = run(&[db, writes, mirror, ("SNAPSHOT_SCORE_URL", blank)])
+            .unwrap_err()
+            .to_string();
+        for part in [
+            "NODE_POSTURE=mirror",
+            "SNAPSHOT_SCORE_URL is empty",
+            "0 voting power",
+            "Unset it",
+            "a placeholder URL",
+            "DATA_WRITES_ENABLED off",
+            "whole data-plane write switch",
+            "among others",
+            "DATA_WRITES_ENABLED in `catalyst serve --help`",
+        ] {
+            assert!(err.contains(part), "{blank:?} lacks {part:?}: {err}");
+        }
+    }
+    let own = ("SNAPSHOT_SCORE_URL", "https://score.example/");
+    assert_eq!(run(&[db, writes, mirror, own]).unwrap(), None);
+    // The flag reaches the same refusal as the variable.
+    let flagged = parsed_with_flags(&[db, writes, mirror], &["--snapshot-score-url="]);
+    assert!(unscored_votes(&flagged).is_err());
+    // The indexer shares this environment and records no vote: the shared
+    // check leaves the refusal to serve.
+    let blank = [db, writes, mirror, ("SNAPSHOT_SCORE_URL", "")];
+    check(&parsed(&blank), &lookup(&env(&blank))).unwrap();
+}
+
+/// A named world manifest copy with the explorer mirrors off leaves the
+/// route unavailable, so it is warned about at startup; a stock mirror, a
+/// node with no copy named and one that runs the mirrors are not.
+#[test]
+fn a_world_manifest_copy_without_the_explorer_mirrors_is_warned_about() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let url = (
+        "WORLD_MANIFEST_UPSTREAM_URL",
+        "https://manifest.example/WorldManifest.json",
+    );
+    let off = ("EXPLORER_MIRRORS_ENABLED", "false");
+    let on = ("EXPLORER_MIRRORS_ENABLED", "true");
+    let mirror = (ENV, "mirror");
+    let run = |pairs: &[(&str, &str)]| unmirrored_world_manifest(&parsed(pairs));
+
+    for pairs in [&[db, url][..], &[db, url, off][..], &[db, mirror, off][..]] {
+        let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
+        assert!(
+            warning.contains("EXPLORER_MIRRORS_ENABLED") && warning.contains("503"),
+            "{warning}"
+        );
+    }
+    for pairs in [
+        &[db][..],
+        &[db, mirror][..],
+        &[db, (ENV, "island")][..],
+        &[db, (ENV, "journey")][..],
+        &[db, url, on][..],
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", " ")][..],
+        // The route reads a bare `/` as no copy and serves the computed manifest.
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", "/")][..],
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", " / ")][..],
     ] {
         assert_eq!(run(pairs), None, "{pairs:?}");
     }
@@ -835,7 +986,7 @@ fn a_mirror_indexes_the_third_party_registry_without_a_subgraph() {
 }
 
 #[test]
-fn a_sepolia_mirror_keeps_its_polygon_registry_subgraph_during_index_catch_up() {
+fn a_sepolia_mirror_keeps_its_amoy_registry_subgraph_during_index_catch_up() {
     const URL: &str = "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL";
     let pairs = [
         ("DATABASE_URL", "postgres:///catalyst"),
@@ -853,7 +1004,7 @@ fn a_sepolia_mirror_keeps_its_polygon_registry_subgraph_during_index_catch_up() 
             .validator
             .third_party_registry_l2_subgraph_url
             .as_deref(),
-        Some("https://subgraph.decentraland.org/tpr-matic-mainnet")
+        Some("https://subgraph.decentraland.org/tpr-matic-amoy")
     );
     let custom = parsed(&[
         pairs[0],
@@ -870,45 +1021,48 @@ fn a_sepolia_mirror_keeps_its_polygon_registry_subgraph_during_index_catch_up() 
     );
 }
 
-/// Escrow leases are a dcl-one extension: the explorer backpack lists them
-/// and a local deploy counts them as item ownership only when the operator
-/// opts in, under every posture and without one.
+/// The escrow lease overlay, the server cart and the escrow broker are gone:
+/// no posture sets their variables, the binary reads none of them, and an
+/// environment that still sets them passes every posture's check, which looks
+/// only at keys the binary reads.
 #[test]
-fn escrow_leases_count_only_on_an_operator_opt_in() {
-    for posture in Posture::ALL {
-        for key in [
-            "EXPLORER_ESCROW_GRANTS_ENABLED",
-            "CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED",
-        ] {
-            assert_eq!(expanded(posture, &[])[key], "false", "{key}");
-        }
+fn the_retired_escrow_and_cart_variables_are_ignored_at_startup() {
+    assert_retired(&[
+        ("EXPLORER_ESCROW_GRANTS_ENABLED", "true"),
+        ("CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED", "true"),
+        (
+            "LANDILER_ESCROW_ADDRESS",
+            "0x000000000000000000000000000000000000dead",
+        ),
+        ("ESCROW_LOCK_DAYS", "15"),
+        ("CHECKOUT_MAX_ATTEMPTS", "5"),
+        ("CREDITS_MOCK_FULFILLMENT", "true"),
+        ("CREDITS_REQUIRE_PURCHASE_INTENT", "true"),
+    ]);
+}
+
+/// The sync no longer keeps a filter of the deployed entity ids in front of
+/// its "already deployed" probe, so nothing reads its capacity.
+#[test]
+fn the_retired_deployed_entity_filter_capacity_is_ignored_at_startup() {
+    assert_retired(&[("BLOOM_FILTER_EXPECTED_ELEMENTS", "10000000")]);
+}
+
+/// No posture sets `leftover`, the binary reads none of it, and an environment
+/// that still sets it passes every posture's check.
+fn assert_retired(leftover: &[(&str, &str)]) {
+    let read = Config::env_names_for_tests();
+    for &(key, _) in leftover {
+        assert!(!read.contains(key), "{key} is read by the binary");
+        assert!(keys().all(|k| k != key), "{key} is in the posture table");
     }
-    let db = ("DATABASE_URL", "postgres:///catalyst");
     for posture in [None, Some("mirror"), Some("island"), Some("journey")] {
-        let mut pairs = vec![db];
+        let mut pairs = vec![("DATABASE_URL", "postgres:///catalyst")];
         pairs.extend(posture.map(|p| (ENV, p)));
-        let c = parsed(&pairs);
-        assert!(
-            !c.market_upstreams.explorer_escrow_grants_enabled,
-            "{posture:?}"
-        );
-        assert!(
-            !c.validator.content_escrow_lease_ownership_enabled,
-            "{posture:?}"
-        );
-        pairs.extend([
-            ("EXPLORER_ESCROW_GRANTS_ENABLED", "true"),
-            ("CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED", "true"),
-        ]);
-        let c = parsed(&pairs);
-        assert!(
-            c.market_upstreams.explorer_escrow_grants_enabled,
-            "{posture:?}"
-        );
-        assert!(
-            c.validator.content_escrow_lease_ownership_enabled,
-            "{posture:?}"
-        );
+        let config = parsed(&pairs);
+        let mut environment = env(&pairs);
+        environment.extend(env(leftover));
+        check(&config, &lookup(&environment)).unwrap_or_else(|e| panic!("{posture:?}: {e}"));
     }
 }
 
@@ -1035,6 +1189,7 @@ fn island_sets_every_upstream_empty_and_every_follower_switch_off() {
         "TRADES_SYNC_UPSTREAM_URL",
         "RPC_UPSTREAM_MAINNET",
         "ABGEN_UPSTREAM_AB_CDN",
+        "SATELLITE_MAPS_UPSTREAM_URL",
         "BVIMPOSTERS_UPSTREAM_URL",
         "EXPLORER_REGISTRY_SOURCE_URL",
         "OPENSEA_FALLBACK_URL",
@@ -1055,6 +1210,34 @@ fn island_sets_every_upstream_empty_and_every_follower_switch_off() {
         !got.contains_key("MAP_PARCEL_VIEW_URL"),
         "island leaves the parcel view to the node's own"
     );
+}
+
+/// The asset-bundle function is invoked only where an operator names it, under every posture.
+#[test]
+fn the_asset_bundle_function_is_off_under_every_posture() {
+    for posture in Posture::ALL {
+        assert_eq!(
+            expanded(posture, &[])["ABGEN_LAMBDA_FUNCTION"],
+            "",
+            "{}",
+            posture.name()
+        );
+        assert_eq!(
+            expanded(posture, &[])["ABGEN_RESULT_CDN"],
+            "",
+            "{}",
+            posture.name()
+        );
+        let c = parsed(&[
+            ("DATABASE_URL", "postgres:///catalyst"),
+            (ENV, posture.name()),
+        ]);
+        assert!(
+            Config::non_empty(&c.admin.abgen_lambda_function).is_none(),
+            "{}",
+            posture.name()
+        );
+    }
 }
 
 /// Only a mirror fetches the disposable email list or names SendGrid; an island's empty
@@ -1286,14 +1469,7 @@ fn ethereum_network_aliases_derive_the_rpc_defaults_for_their_catalogue_pair() {
             Some(l2.as_str()),
             "{alias}"
         );
-        assert_eq!(
-            (
-                config.marketplace.marketplace_index_chain_id_ethereum,
-                config.marketplace.marketplace_index_chain_id_matic
-            ),
-            expected_ids,
-            "{alias}"
-        );
+        assert_eq!(config.index_chain_ids(), expected_ids, "{alias}");
         assert!(walks_catalogue(&config), "{alias}");
         assert_eq!(
             config.marketplace.trade_rpc_urls,
@@ -1920,10 +2096,11 @@ fn a_collections_subgraph_without_the_nft_walk_is_warned_about() {
     let sepolia = ("ETH_NETWORK", "sepolia");
     let run = |pairs: &[(&str, &str)]| unchecked_profile_items(&parsed(pairs));
 
+    let mainnet_chain = ("MARKETPLACE_INDEX_CHAIN_ID_MATIC", "137");
     for pairs in [
         &[db, eth][..],
         &[db, matic][..],
-        &[db, eth, matic, index, sepolia][..],
+        &[db, eth, matic, index, sepolia, mainnet_chain][..],
     ] {
         let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
         assert!(warning.contains("served as deployed"), "{warning}");
@@ -1933,6 +2110,7 @@ fn a_collections_subgraph_without_the_nft_walk_is_warned_about() {
         &[db][..],
         &[db, index][..],
         &[db, eth, matic, index][..],
+        &[db, eth, matic, index, sepolia][..],
         &[db, ("ETH_COLLECTIONS_SUBGRAPH_URL", " ")][..],
     ] {
         assert_eq!(run(pairs), None, "{pairs:?}");
@@ -1952,18 +2130,25 @@ fn world_writes_need_the_names_reader_unless_chain_checks_are_skipped() {
     let sepolia = ("ETH_NETWORK", "sepolia");
     let run = |pairs: &[(&str, &str)]| worlds_names_reader(&parsed(pairs));
 
-    // A node that walks the nft index reads the holders there; the indexer
-    // process publishes, `serve` reads the same database.
     for pairs in [
         &[db, writes, walks][..],
         &[db, writes, walks, ("MARKETPLACE_SUBGRAPH_URL", " ")][..],
         &[db, writes, walks, ("ETH_NETWORK", " mainnet ")][..],
+        &[db, writes, walks, sepolia][..],
     ] {
         assert_eq!(run(pairs).unwrap(), None, "{pairs:?}");
     }
 
-    // One that does not (the index off, or off mainnet) needs the subgraph.
-    for pairs in [&[db, writes][..], &[db, writes, walks, sepolia][..]] {
+    for pairs in [
+        &[db, writes][..],
+        &[
+            db,
+            writes,
+            walks,
+            sepolia,
+            ("MARKETPLACE_INDEX_CHAIN_ID_MATIC", "137"),
+        ][..],
+    ] {
         let err = run(pairs).unwrap_err().to_string();
         assert!(err.contains("MARKETPLACE_SUBGRAPH_URL"), "{pairs:?}: {err}");
     }

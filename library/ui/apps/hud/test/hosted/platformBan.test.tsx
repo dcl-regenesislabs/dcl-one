@@ -10,6 +10,7 @@ import type { SessionPhase } from '../../features/session/useEngineSession'
 import { PopupHost, closeTopPopup, resetPopups } from '../../design'
 import { PLATFORM_BANNED_REFUSAL } from '@explorer-core/engine/protocol'
 import type { PlatformBanNotice } from '@explorer-core/engine/generated'
+import { pending } from '@explorer-core/lib/analytics'
 
 const BAN: PlatformBanNotice = { banned: true, reason: 'spam', customMessage: 'go away', expiresAt: null }
 const NOW = Date.parse('2026-11-13T00:00:00.000Z')
@@ -25,6 +26,76 @@ describe('platform ban domain', () => {
     await waitFor(() => expect(h.session().platformBan.notice).toEqual(BAN))
     h.driver.emit({ kind: 'platformBan', ban: { banned: false, reason: '', customMessage: null, expiresAt: null } })
     await waitFor(() => expect(h.session().platformBan.notice).toBeNull())
+  })
+
+  it('a re-check confirms the ban it is answered, clears one that was lifted, and follows the last notice when unanswered', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    const NOT_BANNED: PlatformBanNotice = { banned: false, reason: '', customMessage: null, expiresAt: null }
+    const answer = async (ban: PlatformBanNotice | null): Promise<void> => {
+      h.driver.clearSent()
+      let done: Promise<void> = Promise.resolve()
+      act(() => {
+        done = h.session().platformBan.recheck()
+      })
+      const asked = h.driver.sentOf('checkPlatformBan')
+      expect(asked).toHaveLength(1)
+      // a second click while the check is out asks nothing more
+      act(() => void h.session().platformBan.recheck())
+      expect(h.driver.sentOf('checkPlatformBan')).toHaveLength(1)
+      h.driver.emit({ kind: 'platformBanChecked', requestId: asked[0].requestId, ban })
+      await act(async () => await done)
+    }
+
+    await answer(BAN)
+    expect(h.session().platformBan.notice).toEqual(BAN)
+    expect(h.session().platformBan.confirmed).toBe(true)
+
+    // the ban was lifted since the notification
+    await answer(NOT_BANNED)
+    expect(h.session().platformBan.notice).toBeNull()
+    expect(h.session().platformBan.confirmed).toBe(false)
+
+    // no answer and no known ban: nothing to confirm
+    await answer(null)
+    expect(h.session().platformBan.confirmed).toBe(false)
+
+    // no answer over a known ban: the ban stands
+    h.driver.emit({ kind: 'platformBan', ban: BAN })
+    await waitFor(() => expect(h.session().platformBan.notice).toEqual(BAN))
+    expect(h.session().platformBan.confirmed).toBe(false)
+    await answer(null)
+    expect(h.session().platformBan.confirmed).toBe(true)
+
+    // a not-banned notice ends it
+    h.driver.emit({ kind: 'platformBan', ban: NOT_BANNED })
+    await waitFor(() => expect(h.session().platformBan.confirmed).toBe(false))
+  })
+
+  it('a re-check answered after sign-out is dropped and does not hold the next session', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    h.driver.clearSent()
+    let old: Promise<void> = Promise.resolve()
+    act(() => {
+      old = h.session().platformBan.recheck()
+    })
+    const [asked] = h.driver.sentOf('checkPlatformBan')
+    act(() => h.session().logout())
+    await waitFor(() => expect(h.session().phase).toBe('login'))
+
+    // the next session's click asks, with the old check still out
+    act(() => void h.session().platformBan.recheck())
+    expect(h.driver.sentOf('checkPlatformBan')).toHaveLength(2)
+
+    h.driver.emit({ kind: 'platformBanChecked', requestId: asked.requestId, ban: BAN })
+    await act(async () => await old)
+    expect(h.session().platformBan.notice).toBeNull()
+    expect(h.session().platformBan.confirmed).toBe(false)
+
+    // the old answer left the new check out
+    act(() => void h.session().platformBan.recheck())
+    expect(h.driver.sentOf('checkPlatformBan')).toHaveLength(2)
   })
 
   it('a lobby pick refused for the ban stays in the lobby with no travel error', async () => {
@@ -165,7 +236,7 @@ describe('the ban notice', () => {
 
 // The notices the HUD opens for the ban, by phase.
 describe('the ban notices', () => {
-  type Input = { phase: SessionPhase; notice: PlatformBanNotice | null; travelRefused: boolean }
+  type Input = { phase: SessionPhase; notice: PlatformBanNotice | null; travelRefused: boolean; confirmed?: boolean }
 
   function mount(initial: Input) {
     resetPopups()
@@ -187,6 +258,18 @@ describe('the ban notices', () => {
     h.rerender({ phase: 'lobby', notice: BAN, travelRefused: true })
     await waitFor(() => expect(h.dismissTravelRefused).toHaveBeenCalled())
     expect(blocking()).toBe(true)
+  })
+
+  it('in-world, a known ban opens nothing until a re-check confirms it, then blocks until it is lifted', async () => {
+    const h = mount({ phase: 'lobby', notice: null, travelRefused: false })
+    h.rerender({ phase: 'world', notice: null, travelRefused: false })
+    h.rerender({ phase: 'world', notice: BAN, travelRefused: false })
+    expect(dialog()).toBeNull()
+    h.rerender({ phase: 'world', notice: BAN, travelRefused: false, confirmed: true })
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    expect(blocking()).toBe(true)
+    h.rerender({ phase: 'world', notice: null, travelRefused: false, confirmed: false })
+    await waitFor(() => expect(dialog()).toBeNull())
   })
 
   it('Sign Out signs out and opens nothing over sign-in', async () => {
@@ -212,6 +295,23 @@ describe('the ban notices', () => {
       expect(open).not.toHaveBeenCalled()
     } finally {
       open.mockRestore()
+      isNative = false
+    }
+  })
+
+  it('keeps support attributable from both the post-login blocking ban and an in-world refusal', async () => {
+    isNative = true
+    try {
+      const from = pending().length
+      const h = mount({ phase: 'lobby', notice: BAN, travelRefused: false })
+      await userEvent.click(await screen.findByRole('button', { name: 'Contact Support' }))
+      h.rerender({ phase: 'world', notice: null, travelRefused: true })
+      await waitFor(() => expect(blocking()).toBe(false))
+      await userEvent.click(await screen.findByRole('button', { name: 'Contact Support' }))
+
+      const support = pending().slice(from).filter((event) => event.event === 'open_support')
+      expect(support.map((event) => event.preAuth)).toEqual([undefined, undefined])
+    } finally {
       isNative = false
     }
   })

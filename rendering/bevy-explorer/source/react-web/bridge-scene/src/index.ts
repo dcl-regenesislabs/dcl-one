@@ -38,7 +38,6 @@ import { registerCommunities } from './domains/communities'
 import { registerEvents } from './domains/events'
 import { registerGallery } from './domains/gallery'
 import { registerPlaces } from './domains/places'
-import { registerLobby } from './domains/lobby'
 import { registerMapPlayers } from './domains/mapPlayers'
 import { registerWorld } from './domains/world'
 import { registerVoice } from './domains/voice'
@@ -57,6 +56,7 @@ import { registerWorldAccess } from './domains/worldAccess'
 import { registerItemPurchase } from './domains/itemPurchase'
 import { registerShopRequest } from './domains/shopRequest'
 import { registerPlatformBan } from './domains/platformBan'
+import { registerSceneBan } from './domains/sceneBan'
 import { registerEditor } from './domains/editor'
 
 export function main(): void {
@@ -95,7 +95,6 @@ export function main(): void {
     registerEvents(ctx)
     registerGallery(ctx)
     registerPlaces(ctx)
-    registerLobby(ctx)
     registerMapPlayers(ctx, avatarModifiers)
     registerWorld(ctx)
     registerPointer(ctx)
@@ -111,6 +110,7 @@ export function main(): void {
     registerItemPurchase(ctx)
     registerShopRequest(ctx)
     registerPlatformBan(ctx)
+    registerSceneBan(ctx)
     registerEditor(ctx)
     registerAvatarPreview(ctx)
     registerPassportPreview(ctx)

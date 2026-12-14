@@ -74,6 +74,10 @@ message CopyFileRequest {
 
 message GetFileRequest {
   string path = 1;
+  // When `length` is set, only `length` bytes from `offset` (default 0) are returned, fewer
+  // when the file ends first. A host that predates these fields returns the whole file.
+  optional uint32 offset = 2;
+  optional uint32 length = 3;
 }
 
 message GetFileResponse {

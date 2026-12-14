@@ -178,6 +178,9 @@ pub enum SystemApi {
     GetServiceUrls(RpcResultSender<Vec<(String, String)>>),
     /// The official wallets the nametags mark, lowercase `0x` addresses.
     GetOfficialWallets(RpcResultSender<Vec<String>>),
+    /// The named feature flags, in the order asked, as the session has them after the `ff`
+    /// overrides. Answered once the feature flags have been read.
+    GetFeatureFlags(Vec<String>, RpcResultSender<Vec<FeatureFlag>>),
     GetWelcome(RpcResultSender<WelcomeState>),
     AcceptTerms(RpcResultSender<()>),
     GetSatelliteView(RpcResultSender<Option<SatelliteView>>),
@@ -212,6 +215,7 @@ pub enum SystemApi {
         message_id: String,
         emoji: String,
         remove: bool,
+        participated: Option<bool>,
     },
     GetChatReactionStream(RpcStreamSender<ChatReactionData>),
     /// The local user reacts with an emoji, shown over their avatar.
@@ -243,6 +247,11 @@ pub enum SystemApi {
     SetWorldPassword(Option<world_access::WorldPassword>),
     /// The signed-in wallet's platform ban: now, then again on every change.
     GetPlatformBanStream(RpcStreamSender<PlatformBanNotice>),
+    /// Checks the platform ban now and answers what is known once that check ends.
+    CheckPlatformBan(RpcResultSender<PlatformBanNotice>),
+    /// The local user's scene or world ban for the current scene: now, then again on every
+    /// change.
+    GetSceneBanStream(RpcStreamSender<SceneBanNotice>),
     SetInteractableArea(Vec4),
     GetMicState(RpcResultSender<MicState>),
     SetMicEnabled(bool),

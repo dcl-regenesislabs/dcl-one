@@ -20,7 +20,7 @@ use bevy::{
     log::error,
     math::Vec3,
     pbr::{MeshMaterial3d, StandardMaterial},
-    prelude::{Bundle, Command, Entity, GlobalTransform, Plugin, Res, World},
+    prelude::{Bundle, Command, Entity, GlobalTransform, Plugin, Res, With, World},
     render::{
         mesh::Mesh3d,
         view::{Layer, RenderLayers},
@@ -156,6 +156,14 @@ impl<T: Clone + std::fmt::Debug> RingBuffer<T> {
             self.log_source.subscribe(),
         )
     }
+
+    pub fn missed(&self) -> usize {
+        self.missed
+    }
+
+    pub fn iter(&self) -> std::collections::vec_deque::Iter<'_, T> {
+        self.log_back.iter()
+    }
 }
 
 pub type RingBufferReceiver<T> = tokio::sync::broadcast::Receiver<T>;
@@ -284,7 +292,10 @@ macro_rules! dcl_assert {
 
 pub use dcl_assert;
 
-use crate::sets::SceneSets;
+use crate::{
+    sets::SceneSets,
+    structs::{AudioEmitter, PrimaryCameraRes, PrimaryUser, Rolloff},
+};
 
 // quaternion normalization
 pub trait QuatNormalizeExt {
@@ -428,39 +439,114 @@ pub struct AudioReceiver {
     pub layers: RenderLayers,
 }
 
+/// Metres within which a positioned sound fades to the centre of the stereo field.
+const CENTRED_WITHIN: f32 = 0.5;
+
 #[derive(SystemParam)]
 pub struct VolumePanning<'w, 's> {
-    receivers: Query<'w, 's, (&'static GlobalTransform, &'static AudioReceiver)>,
+    receivers: Query<'w, 's, (Entity, &'static GlobalTransform, &'static AudioReceiver)>,
+    player: Query<'w, 's, &'static GlobalTransform, With<PrimaryUser>>,
+    primary_camera: Res<'w, PrimaryCameraRes>,
 }
 
 impl VolumePanning<'_, '_> {
-    pub fn volume_and_panning(
+    /// An emitter's distance gain and panning: centred at gain 1 when it is `global` or has no
+    /// position, otherwise its own rolloff to each listener.
+    pub fn emitter_volume_and_panning(
+        &self,
+        emitter: &AudioEmitter,
+        transform: Option<&GlobalTransform>,
+        layers: Option<&RenderLayers>,
+    ) -> (f32, f32) {
+        match (emitter.global, transform) {
+            (false, Some(gt)) => {
+                self.volume_and_panning_with(gt.translation(), layers, emitter.rolloff)
+            }
+            _ => (1.0, 0.5),
+        }
+    }
+
+    /// A nearby player's voice: its gain and panning, 0 (left) to 1 (right).
+    ///
+    /// The camera sits behind the player, so the speaker's position is taken relative to the
+    /// listening player and then read in the camera's frame: a player standing beside you is
+    /// heard at full volume, fully to that side, wherever the camera is. A listener that is not
+    /// the primary camera, such as a scene's camera, hears from where it is.
+    pub fn voice_volume_and_panning(
         &self,
         translation: Vec3,
         layers: Option<&RenderLayers>,
     ) -> (f32, f32) {
+        let player = self.player.single().ok().map(|player| player.translation());
+        let primary_camera = self.primary_camera.0;
+        let listeners = self.listeners(layers).map(|(entity, transform)| {
+            let origin = match player {
+                Some(player) if entity == primary_camera => player,
+                _ => transform.translation(),
+            };
+            (transform, origin)
+        });
+        Self::mix(translation, Rolloff::NearbyVoice, listeners)
+    }
+
+    /// The listeners that hear a sound on `layers`.
+    fn listeners<'a>(
+        &'a self,
+        layers: Option<&'a RenderLayers>,
+    ) -> impl Iterator<Item = (Entity, &'a GlobalTransform)> + 'a {
+        self.receivers
+            .iter()
+            .filter(move |(_, _, receiver)| layers.unwrap_or_default().intersects(&receiver.layers))
+            .map(|(entity, transform, _)| (entity, transform))
+    }
+
+    fn volume_and_panning_with(
+        &self,
+        translation: Vec3,
+        layers: Option<&RenderLayers>,
+        rolloff: Rolloff,
+    ) -> (f32, f32) {
+        let listeners = self
+            .listeners(layers)
+            .map(|(_, transform)| (transform, transform.translation()));
+        Self::mix(translation, rolloff, listeners)
+    }
+
+    /// The gain and panning of a sound at `translation`, summed over the listeners: each is a
+    /// transform that gives the direction and the point the distance is measured from. A sound
+    /// nobody hears is centred, and one inside half a metre of a listener fades to the centre:
+    /// this holds for every positioned sound, not only voices.
+    fn mix<'a>(
+        translation: Vec3,
+        rolloff: Rolloff,
+        listeners: impl Iterator<Item = (&'a GlobalTransform, Vec3)>,
+    ) -> (f32, f32) {
         let (mut left, mut right): (f32, f32) = (0.0, 0.0);
 
-        for (transform, _) in self
-            .receivers
-            .iter()
-            .filter(|(_, receiver)| layers.unwrap_or_default().intersects(&receiver.layers))
-        {
-            let sound_path = translation - transform.translation();
-            let volume = (1. - sound_path.length() / 75.0).clamp(0., 1.).powi(2);
-            let panning = if sound_path.length() > f32::EPSILON {
-                let right_ear_angle = transform.right().angle_between(sound_path);
-                (right_ear_angle.cos() + 1.) / 2.
+        for (transform, origin) in listeners {
+            let sound_path = translation - origin;
+            let distance = sound_path.length();
+            let volume = rolloff.gain(distance);
+            // inside half a metre a sound has no side to speak of: its direction is a few
+            // centimetres of movement, so it fades to the centre rather than flipping ears
+            let side = if distance > f32::EPSILON {
+                transform.right().dot(sound_path / distance) * (distance / CENTRED_WITHIN).min(1.0)
             } else {
-                0.5
+                0.0
             };
+            let panning = (side + 1.) / 2.;
 
             left += volume * (1.0 - panning);
             right += volume * panning;
         }
 
         let volume = left + right;
-        let panning = right / (left + right).max(f32::EPSILON);
+        // a sound nobody hears has no side: centred, not hard left
+        let panning = if volume > f32::EPSILON {
+            right / volume
+        } else {
+            0.5
+        };
 
         (volume, panning)
     }
@@ -479,13 +565,23 @@ pub fn camera_to_render_layers<'a>(
     })
 }
 
+/// The User-Agent every client of this engine sends, scene fetch and WebSocket included.
+pub const USER_AGENT: &str = "DCLExplorer/0.1";
+
+/// `host` without the brackets of an IPv6 literal.
+pub fn strip_ipv6_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
 // convenient non-pooled client use for infrequent requests
 #[cfg(not(target_arch = "wasm32"))]
 pub fn reqwest_client() -> reqwest::Client {
     platform::http_client_builder()
         .timeout(std::time::Duration::from_secs(5))
         .use_native_tls()
-        .user_agent("DCLExplorer/0.1")
+        .user_agent(USER_AGENT)
         .build()
         .unwrap()
 }
@@ -493,7 +589,7 @@ pub fn reqwest_client() -> reqwest::Client {
 #[cfg(target_arch = "wasm32")]
 pub fn reqwest_client() -> reqwest::Client {
     platform::http_client_builder()
-        .user_agent("DCLExplorer/0.1")
+        .user_agent(USER_AGENT)
         .build()
         .unwrap()
 }
@@ -678,29 +774,6 @@ pub fn is_loopback_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| url.is_loopback())
 }
 
-/// Replace every `access_token` query value with `REDACTED`, keeping the rest of the text: a
-/// LiveKit room url carries its credential there, and neither scenes nor logs may see it. A value
-/// ends at `&` or at anything that closes it in `Debug` output (a quote, bracket or whitespace), so
-/// this works on a formatted value as well as on a bare url.
-pub fn redact_access_token(text: &str) -> String {
-    const KEY: &str = "access_token=";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(KEY) {
-        let (head, tail) = rest.split_at(at + KEY.len());
-        out.push_str(head);
-        out.push_str("REDACTED");
-        let end = tail
-            .find(|c: char| {
-                matches!(c, '&' | '"' | '\'' | ')' | ']' | '}' | ',') || c.is_whitespace()
-            })
-            .unwrap_or(tail.len());
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Formats the host and effective port shown in a scene network permission prompt.
 pub fn prompt_origin(url: &url::Url) -> Option<String> {
     let host = url.host_str().filter(|host| !host.is_empty())?;
@@ -781,8 +854,8 @@ fn embedded_ipv4(v6: &std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
 /// non-public (defeats a literal private IP and static-DNS pointers to internal hosts).
 /// `allow_private` permits the local network for preview and trusted native system scenes,
 /// while excluding link-local and cloud metadata addresses.
-/// Native-only: it is invoked exclusively from the native request-executing ops; the
-/// wasm/web client relies on the browser's own network sandbox.
+/// Native-only: it resolves the host. A browser resolves and dials by itself, so the web
+/// client checks what a URL says without a resolver ([`assert_public_literal`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(), anyhow::Error> {
     let url = url::Url::parse(url_str)?;
@@ -802,13 +875,37 @@ pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(),
     Ok(())
 }
 
+/// The part of [`assert_public_url`] that needs no resolver, which every scene request and
+/// socket passes on either platform: the scheme, and a host that is an address or a name for
+/// this machine (`localhost`), held to the same rule as a resolved address. Any other name
+/// passes here: natively the resolver vets what it resolves to, and in a browser nothing can.
+pub fn assert_public_literal(url_str: &str, allow_private: bool) -> Result<(), anyhow::Error> {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    let url = url::Url::parse(url_str)?;
+    match url.scheme() {
+        "https" | "http" | "wss" | "ws" => {}
+        other => anyhow::bail!("scheme `{other}` is not allowed"),
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("request URL has no host"))?
+        .trim_end_matches('.');
+    let ip = match strip_ipv6_brackets(host).parse::<IpAddr>() {
+        Ok(ip) => ip,
+        Err(_) if host == "localhost" || host.ends_with(".localhost") => {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        }
+        Err(_) => return Ok(()),
+    };
+    validate_public_addrs(&[SocketAddr::new(ip, 0)], allow_private)
+}
+
 /// True for addresses on this machine or its local network: loopback and RFC1918 / IPv6
 /// unique-local. Deliberately EXCLUDES link-local (`169.254/16`, `fe80::/10`) so cloud
 /// metadata (`169.254.169.254` and `fd00:ec2::254`) stays unreachable even where local
 /// network access is permitted. This is the set that `allow_private` opens up.
 /// Preview recognizes IPv4-mapped addresses. Other embedded IPv4 forms do not
 /// qualify for local network access.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
@@ -826,25 +923,21 @@ pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
 
 /// The error [`validate_public_addrs`] returns, so callers can tell a policy refusal from a
 /// network failure.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub struct NonPublicAddress;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Display for NonPublicAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("request to a non-public address is not allowed")
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for NonPublicAddress {}
 
 /// Reject the set unless EVERY address is public (or, under `allow_private`, on the local
 /// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate — see
 /// [`resolve_public_addrs`]. This is the pure validation step, shared by the fetch resolver
 /// and the scene WebSocket, which re-validates its resolver's answer before dialling it.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn validate_public_addrs(
     addrs: &[std::net::SocketAddr],
     allow_private: bool,
@@ -867,8 +960,8 @@ pub fn validate_public_addrs(
 /// and silently dropping the private ones would let the request proceed looking legitimate.
 ///
 /// This is the shared primitive behind [`assert_public_url`] (pre-flight, by URL) and the
-/// connect-time resolver used by every scene http client, so both reach the same verdict
-/// from the same code. `allow_private` (preview, or a non-server super-user scene) permits
+/// connect-time resolver used by every scene http client and the scene WebSocket, so all
+/// reach the same verdict from the same code. `allow_private` (preview, or a non-server super-user scene) permits
 /// [`is_private_lan`] addresses but never link-local, so metadata stays blocked in every mode.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn resolve_public_addrs(
@@ -966,23 +1059,152 @@ impl Curve {
 mod tests {
     use super::*;
 
+    /// The mixers fade an emitter on its own rolloff: 5.27 m (the default third-person camera's
+    /// distance to the avatar's feet) gives `1 / d` for a movement sound and `(1 - d / 75)²` for
+    /// a scene sound; a global sound plays at gain 1 wherever it is.
     #[test]
-    fn redacts_only_the_access_token() {
-        assert_eq!(
-            redact_access_token("livekit:wss://x/room?access_token=secret&x=1"),
-            "livekit:wss://x/room?access_token=REDACTED&x=1"
-        );
-        assert_eq!(
-            redact_access_token("livekit:wss://x?access_token=secret"),
-            "livekit:wss://x?access_token=REDACTED"
-        );
-        assert_eq!(redact_access_token("livekit:wss://x"), "livekit:wss://x");
-        assert_eq!(
-            redact_access_token(
-                r#"SpawnRoom("livekit:wss://x?access_token=a.b-c") and Some("y?access_token=d")"#
+    fn an_emitter_fades_on_its_own_rolloff() {
+        use bevy::ecs::system::SystemState;
+
+        let mut world = World::new();
+        let camera = world
+            .spawn((GlobalTransform::IDENTITY, AudioReceiver::default()))
+            .id();
+        world.insert_resource(PrimaryCameraRes(camera));
+        let mut state = SystemState::<VolumePanning>::new(&mut world);
+        let pan = state.get(&world);
+        let at = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, -5.27));
+
+        for (emitter, expected) in [
+            (
+                AudioEmitter {
+                    rolloff: Rolloff::InverseDistance,
+                    ..Default::default()
+                },
+                1.0 / 5.27,
             ),
-            r#"SpawnRoom("livekit:wss://x?access_token=REDACTED") and Some("y?access_token=REDACTED")"#
+            (AudioEmitter::default(), 0.864_404),
+            (
+                AudioEmitter {
+                    rolloff: Rolloff::InverseDistance,
+                    global: true,
+                    ..Default::default()
+                },
+                1.0,
+            ),
+        ] {
+            let (volume, panning) = pan.emitter_volume_and_panning(&emitter, Some(&at), None);
+            assert!(
+                (volume - expected).abs() < 1e-5 && (panning - 0.5).abs() < 1e-5,
+                "{:?}, global {}: volume {volume}, panning {panning}, expected {expected}",
+                emitter.rolloff,
+                emitter.global
+            );
+        }
+    }
+
+    /// A listening player with the camera 5 m behind it, and the voice system state over them.
+    fn voice_world() -> (World, Entity) {
+        let mut world = World::new();
+        world.spawn((GlobalTransform::IDENTITY, PrimaryUser::default()));
+        let camera = world
+            .spawn((
+                GlobalTransform::from_translation(Vec3::new(0.0, 2.0, 5.0)),
+                AudioReceiver::default(),
+            ))
+            .id();
+        world.insert_resource(PrimaryCameraRes(camera));
+        (world, camera)
+    }
+
+    fn voice(world: &mut World, at: Vec3) -> (f32, f32) {
+        use bevy::ecs::system::SystemState;
+
+        let mut state = SystemState::<VolumePanning>::new(world);
+        let pan = state.get(world);
+        pan.voice_volume_and_panning(at, None)
+    }
+
+    /// The camera looks along -Z from behind the player, so +X is to the right of both. A voice
+    /// 2 m to the player's right is within full-volume range and fully to the right, though the
+    /// camera is 5.4 m from it and sees it 20 degrees off its line of sight.
+    #[test]
+    fn a_voice_beside_the_player_is_loud_and_fully_to_that_side() {
+        let (mut world, _) = voice_world();
+        for (at, side) in [
+            (Vec3::new(2.0, 0.0, 0.0), 1.0),
+            (Vec3::new(-2.0, 0.0, 0.0), 0.0),
+        ] {
+            let (volume, panning) = voice(&mut world, at);
+            assert!(
+                (volume - 1.0).abs() < 1e-5 && (panning - side).abs() < 1e-5,
+                "{at}: volume {volume}, panning {panning}"
+            );
+        }
+    }
+
+    /// A voice ahead of the player centres, and its gain follows the player's distance to it,
+    /// not the camera's: 8 m ahead is half volume and 16 m is silent.
+    #[test]
+    fn a_voice_fades_with_its_distance_from_the_player() {
+        let (mut world, _) = voice_world();
+        for (distance, expected) in [(0.0, 1.0), (3.0, 1.0), (8.0, 0.5), (16.0, 0.0), (40.0, 0.0)] {
+            let (volume, panning) = voice(&mut world, Vec3::new(0.0, 0.0, -distance));
+            // a silent voice has no direction to check
+            assert!(
+                (volume - expected).abs() < 1e-5
+                    && (expected == 0.0 || (panning - 0.5).abs() < 1e-5),
+                "{distance} m: volume {volume}, panning {panning}, expected {expected}"
+            );
+        }
+    }
+
+    /// The panning is read in the camera's frame: once it has turned a quarter turn to the left,
+    /// +X is behind it and centres, and what was ahead of it is on its right.
+    #[test]
+    fn a_voice_follows_the_direction_the_camera_faces() {
+        let (mut world, camera) = voice_world();
+        // the camera turns a quarter turn to the left: +X, once to its right, is now behind it
+        world.entity_mut(camera).insert(GlobalTransform::from(
+            Transform::from_xyz(0.0, 2.0, 5.0).looking_to(Vec3::NEG_X, Vec3::Y),
+        ));
+        let (volume, panning) = voice(&mut world, Vec3::new(2.0, 0.0, 0.0));
+        assert!((volume - 1.0).abs() < 1e-5 && (panning - 0.5).abs() < 1e-5);
+        let (_, panning) = voice(&mut world, Vec3::new(0.0, 0.0, -2.0));
+        assert!(
+            (panning - 1.0).abs() < 1e-5,
+            "ahead of the player is to the camera's right"
         );
+    }
+
+    /// A voice nobody hears is centred, and one inside half a metre fades to the centre instead
+    /// of taking the side a few centimetres put it on.
+    #[test]
+    fn a_silent_or_overlapping_voice_is_centred() {
+        let (mut world, _) = voice_world();
+        let (volume, panning) = voice(&mut world, Vec3::new(30.0, 0.0, 0.0));
+        assert_eq!((volume, panning), (0.0, 0.5));
+        for (at, side) in [(0.0, 0.5), (0.25, 0.75), (0.5, 1.0), (2.0, 1.0)] {
+            let (_, panning) = voice(&mut world, Vec3::new(at, 0.0, 0.0));
+            assert!(
+                (panning - side).abs() < 1e-5,
+                "{at} m: panning {panning}, expected {side}"
+            );
+        }
+    }
+
+    /// A listener that is not the primary camera, such as a scene's camera, hears from where it
+    /// is: the player's position is no part of its distance.
+    #[test]
+    fn a_scene_camera_hears_from_its_own_position() {
+        let (mut world, _) = voice_world();
+        world.spawn((
+            GlobalTransform::from_translation(Vec3::new(30.0, 0.0, 0.0)),
+            AudioReceiver::default(),
+        ));
+        // 2 m beside the player: loud for the player's camera, 28 m away for the scene camera
+        let (volume, _) = voice(&mut world, Vec3::new(2.0, 0.0, 0.0));
+        assert!((volume - 1.0).abs() < 1e-5, "volume {volume}");
     }
 
     /// The egress policy hinges on this split: `allow_private` opens loopback and
@@ -1016,6 +1238,61 @@ mod tests {
         let pubip: IpAddr = "8.8.8.8".parse().unwrap();
         assert!(!is_private_lan(&pubip));
         assert!(!is_forbidden_ip(&pubip));
+    }
+
+    /// What a URL says without resolving anything: an address in any of the forms a URL can
+    /// write one, and a name for this machine, are held to the address rule; a name that has
+    /// to be resolved passes, as does a public address.
+    #[test]
+    fn a_url_naming_a_non_public_address_is_refused_without_a_resolver() {
+        let refused = [
+            "http://127.0.0.1/",
+            "https://127.0.0.1:8443/path",
+            "http://2130706433/",
+            "http://0x7f.1/",
+            "http://[::1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "ws://10.0.0.1/",
+            "wss://192.168.1.1/",
+            "http://100.64.0.1/",
+            "http://localhost/",
+            "http://LOCALHOST./",
+            "https://scene.localhost:3000/",
+        ];
+        for url in refused {
+            assert!(assert_public_literal(url, false).is_err(), "{url}");
+            // the local network is the privileged scene's to reach
+            assert!(
+                assert_public_literal(url, true).is_ok() || url.contains("100.64"),
+                "{url}"
+            );
+        }
+        // link-local and metadata stay refused for a privileged scene too
+        for url in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://[fd00:ec2::254]/",
+            "http://[fe80::1]/",
+            "http://100.64.0.1/",
+        ] {
+            assert!(assert_public_literal(url, false).is_err(), "{url}");
+            assert!(assert_public_literal(url, true).is_err(), "{url}");
+        }
+        for url in [
+            "https://example.org/",
+            "http://8.8.8.8/",
+            "wss://echo.example:443/socket",
+            "https://localhost.example/",
+        ] {
+            assert!(assert_public_literal(url, false).is_ok(), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "data:text/plain,hi",
+            "ftp://example.org/",
+            "nonsense",
+        ] {
+            assert!(assert_public_literal(url, true).is_err(), "{url}");
+        }
     }
 
     #[test]

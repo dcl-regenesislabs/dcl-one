@@ -29,7 +29,7 @@
 //! called by `trades::ready`; the stored records of `/v1/trades` carry no
 //! status and wait for the trades mirror only), and
 //! `unified_trades` lists a trade only while its network's cursor is ready
-//! and its open verdict is published ([`listable_on_chain_sql`]), in the same
+//! and its open verdict is published ([`listable_on_cursors_sql`]), in the same
 //! statement, so a cursor that falls behind after the gate drops the trade
 //! instead of listing it again. `/v1/bids` reports `sold` and `cancelled`
 //! from the same verdicts, and `GET /v1/trades/{hashed_signature}/accept`
@@ -101,7 +101,7 @@ type Deployment = (&'static str, u64, bool);
 /// decentraland/marketplace-squid-core@85c6832e96e5459b37f0f315b8e384693684e12d,
 /// src/eth/addresses/sepolia.ts. Its creation transaction is
 /// 0xd813aee88f1e1a21783ca8fa44868e926b9e2ddee3a73cc69919fcebd0edd337.
-const DEPLOYMENTS: [(i64, &[Deployment]); 4] = [
+pub(super) const DEPLOYMENTS: [(i64, &[Deployment]); 4] = [
     (
         listings::MATIC_MAINNET,
         &[
@@ -403,17 +403,17 @@ pub async fn insert_events(
                    (EXCLUDED.assets,EXCLUDED.tx_hash,EXCLUDED.block_time,EXCLUDED.caller)",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.marketplace_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind.to_string()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.caller.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.hashed_signature.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.new_index.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.signer.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.assets.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.tx_hash.clone()).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.marketplace_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.caller.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.hashed_signature.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.new_index.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.signer.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.assets.as_ref()))
+        .bind(chain_walk::event_column(chunk, |r| r.tx_hash.as_str()))
         .execute(&mut *conn)
         .await?;
         written += r.rows_usize();
@@ -543,10 +543,63 @@ async fn rebuilt_digest(
     Ok(Ok(digest))
 }
 
-/// The digest step: every V3 trade of `net` without a verdict row, and every
+/// The V3 marketplace contracts of `chain_id`, in lower case: the trades whose
+/// digest the step establishes.
+fn v3_contracts(chain_id: i64) -> Vec<String> {
+    deployments(chain_id)
+        .iter()
+        .filter(|(_, _, v3)| *v3)
+        .map(|(a, _, _)| a.to_lowercase())
+        .collect()
+}
+
+/// The digest step's candidates (`$1` the network, `$2` its V3 contracts, `$3`
+/// the batch): every V3 trade of the network without a verdict row, and every
 /// one whose row has no digest and whose last failure is older than
 /// [`DIGEST_RETRY`] (or that never had one: a row the fold created first, or
-/// one from before failures were marked), gets its digest: the stored one
+/// one from before failures were marked). They are read where they are
+/// recorded, not by testing every trade of the network (a pass that found
+/// none read 30k buffers on Polygon):
+/// - `shop.trade_digest_queue`, which triggers fill whichever binary writes:
+///   a trade inserted, a trade whose network or contract an update changes,
+///   a trade whose verdict is deleted (under both networks: the trade may be
+///   moving while the delete is open). Only this step drains it
+///   ([`DIGEST_QUEUE_DRAIN_SQL`]), so a trade whose verdict a fold of any
+///   binary wrote before the step reached it is still named here;
+/// - the failures due again, through `trade_chain_state_digest_failed_idx`.
+fn digest_candidates_sql() -> String {
+    format!(
+        "SELECT t.id, lower(t.contract) AS contract, t.signer, t.signature, t.trade_digest \
+         FROM ( \
+             SELECT q.trade_id AS id FROM shop.trade_digest_queue q WHERE q.network = $1 \
+             UNION \
+             SELECT s.trade_id FROM shop.trade_chain_state s \
+             WHERE s.digest IS NULL AND s.digest_failed_at IS NOT NULL \
+               AND s.digest_failed_at <= timezone('UTC', now()) - interval '{DIGEST_RETRY}' \
+         ) c \
+         JOIN shop.trades t ON t.id = c.id \
+         LEFT JOIN shop.trade_chain_state s ON s.trade_id = t.id \
+         WHERE lower(t.network) = $1 AND lower(t.contract) = ANY($2) \
+           AND (s.trade_id IS NULL \
+                OR (s.digest IS NULL AND (s.digest_failed_at IS NULL \
+                    OR s.digest_failed_at <= timezone('UTC', now()) - interval '{DIGEST_RETRY}'))) \
+         LIMIT $3"
+    )
+}
+
+/// The digest step's queue rows of `$1` that need no step any more, on the
+/// statement's snapshot: the trade is gone, on another network (its update
+/// queued it there), on none of the network's V3 contracts (`$2`), or its
+/// verdict has a digest or a failure (the failures index names it when it is
+/// due again). A row whose trade is still a candidate stays. A row queued
+/// after the snapshot is not seen: the queue is append-only, so a change
+/// committed meanwhile keeps its own row.
+const DIGEST_QUEUE_DRAIN_SQL: &str = "DELETE FROM shop.trade_digest_queue q WHERE q.network = $1 \
+     AND NOT EXISTS (SELECT 1 FROM shop.trades t LEFT JOIN shop.trade_chain_state s ON s.trade_id = t.id \
+         WHERE t.id = q.trade_id AND lower(t.network) = $1 AND lower(t.contract) = ANY($2) \
+           AND (s.trade_id IS NULL OR (s.digest IS NULL AND s.digest_failed_at IS NULL)))";
+
+/// The digest step: each candidate ([`digest_candidates_sql`]) gets its digest: the stored one
 /// when the signature recovers the signer over it, else the one rebuilt from
 /// the row on the same condition. A row that gains a digest is refolded
 /// (`folded_block = -1`), since its cancellation may already be in the log;
@@ -560,34 +613,23 @@ async fn fill_v3_digests(
     chain_id: i64,
     owner: &chain_walk::Owner,
 ) -> anyhow::Result<usize> {
-    let v3: Vec<String> = deployments(chain_id)
-        .iter()
-        .filter(|(_, _, v3)| *v3)
-        .map(|(a, _, _)| a.to_string())
-        .collect();
-    let candidates: Vec<DigestCandidate> = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT t.id, lower(t.contract) AS contract, t.signer, t.signature, t.trade_digest FROM shop.trades t \
-         LEFT JOIN shop.trade_chain_state s ON s.trade_id = t.id \
-         WHERE lower(t.network) = $1 AND lower(t.contract) = ANY($2) \
-           AND (s.trade_id IS NULL \
-                OR (s.digest IS NULL AND (s.digest_failed_at IS NULL \
-                    OR s.digest_failed_at <= timezone('UTC', now()) - interval '{DIGEST_RETRY}'))) \
-         LIMIT $3"
-    )))
-    .bind(net.db_name())
-    .bind(&v3)
-    .bind(DIGEST_BATCH)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(|r| DigestCandidate {
-        id: r.get("id"),
-        contract: r.get("contract"),
-        signer: r.get("signer"),
-        signature: r.get("signature"),
-        stored: r.get("trade_digest"),
-    })
-    .collect();
+    let v3 = v3_contracts(chain_id);
+    let candidates: Vec<DigestCandidate> =
+        sqlx::query(sqlx::AssertSqlSafe(digest_candidates_sql()))
+            .bind(net.db_name())
+            .bind(&v3)
+            .bind(DIGEST_BATCH)
+            .fetch_all(pool)
+            .await?
+            .iter()
+            .map(|r| DigestCandidate {
+                id: r.get("id"),
+                contract: r.get("contract"),
+                signer: r.get("signer"),
+                signature: r.get("signature"),
+                stored: r.get("trade_digest"),
+            })
+            .collect();
     let mut rows: (Vec<uuid::Uuid>, Vec<Option<String>>) = (Vec::new(), Vec::new());
     for c in &candidates {
         let digest = match c
@@ -631,26 +673,55 @@ async fn fill_v3_digests(
     Ok(candidates.len())
 }
 
-/// The verdict of every touched trade of `net`: trades without a folded row
-/// (new mirrored or local trades, the V3 rows the digest step created), the
-/// trades a traded or cancelled signature past `since` names (by hash or
+/// The verdict of every touched trade of `net`: trades without a folded row,
+/// the trades a traded or cancelled signature past `since` names (by hash or
 /// digest), every trade of a signer whose index moved past `since`, every
 /// trade of a contract whose index moved past `since`. `since = -1`
-/// refolds every trade of the network (the rebuild). The index legs repeat
+/// refolds every trade of the network (the rebuild).
+///
+/// The trades without a folded row are read where they are recorded, not
+/// found by testing every trade of the network against its verdict (a pass
+/// that found none read 274k buffers on Polygon):
+/// - the trades inserted since the last fold, in `shop.trade_fold_queue`. A
+///   trigger on `shop.trades` fills it, and another queues a trade again
+///   under its new network when an update changes it. The statement deletes
+///   the network's rows on its own snapshot, so a trade queued meanwhile
+///   waits for the next pass. It folds those that still have no folded row:
+///   one an earlier binary already folded is left as it is;
+/// - the verdicts at `folded_block = -1` (a new digest, a rewind) whose trade
+///   is on the network, through `trade_chain_state_unfolded_idx`. The trade's
+///   network decides, as it did for the scan, not the one the verdict was
+///   folded on: the fold writes the trade's network and its own block.
+///
+/// A rewind or a rebuild clears the cursor's `fold_through`, so the next
+/// fold has `since = -1` and refolds every trade, the ones whose verdict a
+/// rebuild deleted included.
+///
+/// A signature names at most one trade (`hashed_signature` is unique), so
+/// its arm looks up each event's trade by that key. As a join, the planner
+/// hashed every trade whenever it expected many events past `since`: 7.7k
+/// buffers for none on Ethereum, 12k on both networks with a generic plan.
+/// The index legs repeat
 /// `new_index IS NOT NULL` (a CHECK makes it true of both index kinds) so the
 /// planner can prove `trade_event_index_idx`'s partial predicate: without it
 /// the per-trade signer lateral was a sequential scan of `trade_event` per
 /// touched trade (a 74,460-trade rebuild: 69 s, 53M buffer hits; with it
 /// 0.9 s, `METRICS.md` "Trade-events fold").
 const FOLD_SQL: &str = "
-WITH touched AS (
-    SELECT t.id FROM shop.trades t
-    WHERE lower(t.network) = $1
-      AND NOT EXISTS (SELECT 1 FROM shop.trade_chain_state s WHERE s.trade_id = t.id AND s.folded_block >= 0)
+WITH queued AS (
+    DELETE FROM shop.trade_fold_queue WHERE network = $1 RETURNING trade_id
+),
+touched AS (
+    SELECT q.trade_id AS id FROM queued q
+    WHERE NOT EXISTS (SELECT 1 FROM shop.trade_chain_state s WHERE s.trade_id = q.trade_id AND s.folded_block >= 0)
+  UNION
+    SELECT s.trade_id FROM shop.trade_chain_state s JOIN shop.trades t ON t.id = s.trade_id
+    WHERE s.folded_block < 0 AND lower(t.network) = $1
   UNION
     SELECT t.id FROM shop.trades t WHERE lower(t.network) = $1 AND $2 < 0
   UNION
-    SELECT t.id FROM shop.trade_event e JOIN shop.trades t ON t.hashed_signature = e.hashed_signature
+    SELECT t.id FROM shop.trade_event e
+    CROSS JOIN LATERAL (SELECT t.id FROM shop.trades t WHERE t.hashed_signature = e.hashed_signature LIMIT 1) t
     WHERE e.network = $1 AND e.block_number > $2 AND e.hashed_signature IS NOT NULL
   UNION
     SELECT s.trade_id FROM shop.trade_event e JOIN shop.trade_chain_state s ON s.digest = e.hashed_signature
@@ -722,6 +793,12 @@ pub async fn fold(
     {}
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '1800s'")
+        .execute(&mut *tx)
+        .await?;
+    // The step left no candidate: its queue rows that need no step go.
+    sqlx::query(DIGEST_QUEUE_DRAIN_SQL)
+        .bind(net.db_name())
+        .bind(v3_contracts(chain_id))
         .execute(&mut *tx)
         .await?;
     super::chain_walk::analyze_if_stale(&mut tx, "shop", "trade_event", since.is_none()).await?;
@@ -849,7 +926,7 @@ impl ChainIndex for TradeEventsIndex {
 /// published, or is bound to another chain than this process serves, is
 /// ignored ([`verdicts_ready_sql`]). For the duplicate-listing refusal,
 /// where an unpublished verdict must keep counting the trade as open; the
-/// open-listing feeds read [`listable_on_chain_sql`].
+/// open-listing feeds read [`listable_on_cursors_sql`].
 pub fn closed_on_chain_sql(t: &str, now_p: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM shop.trade_chain_state tcs \
@@ -890,6 +967,10 @@ pub fn unverifiable_sql(t: &str) -> String {
 /// The three checks for events past the fold (the trade executed or cancelled, its signer's
 /// index or its venue's index raised) run only while the network's log holds an event past the
 /// fold ([`caught_up_sql`]): every one of them reads only such events.
+///
+/// The reference form, reading the cursor once per trade: the feeds read
+/// [`listable_on_cursors_sql`], the same check over the statement's cursors, and this crate's
+/// tests read this one.
 pub fn listable_on_chain_sql(t: &str, now_p: &str) -> String {
     listable_on_chain_with(t, now_p, &caught_up_sql("c"))
 }
@@ -906,9 +987,42 @@ pub(crate) fn caught_up_sql(c: &str) -> String {
     )
 }
 
+/// The `trade_events` cursors [`listable_on_cursors_sql`] reads, as a SELECT: each cursor whose
+/// verdicts are published at `now_p` ([`verdicts_ready_sql`]), with its `network`, `chain_id`,
+/// `folded_block` and `caught_up` ([`caught_up_sql`]). Both depend on the cursor alone, so a
+/// statement reads them once instead of once per trade.
+pub(crate) fn trade_cursors_sql(now_p: &str) -> String {
+    format!(
+        "SELECT c.network, c.chain_id, c.folded_block, {caught_up} AS caught_up \
+         FROM shop.chain_cursor c WHERE c.indexer = 'trade_events' AND {ready}",
+        caught_up = caught_up_sql("c"),
+        ready = verdicts_ready_sql("c", now_p),
+    )
+}
+
+/// [`listable_on_chain_sql`] over `cursors`, the name of a relation holding
+/// [`trade_cursors_sql`]'s rows at the same instant: the same answer for every trade.
+pub(crate) fn listable_on_cursors_sql(t: &str, cursors: &str) -> String {
+    listable_from(t, &format!("{cursors} c"), "TRUE", "c.caught_up")
+}
+
 /// [`listable_on_chain_sql`] with `caught_up`, a predicate over the cursor `c`, in place of
 /// [`caught_up_sql`]: the checks for events past the fold run where it is not true.
 fn listable_on_chain_with(t: &str, now_p: &str, caught_up: &str) -> String {
+    listable_from(
+        t,
+        "shop.chain_cursor c",
+        &format!(
+            "c.indexer = 'trade_events' AND {ready}",
+            ready = verdicts_ready_sql("c", now_p)
+        ),
+        caught_up,
+    )
+}
+
+/// The listable check of trade `t` on the cursor rows `cursor_from` binds as `c`, kept by
+/// `cursor_where`, with `caught_up` a predicate over `c`.
+fn listable_from(t: &str, cursor_from: &str, cursor_where: &str, caught_up: &str) -> String {
     let watched = DEPLOYMENTS
         .iter()
         .flat_map(|(chain, deployments)| {
@@ -921,12 +1035,12 @@ fn listable_on_chain_with(t: &str, now_p: &str, caught_up: &str) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "EXISTS (SELECT FROM shop.chain_cursor c
+        "EXISTS (SELECT FROM {cursor_from}
                  JOIN (VALUES {watched}) AS venue(chain_id, address, requires_digest)
                    ON venue.chain_id = c.chain_id AND venue.address = lower({t}.contract)
                  JOIN shop.trade_chain_state s ON s.trade_id = {t}.id AND s.network = c.network
-                 WHERE c.indexer = 'trade_events' AND c.network = lower({t}.network)
-                   AND c.chain_id = {t}.chain_id AND {ready}
+                 WHERE {cursor_where} AND c.network = lower({t}.network)
+                   AND c.chain_id = {t}.chain_id
                    AND s.status = 'open' AND s.digest_failed_at IS NULL
                    AND s.folded_block BETWEEN 0 AND c.folded_block
                    AND (NOT venue.requires_digest OR s.digest IS NOT NULL)
@@ -951,7 +1065,6 @@ fn listable_on_chain_with(t: &str, now_p: &str, caught_up: &str) -> String {
                          AND e.block_number > c.folded_block AND e.new_index IS NOT NULL
                          AND e.kind = 'contract_index_increased'
                    ))))",
-        ready = verdicts_ready_sql("c", now_p),
     )
 }
 
@@ -1030,7 +1143,9 @@ fn unreadable(e: sqlx::Error) -> Response {
 }
 
 /// [`unreadable`]'s source and reason.
-pub(super) fn unreadable_reason(e: sqlx::Error) -> (Source, String) {
+pub(super) fn unreadable_reason(e: impl std::borrow::Borrow<sqlx::Error>) -> (Source, String) {
+    let e = e.borrow();
+    crate::db::read_scope::observe(e);
     tracing::warn!(error = %e, "cannot read shop.chain_cursor; treating the trade-events index as not current");
     (
         Source::TradeEventsIndex,
@@ -1453,7 +1568,10 @@ async fn accepted_event(
     .bind(published_block)
     .fetch_optional(&mut *conn)
     .await
-    .map_err(|e| super::wire::ApiError::internal(e.to_string()).into_response())?;
+    .map_err(|e| {
+        crate::db::read_scope::observe(&e);
+        super::wire::ApiError::internal(e.to_string()).into_response()
+    })?;
     if executed.is_none() {
         return Ok(None);
     }
@@ -1480,7 +1598,10 @@ async fn accepted_event(
             }
             _ => Ok(None),
         }
-        .map_err(|e| super::wire::ApiError::internal(e.to_string()).into_response())?;
+        .map_err(|e| {
+            crate::db::read_scope::observe(&e);
+            super::wire::ApiError::internal(e.to_string()).into_response()
+        })?;
         metas.extend(meta);
     }
     let base = state.settings.market.marketplace_base_url.as_str();
@@ -1531,7 +1652,10 @@ pub async fn get_trade_accepted_event(
                 format!("Trade with hashed signature {hashed_signature} not found"),
             );
         }
-        Err(e) => return super::wire::ApiError::internal(e.to_string()).into_response(),
+        Err(e) => {
+            crate::db::read_scope::observe(&e);
+            return super::wire::ApiError::internal(e.to_string()).into_response();
+        }
     };
     let Some(net) = ChainNet::parse(&trade.network) else {
         return envelope_error(
@@ -1594,10 +1718,13 @@ pub async fn get_trade_accepted_event(
 pub async fn status(pool: &PgPool, indexes: &chain_walk::IndexSettings) -> Value {
     let mut out = serde_json::Map::new();
     for net in ChainNet::ALL {
-        let c = chain_walk::cursor(pool, INDEXER_TRADE_EVENTS, net)
-            .await
-            .ok()
-            .flatten();
+        let c = crate::db::read_scope::named(
+            "indexes.status",
+            chain_walk::cursor(pool, INDEXER_TRADE_EVENTS, net),
+        )
+        .await
+        .ok()
+        .flatten();
         out.insert(
             net.db_name().to_string(),
             json!(c.map(|c| json!({
@@ -1619,6 +1746,36 @@ pub(crate) mod tests {
     use super::*;
     use alloy_primitives::{B256, FixedBytes, U256, keccak256};
     use alloy_sol_types::{SolValue, sol_data};
+
+    #[tokio::test]
+    async fn a_cancellation_stores_sql_null_assets() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let row = TradeEvent {
+            block_number: 1,
+            log_index: 0,
+            block_time: 1,
+            marketplace_address: "market".into(),
+            kind: KIND_SIGNATURE_CANCELLED,
+            caller: "caller".into(),
+            hashed_signature: Some("signature".into()),
+            new_index: None,
+            signer: None,
+            assets: None,
+            tx_hash: "tx".into(),
+        };
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            insert_events(&mut conn, ChainNet::Matic, &[row])
+                .await
+                .unwrap(),
+            1
+        );
+        let absent: bool = sqlx::query_scalar("SELECT assets IS NULL FROM shop.trade_event WHERE network = 'matic' AND block_number = 1 AND log_index = 0")
+            .fetch_one(&mut *conn).await.unwrap();
+        assert!(absent);
+    }
 
     #[test]
     fn the_topics_are_the_keccak_of_their_signatures() {
@@ -2132,6 +2289,1266 @@ pub(crate) mod tests {
         // A quiet Polygon never hides a withdrawal past Ethereum's fold.
         log(&[(e, 11, "signature_cancelled", A, Some(ethereum_a))]).await;
         assert_eq!(listed().await, expect(&[2]));
+        db.drop().await;
+    }
+
+    /// Main's verdict fold before the queue (f8c5a5084d), verbatim: its first
+    /// arm tests every trade of the network against its verdict, and its
+    /// signature arm joins the trades. The oracle the queued fold is held to.
+    const MAIN_FOLD_SQL: &str = "
+WITH touched AS (
+    SELECT t.id FROM shop.trades t
+    WHERE lower(t.network) = $1
+      AND NOT EXISTS (SELECT 1 FROM shop.trade_chain_state s WHERE s.trade_id = t.id AND s.folded_block >= 0)
+  UNION
+    SELECT t.id FROM shop.trades t WHERE lower(t.network) = $1 AND $2 < 0
+  UNION
+    SELECT t.id FROM shop.trade_event e JOIN shop.trades t ON t.hashed_signature = e.hashed_signature
+    WHERE e.network = $1 AND e.block_number > $2 AND e.hashed_signature IS NOT NULL
+  UNION
+    SELECT s.trade_id FROM shop.trade_event e JOIN shop.trade_chain_state s ON s.digest = e.hashed_signature
+    WHERE e.network = $1 AND e.block_number > $2 AND e.hashed_signature IS NOT NULL
+  UNION
+    SELECT t.id FROM shop.trade_event e
+    JOIN shop.trades t ON t.signer = e.caller AND lower(t.contract) = e.marketplace_address AND lower(t.network) = e.network
+    WHERE e.network = $1 AND e.block_number > $2 AND e.kind = 'signer_index_increased' AND e.new_index IS NOT NULL
+  UNION
+    SELECT t.id FROM shop.trade_event e
+    JOIN shop.trades t ON lower(t.contract) = e.marketplace_address AND lower(t.network) = e.network
+    WHERE e.network = $1 AND e.block_number > $2 AND e.kind = 'contract_index_increased' AND e.new_index IS NOT NULL
+),
+verdict AS (
+    SELECT t.id, lower(t.network) AS network, d.digest, x.executions, x.executed_at,
+           COALESCE((t.checks->>'uses')::numeric, 1) AS uses,
+           (c.cancelled OR si.moved OR ci.moved) AS cancelled
+    FROM touched tt
+    JOIN shop.trades t ON t.id = tt.id
+    LEFT JOIN shop.trade_chain_state d ON d.trade_id = t.id
+    CROSS JOIN LATERAL (
+        SELECT count(*)::int AS executions, max(e.block_time) AS executed_at FROM shop.trade_event e
+        WHERE e.hashed_signature IN (t.hashed_signature, d.digest) AND e.kind = 'traded' AND e.network = lower(t.network)
+          AND e.marketplace_address = lower(t.contract) AND e.signer = t.signer
+    ) x
+    CROSS JOIN LATERAL (
+        SELECT EXISTS (SELECT 1 FROM shop.trade_event e
+            WHERE e.kind = 'signature_cancelled' AND e.hashed_signature IN (t.hashed_signature, d.digest)
+              AND e.caller = t.signer AND e.network = lower(t.network) AND e.marketplace_address = lower(t.contract)) AS cancelled
+    ) c
+    CROSS JOIN LATERAL (
+        SELECT COALESCE((SELECT e.new_index FROM shop.trade_event e
+            WHERE e.network = lower(t.network) AND e.marketplace_address = lower(t.contract) AND e.kind = 'signer_index_increased' AND e.caller = t.signer
+              AND e.new_index IS NOT NULL
+            ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1), 0)
+          <> COALESCE((t.checks->>'signerSignatureIndex')::numeric, 0) AS moved
+    ) si
+    CROSS JOIN LATERAL (
+        SELECT COALESCE((SELECT e.new_index FROM shop.trade_event e
+            WHERE e.network = lower(t.network) AND e.marketplace_address = lower(t.contract) AND e.kind = 'contract_index_increased'
+              AND e.new_index IS NOT NULL
+            ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1), 0)
+          <> COALESCE((t.checks->>'contractSignatureIndex')::numeric, 0) AS moved
+    ) ci
+)
+INSERT INTO shop.trade_chain_state (trade_id, network, digest, executions, status, executed_at, folded_block)
+SELECT id, network, digest, executions,
+       CASE WHEN cancelled THEN 'cancelled' WHEN executions >= uses THEN 'sold' ELSE 'open' END,
+       executed_at, $3
+FROM verdict
+ON CONFLICT (trade_id) DO UPDATE SET
+    executions = EXCLUDED.executions,
+    status = EXCLUDED.status,
+    executed_at = EXCLUDED.executed_at,
+    folded_block = EXCLUDED.folded_block";
+
+    type StoredVerdict = (
+        String,
+        String,
+        Option<String>,
+        i32,
+        String,
+        Option<i64>,
+        i64,
+    );
+
+    async fn verdicts(conn: &mut PgConnection) -> Vec<StoredVerdict> {
+        sqlx::query_as(
+            "SELECT trade_id::text, network, digest, executions, status, executed_at, folded_block \
+             FROM shop.trade_chain_state ORDER BY trade_id",
+        )
+        .fetch_all(conn)
+        .await
+        .unwrap()
+    }
+
+    async fn queued(pool: &PgPool) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT trade_id::text, network FROM shop.trade_fold_queue ORDER BY trade_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Folds `net` with main's statement, rolled back, then with this one,
+    /// committed. Both write the same rows and leave the same verdicts, and
+    /// this one leaves no trade of `net` queued. Returns the rows written.
+    async fn fold_both(pool: &PgPool, net: ChainNet, since: i64, upto: i64) -> u64 {
+        let mut tx = pool.begin().await.unwrap();
+        let main = sqlx::query(MAIN_FOLD_SQL)
+            .bind(net.db_name())
+            .bind(since)
+            .bind(upto)
+            .execute(&mut *tx)
+            .await
+            .unwrap()
+            .rows_affected();
+        let want = verdicts(&mut tx).await;
+        tx.rollback().await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let written = sqlx::query(FOLD_SQL)
+            .bind(net.db_name())
+            .bind(since)
+            .bind(upto)
+            .execute(&mut *tx)
+            .await
+            .unwrap()
+            .rows_affected();
+        let got = verdicts(&mut tx).await;
+        tx.commit().await.unwrap();
+        assert_eq!(got, want, "{net:?} since {since}: the verdicts");
+        assert_eq!(written, main, "{net:?} since {since}: the rows written");
+        assert!(
+            !queued(pool).await.iter().any(|(_, n)| n == net.db_name()),
+            "{net:?} since {since}: a trade is left queued"
+        );
+        written
+    }
+
+    /// The fold finds the trades with no folded verdict in the queue and the
+    /// refold index, not by testing every trade, and writes what main's full
+    /// scan writes, row for row, on both networks: a first pass over trades
+    /// no event names, an idle pass, new trades and events, a new digest, a
+    /// rewind, a rebuild and deleted trades. A trade on no walked network
+    /// stays queued; main never folds it either.
+    #[tokio::test]
+    async fn the_queued_fold_writes_what_the_full_scan_writes() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("trade_fold_queue").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        const A: &str = "0x00000000000000000000000000000000000000a1";
+        const B: &str = "0x00000000000000000000000000000000000000b1";
+        const TAKER: &str = "0x00000000000000000000000000000000000000f1";
+        const OWNER: &str = "0x00000000000000000000000000000000000000f2";
+        const M1: &str = "0x00000000000000000000000000000000000000c1";
+        const M2: &str = "0x00000000000000000000000000000000000000c2";
+        const DIGEST: &str = "0x00000000000000000000000000000000000000000000000000000000000000d6";
+        let (m, e) = (ChainNet::Matic, ChainNet::Ethereum);
+        let hash = |n: u32| format!("0x{n:064x}");
+        // A trade signed by `signer` on `contract`, as `network` stores it, its
+        // signature hash `hash(n)`, both signature indexes 0.
+        let trade = async |n: u32, network: &str, contract: &str, signer: &str, uses: i32| {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since, contract) \
+                 VALUES ($1, 137, $2, $2, \
+                     jsonb_build_object('uses', $3::int, 'signerSignatureIndex', 0, 'contractSignatureIndex', 0), \
+                     $4, 'public_nft_order', timezone('UTC', now()) + interval '1 day', \
+                     timezone('UTC', now()) - interval '1 day', $5) \
+                 RETURNING id::text",
+            )
+            .bind(network)
+            .bind(hash(n))
+            .bind(uses)
+            .bind(signer)
+            .bind(contract)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        let event = async |net: ChainNet,
+                           block: i64,
+                           kind: &str,
+                           market: &str,
+                           caller: &str,
+                           signer: Option<&str>,
+                           signature: Option<String>| {
+            let index = kind.ends_with("_index_increased").then_some("1");
+            sqlx::query(
+                "INSERT INTO shop.trade_event (network, block_number, log_index, block_time, marketplace_address, \
+                     kind, caller, hashed_signature, new_index, signer, tx_hash) \
+                 VALUES ($1, $2, 0, $2, $3, $4, $5, $6, $7::numeric, $8, '0x')",
+            )
+            .bind(net.db_name())
+            .bind(block)
+            .bind(market)
+            .bind(kind)
+            .bind(caller)
+            .bind(signature)
+            .bind(index)
+            .bind(signer)
+            .execute(pool)
+            .await
+            .unwrap();
+        };
+        let status = async |id: &str| -> (String, i32, Option<String>) {
+            sqlx::query_as(
+                "SELECT status, executions, digest FROM shop.trade_chain_state WHERE trade_id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        let open = || ("open".to_string(), 0, None);
+
+        let t1 = trade(1, "matic", M1, A, 1).await;
+        let t2 = trade(2, "MATIC", M1, A, 2).await;
+        let t3 = trade(3, "matic", M1, B, 1).await;
+        let t4 = trade(4, "matic", M2, B, 1).await;
+        let t5 = trade(5, "matic", M2, A, 1).await;
+        let t6 = trade(6, "matic", M1, A, 1).await;
+        let t7 = trade(7, "matic", M1, A, 1).await;
+        let e1 = trade(11, "ethereum", M1, A, 1).await;
+        let e2 = trade(12, "Ethereum", M1, B, 1).await;
+        let stray = trade(13, "polygon", M1, A, 1).await;
+        event(m, 20, "traded", M1, TAKER, Some(A), Some(hash(1))).await;
+        event(m, 30, "traded", M1, TAKER, Some(A), Some(hash(2))).await;
+        event(m, 40, "signature_cancelled", M1, B, None, Some(hash(3))).await;
+        event(m, 50, "signer_index_increased", M2, B, None, None).await;
+        event(m, 60, "contract_index_increased", M2, OWNER, None, None).await;
+        event(
+            m,
+            70,
+            "traded",
+            M1,
+            TAKER,
+            Some(A),
+            Some(DIGEST.to_string()),
+        )
+        .await;
+        event(e, 15, "traded", M1, TAKER, Some(A), Some(hash(11))).await;
+        assert_eq!(
+            queued(pool).await.len(),
+            10,
+            "every inserted trade is queued"
+        );
+
+        // A first pass that is not a rebuild: t6, t7 and e2 are named by no
+        // event past `since`, only by the queue.
+        assert_eq!(fold_both(pool, m, 0, 100).await, 7);
+        assert_eq!(fold_both(pool, e, 0, 100).await, 2);
+        assert_eq!(status(&t1).await, ("sold".into(), 1, None));
+        assert_eq!(status(&t2).await, ("open".into(), 1, None));
+        for cancelled in [&t3, &t4, &t5] {
+            assert_eq!(status(cancelled).await.0, "cancelled");
+        }
+        for id in [&t6, &t7, &e2] {
+            assert_eq!(status(id).await, open());
+        }
+        assert_eq!(status(&e1).await, ("sold".into(), 1, None));
+
+        // An idle pass writes nothing.
+        assert_eq!(fold_both(pool, m, 100, 100).await, 0);
+        assert_eq!(fold_both(pool, e, 100, 100).await, 0);
+
+        // New trades and new events.
+        let t8 = trade(8, "matic", M1, B, 1).await;
+        let e3 = trade(14, "ethereum", M1, A, 1).await;
+        event(m, 105, "traded", M1, TAKER, Some(A), Some(hash(7))).await;
+        event(m, 106, "traded", M1, TAKER, Some(B), Some(hash(8))).await;
+        assert_eq!(fold_both(pool, m, 100, 110).await, 2);
+        assert_eq!(fold_both(pool, e, 100, 110).await, 1);
+        assert_eq!(status(&t7).await, ("sold".into(), 1, None));
+        assert_eq!(status(&t8).await, ("sold".into(), 1, None));
+        assert_eq!(status(&e3).await, open());
+
+        // A new digest, as the digest step writes it: the trade is refolded
+        // though its digest's execution is older than `since`.
+        sqlx::query(
+            "UPDATE shop.trade_chain_state SET digest = $2, folded_block = -1 WHERE trade_id = $1::uuid",
+        )
+        .bind(&t6)
+        .bind(DIGEST)
+        .execute(pool)
+        .await
+        .unwrap();
+        assert_eq!(fold_both(pool, m, 110, 110).await, 1);
+        assert_eq!(status(&t6).await, ("sold".into(), 1, Some(DIGEST.into())));
+
+        // A rewind below the signer index, the contract index and the
+        // executions past 45 marks every verdict of the network for a refold.
+        let mut conn = pool.acquire().await.unwrap();
+        TradeEventsIndex::mainnet(m)
+            .rewind(&mut conn, 45)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(fold_both(pool, m, 45, 45).await, 8);
+        assert_eq!(
+            fold_both(pool, m, 45, 45).await,
+            0,
+            "the refold index is empty"
+        );
+        assert_eq!(status(&t3).await.0, "cancelled");
+        for id in [&t4, &t5, &t7, &t8] {
+            assert_eq!(status(id).await, open());
+        }
+        assert_eq!(status(&t6).await, ("open".into(), 0, Some(DIGEST.into())));
+
+        // A rebuild deletes the network's verdicts and refolds every trade
+        // (`since` -1); one over standing verdicts refolds every trade too.
+        let mut conn = pool.acquire().await.unwrap();
+        TradeEventsIndex::mainnet(m)
+            .clear(&mut conn, 0)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(fold_both(pool, m, -1, 0).await, 8);
+        assert_eq!(fold_both(pool, e, -1, 110).await, 3);
+        for id in [&t1, &t3, &t6] {
+            assert_eq!(status(id).await, open());
+        }
+
+        // A deleted trade takes its queue row and its verdict with it.
+        let t9 = trade(9, "matic", M1, A, 1).await;
+        for id in [&t9, &t8] {
+            sqlx::query("DELETE FROM shop.trades WHERE id = $1::uuid")
+                .bind(id)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(queued(pool).await, vec![(stray.clone(), "polygon".into())]);
+        assert_eq!(fold_both(pool, m, 0, 0).await, 0);
+        assert_eq!(queued(pool).await, vec![(stray, "polygon".into())]);
+        db.drop().await;
+    }
+
+    /// A trade whose network is corrected is folded where it now is, as
+    /// main's scan folded it, on both networks and whichever passes first:
+    /// one queued with no verdict, one whose verdict a new digest set to -1,
+    /// and one whose folded verdict a rewind of its old network set to -1.
+    /// An update of another column queues nothing.
+    #[tokio::test]
+    async fn a_corrected_trade_is_folded_on_its_new_network() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("trade_fold_moves").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        let (m, e) = (ChainNet::Matic, ChainNet::Ethereum);
+        let trade = async |n: u32, network: &str| {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since, contract) \
+                 VALUES ($1, 137, $2, $2, jsonb_build_object('uses', 1), \
+                     '0x00000000000000000000000000000000000000a1', 'public_nft_order', \
+                     timezone('UTC', now()) + interval '1 day', timezone('UTC', now()) - interval '1 day', \
+                     '0x00000000000000000000000000000000000000c1') \
+                 RETURNING id::text",
+            )
+            .bind(network)
+            .bind(format!("0x{n:064x}"))
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        let run = async |sql: &str, id: &str| {
+            sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+                .bind(id)
+                .execute(pool)
+                .await
+                .unwrap();
+        };
+        let held = async |id: &str| -> (String, i64) {
+            sqlx::query_as(
+                "SELECT network, folded_block FROM shop.trade_chain_state WHERE trade_id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        let x = trade(1, "ethereum").await;
+        let y = trade(2, "ethereum").await;
+        let z = trade(3, "matic").await;
+        assert_eq!(fold_both(pool, e, 0, 10).await, 2);
+        assert_eq!(fold_both(pool, m, 0, 20).await, 1);
+        // x was folded on Ethereum before; start it over with no verdict.
+        run(
+            "DELETE FROM shop.trade_chain_state WHERE trade_id = $1::uuid",
+            &x,
+        )
+        .await;
+        run(
+            "UPDATE shop.trades SET network = 'MATIC' WHERE id = $1::uuid",
+            &x,
+        )
+        .await;
+        run(
+            "UPDATE shop.trade_chain_state SET folded_block = -1 WHERE trade_id = $1::uuid",
+            &y,
+        )
+        .await;
+        run(
+            "UPDATE shop.trades SET network = 'matic' WHERE id = $1::uuid",
+            &y,
+        )
+        .await;
+        run(
+            "UPDATE shop.trades SET network = 'Ethereum' WHERE id = $1::uuid",
+            &z,
+        )
+        .await;
+        let before = queued(pool).await;
+        run(
+            "UPDATE shop.trades SET checks = checks || '{\"uses\": 1}' WHERE id = $1::uuid",
+            &z,
+        )
+        .await;
+        assert_eq!(queued(pool).await, before, "another column queues nothing");
+        let mut want = vec![
+            (x.clone(), "matic".to_string()),
+            (y.clone(), "matic".to_string()),
+            (z.clone(), "ethereum".to_string()),
+        ];
+        want.sort();
+        assert_eq!(before, want, "each corrected trade queued where it now is");
+
+        // The old network passes first: neither statement touches them.
+        assert_eq!(fold_both(pool, e, 10, 11).await, 0, "z's verdict is folded");
+        assert_eq!(held(&y).await, ("ethereum".into(), -1));
+        assert_eq!(fold_both(pool, m, 20, 21).await, 2);
+        assert_eq!(held(&x).await, ("matic".into(), 21));
+        assert_eq!(
+            held(&y).await,
+            ("ethereum".into(), 21),
+            "folded at Matic's block; the upsert keeps the network the row was written with, as main's"
+        );
+
+        // A rewind of Matic sets the verdicts stored under it to -1, z's
+        // included: z is refolded by Ethereum's fold, where it now is, at
+        // Ethereum's block.
+        let mut conn = pool.acquire().await.unwrap();
+        TradeEventsIndex::mainnet(m)
+            .rewind(&mut conn, 15)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(held(&z).await, ("matic".into(), -1));
+        assert_eq!(fold_both(pool, m, 15, 22).await, 1, "x, not z");
+        assert_eq!(held(&z).await, ("matic".into(), -1));
+        assert_eq!(fold_both(pool, e, 11, 12).await, 1);
+        assert_eq!(
+            held(&z).await,
+            ("matic".into(), 12),
+            "refolded at Ethereum's block, under the network the row was written with"
+        );
+        db.drop().await;
+    }
+
+    /// An upgrade under a REPEATABLE READ default still queues a trade
+    /// committed while the migration waited for its lock on `shop.trades`:
+    /// the migration runs READ COMMITTED, so the seed's statement sees it,
+    /// and the first incremental fold writes its verdict as main's scan does.
+    #[tokio::test]
+    async fn an_upgrade_queues_a_trade_committed_while_it_waited() {
+        let Some(db) =
+            crate::market::tests::support::OwnDb::create("trade_fold_upgrade_race").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        sqlx::raw_sql(
+            "DROP TRIGGER trades_queue_fold ON shop.trades; \
+             DROP TRIGGER trades_requeue_fold ON shop.trades; \
+             DROP FUNCTION shop.queue_trade_fold(); \
+             DROP FUNCTION shop.requeue_trade_fold(); \
+             DROP TABLE shop.trade_fold_queue; \
+             DROP INDEX shop.trade_chain_state_unfolded_idx",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let mut writer = pool.begin().await.unwrap();
+        let trade: String = sqlx::query_scalar(
+            "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                 expires_at, effective_since) \
+             VALUES ('matic', 137, 'held', 'held', '{}', '0x00000000000000000000000000000000000000a1', \
+                 'public_nft_order', timezone('UTC', now()) + interval '1 day', timezone('UTC', now())) \
+             RETURNING id::text",
+        )
+        .fetch_one(&mut *writer)
+        .await
+        .unwrap();
+        let repeatable = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                (*pool.connect_options())
+                    .clone()
+                    .options([("default_transaction_isolation", "repeatable read")]),
+            )
+            .await
+            .unwrap();
+        let isolation: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+            .fetch_one(&repeatable)
+            .await
+            .unwrap();
+        assert_eq!(isolation, "repeatable read");
+        let migration = tokio::spawn({
+            let repeatable = repeatable.clone();
+            async move {
+                crate::db::schema_migrate::migrate(
+                    &repeatable,
+                    crate::db::SCHEMA_SQL,
+                    crate::db::MIGRATIONS_SQL,
+                )
+                .await
+            }
+        });
+        let waiting = async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                if waiting > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), waiting)
+            .await
+            .expect("the migration waits for the open insert");
+        writer.commit().await.unwrap();
+        migration.await.unwrap().unwrap();
+        repeatable.close().await;
+        assert_eq!(
+            queued(pool).await,
+            vec![(trade.clone(), "matic".to_string())]
+        );
+        assert_eq!(fold_both(pool, ChainNet::Matic, 0, 10).await, 1);
+        let folded: i64 = sqlx::query_scalar(
+            "SELECT folded_block FROM shop.trade_chain_state WHERE trade_id = $1::uuid",
+        )
+        .bind(&trade)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(folded, 10);
+        db.drop().await;
+    }
+
+    /// Main's digest step candidates (the statement before the queue),
+    /// verbatim: the oracle the queue-driven candidates are checked against.
+    const MAIN_DIGEST_CANDIDATES_SQL: &str = "SELECT t.id, lower(t.contract) AS contract, t.signer, t.signature, t.trade_digest FROM shop.trades t \
+         LEFT JOIN shop.trade_chain_state s ON s.trade_id = t.id \
+         WHERE lower(t.network) = $1 AND lower(t.contract) = ANY($2) \
+           AND (s.trade_id IS NULL \
+                OR (s.digest IS NULL AND (s.digest_failed_at IS NULL \
+                    OR s.digest_failed_at <= timezone('UTC', now()) - interval '10 minutes'))) \
+         LIMIT $3";
+
+    /// The marketplace-server import's trades upsert, verbatim, over a
+    /// `stage` of upstream rows: an id it already holds under the same
+    /// signature takes upstream's network and contract.
+    const IMPORT_UPSERT_SQL: &str = "INSERT INTO shop.trades
+    (id, network, chain_id, signature, hashed_signature, checks, signer, type,
+     expires_at, effective_since, contract, created_at, mirrored_from, mirrored_at, trade_digest)
+SELECT s.id, s.network, s.chain_id, s.signature, s.hashed_signature, s.checks, s.signer,
+       s.type::shop.trade_type,
+       s.expires_at AT TIME ZONE 'UTC', s.effective_since AT TIME ZONE 'UTC',
+       s.contract, s.created_at AT TIME ZONE 'UTC', NULL, NULL, s.trade_digest
+FROM stage s
+WHERE NOT EXISTS (
+    SELECT 1 FROM shop.trades t
+    WHERE (t.hashed_signature = s.hashed_signature OR t.signature = s.signature) AND t.id <> s.id)
+ON CONFLICT (id) DO UPDATE
+   SET network = EXCLUDED.network, chain_id = EXCLUDED.chain_id, checks = EXCLUDED.checks,
+       signer = EXCLUDED.signer, type = EXCLUDED.type, expires_at = EXCLUDED.expires_at,
+       effective_since = EXCLUDED.effective_since, contract = EXCLUDED.contract,
+       created_at = EXCLUDED.created_at, mirrored_from = NULL, mirrored_at = NULL,
+       trade_digest = COALESCE(EXCLUDED.trade_digest, shop.trades.trade_digest)
+ WHERE shop.trades.hashed_signature = EXCLUDED.hashed_signature";
+
+    /// The candidates of `sql` on `net`, as a sorted set of trade ids.
+    async fn candidates(pool: &PgPool, net: ChainNet, sql: &str) -> Vec<String> {
+        let mut ids: Vec<String> = sqlx::query_scalar::<_, uuid::Uuid>(sqlx::AssertSqlSafe(
+            format!("SELECT id FROM ({sql}) c"),
+        ))
+        .bind(net.db_name())
+        .bind(v3_contracts(net.chain_id()))
+        .bind(DIGEST_BATCH)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|id| id.to_string())
+        .collect();
+        ids.sort();
+        ids
+    }
+
+    /// The digest step's drain of `net`, as the fold runs it after the step.
+    async fn drain(pool: &PgPool, net: ChainNet) {
+        sqlx::query(DIGEST_QUEUE_DRAIN_SQL)
+            .bind(net.db_name())
+            .bind(v3_contracts(net.chain_id()))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// The queue-driven digest candidates are main's at every step, on both
+    /// networks:
+    /// - new V3 trades, and the step settling them (a digest, failures);
+    /// - a V3 trade the fold reached first, inserted between the step and the
+    ///   fold;
+    /// - a failure due again;
+    /// - a rebuild, and a deleted trade;
+    /// - an earlier binary's pass between two of this one's: its full scan,
+    ///   a V3 trade inserted after it, and its fold (this statement, which
+    ///   the queue leaves as it was) folding the trade first;
+    /// - a same-network contract correction through the import's upsert;
+    /// - a rebuild of the network a settled or failed trade was folded on
+    ///   before an update moved it to the other;
+    /// - a correction committed while the drain runs, which keeps its own row;
+    /// - the queue truncated, and an offline reset of the verdicts with the
+    ///   queue drained, then a full fold and the next digest pass.
+    #[tokio::test]
+    async fn the_digest_candidates_come_from_the_queue_as_from_the_scan() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("trade_digest_queue").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        let (m, e) = (ChainNet::Matic, ChainNet::Ethereum);
+        let v3 = v3_contracts(m.chain_id())[0].clone();
+        const OTHER: &str = "0x00000000000000000000000000000000000000c1";
+        let trade = async |n: u32, network: &str, contract: &str| {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since, contract) \
+                 VALUES ($1, CASE lower($1) WHEN 'ethereum' THEN 1 ELSE 137 END, $2, $2, jsonb_build_object('uses', 1), \
+                     '0x00000000000000000000000000000000000000a1', 'public_nft_order', \
+                     timezone('UTC', now()) + interval '1 day', timezone('UTC', now()) - interval '1 day', $3) \
+                 RETURNING id::text",
+            )
+            .bind(network)
+            .bind(format!("0x{n:064x}"))
+            .bind(contract)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        // What the digest step writes: a digest (refolded), or a failure. A
+        // row the fold wrote keeps its network.
+        let settle = async |id: &str, digest: Option<&str>, failed_ago: Option<&str>| {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO shop.trade_chain_state (trade_id, network, digest, digest_failed_at, status, folded_block) \
+                 VALUES ($1::uuid, 'matic', $2, {}, 'open', -1) \
+                 ON CONFLICT (trade_id) DO UPDATE SET digest = EXCLUDED.digest, \
+                     digest_failed_at = EXCLUDED.digest_failed_at, folded_block = -1",
+                failed_ago.map_or("NULL".to_string(), |ago| format!(
+                    "timezone('UTC', now()) - interval '{ago}'"
+                ))
+            )))
+            .bind(id)
+            .bind(digest)
+            .execute(pool)
+            .await
+            .unwrap();
+        };
+        // Both networks agree with main; the Matic candidates.
+        let same = async |step: &str| {
+            let mut out = Vec::new();
+            for net in [m, e] {
+                let main = candidates(pool, net, MAIN_DIGEST_CANDIDATES_SQL).await;
+                assert_eq!(
+                    candidates(pool, net, &digest_candidates_sql()).await,
+                    main,
+                    "{step}: the {net:?} candidates"
+                );
+                if net == m {
+                    out = main;
+                }
+            }
+            out
+        };
+        let digest = |n: u32| format!("0x{:064x}", 0xd00 + n);
+        let sorted = |mut v: Vec<String>| {
+            v.sort();
+            v
+        };
+
+        let v1 = trade(1, "matic", &v3).await;
+        let v2 = trade(2, "MATIC", &v3).await;
+        let v3t = trade(3, "matic", &v3).await;
+        trade(4, "matic", OTHER).await;
+        trade(5, "polygon", &v3).await;
+        assert_eq!(
+            same("new trades").await,
+            sorted(vec![v1.clone(), v2.clone(), v3t.clone()])
+        );
+
+        // The step settles them; a V3 trade arrives before the drain, which
+        // keeps its row, and the fold, which folds it first.
+        settle(&v1, Some(&digest(1)), None).await;
+        settle(&v2, None, Some("1 minute")).await;
+        settle(&v3t, None, Some("1 minute")).await;
+        assert_eq!(same("settled").await, Vec::<String>::new());
+        let v4 = trade(6, "matic", &v3).await;
+        drain(pool, m).await;
+        assert_eq!(same("arrived before the drain").await, vec![v4.clone()]);
+        assert_eq!(fold_both(pool, m, 0, 10).await, 5);
+        assert_eq!(same("folded first").await, vec![v4.clone()]);
+        settle(&v4, Some(&digest(4)), None).await;
+        assert_eq!(same("settled again").await, Vec::<String>::new());
+        drain(pool, m).await;
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT network FROM shop.trade_digest_queue ORDER BY network")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            left,
+            vec!["polygon"],
+            "the drain leaves another network's rows"
+        );
+        assert_eq!(
+            fold_both(pool, m, 10, 11).await,
+            1,
+            "v4 refolded with its digest"
+        );
+
+        // v2's failure is due again; v3's is not.
+        sqlx::query("UPDATE shop.trade_chain_state SET digest_failed_at = timezone('UTC', now()) - interval '11 minutes' WHERE trade_id = $1::uuid")
+            .bind(&v2)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(same("a failure due").await, vec![v2.clone()]);
+
+        // A rebuild deletes the network's verdicts: their trades are queued.
+        let mut conn = pool.acquire().await.unwrap();
+        TradeEventsIndex::mainnet(m)
+            .clear(&mut conn, 0)
+            .await
+            .unwrap();
+        drop(conn);
+        let mut all = sorted(vec![v1.clone(), v2.clone(), v3t.clone(), v4.clone()]);
+        assert_eq!(same("rebuilt").await, all);
+
+        // A deleted trade leaves both.
+        sqlx::query("DELETE FROM shop.trades WHERE id = $1::uuid")
+            .bind(&v1)
+            .execute(pool)
+            .await
+            .unwrap();
+        all.retain(|id| *id != v1);
+        assert_eq!(same("deleted").await, all);
+        for id in &all {
+            settle(id, Some(&digest(9)), None).await;
+        }
+        drain(pool, m).await;
+        fold_both(pool, m, -1, 11).await;
+        assert_eq!(
+            same("settled after the rebuild").await,
+            Vec::<String>::new()
+        );
+
+        // An earlier binary's pass: its step (the full scan) finds nothing, a
+        // V3 trade arrives, and its fold, which is this statement, folds it
+        // first and drops its fold queue row. Its step never drains the
+        // digest queue, so this binary's next step names the trade.
+        assert_eq!(
+            candidates(pool, m, MAIN_DIGEST_CANDIDATES_SQL).await,
+            Vec::<String>::new()
+        );
+        let v7 = trade(7, "matic", &v3).await;
+        assert_eq!(fold_both(pool, m, 11, 12).await, 1);
+        assert!(
+            !queued(pool).await.iter().any(|(id, _)| *id == v7),
+            "its fold dropped the fold queue row"
+        );
+        assert_eq!(
+            same("an earlier binary folded first").await,
+            vec![v7.clone()]
+        );
+        settle(&v7, Some(&digest(7)), None).await;
+        drain(pool, m).await;
+        assert_eq!(same("settled").await, Vec::<String>::new());
+
+        // A same-network contract correction through the import's upsert:
+        // a folded trade of another contract becomes a V3 one.
+        let v8 = trade(8, "matic", OTHER).await;
+        fold_both(pool, m, 12, 13).await;
+        drain(pool, m).await;
+        assert_eq!(same("another contract").await, Vec::<String>::new());
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TEMP TABLE stage AS \
+             SELECT id, network, chain_id, signature, hashed_signature, checks, signer, type::text AS type, \
+                 expires_at AT TIME ZONE 'UTC' AS expires_at, effective_since AT TIME ZONE 'UTC' AS effective_since, \
+                 '{v3}'::text AS contract, created_at AT TIME ZONE 'UTC' AS created_at, trade_digest \
+             FROM shop.trades WHERE id = '{v8}'::uuid"
+        )))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let corrected = sqlx::query(IMPORT_UPSERT_SQL)
+            .execute(&mut *conn)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(corrected, 1);
+        drop(conn);
+        assert_eq!(same("an import's correction").await, vec![v8.clone()]);
+        settle(&v8, Some(&digest(8)), None).await;
+        drain(pool, m).await;
+
+        // Two Ethereum trades folded there, then moved to Polygon's V3
+        // contract and settled there (a digest, a recent failure): their
+        // verdicts keep the network they were folded on. A rebuild of
+        // Ethereum deletes them, and Polygon's step names both trades again.
+        let e1 = trade(21, "ethereum", OTHER).await;
+        let e2 = trade(22, "ethereum", OTHER).await;
+        assert_eq!(fold_both(pool, e, 0, 10).await, 2);
+        sqlx::query(
+            "UPDATE shop.trades SET network = 'matic', contract = $2 WHERE id = ANY($1::uuid[])",
+        )
+        .bind(vec![e1.clone(), e2.clone()])
+        .bind(&v3)
+        .execute(pool)
+        .await
+        .unwrap();
+        settle(&e1, Some(&digest(21)), None).await;
+        settle(&e2, None, Some("1 minute")).await;
+        drain(pool, m).await;
+        drain(pool, e).await;
+        assert_eq!(same("moved and settled").await, Vec::<String>::new());
+        let mut conn = pool.acquire().await.unwrap();
+        TradeEventsIndex::mainnet(e)
+            .clear(&mut conn, 0)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(
+            same("the old network rebuilt").await,
+            sorted(vec![e1.clone(), e2.clone()])
+        );
+        settle(&e1, Some(&digest(21)), None).await;
+        settle(&e2, Some(&digest(22)), None).await;
+        drain(pool, m).await;
+        assert_eq!(same("settled on Polygon").await, Vec::<String>::new());
+
+        // A correction committed while the drain runs: the drain deletes the
+        // row it sees (the trade was on another contract in its snapshot),
+        // and the correction's own row stays.
+        let v9 = trade(9, "matic", OTHER).await;
+        fold_both(pool, m, 13, 14).await;
+        let mut correction = pool.begin().await.unwrap();
+        sqlx::query("UPDATE shop.trades SET contract = $2 WHERE id = $1::uuid")
+            .bind(&v9)
+            .bind(&v3)
+            .execute(&mut *correction)
+            .await
+            .unwrap();
+        drain(pool, m).await;
+        correction.commit().await.unwrap();
+        assert_eq!(same("corrected during the drain").await, vec![v9.clone()]);
+
+        // The queue truncated: the object pass's seed is queued again.
+        sqlx::query("TRUNCATE shop.trade_digest_queue")
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(same("the queue truncated").await, vec![v9.clone()]);
+        settle(&v9, Some(&digest(19)), None).await;
+        drain(pool, m).await;
+        assert_eq!(same("settled").await, Vec::<String>::new());
+
+        // An offline reset of the verdicts, with the queue drained: a
+        // TRUNCATE fires no DELETE trigger. The trades are owed again, a
+        // full fold leaves them owed, and the next digest pass settles them.
+        let mut reset = pool.begin().await.unwrap();
+        sqlx::raw_sql(
+                "SET LOCAL shop.trade_listing_offline_reset = 'on'; SET LOCAL shop.account_listing_offline_reset = 'on'",
+            )
+            .execute(&mut *reset)
+            .await
+            .unwrap();
+        sqlx::query("TRUNCATE shop.trade_chain_state")
+            .execute(&mut *reset)
+            .await
+            .unwrap();
+        reset.commit().await.unwrap();
+        let owed = same("an offline reset of the verdicts").await;
+        assert!(owed.contains(&v7) && owed.contains(&e1), "{owed:?}");
+        drain(pool, m).await;
+        drain(pool, e).await;
+        fold_both(pool, m, -1, 20).await;
+        fold_both(pool, e, -1, 20).await;
+        assert_eq!(same("the reset folded again").await, owed);
+        for id in &owed {
+            settle(id, Some(&digest(30)), None).await;
+        }
+        drain(pool, m).await;
+        assert_eq!(same("the next digest pass").await, Vec::<String>::new());
+        db.drop().await;
+    }
+
+    /// An Ethereum rebuild holds its verdict delete open while an import
+    /// moves the trade to Polygon's V3 contract and commits, and Polygon's
+    /// drain and fold commit while the old verdict, still visible, is settled
+    /// (a digest, or a recent failure). Once the rebuild commits, Polygon's
+    /// step names the trade, as main's scan does, and still does after
+    /// Ethereum's drain.
+    #[tokio::test]
+    async fn a_verdict_deleted_while_its_trade_moves_is_named_where_the_trade_went() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("trade_digest_move").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        let (m, e) = (ChainNet::Matic, ChainNet::Ethereum);
+        let v3 = v3_contracts(m.chain_id())[0].clone();
+        for (n, failed) in [(1u32, false), (2, true)] {
+            let x: String = sqlx::query_scalar(
+                "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since, contract) \
+                 VALUES ('ethereum', 1, $1, $1, jsonb_build_object('uses', 1), \
+                     '0x00000000000000000000000000000000000000a1', 'public_nft_order', \
+                     timezone('UTC', now()) + interval '1 day', timezone('UTC', now()) - interval '1 day', \
+                     '0x00000000000000000000000000000000000000c1') \
+                 RETURNING id::text",
+            )
+            .bind(format!("0x{n:064x}"))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            fold_both(pool, e, 0, 10).await;
+            sqlx::query(
+                "UPDATE shop.trade_chain_state SET \
+                     digest = CASE WHEN $2 THEN NULL ELSE '0x' || repeat('d', 64) END, \
+                     digest_failed_at = CASE WHEN $2 THEN timezone('UTC', now()) - interval '1 minute' END \
+                 WHERE trade_id = $1::uuid",
+            )
+            .bind(&x)
+            .bind(failed)
+            .execute(pool)
+            .await
+            .unwrap();
+            drain(pool, e).await;
+            let what = if failed {
+                "a recent failure"
+            } else {
+                "a digest"
+            };
+
+            let mut rebuild = pool.begin().await.unwrap();
+            TradeEventsIndex::mainnet(e)
+                .clear(&mut rebuild, 0)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE shop.trades SET network = 'matic', contract = $2 WHERE id = $1::uuid",
+            )
+            .bind(&x)
+            .bind(&v3)
+            .execute(pool)
+            .await
+            .unwrap();
+            let pass = async {
+                let mut pass = pool.begin().await.unwrap();
+                sqlx::query(DIGEST_QUEUE_DRAIN_SQL)
+                    .bind(m.db_name())
+                    .bind(v3_contracts(m.chain_id()))
+                    .execute(&mut *pass)
+                    .await
+                    .unwrap();
+                sqlx::query(FOLD_SQL)
+                    .bind(m.db_name())
+                    .bind(10_i64)
+                    .bind(11_i64)
+                    .execute(&mut *pass)
+                    .await
+                    .unwrap();
+                pass.commit().await.unwrap();
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(30), pass)
+                .await
+                .expect("Polygon's pass does not wait on the open rebuild");
+            let main = candidates(pool, m, MAIN_DIGEST_CANDIDATES_SQL).await;
+            assert_eq!(
+                main,
+                Vec::<String>::new(),
+                "{what}: the old verdict is visible"
+            );
+            assert_eq!(candidates(pool, m, &digest_candidates_sql()).await, main);
+            rebuild.commit().await.unwrap();
+
+            for (step, drained) in [
+                ("the rebuild committed", None),
+                ("Ethereum drained", Some(e)),
+            ] {
+                if let Some(net) = drained {
+                    drain(pool, net).await;
+                }
+                let main = candidates(pool, m, MAIN_DIGEST_CANDIDATES_SQL).await;
+                assert_eq!(main, vec![x.clone()], "{what}, {step}: main's scan");
+                assert_eq!(
+                    candidates(pool, m, &digest_candidates_sql()).await,
+                    main,
+                    "{what}, {step}: the queue"
+                );
+            }
+            sqlx::query(
+                "INSERT INTO shop.trade_chain_state (trade_id, network, digest, status, folded_block) \
+                 VALUES ($1::uuid, 'matic', '0x' || repeat('e', 64), 'open', -1)",
+            )
+            .bind(&x)
+            .execute(pool)
+            .await
+            .unwrap();
+            drain(pool, m).await;
+        }
+        db.drop().await;
+    }
+
+    /// Each reset, the offline TRUNCATE of the verdicts and a TRUNCATE of the
+    /// queue, waits for a writer holding a Polygon V3 trade: settled, and its
+    /// queue row drained, for the verdicts' reset; unsettled and queued for
+    /// the queue's. At REPEATABLE READ the reset is refused and rolls back,
+    /// leaving the writer's work. At READ COMMITTED its reseed reads the
+    /// writer's commit. Main's candidates and these agree after each, and
+    /// after a full fold.
+    #[tokio::test]
+    async fn a_reset_reads_the_writers_it_waited_for_or_is_refused() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("trade_digest_reset").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        let m = ChainNet::Matic;
+        let v3 = v3_contracts(m.chain_id())[0].clone();
+        let same = async |step: &str| {
+            let main = candidates(pool, m, MAIN_DIGEST_CANDIDATES_SQL).await;
+            assert_eq!(
+                candidates(pool, m, &digest_candidates_sql()).await,
+                main,
+                "{step}: the candidates"
+            );
+            main
+        };
+        let waiting = async || {
+            let wait = async {
+                loop {
+                    let n: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                    )
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                    if n > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(30), wait)
+                .await
+                .expect("the reset waits on the writer");
+        };
+        let mut n = 0u32;
+        let mut block = 20i64;
+        for table in ["shop.trade_chain_state", "shop.trade_digest_queue"] {
+            for isolation in ["repeatable read", "read committed"] {
+                n += 1;
+                let step = format!("{table} at {isolation}");
+                let mut writer = pool.begin().await.unwrap();
+                let x: String = sqlx::query_scalar(
+                    "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                         expires_at, effective_since, contract) \
+                     VALUES ('matic', 137, $1, $1, jsonb_build_object('uses', 1), \
+                         '0x00000000000000000000000000000000000000a1', 'public_nft_order', \
+                         timezone('UTC', now()) + interval '1 day', timezone('UTC', now()) - interval '1 day', $2) \
+                     RETURNING id::text",
+                )
+                .bind(format!("0x{n:064x}"))
+                .bind(&v3)
+                .fetch_one(&mut *writer)
+                .await
+                .unwrap();
+                if table == "shop.trade_chain_state" {
+                    sqlx::query(
+                        "INSERT INTO shop.trade_chain_state (trade_id, network, digest, status, folded_block) \
+                         VALUES ($1::uuid, 'matic', '0x' || repeat('d', 64), 'open', 10)",
+                    )
+                    .bind(&x)
+                    .execute(&mut *writer)
+                    .await
+                    .unwrap();
+                    sqlx::query(DIGEST_QUEUE_DRAIN_SQL)
+                        .bind(m.db_name())
+                        .bind(v3_contracts(m.chain_id()))
+                        .execute(&mut *writer)
+                        .await
+                        .unwrap();
+                }
+                let resetter = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect_with(
+                        (*pool.connect_options())
+                            .clone()
+                            .options([("default_transaction_isolation", isolation)]),
+                    )
+                    .await
+                    .unwrap();
+                let reset = tokio::spawn({
+                    let resetter = resetter.clone();
+                    async move {
+                        let mut tx = resetter.begin().await.unwrap();
+                        sqlx::raw_sql(
+                "SET LOCAL shop.trade_listing_offline_reset = 'on'; SET LOCAL shop.account_listing_offline_reset = 'on'",
+            )
+                            .execute(&mut *tx)
+                            .await
+                            .unwrap();
+                        match sqlx::raw_sql(sqlx::AssertSqlSafe(format!("TRUNCATE {table}")))
+                            .execute(&mut *tx)
+                            .await
+                        {
+                            Ok(_) => tx.commit().await,
+                            Err(e) => Err(e),
+                        }
+                    }
+                });
+                waiting().await;
+                writer.commit().await.unwrap();
+                let done = reset.await.unwrap();
+                resetter.close().await;
+                let owed = if isolation == "repeatable read" {
+                    let err = done.unwrap_err();
+                    assert!(format!("{err}").contains("READ COMMITTED"), "{step}: {err}");
+                    let kept: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                        "SELECT EXISTS (SELECT 1 FROM {table} WHERE trade_id = $1::uuid)"
+                    )))
+                    .bind(&x)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                    assert!(kept, "{step}: the refused reset left the writer's row");
+                    same(&format!("{step}, refused")).await
+                } else {
+                    done.unwrap();
+                    let owed = same(&format!("{step}, reseeded")).await;
+                    assert!(owed.contains(&x), "{step}: {owed:?}");
+                    owed
+                };
+                assert_eq!(
+                    owed.contains(&x),
+                    table == "shop.trade_digest_queue" || isolation == "read committed",
+                    "{step}: {owed:?}"
+                );
+                drain(pool, m).await;
+                block += 1;
+                fold_both(pool, m, -1, block).await;
+                assert_eq!(same(&format!("{step}, after a full fold")).await, owed);
+                sqlx::query(
+                    "INSERT INTO shop.trade_chain_state (trade_id, network, digest, status, folded_block) \
+                     SELECT u, 'matic', '0x' || repeat('e', 64), 'open', -1 FROM unnest($1::uuid[]) AS u \
+                     ON CONFLICT (trade_id) DO UPDATE SET digest = EXCLUDED.digest, folded_block = -1",
+                )
+                .bind(&owed)
+                .execute(pool)
+                .await
+                .unwrap();
+                drain(pool, m).await;
+                assert_eq!(
+                    same(&format!("{step}, settled")).await,
+                    Vec::<String>::new()
+                );
+            }
+        }
+        db.drop().await;
+    }
+
+    /// Every statement that inserts trades queues each of them, under its
+    /// network in lower case: one row, many rows, a COPY. A conflicting
+    /// insert queues nothing, a rolled-back one leaves nothing, and a deleted
+    /// trade takes its queue row with it.
+    #[tokio::test]
+    async fn every_trade_insert_queues_its_fold() {
+        let Some(db) =
+            crate::market::tests::support::OwnDb::create("trade_fold_queue_writes").await
+        else {
+            return;
+        };
+        let pool = &db.pool;
+        let insert = |rows: &str| {
+            format!(
+                "INSERT INTO shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since) \
+                 SELECT network, 137, signature, signature, '{{}}', '0x00000000000000000000000000000000000000a1', \
+                     'public_nft_order', timezone('UTC', now()), timezone('UTC', now()) \
+                 FROM (VALUES {rows}) AS v(network, signature)"
+            )
+        };
+        let run = async |sql: String| {
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(pool)
+                .await
+                .unwrap()
+                .rows_affected()
+        };
+        assert_eq!(run(insert("('Matic', 's1')")).await, 1);
+        assert_eq!(
+            run(insert(
+                "('ethereum', 's2'), ('ETHEREUM', 's3'), ('matic', 's4')"
+            ))
+            .await,
+            3
+        );
+        let conflicting = insert("('matic', 's1'), ('matic', 's5')") + " ON CONFLICT DO NOTHING";
+        assert_eq!(run(conflicting).await, 1);
+        let mut conn = pool.acquire().await.unwrap();
+        let mut copy = conn
+            .copy_in_raw(
+                "COPY shop.trades (network, chain_id, signature, hashed_signature, checks, signer, type, \
+                     expires_at, effective_since) FROM STDIN",
+            )
+            .await
+            .unwrap();
+        copy.send(
+            "Ethereum\t1\ts6\ts6\t{}\t0x00000000000000000000000000000000000000a1\tpublic_nft_order\t2030-01-01\t2020-01-01\n"
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(copy.finish().await.unwrap(), 1);
+        drop(conn);
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(insert("('matic', 's7')")))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        run("DELETE FROM shop.trades WHERE signature = 's4'".to_string()).await;
+
+        let trades: Vec<(String, String)> =
+            sqlx::query_as("SELECT id::text, lower(network) FROM shop.trades ORDER BY id")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(trades.len(), 5);
+        assert_eq!(queued(pool).await, trades);
         db.drop().await;
     }
 }

@@ -57,6 +57,27 @@ impl LogBuffer {
     pub(crate) fn text(&self) -> String {
         String::from_utf8(self.0.lock().clone()).unwrap()
     }
+
+    /// Prints the captured lines to stderr if the test panics while the
+    /// returned guard is held, so a failure carries the log that names its
+    /// cause. A passing test prints nothing.
+    pub(crate) fn print_on_panic(&self) -> PrintOnPanic {
+        PrintOnPanic(self.clone())
+    }
+}
+
+/// See [`LogBuffer::print_on_panic`].
+pub(crate) struct PrintOnPanic(LogBuffer);
+
+impl Drop for PrintOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!(
+                "---- log captured before the failure ----\n{}",
+                self.0.text()
+            );
+        }
+    }
 }
 
 mod tests {

@@ -17,7 +17,6 @@ const suggestionsSchema: z.ZodType<BlogSearchSuggestions> = z.object({
       width: z.number(),
       height: z.number(),
     }).nullable(),
-    hue: z.number(),
   })).max(BLOG_SEARCH_SUGGESTIONS_LIMIT),
 });
 

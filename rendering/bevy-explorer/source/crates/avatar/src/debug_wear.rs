@@ -217,7 +217,7 @@ fn state(
         Err(CollectibleError::Loading) => "loading".into(),
         Err(CollectibleError::Missing) => "not found".into(),
         Err(CollectibleError::NoRepresentation) => "no representation for this body".into(),
-        Err(CollectibleError::Failed) => "failed to load".into(),
+        Err(CollectibleError::Failed { .. }) => "failed to load".into(),
     }
 }
 

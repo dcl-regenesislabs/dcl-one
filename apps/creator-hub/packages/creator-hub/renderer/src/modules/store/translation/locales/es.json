@@ -56,6 +56,7 @@
       }
     },
     "realm_server_restarting": "El servidor multijugador se detuvo inesperadamente. Se está reiniciando, lo que recarga el editor.",
+    "bevy_unsupported_sdk": "El SDK de esta escena es anterior a 7.24, así que se abre con el renderizador Babylon. Actualiza sus dependencias para editarla con Bevy.",
     "realm_server_unavailable": "El servidor multijugador no puede ejecutarse en este equipo, así que la escena funciona sin él.",
     "realm_restarted": "La escena se detuvo inesperadamente y se recargó. Es posible que los cambios de los últimos segundos no se hayan guardado.",
     "realm_restart_failed": "No se pudo reiniciar la escena. Se intentará de nuevo.",
@@ -288,7 +289,7 @@
     },
     "results": "{count} {count, plural, one {escena} other {escenas}}",
     "parcel_count": "{parcels} {parcels, plural, one {parcela} other {parcelas}}",
-    "saving": "Guardando...",
+    "loading": "Cargando...",
     "badges": {
       "published": "Publicado"
     }
@@ -721,12 +722,18 @@
         },
         "renderer": {
           "label": "Motor de renderizado",
-          "babylon": "Babylon (predeterminado)",
-          "bevy": "Bevy (experimental)",
-          "toggle": "Activar el renderizador Bevy"
+          "toggle": "Usar el renderizador Bevy",
+          "help": "Bevy es el renderizador del Explorer de Decentraland, así que el editor muestra tu escena como la verán los jugadores. Desactívalo para usar el renderizador Babylon. Las escenas abiertas se recargan al cambiarlo."
         },
         "experimental": {
           "label": "Funciones experimentales"
+        },
+        "dcl_one_env": {
+          "toggle": "Usar dcl.dev",
+          "help": "Ejecuta Creator Hub contra dcl.dev en lugar de producción: el inicio de sesión, tus NAMEs, la publicación en LAND y Worlds, y Jump in usan dcl.dev. Se aplica al reiniciar. Una opción --env al iniciar tiene prioridad.",
+          "restart_pending": "Reinicia Creator Hub para aplicar este cambio.",
+          "restart": "Reiniciar ahora",
+          "argument_in_use": "Una opción --env al iniciar fija el entorno de esta sesión, así que este interruptor se aplica cuando Creator Hub se inicie sin ella."
         },
         "dev_asset_catalog": {
           "toggle": "Usar CDN de activos de desarrollo",

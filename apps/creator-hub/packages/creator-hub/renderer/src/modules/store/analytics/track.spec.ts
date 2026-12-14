@@ -167,7 +167,6 @@ describe('App Settings Changed analytics', () => {
   const previous = {
     scenesPath: '/Users/jane/scenes',
     previewOptions: { debugger: false, openNewInstance: false },
-    experimental: false,
     aiDataSharing: {},
   } as unknown as AppSettings;
 

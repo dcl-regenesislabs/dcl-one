@@ -90,6 +90,17 @@ export function registerWorld(ctx: Ctx): void {
   // wherever the player is. Either way the engine's `reload <hash>`, which drops the live scene
   // as a preview file save does. Never the super-user bridge (isSuper filtered out) and never
   // reload-all, so the HUD survives.
+  // The scene under the player also gets the player back on its spawn point: a teleport to the
+  // parcel they stand on, which the engine lands once the new instance of the scene has loaded.
+  // A preview keeps the player where they are, as a file save's reload does.
+  const backToSpawn = async (x: number, y: number): Promise<void> => {
+    try {
+      if ((await getRealm({})).realmInfo?.isPreview ?? false) return
+      await teleport({ worldCoordinates: { x, y } })
+    } catch (e) {
+      console.error('[world] return to spawn after reload failed', e)
+    }
+  }
   ctx.on('reloadScene', (msg) => {
     const op = BevyApi.consoleCommand
     if (op == null) {
@@ -108,6 +119,7 @@ export function registerWorld(ctx: Ctx): void {
           return
         }
         await op('reload', [current.hash]).then(() => { pushSystem(ctx, `Reloading ${current.title || current.hash}…`); });
+        if (msg.scene == null) await backToSpawn(px, py)
       })
       .catch((e: unknown) => {
         console.error('[world] reload failed', e)
@@ -177,6 +189,7 @@ export function registerWorld(ctx: Ctx): void {
   // style and drops its Genesis City markers. Poll ~2s, push on change.
   let realmAcc = 2
   let lastRealm = ''
+  let realmPrefix = ''
   // A page that reloads or starts late missed the last push, and the realm won't change to resend it.
   ctx.on('hello', () => {
     lastRealm = ''
@@ -191,18 +204,21 @@ export function registerWorld(ctx: Ctx): void {
         const satelliteView = satelliteViewOrNone ?? null
         const baseUrl = realmInfo?.baseUrl ?? ''
         const realmName = realmInfo?.realmName ?? ''
-        // Key on all three, so a change in any of them re-publishes.
-        const key = `${baseUrl}|${realmName}|${JSON.stringify(satelliteView)}`
+        const preview = realmInfo?.isPreview ?? false
+        // Key on all four, so a change in any of them re-publishes.
+        const key = `${baseUrl}|${realmName}|${String(preview)}|${JSON.stringify(satelliteView)}`
         if (key === lastRealm) return
-        lastRealm = key
-        // Only on change, so this is a handful of lines per session. Worth it: when the
-        // minimap misreads a World the symptom (Genesis City markers on a world map) gives no
-        // hint what the realm advertised.
-        console.log(`[world] realm baseUrl=${baseUrl} name=${realmName} satelliteView=${JSON.stringify(satelliteView)}`)
-        ctx.send({ kind: 'realmInfo', realm: realmName || baseUrl, satelliteView })
         // Every scene is replaced, but the player can land on the parcel they were already on
         // (a World spawns at 0,0), so the parcel guard alone would keep the old title forever.
         sceneLookup.reset()
+        ctx.send({ kind: 'realmInfo', realm: realmName || baseUrl, satelliteView, preview })
+        // after the send, so a failed one is made again on the next poll
+        lastRealm = key
+        realmPrefix = `${baseUrl}|${realmName}`
+        // Only on change, so this is a handful of lines per session. Worth it: when the
+        // minimap misreads a World the symptom (Genesis City markers on a world map) gives no
+        // hint what the realm advertised.
+        console.log(`[world] realm baseUrl=${baseUrl} name=${realmName} preview=${String(preview)} satelliteView=${JSON.stringify(satelliteView)}`)
       })
       .catch(() => undefined)
   })
@@ -234,23 +250,26 @@ export function registerWorld(ctx: Ctx): void {
         if (pos == null) return
         const px = Math.floor(pos.x / 16)
         const py = Math.floor(pos.z / 16)
-        const key = `${px},${py}`
+        // Keyed by the realm last sent too: an answer in flight across a realm change is asked again.
+        const key = `${realmPrefix}|${px},${py}`
         if (!sceneLookup.poll(key)) return
-        const scenes = await BevyApi.liveSceneInfo().catch(() => null)
-        if (scenes == null) return // transient RPC failure — the next tick retries
-        const current = scenes.find((s) => !s.isSuper && !s.isPortable && s.parcels.some((p) => p.x === px && p.y === py))
-        // A miss the lookup does not publish yet leaves the header's title as it is.
-        if (!sceneLookup.settle(key, current != null)) return
         // read with the scene, so a visit is never paired with the realm the player just left
-        const [{ realmInfo }, satelliteView] = await Promise.all([getRealm({}), BevyApi.getSatelliteView()]).catch(() => [{ realmInfo: undefined }, null] as const)
+        const read = await Promise.all([BevyApi.liveSceneInfo(), getRealm({}), BevyApi.getSatelliteView()]).catch(() => null)
+        if (read == null) return // transient RPC failure — the next tick retries
+        const [scenes, { realmInfo }, satelliteView] = read
+        if (realmInfo == null) return
+        const current = scenes.find((s) => !s.isSuper && !s.isPortable && s.parcels.some((p) => p.x === px && p.y === py))
+        // A miss the lookup does not publish yet leaves the header's title as it is. Nothing is
+        // awaited from here to the send: a settled parcel is never asked again.
+        if (!sceneLookup.settle(key, current != null)) return
         ctx.send({
           kind: 'sceneInfo',
           title: current?.title ?? '',
           parcel: { x: px, y: py },
           scene: current?.hash,
-          realm: realmInfo?.realmName ?? '',
+          realm: realmInfo.realmName,
           genesis: satelliteView != null,
-          preview: realmInfo?.isPreview ?? false
+          preview: realmInfo.isPreview
         })
       })
     )
@@ -266,11 +285,12 @@ export function registerWorld(ctx: Ctx): void {
     BevyApi.getMicState()
       .then((s) => {
         // a refusal leaves the rest unchanged but must still reset the HUD's optimistic toggle
-        const key = `${String(s.enabled)}|${String(s.available)}|${String(s.scene_blocked)}|${String(s.refusals)}`
+        const keyHeld = s.key_held === true
+        const key = `${String(s.enabled)}|${String(s.available)}|${String(s.scene_blocked)}|${String(s.refusals)}|${String(keyHeld)}`
         if (key === lastKey) return
         lastKey = key
         setNearbyVoiceBlocked(s.scene_blocked)
-        ctx.send({ kind: 'mic', enabled: s.enabled, available: s.available, sceneBlocked: s.scene_blocked, refusals: s.refusals })
+        ctx.send({ kind: 'mic', enabled: s.enabled, available: s.available, sceneBlocked: s.scene_blocked, refusals: s.refusals, keyHeld })
       })
       .catch(() => undefined)
   })

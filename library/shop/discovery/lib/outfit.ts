@@ -31,6 +31,14 @@ export function slotRegion(item: Pick<CatalogItem, "category" | "wearableCategor
   return "item";
 }
 
+/**
+ * An item's key in a fitting room's worn set: its catalogue ID and its chain. Ethereum and Polygon contracts can share an
+ * address, so two items can have one catalogue ID.
+ */
+export function wornKey(item: Pick<CatalogItem, "id" | "chainId">): string {
+  return `${item.chainId}:${item.id}`;
+}
+
 /** A fresh fitting room: one wearable per slot (first wins), none the target body cannot wear. */
 export function defaultWorn(items: CatalogItem[], target: BodyShapeUrn | null = null): Set<string> {
   const worn = new Set<string>();
@@ -39,7 +47,7 @@ export function defaultWorn(items: CatalogItem[], target: BodyShapeUrn | null = 
     const slot = slotOf(item);
     if (slot == null || taken.has(slot) || !isCompatible(item, target)) continue;
     taken.add(slot);
-    worn.add(item.id);
+    worn.add(wornKey(item));
   }
   return worn;
 }
@@ -48,22 +56,24 @@ export function defaultWorn(items: CatalogItem[], target: BodyShapeUrn | null = 
 export function toggleWorn(worn: Set<string>, item: CatalogItem, all: CatalogItem[]): Set<string> {
   if (!isWearable(item)) return worn;
   const next = new Set(worn);
-  if (next.has(item.id)) {
-    next.delete(item.id);
+  const key = wornKey(item);
+  if (next.has(key)) {
+    next.delete(key);
     return next;
   }
   const slot = slotOf(item);
-  if (slot != null) for (const other of all) if (other.id !== item.id && next.has(other.id) && slotOf(other) === slot) next.delete(other.id);
-  next.add(item.id);
+  if (slot != null) for (const other of all) if (wornKey(other) !== key && next.has(wornKey(other)) && slotOf(other) === slot) next.delete(wornKey(other));
+  next.add(key);
   return next;
 }
 
+/** The items (by `wornKey`) that share a slot with another. */
 export function conflictingIds(items: CatalogItem[]): Set<string> {
   const bySlot = new Map<string, string[]>();
   for (const item of items) {
     const slot = slotOf(item);
     if (slot == null) continue;
-    bySlot.set(slot, [...(bySlot.get(slot) ?? []), item.id]);
+    bySlot.set(slot, [...(bySlot.get(slot) ?? []), wornKey(item)]);
   }
   const conflicts = new Set<string>();
   for (const ids of bySlot.values()) if (ids.length > 1) ids.forEach((id) => conflicts.add(id));
@@ -90,7 +100,7 @@ export function outfitPreviewUrns(items: CatalogItem[]): string[] {
 export function wornUrns(items: CatalogItem[], worn: Set<string>, target: BodyShapeUrn | null = null): string[] {
   const urns: string[] = [];
   for (const item of items) {
-    if (!worn.has(item.id) || !isWearable(item) || !isCompatible(item, target)) continue;
+    if (!worn.has(wornKey(item)) || !isWearable(item) || !isCompatible(item, target)) continue;
     const urn = item.urn ?? itemUrn(item);
     if (urn) urns.push(urn);
   }

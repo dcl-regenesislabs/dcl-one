@@ -119,8 +119,34 @@ fn expected_pending_steps() -> Vec<&'static str> {
             "0106_explore_place_ranking_highlighted_image",
             "0107_explore_place_ingestion_notices",
             "0108_livekit_webhook_retry",
+            "0109_content_item_history_replay_retired",
             "0110_shop_broker_recorded_at",
             "0111_shop_escrow_name_write_ahead",
+            "0112_shop_escrow_reclaim_retry",
+            "0113_world_admission_redemption",
+            "0114_explore_place_removal_deployer",
+            "0115_job_projection_revisions",
+            "0116_rate_limit_buckets_unlogged",
+            "0117_land_authz_token_rank",
+            "0118_builder_terms_forward_claim",
+            "0119_shop_trade_item_contract",
+            "0120_stripe_dispute_identity",
+            "0121_shop_land_listing_map_mana",
+            "0122_shop_nft_autovacuum",
+            "0123_shop_land_listing_geography",
+            "0124_player_report_evidence_namespace",
+            "0125_shop_land_listing_minted_at",
+            "0126_credits_card_admission",
+            "0127_credits_card_evidence",
+            "0128_shop_account_listing_legacy_price",
+            "0129_content_deleter_queue_any_status",
+            "0130_shop_campaign_content",
+            "0131_onboarding_checkpoints_retired",
+            "0132_land_authz_token_right_time",
+            "0133_blob_handoff_pins_expiry_index",
+            "0134_shop_account_listing_token_right_guard",
+            "0135_shop_land_data_time",
+            "0136_shop_account_listing_authz_event_guard",
         ])
         .collect()
 }
@@ -810,7 +836,12 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
         captcha_after.0, captcha_before,
         "migration keeps the live answer, expiry and consumption state"
     );
-    let wallet_after:serde_json::Value=sqlx::query_scalar("SELECT to_jsonb(w) FROM credits.wallets w WHERE address='0x2222222222222222222222222222222222222222'").fetch_one(pool).await.unwrap();
+    let mut wallet_after:serde_json::Value=sqlx::query_scalar("SELECT to_jsonb(w) FROM credits.wallets w WHERE address='0x2222222222222222222222222222222222222222'").fetch_one(pool).await.unwrap();
+    assert_eq!(
+        wallet_after.as_object_mut().unwrap().remove("enrolled_at"),
+        Some(serde_json::Value::Null),
+        "an existing wallet supplies no historical enrollment date"
+    );
     assert_eq!(
         wallet_before, wallet_after,
         "new goal relations never alter paid balances"
@@ -960,6 +991,17 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
             .is_empty(),
         "a second run applies nothing"
     );
+    // Storage parameters are tuning, never a gap serve refuses over; a step
+    // that sets them must still leave what the bootstrap's `WITH (...)` says.
+    let Some(fresh) = with_schema(catalyst::db::SCHEMA_SQL).await else {
+        return;
+    };
+    assert_eq!(
+        storage_parameters(pool).await,
+        storage_parameters(&fresh.pool).await,
+        "an upgraded database's storage parameters match a fresh one's"
+    );
+    fresh.drop().await;
     let photo_after_replay: (serde_json::Value, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT to_jsonb(image)-'original_filename'-'image_content_type', original_filename, image_content_type \
          FROM camera_reel.images image WHERE id=$1",
@@ -1624,6 +1666,62 @@ fn shipped_main_v2_capture_matches_its_pinned_executor_provenance() {
         hex::encode(Sha256::digest(MAIN_V2.as_bytes()))
     );
     assert!(!MAIN_V2.contains("0020_social_voice_notifications"));
+}
+
+/// The object pass leaves an installed function alone, so step
+/// `0114_explore_place_removal_deployer` is what gives a stamped database the
+/// removal trigger body a fresh one has.
+#[tokio::test]
+async fn an_upgraded_removal_trigger_records_the_signed_deployer_as_a_fresh_database_does() {
+    let Some(old) = prepared_v2(None).await else {
+        return;
+    };
+    let pool = &old.pool;
+    async fn body(pool: &PgPool) -> String {
+        sqlx::query_scalar(
+            "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = 'explore' AND p.proname = 'capture_place_removal'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+    assert!(!body(pool).await.contains("deployer"));
+    release_result(pool, &release_v3()).await.unwrap();
+    schema_migrate::migrate(pool, catalyst::db::SCHEMA_SQL, catalyst::db::MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    let Some(fresh) = with_schema(catalyst::db::SCHEMA_SQL).await else {
+        return;
+    };
+    assert_eq!(body(pool).await, body(&fresh.pool).await);
+    fresh.drop().await;
+    // A derived place records its deployer, not the owner its scene names;
+    // a row without the key records its owner.
+    sqlx::raw_sql(
+        "INSERT INTO explore.place (id, base_position, raw) VALUES \
+           ('derived', '7,7', '{\"source\":\"content\",\"positions\":[\"7,7\"],\"owner\":\"0xscene\",\"deployer\":\"0xsigned\"}'), \
+           ('mirrored', '7,8', '{\"positions\":[\"7,8\"],\"owner\":\"0xowner\"}'); \
+         UPDATE explore.place SET disabled = true WHERE id IN ('derived', 'mirrored')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let recorded: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT place_id, owner_address FROM explore.place_removal_pending \
+         WHERE place_id IN ('derived', 'mirrored') ORDER BY place_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        recorded,
+        vec![
+            ("derived".to_string(), Some("0xsigned".to_string())),
+            ("mirrored".to_string(), Some("0xowner".to_string())),
+        ]
+    );
+    old.drop().await;
 }
 
 #[tokio::test]
@@ -2301,6 +2399,19 @@ fn linked_publications_release() -> String {
         "/schemas/releases/builder-linked-publications-retired.sql"
     ))
     .replace("\\set ON_ERROR_STOP on\n", "")
+}
+
+/// Every relation's storage parameters (`reloptions`), by name.
+async fn storage_parameters(pool: &PgPool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT c.oid::regclass::text, c.reloptions::text FROM pg_class c \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.reloptions IS NOT NULL AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+         ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 /// The columns, constraints and indexes of `tables`, as the catalog shows

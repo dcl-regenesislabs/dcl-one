@@ -1,0 +1,18 @@
+/* A sale's price before it: grey, struck through, a quarter smaller than the price (never under 14px, so a
+   card's stays legible) and a little apart from it. */
+.was {
+  margin-left: 2px;
+  color: var(--silver);
+  font-size: max(14px, 0.75em);
+  font-weight: var(--fw-semibold);
+  text-decoration: line-through;
+}
+/* Read, not shown: says the struck figure is the price before the sale. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

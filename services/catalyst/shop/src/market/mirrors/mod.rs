@@ -47,7 +47,7 @@ use sqlx::{PgPool, Row};
 
 use crate::chain_index::rpc::{Rpc, RpcError};
 use crate::http::jsonrpc::RpcError as HttpRpcError;
-use crate::jobs::{JobContext, Jobs, PeriodicCfg};
+use crate::jobs::{Fence, FenceError, JobContext, Jobs, PeriodicCfg};
 use crate::shared::as_of;
 
 use super::graph::Network;
@@ -199,6 +199,36 @@ pub async fn load(
 }
 
 pub async fn save(pool: &PgPool, c: &Cursor) -> Result<(), sqlx::Error> {
+    match save_fenced(pool, None, c).await {
+        Ok(()) => Ok(()),
+        Err(FenceError::Database(e)) => Err(e),
+        Err(FenceError::Fenced { .. }) => unreachable!("no fence was checked"),
+    }
+}
+
+/// [`Fence::check`] when the caller runs under a lease; `None` checks
+/// nothing.
+pub(crate) async fn check_fence(
+    fence: Option<&Fence>,
+    tx: &mut sqlx::PgConnection,
+) -> Result<(), FenceError> {
+    match fence {
+        Some(fence) => fence.check(tx).await,
+        None => Ok(()),
+    }
+}
+
+/// [`save`], committed only while `fence` is the lease's latest claim. The
+/// row is written whole from the pass's copy of it: a pass still running
+/// after another process took the lease would otherwise put back the cursor
+/// and the `last_complete_pass_at` it read, behind the ones its successor
+/// stored.
+pub async fn save_fenced(
+    pool: &PgPool,
+    fence: Option<&Fence>,
+    c: &Cursor,
+) -> Result<(), FenceError> {
+    let mut tx = pool.begin().await.map_err(FenceError::Database)?;
     sqlx::query(
         "INSERT INTO shop.mirror_state \
              (mirror, network, source_url, pass_started_at, cursor_updated_at, cursor_id, pages_fetched, \
@@ -226,9 +256,11 @@ pub async fn save(pool: &PgPool, c: &Cursor) -> Result<(), sqlx::Error> {
     .bind(c.chain_id)
     .bind(&c.pass_block_hash)
     .bind(c.mirror == Mirror::Items && (c.pass_block_hash.is_some() || c.chain_id == Some(super::chain_walk::ChainNet::from(c.network).testnet_chain_id())))
-    .execute(pool)
-    .await?;
-    Ok(())
+    .execute(&mut *tx)
+    .await
+    .map_err(FenceError::Database)?;
+    check_fence(fence, &mut tx).await?;
+    tx.commit().await.map_err(FenceError::Database)
 }
 
 fn catalogue_proof_rpc(
@@ -239,7 +271,7 @@ fn catalogue_proof_rpc(
         if net == super::chain_walk::ChainNet::Matic
             && state.settings.market.indexes.serves_mainnet(net)
         {
-            state.polygon_mainnet_rpc_url()
+            state.polygon_index_rpc_url()
         } else {
             None
         }
@@ -444,6 +476,7 @@ pub(super) async fn cursor_for(
 
 async fn pin_new_pass(
     state: &MarketplaceState,
+    fence: Option<&Fence>,
     c: &mut Cursor,
     net: super::chain_walk::ChainNet,
 ) -> anyhow::Result<()> {
@@ -451,7 +484,7 @@ async fn pin_new_pass(
         Ok(hash) => {
             c.pass_block_hash = Some(hash);
             c.last_error = None;
-            save(&state.pool, c).await?;
+            save_fenced(&state.pool, fence, c).await?;
             return Ok(());
         }
         Err(error) => error,
@@ -494,7 +527,7 @@ async fn pin_new_pass(
                     c.pass_started_at = Some(now);
                 }
                 c.last_error = Some(format!("{PROOF_UNAVAILABLE}{error}"));
-                save(&state.pool, c).await?;
+                save_fenced(&state.pool, fence, c).await?;
             }
             CatalogueProofError::RpcUnavailable | CatalogueProofError::RpcStatus(_) => {
                 // A transport failure cannot supersede prior conflicting evidence.
@@ -506,7 +539,7 @@ async fn pin_new_pass(
                     .handle([c.mirror.name(), net.db_name(), "proof_rejected"])
                     .increment(1);
                 c.last_error = Some(format!("{PROOF_REJECTED}{error}"));
-                save(&state.pool, c).await?;
+                save_fenced(&state.pool, fence, c).await?;
             }
             CatalogueProofError::GraphUnavailable(_) => {
                 tracing::warn!(mirror = c.mirror.name(), network = net.db_name(), %error,
@@ -517,13 +550,13 @@ async fn pin_new_pass(
                 if !previous.starts_with(PROOF_REJECTED) && !previous.starts_with(PROOF_UNAVAILABLE)
                 {
                     c.last_error = Some(error.to_string());
-                    save(&state.pool, c).await?;
+                    save_fenced(&state.pool, fence, c).await?;
                 }
             }
         }
     } else {
         c.last_error = Some(error.to_string());
-        save(&state.pool, c).await?;
+        save_fenced(&state.pool, fence, c).await?;
     }
     Err(error.into())
 }
@@ -538,7 +571,9 @@ pub(super) struct Page {
 /// The shared walk: page from the cursor, upsert, persist, until a short
 /// page (the pass completes) or the tick's page budget is spent. `fetch`
 /// asks the subgraph for the page after `(cursor_updated_at, cursor_id)`,
-/// `upsert` writes it and answers how many rows landed.
+/// `upsert` writes it and answers how many rows landed. Under a lease, each
+/// page and each save of the cursor commits only while the pass still holds
+/// it; a pass another process replaced ends at its next write.
 #[allow(
     clippy::too_many_arguments,
     reason = "the mirror identity, the cursor mode and the two per-mirror callbacks"
@@ -557,7 +592,7 @@ where
     F: Fn(Option<i64>, Option<String>, Option<String>) -> FF,
     FF: std::future::Future<Output = Result<Page, PageReadError>>,
     U: Fn(Vec<Value>, i32, bool) -> UF,
-    UF: std::future::Future<Output = Result<i64, sqlx::Error>>,
+    UF: std::future::Future<Output = Result<i64, FenceError>>,
 {
     let pool = &state.pool;
     let net = super::chain_walk::ChainNet::from(network);
@@ -590,7 +625,7 @@ where
             c.cursor_updated_at = None;
             c.cursor_id = None;
         }
-        save(pool, &c).await?;
+        save_fenced(pool, ctx.fence(), &c).await?;
         tracing::info!(
             mirror = mirror.name(),
             network = network.db_name(),
@@ -600,7 +635,7 @@ where
         tracing::info!(mirror = mirror.name(), network = network.db_name(), cursor = ?c.cursor_id, "mirror pass resumes at the persisted cursor");
     }
     if pin && c.pass_block_hash.is_none() && c.pages_fetched == 0 {
-        pin_new_pass(state, &mut c, net).await?;
+        pin_new_pass(state, ctx.fence(), &mut c, net).await?;
     }
     // Keep the elapsed outage window if the first unpinned page also fails.
     let unpinned_retry = if pin && c.pass_block_hash.is_none() && c.pages_fetched == 0 {
@@ -650,7 +685,7 @@ where
                     );
                     c.restart_pagination();
                 }
-                save(pool, &c).await?;
+                save_fenced(pool, ctx.fence(), &c).await?;
                 anyhow::bail!(
                     "{} mirror ({}): page after {:?}: {e}",
                     mirror.name(),
@@ -665,7 +700,7 @@ where
             Ok(n) => n,
             Err(e) => {
                 c.last_error = Some(format!("{unpinned_retry}upsert failed: {e}"));
-                save(pool, &c).await?;
+                save_fenced(pool, ctx.fence(), &c).await?;
                 return Err(anyhow::Error::new(e).context(format!(
                     "{} mirror ({}): upsert",
                     mirror.name(),
@@ -691,7 +726,7 @@ where
                 c.cursor_id = None;
             }
         }
-        save(pool, &c).await?;
+        save_fenced(pool, ctx.fence(), &c).await?;
         ctx.progress(format!(
             "{}/{}: {} pages, {} rows{}",
             mirror.name(),
@@ -750,9 +785,15 @@ pub async fn run_tick(
             Mirror::Collections => collections::run_pass(state, ctx, network, url).await,
             Mirror::Items => items::run_pass(state, ctx, network, url).await,
         };
-        if let Err(e) = result {
-            tracing::warn!(mirror = mirror.name(), network = network.db_name(), error = %e, "mirror pass failed");
-            failures.push(format!("{}: {e}", network.db_name()));
+        match result {
+            Err(e) if super::chain_walk::admission_fence_held(&e) => {
+                tracing::info!(mirror = mirror.name(), network = network.db_name(), error = %format!("{e:#}"), "the mirror met a held sales admission fence; the next pass retries");
+            }
+            Err(e) => {
+                tracing::warn!(mirror = mirror.name(), network = network.db_name(), error = %e, "mirror pass failed");
+                failures.push(format!("{}: {e}", network.db_name()));
+            }
+            Ok(_) => {}
         }
         if ctx.is_cancelled() {
             break;
@@ -1001,7 +1042,7 @@ pub async fn status(pool: &PgPool) -> Result<Vec<Cursor>, sqlx::Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1101,6 +1142,78 @@ mod tests {
         c.last_complete_pass_at = Some(now_utc());
         save(&pool, &c).await.unwrap();
         assert!(read().await.is_ok(), "the marker, not the switch, decides");
+        pool.close().await;
+    }
+
+    /// A fence another process has since claimed past: what a pass still
+    /// running after it lost its lease holds.
+    pub(crate) async fn superseded_fence(pool: &PgPool, job: &str) -> Fence {
+        let namespace = format!("test-{}", uuid::Uuid::new_v4().simple());
+        let leases = std::sync::Arc::new(crate::jobs::Leases::new(
+            pool.clone(),
+            crate::jobs::LeaseSettings {
+                namespace: namespace.clone(),
+                ..Default::default()
+            },
+        ));
+        let held = leases.try_acquire(job).await.unwrap().unwrap();
+        let fence = held.fence().clone();
+        sqlx::query(
+            "UPDATE ops.job_lease_fence SET generation = generation + 1 WHERE namespace = $1",
+        )
+        .bind(&namespace)
+        .execute(pool)
+        .await
+        .unwrap();
+        held.release().await;
+        fence
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_lost_its_lease_writes_neither_its_page_nor_its_cursor() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let url = "https://subgraph.example/matic";
+        // The successor's row: a complete pass, and a new one under way.
+        let mut newer = Cursor::fresh(Mirror::Items, Network::Matic, url);
+        newer.pass_started_at = Some(now_utc());
+        newer.last_complete_pass_at = Some(now_utc());
+        newer.cursor_id = Some("0xnewer".into());
+        newer.pages_fetched = 7;
+        save(&pool, &newer).await.unwrap();
+        let stored = load(&pool, Mirror::Items, Network::Matic).await.unwrap();
+
+        let fence = superseded_fence(&pool, "items-mirror").await;
+        // The stale pass's copy: read before the successor completed.
+        let mut stale = Cursor::fresh(Mirror::Items, Network::Matic, url);
+        stale.pass_started_at = Some(now_utc());
+        stale.cursor_id = Some("0xolder".into());
+        let refused = save_fenced(&pool, Some(&fence), &stale).await.unwrap_err();
+        assert!(refused.is_fenced(), "{refused}");
+        assert_eq!(
+            load(&pool, Mirror::Items, Network::Matic).await.unwrap(),
+            stored,
+            "the cursor and the complete-pass marker stay the successor's"
+        );
+
+        let contract = format!("0x{}", "ab".repeat(20));
+        let refused = items::upsert_fenced(
+            &pool,
+            Some(&fence),
+            Network::Matic,
+            137,
+            false,
+            &[items::fixture(&contract, "3", "wearable_v2", "Hat")],
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.is_fenced(), "{refused}");
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0, "the stale page wrote no item");
         pool.close().await;
     }
 }

@@ -28,6 +28,9 @@ import { VisibilityComponentInspector } from './VisibilityComponentInspector';
 import { VideoPlayerInspector } from './VideoPlayerInspector';
 import { AudioStreamInspector } from './AudioStreamInspector';
 import AvatarAttachInspector from './AvatarAttachInspector';
+import { AvatarShapeInspector } from './AvatarShapeInspector';
+import { AvatarLocomotionSettingsInspector } from './AvatarLocomotionSettingsInspector';
+import { InputModifierInspector } from './InputModifierInspector';
 import BillboardInspector from './BillboardInspector';
 import { NftShapeInspector } from './NftShapeInspector';
 import { AnimatorInspector } from './AnimatorInspector';
@@ -131,6 +134,11 @@ const SingleEntityInspector = withSdk<{ entity: Entity | null }>(({ sdk, entity 
     () => [
       { name: sdk.components.GltfContainer.componentName, component: GltfInspector },
       { name: sdk.components.Placeholder.componentName, component: PlaceholderInspector },
+      // What the entity looks like comes first: an NPC smart item shows its avatar before its script.
+      {
+        name: sdk.components.AvatarShape.componentName,
+        component: AvatarShapeInspector,
+      },
       { name: sdk.components.Script.componentName, component: ScriptInspector },
       {
         name: sdk.components.VisibilityComponent.componentName,
@@ -244,7 +252,18 @@ const SingleEntityInspector = withSdk<{ entity: Entity | null }>(({ sdk, entity 
         <>
           <EntityHeader entity={entity} />
           {entity === PLAYER ? (
-            <PlayerInspector entity={entity} />
+            <>
+              <PlayerInspector entity={entity} />
+              {!hiddenComponents[sdk.components.AvatarShape.componentName] && (
+                <AvatarShapeInspector entity={entity} />
+              )}
+              {!hiddenComponents[sdk.components.AvatarLocomotionSettings.componentName] && (
+                <AvatarLocomotionSettingsInspector entity={entity} />
+              )}
+              {!hiddenComponents[sdk.components.InputModifier.componentName] && (
+                <InputModifierInspector entity={entity} />
+              )}
+            </>
           ) : (
             <>
               {inspectors.map(

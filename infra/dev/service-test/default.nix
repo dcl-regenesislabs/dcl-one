@@ -7,7 +7,7 @@
 { pkgs, devShell, inputs }:
 let
   root = ../../..;
-  pnpm = pkgs.pnpm.override { nodejs-slim = pkgs.nodejs-slim_26; };
+  pnpm = pkgs.pnpm-fleet.override { pnpm_12 = pkgs.pnpm_12.override { nodejs-slim = pkgs.nodejs-slim_26; }; };
   checkout = pkgs.runCommand "foundation-dev-service-fixture" { } ''
     cp -r ${./fixture} $out
     chmod -R u+w $out
@@ -15,6 +15,7 @@ let
     cp ${root + /flake.nix} $out/flake.nix
     cp ${root + /flake.lock} $out/flake.lock
     cp ${root + /infra/dev/shell-hook.sh} $out/infra/dev/shell-hook.sh
+    cp ${root + /infra/dev/pnpm-overlay.nix} $out/infra/dev/pnpm-overlay.nix
     # nix develop also evaluates packages.<system> while resolving the default shell.
     cp -r ${root + /infra/packages} $out/infra/packages
     cp -r ${root + /infra/containers} $out/infra/containers
@@ -26,9 +27,14 @@ let
     inherit pnpm;
     src = ./fixture/apps/sites;
     fetcherVersion = 4;
-    hash = "sha256-vF15XdxMkyECf4O7uNL57COosQix53V+jCflQygdA+o=";
+    hash = "sha256-+GnKyRkf2l47dpVmG3wy7LOpGKvMeAVsV7d9v+1JycU=";
   };
   store = "/home/dev/.local/share/pnpm-store";
+  userPnpmConfig = pkgs.writeText "config.yaml" ''
+    storeDir: ${store}
+    trustLockfile: true
+    packageImportMethod: copy
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "foundation-dev-service";
@@ -74,13 +80,13 @@ pkgs.testers.runNixOSTest {
         "mkdir -p ${store}",
         "tar --zstd -xf ${sitesDeps}/pnpm-store.tar.zst -C ${store}",
         "if [ -f ${store}/v11/index.db.sql ]; then sqlite3 ${store}/v11/index.db < ${store}/v11/index.db.sql; rm ${store}/v11/index.db.sql; fi",
-        "chown -R dev:users /home/dev/foundation /home/dev/.local",
+        "install -D -m 644 ${userPnpmConfig} /home/dev/.config/pnpm/config.yaml",
+        "chown -R dev:users /home/dev/foundation /home/dev/.local /home/dev/.config",
         "chmod -R u+w /home/dev/foundation /home/dev/.local",
     )
     dev("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture")
     # The service manager's environment reaches the unit; pnpm installs from the prefetched store.
-    dev("systemctl --user set-environment pnpm_config_store_dir=${store} pnpm_config_offline=true "
-        "pnpm_config_trust_lockfile=true pnpm_config_pm_on_fail=ignore pnpm_config_package_import_method=copy")
+    dev("systemctl --user set-environment pnpm_config_offline=true pnpm_config_pm_on_fail=ignore")
 
     with subtest("install starts the stack as a user service"):
         foundation_dev("service install", "FOUNDATION_DEV_PROFILE=offline")

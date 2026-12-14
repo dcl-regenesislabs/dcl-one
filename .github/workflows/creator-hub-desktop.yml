@@ -170,6 +170,9 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm rebuild node-pty
 
+      - name: Check out shared UI media
+        run: git lfs pull --include 'library/ui/assets/**,library/ui/apps/sites/assets/**,library/ui/foundations/**'
+
       - name: build
         run: make build-creator-hub
         env:
@@ -223,7 +226,9 @@ jobs:
         with:
           tag_prefix: "creator-hub@"
           version_format: ${major}.${minor}.${patch}
-          major_pattern: "/^(major|breaking).+/"
+          # A `major(asset-packs):` or `major(inspector):` commit raises only that npm package's
+          # major version, so the prefix must end at `:` or carry the app's own scope.
+          major_pattern: "/^(major|breaking)(\\((creator-hub|desktop)\\))?:/"
           minor_pattern: "/^(minor|feat).+/"
           bump_each_commit: false
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"

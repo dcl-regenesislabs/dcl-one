@@ -16,6 +16,12 @@ use super::OutfitRequest;
 pub struct OutfitItemRef {
     pub contract_address: String,
     pub item_id: String,
+    /// The item's network (`ETHEREUM` or `MATIC`) when the outfit names it.
+    /// Ethereum and Polygon contracts can share an address, so a contract
+    /// and an item ID alone can name two items. Outfits saved before this
+    /// field name none, and stay as they were stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

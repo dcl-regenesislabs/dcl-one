@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/urn.spec.ts
 import { describe, it, expect } from "vitest"
-import { itemIdFromUrn, peerUrlFor, urnNetwork } from "./urn"
+import { itemIdFromUrn, itemUrn, peerUrlFor, urnNetwork } from "./urn"
 
 const MATIC = "urn:decentraland:matic:collections-v2:0x90f3d8780f8e32c0f1f937edfc0ad930b2e7347f:0"
 const AMOY = "urn:decentraland:amoy:collections-v2:0xba7f33d73aa04b81cbee3f2ecf95f5d442939d0e:12"
@@ -52,5 +52,17 @@ describe("itemIdFromUrn", () => {
     expect(itemIdFromUrn("urn:decentraland:off-chain:base-avatars:BaseFemale")).toBeNull()
     expect(itemIdFromUrn("../OutfitStudio/Poses/Pose_15")).toBeNull()
     expect(itemIdFromUrn("")).toBeNull()
+  })
+})
+
+describe("an item's URN, when the catalogue sends none", () => {
+  const at = { contractAddress: "0xABC", itemId: "7" }
+  it("is a collections-v2 URN on Polygon and Amoy", () => {
+    expect(itemUrn({ ...at, chainId: 137 })).toBe("urn:decentraland:matic:collections-v2:0xabc:7")
+    expect(itemUrn({ ...at, chainId: 80002 })).toBe("urn:decentraland:amoy:collections-v2:0xabc:7")
+  })
+  it("is none on Ethereum: the Polygon item at the same address and ID is another item", () => {
+    expect(itemUrn({ ...at, chainId: 1 })).toBeNull()
+    expect(itemUrn({ ...at, chainId: 11155111 })).toBeNull()
   })
 })

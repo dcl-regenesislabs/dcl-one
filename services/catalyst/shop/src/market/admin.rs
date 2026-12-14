@@ -182,6 +182,7 @@ async fn write_audit(
 }
 
 fn db_error(context: &str, e: sqlx::Error) -> Response {
+    crate::db::read_scope::observe(&e);
     tracing::error!(error = %e, context, "admin query failed");
     err(StatusCode::INTERNAL_SERVER_ERROR, "database error")
 }

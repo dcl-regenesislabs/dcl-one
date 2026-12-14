@@ -745,6 +745,10 @@ One section per Figma section, in the file's order, and one block per component 
 | `RigthSide` | `rightSide` | Toolbar |
 | `smat-item` | `smart-item` | Component Icons |
 | `Property 1` | the property it varies: `variant`, `state` or `size` | every set that keeps Figma's default property name |
+| `ColourPanel` (no opacity) | `ColorPanel`, opened from a field by `ColorPanelPopover` (`components/ui/ColorPanel`) | `ColorPicker`, so `ColorField`'s Custom mode and script colour params, and the AvatarShape colours. `RgbaColorField` in the UI Designer keeps its own picker with opacity |
+| `toggle-tabs` (Body shape) | `BodyShapeToggle` (`components/BodyShapeToggle`) | The AvatarShape panel and the wearable preview in Local Assets |
+| `wearable-slot-row`, `assets-flyout`, `editor-item-tile` | `WearableSlotRow`, `Flyout` (with `WearableFlyout` and `AnimationFlyout`), `ItemTile` (`EntityInspector/AvatarShapeInspector`) | The AvatarShape panel (Figma file "Avatar Shape Component · Creator Tools") |
+| `backpack/*` (wearable categories) | `CategoryIcon` (`EntityInspector/AvatarShapeInspector`), drawing the explorer's backpack art (`library/ui/apps/hud/assets/category-icons`) as a `currentColor` mask; Top Head included | The AvatarShape + menus, rows and picker tiles. `library/ui/foundations/icons/backpack.tsx` holds an older drawing of the set |
 
 Specs keep Figma's names so they stay traceable to the file; component APIs use the code names.
 

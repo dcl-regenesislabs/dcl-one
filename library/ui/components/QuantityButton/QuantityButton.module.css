@@ -1,0 +1,73 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    box-sizing: border-box;
+    inline-size: var(--dcl-space-32);
+    block-size: var(--dcl-space-32);
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: var(--dcl-bg-hover);
+    color: var(--dcl-text-primary);
+    cursor: pointer;
+  }
+
+  .root[data-size='sm'] {
+    inline-size: 20px;
+    block-size: 20px;
+    border-radius: var(--dcl-radius-xs);
+    background: transparent;
+  }
+
+  /* The compact fill is 20px, with a 24px target when there is room around it. */
+  .root[data-size='sm']::before {
+    position: absolute;
+    inset: -2px;
+    content: '';
+  }
+
+  @media (hover: hover) {
+    .root:enabled:hover {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  .root:enabled[data-force-state='hover'] {
+    background: var(--dcl-transparencies-white-20);
+  }
+
+  .root:enabled:active,
+  .root:enabled[data-force-state='pressed'] {
+    background: var(--dcl-transparencies-white-10);
+  }
+
+  .root:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  .root:disabled {
+    cursor: default;
+  }
+
+  .root:disabled .icon {
+    opacity: 0.4;
+  }
+
+  /* The glyph is a mask over a background, which forced colors would repaint as the button face. */
+  @media (forced-colors: active) {
+    .icon {
+      forced-color-adjust: none;
+      background-color: ButtonText;
+    }
+
+    .root:disabled .icon {
+      background-color: GrayText;
+    }
+  }
+}

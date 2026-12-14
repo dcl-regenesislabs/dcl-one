@@ -29,6 +29,10 @@
   .root[data-size='40'] {
     --spinner-size: 40px;
   }
+  .root[data-size='64'] {
+    --spinner-size: var(--dcl-space-64);
+    border-width: 8px;
+  }
 
   .dark {
     border-right-color: var(--dcl-transparencies-black-40);

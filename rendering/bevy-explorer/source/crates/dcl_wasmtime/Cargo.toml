@@ -1,0 +1,52 @@
+[package]
+name = "dcl_wasmtime"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[lib]
+
+[features]
+# The scene runtime (assets/scene-runtime: the interpreter guest, and the rewrite's tables and
+# library) carried in the executable, which then reads none of it from disk. A packaged client
+# is built with it, after apps/bevy-explorer/build-scene-runtime.py has put the files there.
+embed-scene-runtime = []
+
+[dependencies]
+common = { workspace = true }
+dcl_component = { workspace = true }
+dcl_js = { workspace = true }
+dcl_types = { workspace = true }
+system_bridge = { workspace = true }
+platform = { workspace = true }
+
+bevy = { workspace = true }
+tokio = { workspace = true, features = ["net", "time"] }
+once_cell = { workspace = true }
+reqwest = { workspace = true }
+http = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+anyhow = { workspace = true }
+tokio-tungstenite = { workspace = true }
+# the name of the folder a scene's storage is kept in
+base64 = { workspace = true }
+multihash-codetable = { workspace = true }
+
+wasmtime = { workspace = true }
+# a scene's `Intl` in the interpreter guest, which carries no locale data
+intl_host = { workspace = true }
+
+[dev-dependencies]
+# the host tests write their guests as text
+wasmtime = { workspace = true, features = ["wat"] }
+# and build the engine components a method reads
+prost = { workspace = true }
+serde_json = { workspace = true }
+# what a scene's javascript does in V8, which the guest's tests compare it with
+dcl_deno = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

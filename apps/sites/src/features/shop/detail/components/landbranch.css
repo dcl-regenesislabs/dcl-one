@@ -105,8 +105,8 @@
   mask-image: linear-gradient(90deg, transparent 1px, #000 1px), linear-gradient(transparent 1px, #000 1px);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
-  -webkit-mask-size: 7px 7px;
-  mask-size: 7px 7px;
+  -webkit-mask-size: var(--atlas-px, 7px) var(--atlas-px, 7px);
+  mask-size: var(--atlas-px, 7px) var(--atlas-px, 7px);
   -webkit-mask-position: var(--atlas-x) var(--atlas-y);
   mask-position: var(--atlas-x) var(--atlas-y);
 }
@@ -141,23 +141,6 @@
 }
 .shop-landatlas__fill {
   fill: #ff9990;
-}
-.shop-landtoken__header--dissolved .shop-landtoken__map {
-  filter: blur(5px);
-  pointer-events: none;
-}
-.shop-landtoken__dissolved {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.shop-landtoken__dissolved > div {
-  background: #18141a;
-  padding: 8px;
-  border-radius: 8px;
-  color: var(--lt-text);
 }
 
 .shop-landtoken__container {
@@ -229,20 +212,6 @@
   height: 16px;
   margin-left: -4px;
 }
-.shop-landtoken__badge--jump {
-  background: var(--lt-primary);
-  font-weight: 400;
-  text-transform: uppercase;
-  gap: 6px;
-}
-.shop-landtoken__badge--jump:hover {
-  color: var(--lt-text);
-  background: var(--lt-primary-hover);
-}
-.shop-landtoken__badge--jump img {
-  width: 16px;
-  height: 16px;
-}
 
 .shop-landtoken__subheader,
 .shop-landtoken__stat-title {
@@ -282,19 +251,6 @@
   color: var(--lt-primary-hover);
 }
 
-.shop-landtoken__profile {
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-  color: var(--lt-text);
-  text-decoration: none;
-}
-.shop-landtoken__profile-name {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 30px;
-  letter-spacing: 0.315px;
-}
 .shop-landtoken__avatar {
   display: inline-block;
   flex: none;

@@ -21,13 +21,15 @@ const SHARED_ALIAS = {
   'react-dom': path.dirname(require.resolve('react-dom/package.json')),
 };
 
-// This React 18 host takes only the icon set from the `@dcl/one-ui` entry (Tooltip comes by its
-// own path). Extend the host types (tsconfig paths, tsconfig.shared.json) with any new export.
-const ONE_UI_ICONS = path.resolve(__dirname, '../../../../library/ui/foundations/icons/index.ts');
-const ONE_UI_ENTRY = {
-  name: 'one-ui-entry',
+// This React 18 host takes only the foundations (icons, tokens) from the `@dcl/one-ui` entry: the
+// full entry also carries the sites and Shop apps, whose assets and styles this bundle doesn't load
+// (Tooltip comes by its own path). `tsconfig.json`, `tsconfig.shared.json` and `vitest.config.js`
+// map the bare name the same way; extend them with any new export.
+const ONE_UI_FOUNDATIONS = path.resolve(__dirname, '../../../../library/ui/foundations/index.ts');
+const oneUiFoundationsPlugin = {
+  name: 'one-ui-foundations',
   setup(build) {
-    build.onResolve({ filter: /^@dcl\/one-ui$/ }, () => ({ path: ONE_UI_ICONS }));
+    build.onResolve({ filter: /^@dcl\/one-ui$/ }, () => ({ path: ONE_UI_FOUNDATIONS }));
   },
 };
 
@@ -42,7 +44,7 @@ async function main() {
     platform: 'browser',
     outfile: 'public/bundle.js',
     alias: SHARED_ALIAS,
-    plugins: [ONE_UI_ENTRY],
+    plugins: [oneUiFoundationsPlugin],
     sourcemap: 'linked',
     minify: PRODUCTION,
     loader: {

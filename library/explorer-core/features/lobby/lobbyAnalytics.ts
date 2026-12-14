@@ -1,4 +1,6 @@
 import { track } from '../../lib/analytics'
+import { friendJumpClicked } from '../friends/friendAnalytics'
+import { placeAnalyticsName } from '../places/placesAnalytics'
 
 const SOURCE = 'lobby'
 
@@ -27,7 +29,7 @@ export interface TrackedPlace {
 
 const placePayload = (p: TrackedPlace, origin: CardOrigin): Record<string, unknown> => ({
   place_id: p.id,
-  place_name: p.title,
+  place_name: placeAnalyticsName(p.title),
   place_coords: p.world_name && p.world_name.trim() !== '' ? p.world_name : (p.base_position ?? ''),
   highlighted: p.highlighted === true,
   from_section: origin,
@@ -59,8 +61,8 @@ const eventPayload = (e: TrackedEvent, origin: CardOrigin): Record<string, unkno
 export const eventCardClicked = (e: TrackedEvent, origin: CardOrigin): void => track('event_card_clicked', eventPayload(e, origin))
 export const eventJumpedIn = (e: TrackedEvent, origin: CardOrigin): void => track('event_jumped_in', eventPayload(e, origin))
 
-export function friendJoined(address: string, parcel: { x: number; y: number }): void {
-  track('jump_to_friend_clicked', { receiver_id: address, friend_position: `(${parcel.x}, ${parcel.y})`, source: SOURCE, is_startup: startup })
+export function friendJoined(address: string, parcel?: { x: number; y: number } | null): void {
+  friendJumpClicked({ source: SOURCE, startup, parcel, legacyReceiverId: address })
 }
 
 export function sectionOpened(section: 'places' | 'events'): void {

@@ -2,6 +2,6 @@
 
 /**
  * The only collection type this reader serves (third-party collections are
- * not indexed by the collections subgraphs).
+ * not in the Polygon catalogue).
  */
 export type CollectionType = "standard";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createShopClient } from "../../api/shop";
 import { BOOK } from "../../payment/fixtures";
-import { fetchStoreMintState, fetchTradeForItem, resolveLiveCoupon } from "./api";
+import { fetchStoreMintState, fetchTradeForItem, fetchTransakOrder, fetchTransakWidgetUrl, resolveLiveCoupon } from "./api";
 
 const COLLECTION = BOOK.collection;
 const ITEM_ID = "7";
@@ -149,5 +149,82 @@ describe("a store mint's live state", () => {
   it("is null when the item has no store mint any more", async () => {
     const { client } = catalog(() => ({ data: [LEGACY_TRADE], total: 1 }));
     expect(await fetchStoreMintState(COLLECTION, STORE_EMOTE.itemId, STORE_EMOTE.chainId, client)).toBeNull();
+  });
+});
+
+describe("the Transak widget URL", () => {
+  const widget = (body: unknown) => {
+    const sent: unknown[] = [];
+    const client = createShopClient({
+      base: "http://shop.test",
+      mode: "canonical",
+      signer: null,
+      transport: async (request) => {
+        if (new URL(request.url).pathname !== "/shop-api/v1/transak/widget-url") throw new Error("Unexpected request: " + request.url);
+        sent.push(JSON.parse(request.body ?? "null"));
+        return { status: 200, body: JSON.stringify(body) };
+      },
+    });
+    return { client, sent };
+  };
+
+  it("reads the node's answer, whose data is the URL itself, and sends the options as given", async () => {
+    const { client, sent } = widget({ ok: true, data: "https://global.transak.com/?sessionId=s-1" });
+    expect(await fetchTransakWidgetUrl({ defaultNetwork: "polygon", fiatAmount: 50 }, client)).toBe("https://global.transak.com/?sessionId=s-1");
+    expect(sent).toEqual([{ defaultNetwork: "polygon", fiatAmount: 50 }]);
+  });
+
+  it("still reads the older shapes, and refuses a page that is not Transak's over https", async () => {
+    expect(await fetchTransakWidgetUrl({}, widget({ data: { widgetUrl: "https://global.transak.com/w" } }).client)).toBe("https://global.transak.com/w");
+    expect(await fetchTransakWidgetUrl({}, widget({ widgetUrl: "https://transak.com/w" }).client)).toBe("https://transak.com/w");
+    for (const page of [
+      "http://global.transak.com/w",
+      "https://evil.test/w",
+      "https://transak.com.evil.test/w",
+      "https://transak.com.evil.example/w",
+      "https://evil.example/#.transak.com",
+      "https://evil.example/?x=.transak.com",
+      "https://eviltransak.com/w",
+      "https://user:pass@global.transak.com/w",
+      "https://user@global.transak.com/w",
+      "not a url",
+    ])
+      await expect(fetchTransakWidgetUrl({}, widget({ ok: true, data: page }).client)).rejects.toThrow("did not return a page");
+  });
+});
+
+describe("the Transak order read", () => {
+  const order = (body: unknown) =>
+    createShopClient({
+      base: "http://shop.test",
+      mode: "canonical",
+      signer: null,
+      transport: async (request) => {
+        if (new URL(request.url).pathname !== "/shop-api/v1/transak/orders/order-1") throw new Error("Unexpected request: " + request.url);
+        return { status: 200, body: JSON.stringify(body) };
+      },
+    });
+
+  it("reads the order two envelopes down, as the node answers it", async () => {
+    const node = {
+      ok: true,
+      data: {
+        meta: { orderId: "order-1" },
+        data: { id: "order-1", status: "COMPLETED", transactionHash: "0xabc", walletAddress: "0xAbC", errorMessage: null, isNFTOrder: false },
+      },
+    };
+    expect(await fetchTransakOrder("order-1", order(node))).toMatchObject({ status: "COMPLETED", transactionHash: "0xabc", errorMessage: null });
+  });
+
+  it("keeps the MANA amount and the network only when they hold what can be shown", async () => {
+    const read = (data: Record<string, unknown>) => fetchTransakOrder("order-1", order({ ok: true, data: { meta: { orderId: "order-1" }, data: { id: "order-1", status: "PROCESSING", ...data } } }));
+    expect(await read({ cryptoAmount: 512.5, network: "polygon" })).toEqual({ status: "PROCESSING", cryptoAmount: 512.5, network: "polygon" });
+    for (const cryptoAmount of [0, -1, Number.NaN, "512.5", null]) expect((await read({ cryptoAmount })).cryptoAmount).toBeUndefined();
+    for (const network of ["matic", "bsc", "", null, 1]) expect((await read({ network })).network).toBeUndefined();
+  });
+
+  it("still reads a single envelope, and refuses a reply with no status", async () => {
+    expect(await fetchTransakOrder("order-1", order({ ok: true, data: { id: "order-1", status: "PROCESSING" } }))).toMatchObject({ status: "PROCESSING" });
+    await expect(fetchTransakOrder("order-1", order({ ok: true, data: { meta: { orderId: "order-1" } } }))).rejects.toThrow("no status");
   });
 });

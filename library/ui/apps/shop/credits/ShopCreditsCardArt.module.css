@@ -1,0 +1,53 @@
+/* Figma item-card (4678:85460), rarity=credits, size=regular, as the purchase dialog's Credits added step draws it
+   (4678:85470): Brand/Melon under two radial glows (Brand/Yellow from the top left, Brand/Orange from the bottom right,
+   at the item-card's positions, as ItemThumb draws a rarity's), the pack's picture over the whole frame kept whole and
+   centred, the regular corner flap (37.74% by 37.6% of the card) in Brand/Orange with the Credits mark, and the frame's
+   2.5px Brand/Yellow stroke drawn over all of it, radius/lg. */
+@layer dcl.components {
+  .art {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-lg);
+    background:
+      radial-gradient(78% 78% at 8% 4%, var(--dcl-brand-yellow) 0%, transparent 100%),
+      radial-gradient(100% 100% at 70% 68%, var(--dcl-brand-orange) 0%, transparent 100%),
+      var(--dcl-brand-melon);
+  }
+
+  .art > img {
+    position: absolute;
+    max-width: none;
+    pointer-events: none;
+  }
+
+  .image {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .flap {
+    top: 0;
+    left: 0;
+    width: 37.74%;
+    height: 37.6%;
+  }
+
+  .frame {
+    position: absolute;
+    /* Drawn at twice its size and scaled by half, as ShopNameCardArt's shine: Chrome snaps a box's edges to whole CSS
+       pixels, so a 2.5px stroke would come out uneven. */
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: 200%;
+    height: 200%;
+    border: 5px solid var(--dcl-brand-yellow);
+    border-radius: calc(var(--dcl-radius-lg) * 2);
+    transform: scale(0.5);
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+}

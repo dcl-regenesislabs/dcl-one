@@ -373,14 +373,14 @@ describe('buildStoreStats with the server summary', () => {
     expect(stats.mints).toBe(8_400)
     expect(stats.resales).toBe(600)
     expect(stats.earningsWei).toBe(4_500_000_000_000_000_000_000n)
-    expect(stats.royalties).toEqual({ resales: 77, volumeWei: 900_000_000_000_000_000_000n, royaltiesWei: 2_000_000_000_000_000_000n })
+    expect(stats.royalties).toEqual({ resales: 77, volumeWei: 900_000_000_000_000_000_000n, paidWei: 2_000_000_000_000_000_000n })
   })
 
   it('distinguishes a proven zero from missing royalty evidence', () => {
     const forAmount = (royaltiesWei: string | null) =>
       withSummary({ summary: { ...summary, royalties: { ...summary.royalties, royaltiesWei } } }).royalties
-    expect(forAmount('0')?.royaltiesWei).toBe(0n)
-    expect(forAmount(null)?.royaltiesWei).toBeNull()
+    expect(forAmount('0')?.paidWei).toBe(0n)
+    expect(forAmount(null)?.paidWei).toBeNull()
   })
 
   it("carries each item's lifetime sales, which no window of rows can answer", () => {

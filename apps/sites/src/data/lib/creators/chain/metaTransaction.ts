@@ -124,7 +124,8 @@ export const RELAY_BODY_TIMEOUT_MS = 15_000
  * which pays the gas. Resolves with the relayed transaction's hash; every failure is a `MetaTransactionError`.
  * `postTimeoutMs` bounds the relayer's answer, from the moment the signed call is posted: past it the outcome is
  * unknown (`indeterminate`), as for any other answer that never came. Once the answer has come, reading its body gets
- * `bodyTimeoutMs` of its own, so a hash that arrives just before the deadline isn't lost while it is read.
+ * `bodyTimeoutMs` of its own, so a hash that arrives just before the deadline isn't lost while it is read. `headers`
+ * go with the post, besides its content type.
  */
 export async function sendMetaTransaction(
   wallet: MetaTransactionWallet,
@@ -133,7 +134,11 @@ export async function sendMetaTransaction(
   calldata: string,
   contract: ContractData,
   serverURL: string,
-  { postTimeoutMs, bodyTimeoutMs = RELAY_BODY_TIMEOUT_MS }: { postTimeoutMs?: number; bodyTimeoutMs?: number } = {}
+  {
+    postTimeoutMs,
+    bodyTimeoutMs = RELAY_BODY_TIMEOUT_MS,
+    headers
+  }: { postTimeoutMs?: number; bodyTimeoutMs?: number; headers?: Record<string, string> } = {}
 ): Promise<string> {
   if (!contract.address.trim()) {
     throw new MetaTransactionError(
@@ -184,7 +189,7 @@ export async function sendMetaTransaction(
     let response: Response
     try {
       response = await fetch(`${serverURL}/transactions`, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ transactionData: { from: account, params: [contract.address, txData] } }),
         method: 'POST',
         ...(controller ? { signal: controller.signal } : {})

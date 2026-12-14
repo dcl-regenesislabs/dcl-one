@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentPropsWithoutRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { NavCreditsBalance } from './NavCreditsBalance'
@@ -10,13 +11,24 @@ describe('NavCreditsBalance', () => {
       const link = screen.getByRole('link', { name: '12,345 credits' })
       expect(link).toHaveAttribute('href', '/shop/credits')
       expect(link).toHaveTextContent('12,345')
-      expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+      expect(link.querySelector('img')).toHaveAttribute('aria-hidden', 'true')
     })
   })
 
-  describe('when showing a Shop balance without a purchase link', () => {
+  describe('when the linked balance has a tooltip', () => {
+    it('describes the focused link with the currency name', async () => {
+      render(<NavCreditsBalance href="/shop/credits" label="10" tooltip="Créditos" />)
+      const link = screen.getByRole('link')
+      await userEvent.setup().tab()
+      const tip = await screen.findByRole('tooltip')
+      expect(link).toHaveAttribute('aria-describedby', tip.id)
+      expect(tip).toHaveTextContent('Créditos')
+    })
+  })
+
+  describe('when showing a balance without a purchase link', () => {
     it('should expose its amount as text', () => {
-      render(<NavCreditsBalance as="span" variant="shop" label="0" />)
+      render(<NavCreditsBalance as="span" label="0" />)
       expect(screen.getByText('0')).toBeVisible()
       expect(screen.queryByRole('link')).toBeNull()
     })

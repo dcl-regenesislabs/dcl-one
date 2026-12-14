@@ -175,7 +175,9 @@ export function createShopApi(opts: ShopApiOptions): ShopApi {
         const serverError =
           body && typeof body === "object" ? ((body as { error?: string; message?: string }).error ?? (body as { message?: string }).message) : undefined;
         const message = serverError || (typeof body === "string" && body) || `Shop API returned ${res.status}`;
-        throw new ShopApiError(message, res.status, url, body, serverError ?? "");
+        const code = body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string"
+          ? (body as { code: string }).code : serverError ?? "";
+        throw new ShopApiError(message, res.status, url, body, code);
       }
       return body as T;
     },

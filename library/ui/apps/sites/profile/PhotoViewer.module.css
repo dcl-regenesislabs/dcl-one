@@ -79,6 +79,7 @@
 }
 
 .detailsScroll {
+  composes: nativeWeb from '../../../components/ScrollThumb/ScrollThumb.module.css';
   display: flex;
   overflow: hidden auto;
   flex: 1 1 auto;
@@ -87,26 +88,11 @@
   min-height: 0;
   padding: var(--dcl-space-16) 0;
   overscroll-behavior: contain;
-  scrollbar-color: var(--dcl-transparencies-white-20) transparent;
-  scrollbar-width: thin;
 }
 
 .detailsScroll:focus-visible {
   outline: 2px solid var(--dcl-neutrals-snow);
   outline-offset: -2px;
-}
-
-.detailsScroll::-webkit-scrollbar {
-  width: var(--dcl-space-4);
-}
-
-.detailsScroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.detailsScroll::-webkit-scrollbar-thumb {
-  border-radius: var(--dcl-radius-full);
-  background: var(--dcl-transparencies-white-20);
 }
 
 .header {

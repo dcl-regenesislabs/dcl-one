@@ -1,7 +1,7 @@
 # The build and tests sections of a pull request's CI status comment, from its Bevy Explorer / CI
 # runs. Only a pull request that changes the explorer gets the comment: a run whose *Changes* job
 # selected no explorer job (a backend-only or sites-only change, which CI runs for its image jobs)
-# writes nothing. The performance section is Bevy Explorer / Benchmark's. The sections are written
+# writes nothing. The Results App writes the performance section from performance-testing. The sections are written
 # with .github/actions/bevy-explorer-ci-status, which keeps the one comment per pull request.
 #
 # `requested`: once *Changes* has selected an explorer job, both sections go to pending, so the
@@ -145,6 +145,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
@@ -239,6 +241,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
@@ -306,6 +310,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}

@@ -1,0 +1,102 @@
+/* The drone shot over a LAND card's map. It covers the artwork the way an image with object-fit: cover would: as
+   wide as the card or as tall as it, whichever covers, so a card of any width shows the shot's middle. */
+.root {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  container-type: size;
+  pointer-events: none;
+}
+
+/* While hovered, in turn: the photo fades in over the map, the outline is drawn and the shot pushes in slowly.
+   Leaving, all of it goes at once. */
+.frame {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.shot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100cqw, calc(100cqh * var(--shot-ratio)));
+  aspect-ratio: var(--shot-aspect);
+  transform: translate(-50%, -50%) scale(1);
+  transition: transform 0.3s ease;
+}
+
+.tile {
+  position: absolute;
+  display: block;
+  max-width: none;
+  user-select: none;
+}
+
+.outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--dcl-brand-ruby);
+  stroke-width: 3px;
+  stroke-linecap: square;
+  filter: drop-shadow(0 0 4px var(--dcl-brand-ruby));
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+/* vector-effect is not inherited: on the path, the line stays 3px whatever the shot's scale. */
+.outline path {
+  vector-effect: non-scaling-stroke;
+}
+
+
+.root[data-active] .frame {
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+.root[data-active] .outline {
+  opacity: 1;
+  transition: opacity 0.2s ease 0.25s;
+}
+
+.root[data-active] .shot {
+  transform: translate(-50%, -50%) scale(1.12);
+  transition: transform 3.2s cubic-bezier(0.2, 0.6, 0.3, 1) 0.4s;
+}
+
+/* A card narrower than the design's 220px (two to a phone's row) keeps its map: the shot is framed for 220px and up. */
+@container (max-width: 219px) {
+  .frame {
+    display: none;
+  }
+}
+
+/* Without motion the shot shows as it ends, all at once, and does not push in. */
+@media (prefers-reduced-motion: reduce) {
+  .frame,
+  .outline,
+  .shot,
+  .root[data-active] .frame,
+  .root[data-active] .outline,
+  .root[data-active] .shot {
+    transition: none;
+  }
+
+  .root[data-active] .shot {
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (forced-colors: active) {
+  .outline {
+    stroke: Highlight;
+    filter: none;
+  }
+}

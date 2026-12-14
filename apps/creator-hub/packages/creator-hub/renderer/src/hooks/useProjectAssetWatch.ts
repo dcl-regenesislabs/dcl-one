@@ -20,11 +20,11 @@ export function useProjectAssetWatch(
   useEffect(() => {
     if (!projectPath) return;
     void editor.startProjectWatcher(projectPath).catch(() => {});
-    const unsubscribe = editor.onProjectAssetsChanged(({ path }) => {
+    const unsubscribe = editor.onProjectAssetsChanged(({ path, files }) => {
       if (path !== projectPath) return;
       // The inspector may still be booting (no scene RPC server yet) — a lost nudge is
       // harmless, the next change reports again.
-      void iframeRef.current?.scene.notifyAssetsChanged().catch(() => {});
+      void iframeRef.current?.scene.notifyAssetsChanged(files).catch(() => {});
     });
     return () => {
       unsubscribe();

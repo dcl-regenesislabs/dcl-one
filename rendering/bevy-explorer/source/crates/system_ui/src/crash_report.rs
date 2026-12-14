@@ -133,7 +133,8 @@ mod tests {
         std::fs::write(marker_of(&b), "").unwrap();
 
         assert_eq!(crashed_log(&dir, &b), Some(a.clone()));
-        let common = SegmentEventCommonExplorerFields::new("session-b".into(), "1.0".into(), None);
+        let common =
+            SegmentEventCommonExplorerFields::new("session-b".into(), "1.0".into(), None, "dev");
         let (error, under) = crash_report(&a, &common).unwrap();
         assert_eq!(under.session_id, session_a);
         assert_eq!(error.error_type, "Crash");

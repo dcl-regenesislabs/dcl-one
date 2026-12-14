@@ -13,11 +13,13 @@ import { SnackbarAlert } from '../Alert';
 // The editor realm's Multiplayer Server kept stopping and Creator Hub stopped restarting it.
 // The editor keeps working without it; Retry replaces the realm, which reloads the editor.
 export function RealmServerStopped({ path, onClose }: { path: string; onClose: () => void }) {
-  const { project } = useEditor();
+  const { project, supportsBevyRenderer } = useEditor();
   const { settings } = useSettings();
   // Only the open Bevy editor of the scene owns its realm; a realm started for a scene the
-  // user has left, or under another renderer, would run with nothing to stop it.
-  const editingScene = project?.path === path && settings.renderer === RENDERER.BEVY;
+  // user has left, or under another renderer (a scene whose SDK predates Bevy opens in
+  // Babylon), would run with nothing to stop it.
+  const editingScene =
+    project?.path === path && settings.renderer === RENDERER.BEVY && supportsBevyRenderer === true;
 
   const handleRetry = useCallback(() => {
     onClose();

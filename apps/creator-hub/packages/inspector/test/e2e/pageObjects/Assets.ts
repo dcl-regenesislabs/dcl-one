@@ -15,6 +15,16 @@ class AssetsPageObject {
     );
   }
 
+  /** Goes back to the list of asset packs from a pack or a search, so a pack can be picked. */
+  async goToAssetPacks() {
+    const crumb = page.locator('.Assets .Assets-crumbs button', { hasText: 'Asset Packs' });
+    if ((await crumb.count()) === 0) return;
+    await actUntil(
+      () => crumb.click(),
+      () => page.locator('.Assets .theme').first().waitFor({ state: 'attached', timeout: 2_000 }),
+    );
+  }
+
   async selectAssetPack(assetPack: string) {
     const trigger = page.locator(`.Assets .theme[data-test-label="${assetPack}"]`);
     await actUntil(
@@ -57,7 +67,7 @@ class AssetsPageObject {
     await page.waitForSelector(`.Assets .assets-catalog-asset[data-test-label="${term}"]`);
   }
 
-  /** Gap between the name tooltip's bottom and the tile, and its clearance below the panel header. */
+  /** The side the name tooltip opens on, its gap to the tile there, and its clearance below the panel header. */
   async getNameTooltipPlacement(asset: string) {
     const tile = page.locator(`.Assets .assets-catalog-asset[data-test-label="${asset}"]`).first();
     await tile.hover();
@@ -69,11 +79,24 @@ class AssetsPageObject {
       tooltip.boundingBox(),
       header.boundingBox(),
     ]);
-    await page.mouse.move(0, 0);
-    return {
-      gapAbove: tileBox!.y - (tooltipBox!.y + tooltipBox!.height),
+    const tip = tooltipBox!;
+    const tileEdge = tileBox!;
+    const side = await tooltip.evaluate(el =>
+      ['top', 'bottom', 'left', 'right'].find(name => el.classList.contains(`tt__tip--${name}`)),
+    );
+    const gaps: Record<string, number> = {
+      top: tileEdge.y - (tip.y + tip.height),
+      bottom: tip.y - (tileEdge.y + tileEdge.height),
+      left: tileEdge.x - (tip.x + tip.width),
+      right: tip.x - (tileEdge.x + tileEdge.width),
+    };
+    const placement = {
+      side,
+      gap: gaps[side ?? 'top'],
       clearsHeaderBy: tooltipBox!.y - (headerBox!.y + headerBox!.height),
     };
+    await page.mouse.move(0, 0);
+    return placement;
   }
 
   async openFolder(path: string) {

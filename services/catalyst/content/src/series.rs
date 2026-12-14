@@ -80,9 +80,9 @@ pub(crate) const BLOCK_FETCH_RETRIES: CounterFamily<1> = counter(
     "Total retried block RPC reads during on-chain validation (per network)",
     &["network"],
 );
-pub(crate) const BLOOM_FILTER_CHECKS: CounterFamily<1> = counter(
+pub(crate) const DEPLOYED_ENTITY_CHECKS: CounterFamily<1> = counter(
     "dcl_deployed_entities_bloom_filter_checks_total",
-    "Total number of deployments existence checks to the deployment list filter",
+    "Already-deployed probes of synced entities against the deployments table (the name is upstream's, from a filter of deployed ids no longer used)",
     &["hit"],
 );
 pub(crate) const GC_RUNS: CounterFamily<1> = counter(
@@ -230,7 +230,7 @@ pub const FAMILIES: &[Descriptor] = &[
     RATE_LIMITER_KEYS.descriptor,
     RATE_LIMITER_MAX_SIZE.descriptor,
     BLOCK_FETCH_RETRIES.descriptor,
-    BLOOM_FILTER_CHECKS.descriptor,
+    DEPLOYED_ENTITY_CHECKS.descriptor,
     GC_RUNS.descriptor,
     PARTIAL_STAGING.descriptor,
     PARTIAL_THROTTLED.descriptor,
@@ -342,10 +342,11 @@ pub fn block_fetch_retried(network: &'static str) {
     BLOCK_FETCH_RETRIES.handle([network]).increment(1);
 }
 
-/// `checks` "already deployed" probes that went through the bloom filter: `hit` when the entity
-/// is deployed, a miss for a filter miss and for a false positive the database refuted.
-pub fn bloom_filter_checked(deployed: bool, checks: usize) {
-    BLOOM_FILTER_CHECKS
+/// `checks` "already deployed" probes of synced records against `content.deployments`, one per
+/// record in scope: `hit` when the table holds the entity at its timestamp or later. The series
+/// keeps the legacy name, from the filter that used to answer misses without the table.
+pub fn deployed_entity_checked(deployed: bool, checks: usize) {
+    DEPLOYED_ENTITY_CHECKS
         .handle([if deployed { "true" } else { "false" }])
         .increment(checks as u64);
 }

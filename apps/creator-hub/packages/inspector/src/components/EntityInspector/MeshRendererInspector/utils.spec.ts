@@ -5,7 +5,7 @@ import type {
   PBMeshRenderer_PlaneMesh,
   PBMeshRenderer_SphereMesh,
 } from '@dcl/ecs';
-import { fromMeshRenderer, toMeshRenderer, isValidInput, hasUvs } from './utils';
+import { fromMeshRenderer, toMeshRenderer, isValidInput, hasUvs, SHAPES } from './utils';
 import type { MeshRendererInput } from './types';
 import { MeshType } from './types';
 
@@ -150,6 +150,33 @@ describe('toMeshRenderer', () => {
     const result = toMeshRenderer(value) as { mesh: { $case: 'box'; box: PBMeshRenderer_BoxMesh } };
 
     expect(result.mesh.$case).toBe(MeshType.MT_BOX);
+  });
+});
+
+describe('gltf pass-through', () => {
+  const value: PBMeshRenderer = {
+    mesh: { $case: 'gltf', gltf: { gltfSrc: 'models/shapes.glb', name: 'Cone' } },
+  };
+
+  it('should read a gltf mesh as its own type', () => {
+    expect(fromMeshRenderer(value)).toEqual({
+      mesh: MeshType.MT_GLTF,
+      gltfSrc: 'models/shapes.glb',
+      name: 'Cone',
+    });
+  });
+
+  it('should save a gltf mesh as it was read', () => {
+    expect(toMeshRenderer(fromMeshRenderer(value))).toStrictEqual(value);
+  });
+
+  it('should not offer gltf as a shape to choose', () => {
+    expect(SHAPES.map(shape => shape.value)).toEqual([
+      MeshType.MT_BOX,
+      MeshType.MT_SPHERE,
+      MeshType.MT_CYLINDER,
+      MeshType.MT_PLANE,
+    ]);
   });
 });
 

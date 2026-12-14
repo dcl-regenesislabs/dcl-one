@@ -1566,6 +1566,14 @@ async fn spawn_server_with(
         Db::new(pool.clone()),
         Arc::new(FakeVoiceRooms::new(pool.clone())),
     );
+    spawn_server_with_context(settings, ctx, eip1654).await
+}
+
+async fn spawn_server_with_context(
+    settings: Settings,
+    ctx: Context,
+    eip1654: Option<Arc<dyn crate::auth::eip1654::Eip1654Validator>>,
+) -> Server {
     let state = Arc::new(State::with_context(settings, ctx, eip1654));
     let jobs = Jobs::new();
     state.start_topology(&jobs, Arc::new(crate::comms::topology::Topology::default()));
@@ -1664,6 +1672,7 @@ async fn ws_handshake_timeout_closes_connection() {
 /// ping and pong are skipped, a close ends it.
 #[derive(Default)]
 struct SocketReadGate {
+    withhold_data_ack: std::sync::atomic::AtomicBool,
     pause_after_response: std::sync::atomic::AtomicBool,
     paused: std::sync::atomic::AtomicBool,
     closed: std::sync::atomic::AtomicBool,
@@ -1731,6 +1740,17 @@ impl Transport for TungsteniteTransport {
     }
 
     async fn send(&self, message: TransportMessage) -> Result<(), TransportError> {
+        use crate::rpc::drpc::rpc_protocol::{RpcMessageTypes, StreamMessage, parse::parse_header};
+        if self.gate.as_ref().is_some_and(|gate| {
+            gate.withhold_data_ack
+                .load(std::sync::atomic::Ordering::Acquire)
+        }) && matches!(
+            parse_header(&message),
+            Some((RpcMessageTypes::StreamAck, _))
+        ) && StreamMessage::decode(message.as_slice()).is_ok_and(|msg| msg.sequence_id > 0)
+        {
+            return Ok(());
+        }
         self.write
             .lock()
             .await

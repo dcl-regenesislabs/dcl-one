@@ -13,7 +13,7 @@ import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import type { WalletKind } from "../../session";
 import { requireContracts } from "../chain/contracts";
-import type { ChainReader } from "../chain/rpc";
+import { createRpcReader, type ChainReader } from "../chain/rpc";
 import { isNoSender } from "../chain/sender";
 import { TxRevertedError } from "../chain/wallet";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet } from "../fakes";
@@ -49,7 +49,7 @@ const SIGNATURE_PROMPTS = new Set(["eth_signTypedData_v4", "eth_signTypedData", 
  * nonce, and the chain shows it (`shows`, its sender and nonce) until `forget`; `mined` is the account's mined count.
  * `locks` is the browser's Web Locks, shared by every grant of this setup unless another is given.
  */
-function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: () => boolean; receiptsUnreadable?: () => boolean; countUnreadable?: () => boolean; locks?: LockManager | null } = {}) {
+function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: () => boolean; receiptsUnreadable?: () => boolean; countUnreadable?: () => boolean; locks?: LockManager | null; rpc?: RpcAnswer } = {}) {
   const chain = createFakeChain();
   const relay = createFakeRelay({ chain, chainId: CHAIN.ETHEREUM });
   const shown = new Map<string, { from: string; nonce: bigint; chainId: number | null }>();
@@ -69,7 +69,7 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
       return hash;
     },
   });
-  const reader: ChainReader = {
+  const fakeReader: ChainReader = {
     call: (chainId, to, data, signal) => {
       if (opts.unreadable?.()) return Promise.reject(new Error("the RPC is down"));
       return chain.call(chainId, to, data, signal);
@@ -86,6 +86,7 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
       return state.mined;
     },
   };
+  const reader = opts.rpc ? overRpc(fakeReader, opts.rpc) : fakeReader;
   const locks = opts.locks === undefined ? createFakeLocks() : opts.locks;
   let clock = 0;
   const wait = {
@@ -110,6 +111,48 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
 }
 
 const HASH = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+
+/** What the RPC answers a method in place of the chain, or undefined to let the chain answer. */
+type RpcAnswer = (method: string, params: unknown[]) => unknown;
+
+const hex = (n: bigint | number) => `0x${n.toString(16)}`;
+
+/**
+ * The production reader (`createRpcReader`, its JSON-RPC decoding included) over a transport the fake chain answers as
+ * a node would, unless `answer` answers first.
+ */
+function overRpc(chain: ChainReader, answer: RpcAnswer): ChainReader {
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    const chainId = Number(url.split("/").at(-1)) as typeof CHAIN.ETHEREUM;
+    const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+    const forced = answer(method, params);
+    const result = forced !== undefined ? forced : await nodeAnswer(chain, chainId, method, params);
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
+  }) as unknown as typeof fetch;
+  return createRpcReader({ url: (chainId) => `https://rpc.test/${chainId}`, fetchImpl });
+}
+
+async function nodeAnswer(chain: ChainReader, chainId: typeof CHAIN.ETHEREUM, method: string, params: unknown[]): Promise<unknown> {
+  const [first] = params as [unknown];
+  switch (method) {
+    case "eth_call": {
+      const { to, data } = first as { to: Hex; data: Hex };
+      return chain.call(chainId, to, data);
+    }
+    case "eth_getTransactionReceipt": {
+      const r = await chain.receipt(chainId, first as Hex);
+      return r && { transactionHash: r.transactionHash, status: r.status === "success" ? "0x1" : "0x0", blockNumber: hex(r.blockNumber) };
+    }
+    case "eth_getTransactionByHash": {
+      const tx = await chain.transactionSender!(chainId, first as Hex);
+      return tx && { hash: first, from: tx.from, nonce: hex(tx.nonce), ...(tx.chainId === null ? {} : { chainId: hex(tx.chainId) }) };
+    }
+    case "eth_getTransactionCount":
+      return hex(await chain.minedTransactionCount!(chainId, first as string));
+    default:
+      throw new Error(`unexpected ${method}`);
+  }
+}
 
 const record = () => localStorage.getItem(directGrantKey(AUTH, BUYER));
 
@@ -452,6 +495,108 @@ describe("a sent one replaced in the wallet", () => {
     await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
     expect(s.wallet.sent).toHaveLength(1);
     down = false;
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(s.wallet.sent).toHaveLength(2);
+  });
+});
+
+describe("what the RPC answers", () => {
+  const sender = (nonce: unknown, chainId: unknown = "0x1") => (method: string, params: unknown[]) =>
+    method === "eth_getTransactionByHash" ? { hash: params[0], from: BUYER, nonce, chainId } : undefined;
+
+  it("holds through the real reader on a well-formed node, and releases by a nonce of zero once the count passes it", async () => {
+    const s = setup({ mines: false, rpc: () => undefined });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: true });
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1), nonce: "0" });
+    s.forget();
+    // Equal: nonce 0 not used yet.
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    s.state.mined = 1n;
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(s.wallet.sent).toHaveLength(2);
+  });
+
+  it.each([
+    ["empty", ""],
+    ["negative", "-0x1"],
+    ["bare", "0x"],
+    ["a number", 7],
+    ["missing", undefined],
+  ])("binds no nonce the node answers %s: the approval stays held, and none is recorded", async (_name, nonce) => {
+    const s = setup({ mines: false, rpc: sender(nonce) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.state.mined = 7n;
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    expect(JSON.parse(record()!)).not.toHaveProperty("nonce");
+    expect(s.wallet.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["not hex", "0xzz"],
+    ["empty", ""],
+    ["a number", 1],
+    ["a boolean", true],
+  ])("binds nothing to a chain id the node answers %s, rather than reading it as none", async (_name, chainId) => {
+    const s = setup({ mines: false, rpc: sender("0x0", chainId) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.state.mined = 7n;
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    expect(JSON.parse(record()!)).not.toHaveProperty("nonce");
+    expect(s.wallet.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["a boolean", true],
+    ["empty", ""],
+    ["negative", "-0x8"],
+    ["a number", 8],
+  ])("takes a count the node answers %s for no count: the approval stays held", async (_name, count) => {
+    let bad = false;
+    const s = setup({ mines: false, rpc: (method) => (bad && method === "eth_getTransactionCount" ? count : undefined) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
+    s.forget();
+    s.state.mined = 1n;
+    bad = true;
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+    bad = false;
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(s.wallet.sent).toHaveLength(2);
+  });
+
+  it.each([
+    ["another transaction's", () => ({ transactionHash: HASH(87), status: "0x1", blockNumber: "0x7" })],
+    ["one with no hash", () => ({ status: "0x1", blockNumber: "0x7" })],
+    ["one with no block", (hash: string) => ({ transactionHash: hash, status: "0x1", blockNumber: null })],
+    ["one with an empty block", (hash: string) => ({ transactionHash: hash, status: "0x1", blockNumber: "" })],
+    ["one with no status", (hash: string) => ({ transactionHash: hash, blockNumber: "0x7" })],
+    ["one whose status is neither", (hash: string) => ({ transactionHash: hash, status: "0x2", blockNumber: "0x7" })],
+  ])("takes %s receipt for none, waiting and on the next attempt: no purchase goes on and nothing more is sent", async (_name, receipt) => {
+    const s = setup({ mines: false, rpc: (method, params) => (method === "eth_getTransactionReceipt" ? receipt(params[0] as string) : undefined) });
+    // The first wait reads it: no success, and an outcome it can't know.
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: true });
+    // The next attempt reads it again: still held.
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+  });
+
+  it("goes on once this transaction's own receipt says it mined", async () => {
+    const s = setup({ rpc: () => undefined });
+    await s.grant();
+    expect(s.approvals().map((a) => a.amount)).toEqual([CAP]);
+    expect(record()).toBe(null);
+  });
+
+  it("says this transaction's own reverted receipt as it is, and releases it on the next attempt", async () => {
+    const s = setup({ mines: false, rpc: () => undefined });
+    s.wallet.next = "hold";
+    const first = s.grant();
+    await handedOver(s);
+    s.chain.receipts.set(HASH(1), "reverted");
+    s.wallet.release();
+    await expect(first).rejects.toBeInstanceOf(TxRevertedError);
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
   });

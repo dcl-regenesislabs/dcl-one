@@ -499,8 +499,10 @@ fn blend_poses(a: &CameraPose, b: &CameraPose, t: f32) -> CameraPose {
     }
 }
 
-/// The yaw and pitch each level was left with, by `CameraZoomLevel as usize`.
+/// The yaw and pitch each level was last left with, by `CameraZoomLevel as usize`.
 type LevelAims = [Option<(f32, f32)>; 3];
+/// Which levels a chain of blends has left, by `CameraZoomLevel as usize`.
+type LevelsLeft = [bool; 3];
 
 /// What a blend starts from: a level's camera as it was aimed when the player left it, or a
 /// blend that was under way, held at the pose it had reached.
@@ -516,19 +518,20 @@ enum BlendSource {
         pose: CameraPose,
         /// The level the held blend was heading to.
         left: CameraZoomLevel,
-        aims: LevelAims,
+        /// The levels the held blend's chain has left.
+        chain: LevelsLeft,
     },
 }
 
 impl BlendSource {
-    fn aims(&self) -> LevelAims {
+    fn chain(&self) -> LevelsLeft {
         match self {
-            BlendSource::Level { level, yaw, pitch } => {
-                let mut aims = LevelAims::default();
-                aims[*level as usize] = Some((*yaw, *pitch));
-                aims
+            BlendSource::Level { level, .. } => {
+                let mut chain = LevelsLeft::default();
+                chain[*level as usize] = true;
+                chain
             }
-            BlendSource::Held { aims, .. } => *aims,
+            BlendSource::Held { chain, .. } => *chain,
         }
     }
 
@@ -560,8 +563,7 @@ impl Blend {
     }
 
     fn weight(&self) -> f32 {
-        let t = self.fraction();
-        t * t * (3.0 - 2.0 * t)
+        tween::ease_in_out(self.fraction())
     }
 }
 
@@ -576,6 +578,8 @@ pub struct CameraZoom {
     shoulder_offsets: [Vec2; 2],
     /// The way the switch key steps next.
     pub switch_direction: Option<ZoomDirection>,
+    /// The aim each level was last left with.
+    left_aims: LevelAims,
 }
 
 fn shoulder_slot(level: CameraZoomLevel) -> Option<usize> {
@@ -601,6 +605,11 @@ impl CameraZoom {
 
     /// Follows the level in effect. A change between two levels starts a blend and returns the
     /// aim the camera continues from; `yaw` and `pitch` are the aim it had.
+    ///
+    /// The camera carries its view over between first person and the third-person camera, and
+    /// between the third-person and the drone camera. Between first person and the drone, which
+    /// only a scene's camera mode makes, each level comes back with the aim it was last left
+    /// with, as does a level still in the running blend.
     pub fn set_level(
         &mut self,
         level: Option<CameraZoomLevel>,
@@ -617,10 +626,12 @@ impl CameraZoom {
             return None;
         };
         self.level = level;
+        self.left_aims[from as usize] = Some((yaw, pitch));
 
+        let third_person = CameraZoomLevel::ThirdPerson;
+        let mut keeps_aim = from != third_person && to != third_person;
         let mut seconds = BLEND_SECS;
         let mut start = 0.0;
-        let mut kept_aim = None;
         let source = match self.blend.take() {
             Some(running) => {
                 if running.from.left() == to {
@@ -628,10 +639,9 @@ impl CameraZoom {
                     seconds *= progress;
                     start = 1.0 - progress;
                 }
-                let mut aims = running.from.aims();
-                // a level still in the running blend keeps the aim it was left with
-                kept_aim = aims[to as usize];
-                aims[from as usize] = Some((yaw, pitch));
+                let mut chain = running.from.chain();
+                keeps_aim |= chain[to as usize];
+                chain[from as usize] = true;
                 // the pose shown now, around a focus at the origin
                 let leaving = level_pose(
                     from,
@@ -649,7 +659,7 @@ impl CameraZoom {
                 BlendSource::Held {
                     pose,
                     left: from,
-                    aims,
+                    chain,
                 }
             }
             None => BlendSource::Level {
@@ -667,7 +677,8 @@ impl CameraZoom {
                 start,
             });
         }
-        Some(kept_aim.unwrap_or_else(|| carry_view(from, to, yaw, pitch)))
+        let kept = keeps_aim.then(|| self.left_aims[to as usize]).flatten();
+        Some(kept.unwrap_or_else(|| carry_view(from, to, yaw, pitch)))
     }
 
     /// Advances the blend and moves the shown level's shoulder offset. `locked` is whether the

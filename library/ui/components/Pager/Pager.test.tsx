@@ -375,6 +375,21 @@ describe('the web catalogue pager', () => {
     expect(onChange).toHaveBeenCalledWith(1)
   })
 
+  it("sits in a table footer when placed there, and is centred under its list otherwise", () => {
+    render(
+      <>
+        <Pager variant="catalogue" placement="footer" label="Listings pages" page={0} count={2} onChange={() => {}} />
+        <Pager variant="catalogue" label="Results pages" page={0} count={2} onChange={() => {}} />
+      </>
+    )
+    const footer = screen.getByRole('navigation', { name: 'Listings pages' })
+    expect(footer).toHaveAttribute('data-placement', 'footer')
+    expect(footer.className).toMatch(/footer/)
+    const centred = screen.getByRole('navigation', { name: 'Results pages' })
+    expect(centred).not.toHaveAttribute('data-placement')
+    expect(centred.className).not.toMatch(/footer/)
+  })
+
   it('draws the counter whatever its width when the layout asks for it', () => {
     width = 1200
     render(<Pager variant="catalogue" layout="counter" page={0} count={2} onChange={() => {}} />)

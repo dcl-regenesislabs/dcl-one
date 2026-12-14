@@ -17,7 +17,7 @@ import {
   Switch,
   Tooltip
 } from '@dcl/one-ui'
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
 import { Select, Tabs, showConfirm } from '../../design'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { NO_STAGE_CHOICE } from '@explorer-core/engine/lobbyStage'
@@ -34,6 +34,7 @@ import { setAskBeforeLeaving, useAskBeforeLeaving } from './askBeforeLeaving'
 import { useAllowedLaunchValues } from './allowedLaunchValues'
 import { forgetLaunchValues } from '@explorer-core/lib/launchAllowed'
 import styles from './SettingsPanel.module.css'
+import { getSettingsTab, setSettingsTab, subscribeSettingsTab } from './settingsTab'
 
 // The Controls tab holds the engine's Controls rows and, in a card of its own under them, the key
 // bindings: (action, keys[]) rows from the bindings relay, not numeric engine settings. The tab is
@@ -329,19 +330,6 @@ function AllowedLaunchValuesField(): React.JSX.Element | null {
   )
 }
 
-// The full page and the lobby's compact Settings open on the tab last picked in either.
-let lastTab: string | null = null
-
-/** Open the page, the next time it shows, on `tab` (the System panel's Mouse / Key Controls row). */
-export function openSettingsTab(tab: string): void {
-  lastTab = tab
-}
-
-/** Forget the last tab: for tests. */
-export function resetSettingsTab(): void {
-  lastTab = null
-}
-
 type SettingsPanelProps = {
   settings: SettingsState
   bindings: BindingsState
@@ -360,12 +348,8 @@ export function SettingsPanel({ settings, bindings, profile, lobbyStage, compact
     },
     [settings.list]
   )
-  // The full page stays mounted while closed, so the shared value is read on each render.
-  const [, rerender] = useState(0)
-  const setTab = (next: string): void => {
-    lastTab = next
-    rerender((n) => n + 1)
-  }
+  // The full page stays mounted while closed, and the tab can be set from outside it.
+  const lastTab = useSyncExternalStore(subscribeSettingsTab, getSettingsTab)
   const { refresh } = settings
   // The engine changes settings itself, so each compact open re-reads them.
   useEffect(() => {
@@ -412,7 +396,7 @@ export function SettingsPanel({ settings, bindings, profile, lobbyStage, compact
         className={styles.tabs}
         items={categories.map((c) => ({ id: c, label: tabLabel(c), icon: <TabGlyph category={c} /> }))}
         value={activeTab}
-        onChange={setTab}
+        onChange={setSettingsTab}
         aria-label="Settings categories"
       />
       <button type="button" className={styles.reset} onClick={resetAll}>

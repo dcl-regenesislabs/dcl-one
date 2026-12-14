@@ -16,10 +16,16 @@ export function seedBridgeSession(): void {
  *  writes it to the url. */
 export const MOVEMENT_SCENE = new URL('movement-scene/static/MovementScene', PAGE_DIR).href
 
+/** `bounds` holds the player to a LAND's parcels in the HUD-less embed (the web Shop's Scene View, `?hud=0`) only: a
+ *  page with the HUD keeps its lobby, terms and realm changes, which bounds refuse, so it never hands it to the engine. */
+export function launchOmits(hideHud: boolean): readonly string[] {
+  return hideHud ? AUTOPILOT_PARAMS : [...AUTOPILOT_PARAMS, 'bounds']
+}
+
 export function engineLaunch(params: URLSearchParams): EngineLaunch {
   return {
     options: {
-      ...launchOptionsFromUrl(params, AUTOPILOT_PARAMS),
+      ...launchOptionsFromUrl(params, launchOmits(bootMode().hideHud)),
       bundledPortables: MOVEMENT_SCENE,
       ...engineServiceOptions(),
       systemScene: bootMode().systemScene ?? SYSTEM_SCENE

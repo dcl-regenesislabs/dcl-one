@@ -424,6 +424,33 @@ describe('places browser', () => {
       expect(isEditableTarget(document.activeElement)).toBe(false)
     })
 
+    it.each([
+      ['its clear button', async () => userEvent.click(screen.getByRole('button', { name: 'Clear search' }))],
+      ['Escape', async () => userEvent.keyboard('{Escape}')]
+    ])('should bring the places back from %s without waiting out the debounce, as Enter does', async (_, clear) => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await clear()
+      expect(field).toHaveValue('')
+      // The debounce is 300 ms: the places are back well before it.
+      expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 150 })).toBeInTheDocument()
+    })
+
+    it('should keep the keyboard on the field box, not the page, when the keyboard presses Clear search, and give the keys back to the game', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await userEvent.tab()
+      expect(screen.getByRole('button', { name: 'Clear search' })).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      expect(field).toHaveValue('')
+      expect(document.activeElement).toBe(field.parentElement)
+      expect(isEditableTarget(document.activeElement)).toBe(false)
+    })
+
     it('should not search for a query of spaces only', async () => {
       render(<PlacesBrowser onPick={vi.fn()} />)
       const results = screen.getByRole('region', { name: 'Places results' })

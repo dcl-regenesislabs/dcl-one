@@ -191,6 +191,49 @@ describe('PagedRail in Chrome, where a button loses the focus the moment it is h
     })
   })
 
+  describe('when the arrow the keyboard focused is then clicked with the pointer', () => {
+    it('should not move the focus to the other arrow at the end', async () => {
+      await tabTo('two', 'Next')
+      await click('two', 'Next')
+      await onPage('two', 'Page 2')
+      const state = await read('two')
+      expect(state).toMatchObject({ next: false, previous: true })
+      expect(state.focused).not.toBe('Previous')
+      expect(browser.session.runtimeErrors).toEqual([])
+    })
+
+    it('should hand the focus over again on a key press that follows the pointer press', async () => {
+      await tabTo('three', 'Next')
+      await click('three', 'Next')
+      await onPage('three', 'Page 2')
+      // Enter, with no pointer behind it, counts as a key press again.
+      await press('Enter')
+      await onPage('three', 'Page 3')
+      expect(await read('three')).toMatchObject({
+        next: false,
+        focused: 'Previous',
+        focusVisible: true
+      })
+    })
+  })
+
+  describe('when the keyboard focuses an arrow again after a pointer press', () => {
+    it('should move the focus to Previous when a resize then makes the shown page the last', async () => {
+      await click('three', 'Next')
+      await onPage('three', 'Page 2')
+      // One Tab brings keyboard focus into the rail; Chrome keeps `:focus-visible` on the arrow focused next.
+      await press('Tab')
+      await browser.evaluate(`document.querySelector('#three button[aria-label=Next]').focus()`)
+      await resize(540)
+      await until('three', `root.querySelector('button[aria-label=Next]')?.hidden===true`)
+      expect(await read('three')).toMatchObject({
+        page: 'Page 2',
+        next: false,
+        focused: 'Previous'
+      })
+    })
+  })
+
   describe('when the arrow that hides does not have the keyboard focus', () => {
     it('should leave the focus where a pointer click put it, and fade the arrows once the pointer leaves', async () => {
       await click('three', 'Next')

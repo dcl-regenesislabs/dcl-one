@@ -1,0 +1,286 @@
+// @vitest-environment jsdom
+// The relay runs calls on the chain this deployment settles on (Polygon, or Amoy on a test deployment) and on no other:
+// an Ethereum sale and its approval leave from a wallet that pays its own gas, with no meta-transaction signed and
+// nothing posted to the relay, and a caller with no such wallet (a managed one, one of no known kind, the in-world
+// relay-only Shop) sends nothing, not even the approval. The deployment's own chain keeps its relayed path.
+
+import { reviewAttempt } from "@shop/model/review";
+import { decodeFunctionData, type Hex } from "viem";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { CREDITS_MANAGER_ABI, ERC20_ABI, ERC721_ABI, MARKETPLACE_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
+import { CHAIN } from "@shop/model/chain";
+import { BOOK } from "@shop/payment/fixtures";
+import type { WalletKind } from "../../session";
+import { requireContracts } from "../chain/contracts";
+import { isNoSender } from "../chain/sender";
+import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, resaleTrade } from "../fakes";
+import { AuthorizationKind, ExactGrantUnavailableError, setAuthorization } from "../lib/authorizations";
+import { ASSET_TYPE, type SignedTrade } from "./encoding";
+import { acceptPayingMana, buyWithCreditsAndMana, mintPayingMana } from "./mana";
+import type { RailContext } from "./rail";
+
+const MANA = 10n ** 18n;
+const BUYER = BOOK.buyer.toLowerCase();
+const PRICE = 12n * MANA;
+const ETH_MANA = requireContracts(CHAIN.ETHEREUM).mana.address.toLowerCase();
+const ETH_MARKET = requireContracts(CHAIN.ETHEREUM).offChainMarketplaces[0]!;
+const AMOY_MARKET = requireContracts(CHAIN.AMOY).offChainMarketplaces[0]!;
+const POLYGON_MARKET = BOOK.marketplace.contract.toLowerCase();
+const ETH_COLLECTION = "0x00000000000000000000000000000000000e7c01";
+const SIGNATURE_PROMPTS = new Set(["eth_signTypedData_v4", "eth_signTypedData", "eth_sign", "personal_sign"]);
+
+/** A resale of an Ethereum wearable on the Ethereum OffChainMarketplaceV3, for 12 MANA. */
+function ethereumTrade(): SignedTrade {
+  return resaleTrade({
+    id: "trade-eth-1",
+    chainId: CHAIN.ETHEREUM,
+    contract: ETH_MARKET.address,
+    network: "ETHEREUM",
+    sent: [{ assetType: ASSET_TYPE.ERC721, contractAddress: ETH_COLLECTION, tokenId: "7", extra: "0x" }],
+    received: [{ assetType: ASSET_TYPE.ERC20, contractAddress: ETH_MANA, amount: PRICE.toString(), extra: "0x", beneficiary: BOOK.reseller }],
+  });
+}
+
+/** The same resale on another chain's marketplace (Polygon's by default), its MANA at that chain's token. */
+function tradeOn(chainId: number, contract: string): SignedTrade {
+  return resaleTrade({
+    id: `trade-${chainId}`,
+    chainId: chainId as SignedTrade["chainId"],
+    contract,
+    received: [{ assetType: ASSET_TYPE.ERC20, contractAddress: requireContracts(chainId as SignedTrade["chainId"]).mana.address, amount: PRICE.toString(), extra: "0x", beneficiary: BOOK.reseller }],
+  });
+}
+
+/**
+ * The fake chain, relay and a wallet on `chainId` that mines what it sends: an `approve` sets the allowance it decodes
+ * (token, spender and amount, never a fixed one), and every send gets a successful receipt.
+ */
+function rail(opts: { chainId: number; walletKind?: WalletKind | null; relayOnly?: boolean; gasless?: boolean }) {
+  const chain = createFakeChain();
+  const relay = createFakeRelay({ chain, chainId: opts.chainId });
+  const shop = createFakeShop({ reportCreditSubmission: () => ({ recorded: 1 }) });
+  let n = 0;
+  const wallet = createFakeWallet({
+    chainId: opts.chainId,
+    onSend: (tx) => {
+      const hash = `0x${(++n).toString(16).padStart(64, "0")}` as Hex;
+      if (tx.data.startsWith("0x095ea7b3")) {
+        const { args } = decodeFunctionData({ abi: ERC20_ABI, data: tx.data });
+        const [spender, amount] = args as [string, bigint];
+        chain.allowances.set(`${opts.chainId}:${BUYER}:${spender.toLowerCase()}`, amount);
+      }
+      chain.receipts.set(hash.toLowerCase(), "success");
+      return hash;
+    },
+  });
+  let clock = 0;
+  const ctx: RailContext = {
+    buyer: BUYER,
+    provider: wallet,
+    reader: chain,
+    client: shop.client,
+    walletKind: opts.walletKind === undefined ? "web3" : opts.walletKind,
+    relayOnly: opts.relayOnly,
+    review: reviewAttempt(),
+    relayerUrl: "https://node.test/transactions-api/v1",
+    fetchImpl: relay.fetchImpl,
+    locks: createFakeLocks(),
+    gasless: opts.gasless ?? true,
+    wait: {
+      timeoutMs: 30,
+      pollMs: 10,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  };
+  const signatures = () => wallet.requests.filter((r) => SIGNATURE_PROMPTS.has(r.method));
+  const sends = () => wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+  return { chain, relay, wallet, ctx, signatures, sends };
+}
+
+/** The function a call runs, by its ABI: `accept` sent as is, or wrapped in a meta-transaction. */
+function marketCall(data: Hex): string {
+  try {
+    return decodeFunctionData({ abi: MARKETPLACE_ABI, data }).functionName;
+  } catch {
+    return decodeFunctionData({ abi: OFFCHAIN_META_TX_ABI, data }).functionName;
+  }
+}
+
+function deployedOn(settlementChainId: number) {
+  (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId };
+}
+
+afterEach(() => {
+  delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
+});
+
+describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
+  it("a web3 wallet on Ethereum sends the accept itself: no meta-transaction signed, nothing posted to the relay", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    r.chain.allowances.set(`${CHAIN.ETHEREUM}:${BUYER}:${ETH_MARKET.address.toLowerCase()}`, PRICE);
+    const hash = await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+    expect(hash).toMatch(/^0x0+1$/);
+    expect(r.wallet.sent).toHaveLength(1);
+    expect(r.wallet.sent[0]!.to.toLowerCase()).toBe(ETH_MARKET.address.toLowerCase());
+    expect(marketCall(r.wallet.sent[0]!.data)).toBe("accept");
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("short of allowance, its approval leaves from the wallet too, at Ethereum MANA for the marketplace, never relayed", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+    expect(r.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([ETH_MANA, ETH_MARKET.address.toLowerCase()]);
+    const approve = decodeFunctionData({ abi: ERC20_ABI, data: r.wallet.sent[0]!.data });
+    expect(approve.functionName).toBe("approve");
+    expect((approve.args as [string, bigint])[0].toLowerCase()).toBe(ETH_MARKET.address.toLowerCase());
+    expect(marketCall(r.wallet.sent[1]!.data)).toBe("accept");
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it.each([
+    { who: "a managed wallet", walletKind: "managed" as const },
+    { who: "a wallet of no known kind", walletKind: null },
+    { who: "a relay-only caller, even with a web3 wallet", walletKind: "web3" as const, relayOnly: true },
+  ])("$who sends nothing for it, not even its approval: refused before the chain is read", async ({ walletKind, relayOnly }) => {
+    const r = rail({ chainId: CHAIN.ETHEREUM, walletKind, relayOnly });
+    const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+    await expect(sale).rejects.toSatisfy(isNoSender);
+    expect(r.wallet.requests).toHaveLength(0);
+    expect(r.chain.calls).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("with the relay off, a managed wallet still sends nothing for it", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM, walletKind: "managed", gasless: false });
+    await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toSatisfy(isNoSender);
+    expect(r.wallet.requests).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+});
+
+describe("the deployment's own chain keeps the relay", () => {
+  it("a Polygon sale on a Polygon deployment is signed as a meta-transaction and relayed, the wallet sending nothing", async () => {
+    const r = rail({ chainId: CHAIN.POLYGON });
+    r.chain.allowances.set(`${CHAIN.POLYGON}:${BUYER}:${POLYGON_MARKET}`, PRICE);
+    await acceptPayingMana(r.ctx, { trades: [tradeOn(CHAIN.POLYGON, POLYGON_MARKET)], requiredManaWei: PRICE });
+    expect(r.signatures()).toHaveLength(1);
+    expect(r.relay.posts).toHaveLength(1);
+    const [to, data] = (r.relay.posts[0] as { transactionData: { params: [string, Hex] } }).transactionData.params;
+    expect(to.toLowerCase()).toBe(POLYGON_MARKET);
+    expect(marketCall(data)).toBe("executeMetaTransaction");
+    expect(r.sends()).toHaveLength(0);
+  });
+
+  it("an Amoy sale on an Amoy deployment is relayed the same way", async () => {
+    deployedOn(CHAIN.AMOY);
+    const r = rail({ chainId: CHAIN.AMOY });
+    r.chain.allowances.set(`${CHAIN.AMOY}:${BUYER}:${AMOY_MARKET.address.toLowerCase()}`, PRICE);
+    await acceptPayingMana(r.ctx, { trades: [tradeOn(CHAIN.AMOY, AMOY_MARKET.address)], requiredManaWei: PRICE });
+    expect(r.signatures()).toHaveLength(1);
+    expect(r.relay.posts).toHaveLength(1);
+    expect(r.sends()).toHaveLength(0);
+  });
+});
+
+describe("a sale on the other deployment's chain", () => {
+  it("a Polygon sale on an Amoy deployment is never relayed: a web3 wallet sends it, a managed one sends nothing", async () => {
+    deployedOn(CHAIN.AMOY);
+    const web3 = rail({ chainId: CHAIN.POLYGON });
+    web3.chain.allowances.set(`${CHAIN.POLYGON}:${BUYER}:${POLYGON_MARKET}`, PRICE);
+    await acceptPayingMana(web3.ctx, { trades: [tradeOn(CHAIN.POLYGON, POLYGON_MARKET)], requiredManaWei: PRICE });
+    expect(web3.wallet.sent.map((t) => marketCall(t.data))).toEqual(["accept"]);
+    expect(web3.signatures()).toHaveLength(0);
+    expect(web3.relay.posts).toHaveLength(0);
+
+    const managed = rail({ chainId: CHAIN.POLYGON, walletKind: "managed" });
+    await expect(acceptPayingMana(managed.ctx, { trades: [tradeOn(CHAIN.POLYGON, POLYGON_MARKET)], requiredManaWei: PRICE })).rejects.toSatisfy(isNoSender);
+    expect(managed.chain.calls).toHaveLength(0);
+    expect(managed.wallet.requests).toHaveLength(0);
+    expect(managed.relay.posts).toHaveLength(0);
+  });
+
+  it("an Amoy sale on a Polygon deployment is never relayed either", async () => {
+    const r = rail({ chainId: CHAIN.AMOY });
+    r.chain.allowances.set(`${CHAIN.AMOY}:${BUYER}:${AMOY_MARKET.address.toLowerCase()}`, PRICE);
+    await acceptPayingMana(r.ctx, { trades: [tradeOn(CHAIN.AMOY, AMOY_MARKET.address)], requiredManaWei: PRICE });
+    expect(r.wallet.sent.map((t) => marketCall(t.data))).toEqual(["accept"]);
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("a Polygon mint on an Amoy deployment: a web3 wallet sends the store's buy, a managed one nothing", async () => {
+    deployedOn(CHAIN.AMOY);
+    const store = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();
+    const mint = { chainId: CHAIN.POLYGON, item: { collection: BOOK.collection, itemId: "7", priceWei: PRICE.toString() } } as const;
+    const web3 = rail({ chainId: CHAIN.POLYGON });
+    web3.chain.allowances.set(`${CHAIN.POLYGON}:${BUYER}:${store}`, PRICE);
+    await mintPayingMana(web3.ctx, { mints: [mint], chainId: CHAIN.POLYGON });
+    expect(web3.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([store]);
+    expect(web3.signatures()).toHaveLength(0);
+    expect(web3.relay.posts).toHaveLength(0);
+
+    const managed = rail({ chainId: CHAIN.POLYGON, walletKind: "managed" });
+    await expect(mintPayingMana(managed.ctx, { mints: [mint], chainId: CHAIN.POLYGON })).rejects.toSatisfy(isNoSender);
+    // Refused before its allowance is even read.
+    expect(managed.chain.calls).toHaveLength(0);
+    expect(managed.wallet.requests).toHaveLength(0);
+    expect(managed.relay.posts).toHaveLength(0);
+  });
+
+  it("a Credits + MANA split there: a web3 wallet sends its useCredits itself, a managed one asks for no approval and sends nothing", async () => {
+    deployedOn(CHAIN.AMOY);
+    const manager = requireContracts(CHAIN.POLYGON).creditsManager!.address.toLowerCase();
+    const credit = { id: `0x${"a1".repeat(32)}`, amount: MANA.toString(), availableAmount: MANA.toString(), expiresAt: 4_102_444_800, signature: `0x${"11".repeat(65)}` as Hex };
+    const web3 = rail({ chainId: CHAIN.POLYGON });
+    web3.chain.allowances.set(`${CHAIN.POLYGON}:${BUYER}:${manager}`, MANA);
+    await buyWithCreditsAndMana(web3.ctx, { trade: tradeOn(CHAIN.POLYGON, POLYGON_MARKET), credits: [credit], manaGapWei: MANA });
+    expect(web3.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([manager]);
+    expect(decodeFunctionData({ abi: CREDITS_MANAGER_ABI, data: web3.wallet.sent[0]!.data }).functionName).toBe("useCredits");
+    expect(web3.signatures()).toHaveLength(0);
+    expect(web3.relay.posts).toHaveLength(0);
+
+    const managed = rail({ chainId: CHAIN.POLYGON, walletKind: "managed" });
+    const split = buyWithCreditsAndMana(managed.ctx, { trade: tradeOn(CHAIN.POLYGON, POLYGON_MARKET), credits: [credit], manaGapWei: MANA });
+    await expect(split).rejects.toSatisfy(isNoSender);
+    expect(managed.chain.calls).toHaveLength(0);
+    expect(managed.wallet.requests).toHaveLength(0);
+    expect(managed.relay.posts).toHaveLength(0);
+  });
+});
+
+describe("approvals off the relay's chain", () => {
+  const collectionApproval = { kind: AuthorizationKind.Approval, contractAddress: ETH_COLLECTION, spenderAddress: ETH_MARKET.address.toLowerCase(), chainId: CHAIN.ETHEREUM } as const;
+
+  it("an Ethereum collection's approval goes from a web3 wallet, not as a relayed meta-transaction", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    await setAuthorization({ auth: collectionApproval, active: true, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, relayerUrl: r.ctx.relayerUrl, fetchImpl: r.ctx.fetchImpl, review: reviewAttempt() });
+    expect(r.wallet.sent).toHaveLength(1);
+    expect(decodeFunctionData({ abi: ERC721_ABI, data: r.wallet.sent[0]!.data }).functionName).toBe("setApprovalForAll");
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("a managed wallet sends no Ethereum approval", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM, walletKind: "managed" });
+    const grant = setAuthorization({ auth: collectionApproval, active: true, provider: r.wallet, account: BUYER, walletKind: "managed", reader: r.chain, relayerUrl: r.ctx.relayerUrl, fetchImpl: r.ctx.fetchImpl, review: reviewAttempt() });
+    await expect(grant).rejects.toSatisfy(isNoSender);
+    expect(r.wallet.requests).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("an exact MANA grant, which only the relay sends once, is unavailable on Ethereum: nothing is signed or sent", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    const auth = { kind: AuthorizationKind.Allowance, contractAddress: ETH_MANA, spenderAddress: ETH_MARKET.address.toLowerCase(), chainId: CHAIN.ETHEREUM } as const;
+    const grant = setAuthorization({ auth, active: true, amount: PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, relayerUrl: r.ctx.relayerUrl, fetchImpl: r.ctx.fetchImpl, locks: createFakeLocks(), review: reviewAttempt() });
+    await expect(grant).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.sends()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+});

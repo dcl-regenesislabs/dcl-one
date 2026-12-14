@@ -12,7 +12,7 @@ import { useWindowSize } from '../../hooks/useWindowSize';
 import { useActiveTool } from '../../lib/tools/active';
 import { getConfig } from '../../lib/logic/config';
 import { useAppSelector } from '../../redux/hooks';
-import { selectDataLayerError, selectSceneInfo } from '../../redux/data-layer';
+import { isConnectionError, selectDataLayerError, selectSceneInfo } from '../../redux/data-layer';
 import { selectEngines } from '../../redux/sdk';
 import { getHiddenPanels } from '../../redux/ui';
 import { PanelName } from '../../redux/ui/types';
@@ -45,7 +45,7 @@ const App = () => {
   const sdkInitialized = useAppSelector(selectEngines).inspector;
   const hiddenPanels = useAppSelector(getHiddenPanels);
   const sceneInfoContent = useAppSelector(selectSceneInfo).content;
-  const disconnected = useAppSelector(selectDataLayerError);
+  const disconnected = isConnectionError(useAppSelector(selectDataLayerError));
   const [uiState] = useInspectorUIState();
   const isUIDesigner = !hiddenPanels[PanelName.UI_DESIGNER];
   const uiEditorSupported = useMemo(() => getConfig().uiEditorSupported, []);

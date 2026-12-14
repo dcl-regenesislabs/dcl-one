@@ -15,7 +15,9 @@
 //   { "update": { }, "blob": "<repo path>", "category": "hat", "id": "<definition id>" }
 //                                      the same, its `blob` option a wearable of that file for both
 //                                      body shapes, in `category` (default `hat`), under `id`
-//                                      (default the file's name)
+//                                      (default the file's name); with `"emote": true` an emote of
+//                                      that file. `window.__sentAt` is when the update was posted
+//                                      (`performance.now()`), for a probe that times the answer
 //   { "blobFrom": "<repo path>" }      a `blob:` url in the page for that file's bytes
 //   { "call": [ns, method, ...args] }  a controller request: its result, or the error it rejects with
 //   { "probe": "<expression>" }        the expression's value in the page (it may return a promise)
@@ -160,11 +162,16 @@ async function runStep(step) {
     const name = step.blob.split('/').pop();
     const bytes = readFileSync(resolve(repoRoot, step.blob)).toString('base64');
     await evaluateStrict(`fetch('data:application/octet-stream;base64,${bytes}').then((r) => r.blob()).then((blob) => {
-      const definition = { id: ${JSON.stringify(step.id || name.replace(/\.[^.]*$/, ''))}, name: '', description: '', image: '', thumbnail: '', i18n: [],
-        data: { category: ${JSON.stringify(step.category || 'hat')}, hides: [], replaces: [], removesDefaultHiding: [], tags: [],
-          representations: [{ bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'],
-            mainFile: ${JSON.stringify(name)}, contents: [{ key: ${JSON.stringify(name)}, blob }], overrideHides: [], overrideReplaces: [] }],
-          blockVrmExport: false, outlineCompatible: true } };
+      const id = ${JSON.stringify(step.id || name.replace(/\.[^.]*$/, ''))};
+      const representation = { bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'],
+        mainFile: ${JSON.stringify(name)}, contents: [{ key: ${JSON.stringify(name)}, blob }] };
+      const definition = ${step.emote ? 'true' : 'false'}
+        ? { id, name: '', description: '', image: '', thumbnail: '', i18n: [], emoteDataADR74: { category: 'dance', tags: [], loop: false, representations: [representation] } }
+        : { id, name: '', description: '', image: '', thumbnail: '', i18n: [],
+          data: { category: ${JSON.stringify(step.category || 'hat')}, hides: [], replaces: [], removesDefaultHiding: [], tags: [],
+            representations: [{ ...representation, overrideHides: [], overrideReplaces: [] }],
+            blockVrmExport: false, outlineCompatible: true } };
+      window.__sentAt = performance.now();
       window.postMessage({ type: 'update', payload: { options: { ...${JSON.stringify(step.update)}, blob: definition } } }, '*');
     })`);
     return {};

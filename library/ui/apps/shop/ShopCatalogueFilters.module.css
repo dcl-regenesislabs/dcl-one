@@ -1,20 +1,5 @@
 @layer dcl.components {
   /* from: shop@2d3bf62:app/src/components/Filters/Filters.styles.ts, app/src/components/CategoryFilter/CategoryFilter.styles.ts */
-  .filters {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: 100%;
-    font-family: var(--shop-sans, 'Inter', system-ui, sans-serif);
-  }
-  /* The filter-section's divider: Transparencies/White 20. */
-  .filter_divider {
-    width: 100%;
-    height: 1px;
-    margin: 0;
-    border: 0;
-    background: var(--dcl-transparencies-white-20);
-  }
   .filter_section {
     display: flex;
     flex-direction: column;
@@ -92,11 +77,12 @@
     padding: 4px 0 8px;
   }
 
+  /* The chips start space/12 in, under the section's title, and wrap space/12 before its right edge. */
   .filter_rarities {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 9px 4px 9px 8px;
+    padding: 9px var(--dcl-space-12);
   }
   .filter_rarity {
     display: inline-flex;
@@ -157,6 +143,12 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--dcl-space-4);
+    /* The ring on the section title's line, space/12 in: the radio's 32px box holds its 20px ring 6px in. */
+    padding-inline-start: calc(var(--dcl-space-12) - 6px);
+  }
+  /* The price range's fields, slider and ends between the section's space/12 insets, under its title. */
+  .filter_price {
+    padding: 0 var(--dcl-space-12);
   }
   /* The row around the shared md radio (its 32px box, 20px ring and Ruby dot) and its body/sm label. */
   .filter_radio {
@@ -184,7 +176,8 @@
 
   /* ShopCategoryFilter: the shop-filters categories. filter-wearables and filter-emotes (and
      Head and Accessories inside Wearables) are filter-sections of their own: the header with a 16px icon, its rows
-     space/16 in. The other rows are bold/menu-item: 36px, space/12 in, a 20px icon space/8 before the label. */
+     space/16 in. The other rows are bold/menu-item: 36px, space/12 in, a 20px icon space/8 before the label. Every
+     icon starts on the section title's line, space/12 in, and every label after an icon on one line too. */
   .fs_content {
     display: flex;
     flex-direction: column;
@@ -247,10 +240,12 @@
     outline: 2px solid var(--dcl-neutrals-snow);
     outline-offset: -2px;
   }
+  /* The header's 16px icon space/12 before its label, so the label starts where a row's does after its 20px icon and
+     space/8: Head's and Upper Body's labels on one line. */
   .fs_title {
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-8);
+    gap: var(--dcl-space-12);
   }
   .fs_title > *,
   .fs_item > svg {

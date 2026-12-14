@@ -13,6 +13,7 @@
 // prettified code name is the fallback elsewhere.
 
 import { useSyncExternalStore } from 'react'
+import { isComposingKey } from '@dcl/one-ui'
 import type { ActionWire, BindingEntry, InputIdentifierWire } from '@explorer-core/engine/protocol'
 
 export interface BindingsSnapshot {
@@ -204,8 +205,7 @@ export const isSliderTarget = (t: EventTarget | null | undefined): boolean =>
   t instanceof HTMLInputElement && t.type === 'range'
 
 /** Is this keydown part of an IME composition? Shortcuts in a text field skip it. */
-export const isComposingKey = (e: Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>): boolean =>
-  e.isComposing === true || e.keyCode === 229
+export { isComposingKey }
 
 /** Does this keydown mean cancel? Matches the physical `code`; the `key` fallback keeps
  *  synthetic events that only set `key` (tests) working while Escape is the cancel key. */

@@ -3,6 +3,7 @@
 pub mod avatar_movement;
 mod camera;
 mod camera_collision;
+mod camera_look;
 mod camera_zoom;
 mod debug_panel;
 pub mod point_at;
@@ -68,6 +69,7 @@ impl Plugin for UserInputPlugin {
 
 fn require_camera_state(app: &mut App) {
     app.register_required_components::<PrimaryCamera, camera_zoom::CameraZoom>()
+        .register_required_components::<PrimaryCamera, camera_look::LookAxes>()
         .register_required_components::<PrimaryCamera, camera_collision::CameraCollisionState>();
 }
 

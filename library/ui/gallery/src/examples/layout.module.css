@@ -18,6 +18,13 @@
   gap: var(--dcl-space-16);
 }
 
+/* A filter section's checkboxes and radios, stacked with their 20px mark on the titles' line space/12 in: each
+   mark's 32px box holds it 6px in. */
+.marks {
+  composes: stack;
+  padding-inline-start: calc(var(--dcl-space-12) - 6px);
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -129,6 +136,16 @@
   padding: var(--dcl-space-16);
   border-radius: var(--dcl-radius-lg);
   background: var(--dcl-bg-surface-brand);
+}
+
+/* The Buy Credits step's packs: two to a row, space/12 apart. */
+.packGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 /* The surface tokens a Tooltip host supplies, from the foundations. A portal tip takes them as its own class. */

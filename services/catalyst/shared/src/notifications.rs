@@ -93,8 +93,8 @@ macro_rules! emailable_consts {
 
 with_emailable_kinds!(emailable_consts);
 
-/// `NOTIFICATIONS_CDN_URL`'s default: upstream's `CDN_URL`.
-pub const DEFAULT_CDN_URL: &str = "https://assets-cdn.decentraland.org";
+/// The public mount stored in notices. Inbox and email readers resolve the node's origin.
+pub const DEFAULT_CDN_URL: &str = "/notifications/assets";
 
 /// `path` under the notification icons' CDN `base` (upstream `${CDN_URL}<path>`).
 pub fn cdn_asset(base: &str, path: &str) -> String {

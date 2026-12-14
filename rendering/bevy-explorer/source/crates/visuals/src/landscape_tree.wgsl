@@ -1,8 +1,14 @@
 // Vertex stage of the landscape trees, bushes and stones: the mesh as bevy draws it, with the
 // leaves swaying and fluttering in the wind. The wind is worked out in the layout's frame
 // (x east, z north, so z is bevy's -z), with its noise and phases taken from world positions
-// there. Every pass applies it, so depth, shadows and colour agree.
-#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip}
+// there. Every pass applies it, so depth, shadows and colour agree. Towards the end of the
+// model's range the sway fades out, so the model stands still where its impostor takes over.
+#import bevy_pbr::{
+    mesh_bindings::mesh,
+    mesh_functions,
+    mesh_view_bindings::{view, visibility_ranges, VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE},
+    view_transformations::position_world_to_clip,
+}
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::prepass_io::{Vertex, VertexOutput}
 #import bevy_render::globals::Globals
@@ -19,6 +25,8 @@
 @group(2) @binding(101) var<uniform> wind_direction: vec4<f32>;
 // flutter speed, strength, frequency; w is 1 while the surface sways
 @group(2) @binding(102) var<uniform> flutter_settings: vec4<f32>;
+// the shares of the model's range at which the sway starts to fade (x) and is still (y)
+@group(2) @binding(103) var<uniform> wind_rest: vec4<f32>;
 
 const TAU: f32 = 6.28318;
 
@@ -58,6 +66,28 @@ fn fbm(p: vec3<f32>) -> f32 {
         frequency *= 2.0;
     }
     return value;
+}
+
+// How much of the wind moves an instance whose origin is `origin`: all of it, fading to none
+// with the view's distance over the end of its model's range (`lod::model_range`). An instance
+// without a range sways throughout, and so does every instance in an orthographic view: the
+// sun's shadow cascades, whose position is not the camera's.
+fn sway_weight(instance_index: u32, origin: vec3<f32>) -> f32 {
+    if view.clip_from_view[3].w == 1.0 {
+        return 1.0;
+    }
+#if AVAILABLE_STORAGE_BUFFER_BINDINGS >= 6
+    let ranges = arrayLength(&visibility_ranges);
+#else
+    let ranges = VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE;
+#endif
+    let index = mesh[instance_index].flags & 0xffffu;
+    if index >= ranges {
+        return 1.0;
+    }
+    let end = visibility_ranges[index].w;
+    let distance = length(view.world_position - origin);
+    return 1.0 - smoothstep(wind_rest.x * end, wind_rest.y * end, distance);
 }
 
 struct Sway {
@@ -118,7 +148,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
-    let wind = sway(world.xyz, vertex.position.y, vertex_uv(vertex), globals.time);
+    let weight = sway_weight(vertex.instance_index, world_from_local[3].xyz);
+    var wind = sway(world.xyz, vertex.position.y, vertex_uv(vertex), globals.time);
+    wind.offset *= weight;
+    wind.normal *= weight;
     out.world_position = world + vec4(wind.offset, 0.0);
     out.position = position_world_to_clip(out.world_position.xyz);
 
@@ -143,7 +176,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let previous_from_local = mesh_functions::get_previous_world_from_local(vertex.instance_index);
     let previous = mesh_functions::mesh_position_local_to_world(previous_from_local, vec4(vertex.position, 1.0));
     let previous_wind = sway(previous.xyz, vertex.position.y, vertex_uv(vertex), globals.time - globals.delta_time);
-    out.previous_world_position = previous + vec4(previous_wind.offset, 0.0);
+    out.previous_world_position = previous + vec4(previous_wind.offset * weight, 0.0);
 #endif
 #else
 #ifdef VERTEX_NORMALS
@@ -156,6 +189,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
+#endif
+
+    // how far the model has dithered out over the end of its range
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
+        vertex.instance_index,
+        world_from_local[3],
+    );
 #endif
     return out;
 }

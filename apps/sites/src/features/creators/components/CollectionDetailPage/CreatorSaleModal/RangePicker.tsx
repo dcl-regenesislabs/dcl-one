@@ -98,7 +98,8 @@ export function RangePicker({
       close()
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') close()
+      // A press something above it already took (an open tip in the dialog it sits in) is not for the picker.
+      if (event.key === 'Escape' && !event.defaultPrevented) close()
       if (event.key !== 'Tab' || !ref.current) return
       // Keeps Tab inside the dialog while it is open, wrapping at either end.
       const focusable = [

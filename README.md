@@ -40,6 +40,7 @@ sessions in `apps/creator-hub/`.
 | [`divergence-analyst`][div] | Compatibility | Compare pinned source per client version; report findings and proposed conformance checks |
 | [`comms-security-reviewer`][roles] | Exploitable comms behavior | Review identity, tokens, admission, bans, rate limits |
 | [`service-reliability-reviewer`][reliability] | Availability and recovery across replicas | Trace each issue to service code, compare external guidance and related implementations, and check failover evidence |
+| [`upstream-removal-specialist`][upstream] | Retire an upstream dependency safely | Trace client and service calls, implement a local replacement or independently verify it with the origin disabled |
 | [`worker-service-implementer`][worker] | Worker services that meet the worker service rules | Build or change a `catalyst` process that claims jobs from PostgreSQL to the worker service rules; prove it with tests and an end-to-end check of its image; self-check its diff against the worker service review |
 | [`dcl-ch-feature-architect`][ch-arch] | Coherent cross-layer Creator Hub changes | Plan a change across asset packs, inspector, app and SDK; dispatch the specialists; verify the layers together |
 | [`dcl-asset-packs-specialist`][ch-ap] | `@dcl/asset-packs` changes | Smart items, schemas, packs and catalog; a packed tarball for the next layer |
@@ -53,6 +54,7 @@ sessions in `apps/creator-hub/`.
 [arch]: services/catalyst/.claude/agents/comms-architect.md
 [ci]: services/catalyst/.claude/agents/comms-ci-engineer.md
 [reliability]: services/catalyst/.claude/agents/service-reliability-reviewer.md
+[upstream]: services/catalyst/.claude/agents/upstream-removal-specialist.md
 [worker]: services/catalyst/.claude/agents/worker-service-implementer.md
 [div]: services/catalyst/.claude/agents/divergence-analyst.md
 [ch-arch]: apps/creator-hub/.claude/agents/dcl-ch-feature-architect.md
@@ -65,9 +67,15 @@ sessions in `apps/creator-hub/`.
 
 ## Build
 
-Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24+
-and pnpm. Images build with Nix (`nix build .#image-apis`, `.#image-sites`,
-`.#image-gateway`; see [images](infra/containers/README.md)).
+Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24.x
+and pnpm, at the versions in [`tooling/versions.toml`](tooling/versions.toml). On Linux and
+macOS, `nix develop` provides them ([development](docs/development.md); the flake's versions are
+not yet compared with the manifest, and its Node is 26); on Windows, `make windoctor`
+checks each area's tools against the manifest (`AREAS=sites` checks one area and the core tools)
+and `make windoctor-install DEPS=<name>` installs one (`make windoctor-uninstall DEPS=<name>`
+undoes what it installed or changed).
+Images build with Nix (`nix build .#image-apis`, `.#image-sites`, `.#image-gateway`; see
+[images](infra/containers/README.md)).
 
 ```sh
 make catalyst-build sites-install sites-build

@@ -233,7 +233,7 @@ function stay(event: MouseEvent) {
   if ((event.target as Element).closest('a')) event.preventDefault()
 }
 
-function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'pill' }) {
+function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'plain' | 'pill' }) {
   const [selected, setSelected] = useState('wearables')
   return (
     <TabsBar label={`${variant} tabs`} variant={variant}>
@@ -550,11 +550,11 @@ export const navigationEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'variants',
-        title: 'Underline, compact and pill',
+        title: 'Underline, compact, plain and pill',
         note: 'Click or use the arrow keys to select a tab.',
         render: () => (
           <div className={layout.stack}>
-            {(['underline', 'compact', 'pill'] as const).map((variant) => (
+            {(['underline', 'compact', 'plain', 'pill'] as const).map((variant) => (
               <TabsVariantDemo key={variant} variant={variant} />
             ))}
           </div>
@@ -927,14 +927,17 @@ export const navigationEntries: GalleryEntry[] = [
       },
       {
         id: 'carrousel',
-        title: "Figma's pagination-carrousel: dots, then controls",
-        note: 'With dots, a NavArrow sits over each edge of the cards from 768px up and hides at its end. With controls, the NavArrows sit beside the dots in one pill and turn disabled at their ends. Both page as many cards as fit.',
+        title: "Figma's pagination-carrousel: dots, controls, then reveal",
+        note: 'With dots, a NavArrow sits over each edge of the cards from 768px up and hides at its end. With controls, the NavArrows sit beside the dots in one pill and turn disabled at their ends. Reveal, the in-world Shop’s, draws the dots alone and turns them into the controls while the row is hovered or holds focus, and always on a screen with no hover. All page as many cards as fit.',
         render: () => (
           <div className={`${layout.railRoom} ${layout.rows}`}>
             <PagedRail pagination="dots" perPage="fit" gap={8}>
               {railCards(8)}
             </PagedRail>
             <PagedRail pagination="controls" perPage="fit" gap={8}>
+              {railCards(8)}
+            </PagedRail>
+            <PagedRail pagination="reveal" perPage="fit" gap={8}>
               {railCards(8)}
             </PagedRail>
           </div>

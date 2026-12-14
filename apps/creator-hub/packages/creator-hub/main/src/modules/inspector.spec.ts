@@ -2,15 +2,23 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import log from 'electron-log';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { killInspectorServer, start } from './inspector';
+import { isInspectorOrigin } from './inspector-origin';
+import { getAvailablePort } from './port';
+import type * as PortModule from './port';
 
 const state = vi.hoisted(() => ({ appPath: '' }));
 
 vi.mock('electron', () => ({ app: { getAppPath: () => state.appPath } }));
 vi.mock('electron-log', () => ({ default: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('./cache', () => ({ getPreview: vi.fn() }));
+vi.mock('./port', async importOriginal => {
+  const actual = await importOriginal<typeof PortModule>();
+  return { getAvailablePort: vi.fn(actual.getAvailablePort) };
+});
 
 const ISOLATION_HEADERS = {
   'cross-origin-opener-policy': 'same-origin',
@@ -83,5 +91,50 @@ describe('start', () => {
 
     expect(response.status).toBe(404);
     expect(Object.fromEntries(response.headers)).toMatchObject(ISOLATION_HEADERS);
+  });
+
+  it('should trust its origin for pointer lock while it listens', async () => {
+    await fetch(`http://127.0.0.1:${port}/`);
+
+    expect(isInspectorOrigin(`http://localhost:${port}`)).toBe(true);
+  });
+});
+
+describe('when the inspector server is stopped', () => {
+  let port: number;
+
+  beforeEach(async () => {
+    port = await start();
+    await fetch(`http://127.0.0.1:${port}/`);
+    killInspectorServer();
+  });
+
+  it('should no longer trust its origin for pointer lock', () => {
+    expect(isInspectorOrigin(`http://localhost:${port}`)).toBe(false);
+  });
+});
+
+describe('when the inspector server cannot bind its port', () => {
+  let squatter: http.Server;
+  let port: number;
+
+  beforeEach(async () => {
+    squatter = http.createServer();
+    await new Promise<void>(resolve => squatter.listen(0, '127.0.0.1', resolve));
+    port = (squatter.address() as { port: number }).port;
+    vi.mocked(getAvailablePort).mockResolvedValueOnce(port);
+    vi.mocked(log.error).mockClear();
+
+    await start();
+    await vi.waitFor(() => expect(log.error).toHaveBeenCalled());
+  });
+
+  afterEach(async () => {
+    killInspectorServer();
+    await new Promise(resolve => squatter.close(resolve));
+  });
+
+  it('should not trust the origin of the process holding that port', () => {
+    expect(isInspectorOrigin(`http://localhost:${port}`)).toBe(false);
   });
 });

@@ -145,6 +145,27 @@ describe('ContextMenu', () => {
     expect(input?.closest('[inert]')).not.toBeNull()
   })
 
+  it('names a switch row by its label alone when the label is not a string', () => {
+    render(
+      <ContextMenu
+        items={[
+          {
+            kind: 'toggle',
+            label: (
+              <>
+                <strong>Auto</strong>-Translate
+              </>
+            ),
+            checked: true
+          }
+        ]}
+      />
+    )
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Auto-Translate', checked: true })
+    expect(row).not.toHaveAttribute('aria-label')
+    expect(row.querySelector('label')?.textContent).not.toContain('Toggle')
+  })
+
   it('toggles once for a held key: its repeats are taken and change nothing', () => {
     const onChange = vi.fn()
     const outer = vi.fn()

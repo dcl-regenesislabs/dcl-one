@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { isComposingKey } from './isComposingKey'
 
 /** Keyboard navigation for search results whose options are destination links. Focus stays in the field. */
 export function useSearchOptions(count: number) {
@@ -18,7 +19,7 @@ export function useSearchOptions(count: number) {
     show: () => void,
     close: () => void
   ) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (isComposingKey(event.nativeEvent)) return
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       close()

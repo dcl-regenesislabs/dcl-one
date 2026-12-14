@@ -32,12 +32,23 @@ export type EventCardCreator = {
 export type EventCardTime = { label: string; dateTime?: string }
 
 type EventCardPresentation =
-  | { variant?: 'small' | 'day'; appearance?: never }
+  | {
+      variant?: 'small'
+      appearance?: never
+      /**
+       * Where a small card's cover sits: after the text (`end`, the default: the design's `size=small`)
+       * or before it (`start`: `size=small-mobile`). `start-on-mobile` puts the cover before the
+       * text below 768px. The text stays first in reading order for every layout.
+       */
+      coverPosition?: 'start' | 'end' | 'start-on-mobile'
+    }
+  | { variant: 'day'; appearance?: never; coverPosition?: never }
   | {
       variant: 'day'
       /** Use the Live Now surface without claiming that the card is an active event. */
       appearance: 'live'
       live?: false
+      coverPosition?: never
     }
 
 /** Someone going to the event, shown as a face beside the count. */
@@ -109,6 +120,11 @@ export type EventCardDetailProps = EventCardPresentation & {
   headingLevel?: 2 | 3 | 4 | 5 | 6
   /** Fades the cover alone (an event still in review); the text keeps its contrast. */
   dimmed?: boolean
+  /**
+   * A small card turns to the Remind Me surface, as the day card does, while its pressed reminder action
+   * is inside it. Sites Events sets it; other hosts of the small card keep the plain one.
+   */
+  reminderSurface?: boolean
 }
 
 function Anchor(props: EventCardLinkProps) {
@@ -149,6 +165,7 @@ function WebCard({
 function DetailCard({
   variant = 'small',
   appearance,
+  coverPosition = 'end',
   title,
   href,
   onOpen,
@@ -167,7 +184,8 @@ function DetailCard({
   showAnnouncement = false,
   linkComponent: Link = Anchor,
   headingLevel = 3,
-  dimmed = false
+  dimmed = false,
+  reminderSurface = false
 }: EventCardDetailProps) {
   const Heading = `h${headingLevel}` as const
   const hasActions = actions !== undefined && actions !== null && actions !== false
@@ -204,7 +222,10 @@ function DetailCard({
         className={[
           styles.card,
           styles.small,
+          coverPosition === 'start' && styles.coverStart,
+          coverPosition === 'start-on-mobile' && styles.mobileCoverStart,
           live ? styles.isLive : undefined,
+          reminderSurface ? styles.reminderSurface : undefined,
           hasActions ? styles.hasActions : undefined
         ]
           .filter(Boolean)

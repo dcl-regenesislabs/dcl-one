@@ -21,13 +21,27 @@
         @location(4) inverse_rotation_2c: vec3<f32>,
         @location(5) content_half_extent: vec3<f32>,
         @location(6) @interpolate(flat) tag: u32,
+        // boimp's, for an extension's fragment stage (the landscape impostors') to dither by
+#ifdef VISIBILITY_RANGE_DITHER
+        @location(7) @interpolate(flat) visibility_range_dither: i32,
+#endif
     }
 
     @vertex
     fn vertex(in: Vertex) -> DebugVertexOut {
         let out = boimp_vertex::vertex(in);
-        return DebugVertexOut(out.position, out.world_position, out.base_world_position,
-            out.inverse_rotation_0c, out.inverse_rotation_1c, out.inverse_rotation_2c,
-            out.content_half_extent, get_tag(in.instance_index));
+        var debug: DebugVertexOut;
+        debug.position = out.position;
+        debug.world_position = out.world_position;
+        debug.base_world_position = out.base_world_position;
+        debug.inverse_rotation_0c = out.inverse_rotation_0c;
+        debug.inverse_rotation_1c = out.inverse_rotation_1c;
+        debug.inverse_rotation_2c = out.inverse_rotation_2c;
+        debug.content_half_extent = out.content_half_extent;
+        debug.tag = get_tag(in.instance_index);
+#ifdef VISIBILITY_RANGE_DITHER
+        debug.visibility_range_dither = out.visibility_range_dither;
+#endif
+        return debug;
     }
 #endif

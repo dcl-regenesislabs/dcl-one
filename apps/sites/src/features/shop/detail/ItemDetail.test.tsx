@@ -594,9 +594,9 @@ describe("the item route (a collection item, sold by its creator)", () => {
     expect(within(error).getByText("Try again")).toBeTruthy();
   });
 
-  it("an index without a complete pass reads as catching up, not as missing", async () => {
+  it("shows a temporary outage when the item index has no complete pass", async () => {
     itemPage({ scenario: "outage" });
-    expect(await screen.findByTestId("index-notice")).toHaveTextContent("the items mirror has no complete pass yet");
+    expect(await screen.findByTestId("index-notice")).toHaveTextContent("Item is temporarily unavailable.");
   });
 });
 
@@ -1186,7 +1186,8 @@ describe("a LAND legacy order, bought from its token page", () => {
       const confirm = within(dialog).getByTestId("order-buy");
       await waitFor(() => expect(confirm).toBeEnabled());
       await act(async () => fireEvent.click(confirm));
-      expect(await within(dialog).findByText(/Purchase complete/)).toBeTruthy();
+      // The success screen (its title and the status region both say so).
+      expect(await within(dialog).findByTestId("order-complete")).toBeTruthy();
       const calls = wallet.sent.map((tx) => [tx.to.toLowerCase(), decodeFunctionData({ abi: [...ERC20_ABI, ...LEGACY_MARKETPLACE_ABI], data: tx.data as Hex })]);
       expect(calls.map(([to, d]) => [to, (d as { functionName: string }).functionName])).toEqual([
         [manaToken(CHAIN.ETHEREUM).address.toLowerCase(), "approve"],
@@ -1265,14 +1266,15 @@ describe("a LAND legacy order, bought from its token page", () => {
       await waitFor(() => expect(confirm).toBeEnabled());
       const before = tokenReads;
       await act(async () => fireEvent.click(confirm));
-      expect(await within(dialog).findByText(/Purchase complete/)).toBeTruthy();
+      // The success screen (its title and the status region both say so).
+      expect(await within(dialog).findByTestId("order-complete")).toBeTruthy();
       // Not read under the success: the read drops the token until it answers, and would take the dialog with it.
       // A whole task later (the page's reads answer as promises), still none.
       await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
       expect(tokenReads).toBe(before);
       expect(screen.getByTestId("legacy-order-buy")).toBeTruthy();
 
-      fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue shopping" }));
       await waitFor(() => expect(tokenReads).toBeGreaterThan(before));
       expect(screen.queryByTestId("legacy-order-buy")).toBeNull();
     } finally {

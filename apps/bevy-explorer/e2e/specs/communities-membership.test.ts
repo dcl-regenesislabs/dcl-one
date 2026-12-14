@@ -12,7 +12,7 @@
 // form when the account owns a NAME, and the `Get a NAME` gate otherwise.
 //
 // | QA case                    | Here                                                             | Class   |
-// | Create a Community         | the form's CREATE stays disabled until name and description are filled; CANCEL asks to discard and closes it, nothing is created. An account with no NAME gets the Get a NAME gate, whose Maybe later closes it | Partial |
+// | Create a Community         | the form's CREATE stays disabled until name and description are filled; CANCEL asks to discard and closes it, nothing is created. An account with no NAME gets the Get a NAME gate, whose CANCEL closes it | Partial |
 // | Join a community           | Join on a public card makes the account a member (the card says View, My Communities lists it) and the chat's conversations gain the community's tab; leaving restores | Port    |
 // | Private community          | a private card's detail shows its name, Request to Join and no Open chat; the members it lists are reported | Partial |
 // | Join a Private Community   | Request to Join turns into Cancel join request; cancelling restores Request to Join | Partial |
@@ -51,7 +51,6 @@ const TEXT_TIMEOUT_MS = 10_000
 const CREATE: Selector = { name: '+ CREATE A COMMUNITY', role: 'button' }
 const FORM: Selector = { name: 'Create a Community', role: 'dialog' }
 const GATE: Selector = { name: 'Get a NAME', role: 'dialog' }
-const MAYBE_LATER: Selector = { name: 'Maybe later', role: 'button' }
 const NAME_FIELD: Selector = { name: 'COMMUNITY NAME', role: 'textbox', exact: false }
 const DESCRIPTION_FIELD: Selector = { name: 'DESCRIPTION', role: 'textbox', exact: false }
 const CREATE_BUTTON: Selector = { name: 'CREATE', role: 'button' }
@@ -155,8 +154,8 @@ scenario("the create form keeps CREATE disabled until it is filled, and CANCEL d
   )
   if (opened === 'gate') {
     t.diagnostic('the account owns no NAME: the gate shows instead of the form, which is not exercised')
-    assert.ok(await explorer.hud.isVisible({ name: 'Get a NAME', role: 'button' }), 'the gate should offer Get a NAME')
-    await explorer.hud.click(MAYBE_LATER)
+    assert.ok(await explorer.hud.isVisible({ name: 'GET A NAME', role: 'button' }), 'the gate should offer GET A NAME')
+    await explorer.hud.click(CANCEL_BUTTON)
     await explorer.hud.waitHidden(GATE, TEXT_TIMEOUT_MS)
     await closePage(explorer, 'communities')
     return

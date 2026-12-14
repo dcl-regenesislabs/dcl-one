@@ -1,11 +1,11 @@
 // The vertical model (src/vertical.ts) driven tick by tick as the scene drives it: frames of 1/60 s, the default
 // locomotion settings, a jump key press due on the step after it, and the ground found or not as the test says.
 import { Vector3 } from '@dcl/sdk/math'
-import { ModelState } from '../src/animation-parameters'
+import { heldFall, ModelState } from '../src/animation-parameters'
 import { beginTick } from '../src/clock'
 import { initParameters } from '../src/parameters'
 import { nextSlope, noSlope, Slope } from '../src/slope'
-import { GlideProp, initialVState, vadvance, VState } from '../src/vertical'
+import { GlideProp, initialVState, stunned, stunPending, vadvance, VState } from '../src/vertical'
 
 export const DT = 1 / 60
 const NEVER = initialVState().airLaunchT
@@ -57,18 +57,20 @@ export class Player {
   private held = false
   // the rising jump's launch height, kept as the scene keeps it (src/vertical.ts)
   private jumpStartHeight: number | undefined = undefined
+  // the vertical speed the animation last read, which it holds while a landing's stun waits (src/index.ts)
+  private animatedVerticalSpeed = 0
 
   constructor() {
     initParameters(undefined, undefined)
     beginTick(DT, DT)
   }
 
-  // One tick that covers `frames` frames, each a step of the model, on `slope` (none unless given). The launch flags
-  // tell of this tick's launches.
-  tick(onGround: boolean, frames = 1, slope: Slope = noSlope()) {
+  // One tick that covers `frames` frames, each a step of the model, on `slope` (none unless given), with a push
+  // launching the avatar if `pushLaunched`. The launch flags tell of this tick's launches.
+  tick(onGround: boolean, frames = 1, slope: Slope = noSlope(), pushLaunched = false) {
     this.s.launched = false
     this.s.airLaunched = false
-    vadvance(this.s, this.held, false, onGround, false, frames * DT, slope)
+    vadvance(this.s, this.held, false, onGround, false, frames * DT, slope, pushLaunched)
     if (this.s.launched || this.s.airLaunched) this.jumpStartHeight = this.s.y
     if (this.s.vy <= 0 || this.s.prop === GlideProp.GLIDING) this.jumpStartHeight = undefined
   }
@@ -87,18 +89,22 @@ export class Player {
   }
 
   // The model's state after the last tick as the scene hands it to the animation parameters (src/index.ts), standing
-  // still unless `o` says otherwise.
+  // still unless `o` says otherwise. While a landing's stun waits a tick, the fall holds (heldFall).
   model(onGround: boolean, o: Partial<ModelState> = {}): ModelState {
+    // the scene adds landingStuns(), which reads the ground the casts find under a fall: the model here has none
+    const held = heldFall(stunPending(this.s), this.animatedVerticalSpeed, this.s.vy + this.s.ve, onGround,
+      stunned(this.s))
+    this.animatedVerticalSpeed = held.verticalSpeed
     return {
       gait: 'idle',
       horizontalSpeed: 0,
-      verticalSpeed: this.s.vy + this.s.ve,
-      grounded: onGround,
+      verticalSpeed: held.verticalSpeed,
+      grounded: held.grounded,
       jumpCount: this.s.jumpCount,
       isDoubleJump: this.s.airLaunchT !== NEVER && this.s.glideOpenT < this.s.airPressT,
       jumpStartHeight: this.jumpStartHeight,
       glideProp: this.s.prop,
-      stunned: this.s.t0 < this.s.stunEndT - 1e-6,
+      stunned: held.stunned,
       slope: noSlope(),
       ...o,
     }

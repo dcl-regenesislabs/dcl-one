@@ -28,7 +28,8 @@ import {
 import type { WaitOptions } from "../../market/lib/tx";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
-const SIX_MONTHS_MS = 1000 * 60 * 60 * 24 * 182;
+/** How long an imported listing stays up: six months from the seller's confirmation. */
+export const IMPORTED_LISTING_TERM_MS = 1000 * 60 * 60 * 24 * 182;
 
 export type ImportItem = Omit<ImportableListing, "listingType"> & {
   listingType: "primary" | "secondary";
@@ -177,6 +178,8 @@ export async function importListing(
     /** The seller's confirmation (`@shop/model/review`): read right before each wallet or relay action. */
     review: ReviewToken;
     cancelOld?: boolean;
+    /** When the listing expires, as the seller confirmed it; six months from signing when not given. */
+    expiresAtMs?: number;
     onPhase?: (phase: ImportPhase) => void;
     now?: () => number;
     wait?: WaitOptions;
@@ -212,7 +215,7 @@ export async function importListing(
         item: { contractAddress: item.contractAddress, itemId: item.itemId, chainId },
         usdCents: priceCredits * CENTS_PER_CREDIT,
         uses: item.available,
-        expiresAtMs: now + SIX_MONTHS_MS,
+        expiresAtMs: opts.expiresAtMs ?? now + IMPORTED_LISTING_TERM_MS,
       },
       { now: () => now },
     );

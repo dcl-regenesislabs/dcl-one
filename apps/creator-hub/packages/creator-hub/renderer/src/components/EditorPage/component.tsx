@@ -418,10 +418,10 @@ export function EditorPage() {
     const id = `bevy-unsupported-sdk:${openedPath}`;
     dispatch(
       snackbarActions.pushSnackbar(
-        createGenericNotification('info', t('editor.bevy_unsupported_sdk'), {
-          requestId: id,
-          duration: 0,
-        }),
+        createCustomNotification(
+          { type: 'bevy-unsupported-sdk', path: openedPath },
+          { requestId: id, duration: 0 },
+        ),
       ),
     );
     return () => {

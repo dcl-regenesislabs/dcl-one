@@ -155,6 +155,7 @@ class CatalystSourceTest(unittest.TestCase):
         self.assertNotIn('(root + /library)', nix)
         listed = ['library/' + path for path in re.findall(r'\(library \+ /([\w./-]+)\)', nix)]
         self.assertEqual(sorted(listed), ['library/catalyst-api/openapi', 'library/protocol/proto',
+                                          'library/ui/apps/hud/assets/lobby/default-profile-thumbnail.png',
                                           'library/vendor/basisu', 'library/vendor/rusty_enet'])
         self.assertIn('file.hasExt "json") (library + /catalyst-api/openapi)', nix)
         self.assertIn('lib.hasPrefix "dcl-" name', nix)

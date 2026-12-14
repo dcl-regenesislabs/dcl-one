@@ -1,4 +1,4 @@
-// from: shop@94584a5c:app/src/lib/api.ts (usdWeiToCents, TradeNotFoundError, fetchTrade, resolveLiveTrade,
+// from: shop@94584a5c:app/src/lib/api.ts (TradeNotFoundError, fetchTrade, resolveLiveTrade,
 //       resolveLiveCoupon, fetchTradeDisplay, fetchTradeForItem, fetchAssetDisplay, fetchStoreMintState,
 //       pickItemListing);
 //       marketplace@f3956826:webapp/src/modules/activity/actions.ts (FETCH_USER_ACTIVITY_REQUEST),
@@ -9,19 +9,8 @@
 import { isShopApiError } from "../../api/client";
 import { type ShopClient } from "../../api/shop";
 import type { UnifiedListing } from "@catalyst-api/market/UnifiedListing";
-import { centsFromUsdWeiCeil } from "../../model/money";
 import { ASSET_TYPE, type ListingCoupon, type SignedTrade } from "./trade";
 import { isResale } from "../../market/access-rule";
-
-/** Upstream `usdWeiToCents`: a USD-pegged amount (1e18 = $1) in cents, rounded UP; 0 when unparseable. */
-export function usdWeiToCents(amount?: string | null): number {
-  if (!amount) return 0;
-  try {
-    return centsFromUsdWeiCeil(BigInt(amount)) ?? 0;
-  } catch {
-    return 0;
-  }
-}
 
 /** A trade id that no longer resolves: it was re-signed (availability, window) or it sold. */
 export class TradeNotFoundError extends Error {

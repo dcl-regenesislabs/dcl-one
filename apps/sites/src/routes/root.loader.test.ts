@@ -112,6 +112,29 @@ describe("when the shared locale is read for an Events request", () => {
   });
 });
 
+describe("when the Shop's holiday decorations are read for a request", () => {
+  let context: RouterContextProvider;
+  beforeEach(() => { context = new RouterContextProvider(); });
+
+  it.each([
+    ["dcl_shop_holiday_decorations=off", true],
+    ["lang=es", false],
+  ])("should turn them off only for the visitor's own cookie, from %s", async (cookie, off) => {
+    const response = await loader({ request: new Request("https://example.test/shop/overview", { headers: { cookie } }), params: {}, context } as never);
+    expect(response.holidayDecorationsOff).toBe(off);
+  });
+
+  it("should keep them on in a shared-cacheable document", async () => {
+    markPublicResponse(context);
+    const response = await loader({
+      request: new Request("https://example.test/shop/cart", { headers: { cookie: "dcl_shop_holiday_decorations=off" } }),
+      params: {},
+      context,
+    } as never);
+    expect(response.holidayDecorationsOff).toBe(false);
+  });
+});
+
 describe("when the root loader names the Segment user", () => {
   const A = "0x1111111111111111111111111111111111111111";
   const B = "0x2222222222222222222222222222222222222222";

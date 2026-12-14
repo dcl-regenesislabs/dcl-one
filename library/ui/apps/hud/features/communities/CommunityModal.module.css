@@ -195,11 +195,48 @@
   box-shadow: inset 0 0 0 2px var(--red);
 }
 
-.tabs {
+.tabsRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
   margin-top: 33px;
+}
+.tabs {
+  flex: 1;
+  min-width: 0;
   gap: 57px;
   --tab-ink: var(--text);
   --tab-bar-height: 3px;
+}
+.placesSlot {
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  margin-inline-start: 10px;
+}
+/* laid over the PLACES tab's empty slot: a tab is a button and cannot hold another */
+.tabsRow .placesPlus {
+  position: absolute;
+  left: var(--plus-x);
+  top: var(--plus-y);
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: var(--r-xs);
+  background: var(--white-5);
+  box-shadow: inset 0 0 0 1px var(--white-15);
+  color: var(--brand);
+}
+.tabsRow .placesPlus:not([data-placed]) {
+  visibility: hidden;
+}
+.tabsRow .placesPlus[data-variant]:hover {
+  background: var(--white-10);
+}
+.loadingMore {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
 }
 
 .tabScroll {
@@ -207,12 +244,14 @@
   flex: 1;
   min-height: 0;
   display: flex;
+  /* the scroll thumb sits in the column's right padding, beside the 1100px content */
+  margin-right: -36px;
 }
 .tabBody {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 18px 18px 0;
+  padding: 18px 36px 18px 0;
   scrollbar-width: none;
 }
 .tabBody::-webkit-scrollbar {
@@ -233,155 +272,74 @@
 
 /* Members — two columns. */
 
-/* Places. */
 .placeGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, 358px);
+  gap: 10px 13px;
+  --dcl-place-cover-ratio: 250 / 358;
 }
-.place {
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-}
-.placeCover {
+.placeTile {
   position: relative;
-  aspect-ratio: 16 / 10;
-  border-radius: 10px;
-  overflow: hidden;
 }
-/* A card with the places service's row: hovering or focusing it shows its
-   actions, and the cover gives up the room they take so the card keeps its height. */
-.placeActionable {
-  /* the actions' height: 10px above, two 36px rows 8px apart */
-  --place-actions-h: 90px;
-  position: relative;
-  container-type: inline-size;
-  cursor: pointer;
-}
-.placeActionable .placeCover {
-  aspect-ratio: auto;
-  height: calc(100cqw * 10 / 16);
-  transition: height var(--dur-hover) var(--ease-outquad);
-}
-.placeActionable:hover .placeCover,
-.placeActionable:focus-within .placeCover {
-  height: calc(100cqw * 10 / 16 - var(--place-actions-h));
-}
-.placeOpen {
-  position: absolute;
-  inset: 0;
-}
-.placeActions {
-  display: none;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  cursor: default;
-}
-.placeActionable:hover .placeActions,
-.placeActionable:focus-within .placeActions {
-  display: flex;
-}
-.placeButtons {
-  display: flex;
-  gap: 8px;
-}
-.placeToggle {
-  flex: 1;
-  height: 36px;
-}
-.placeJump {
-  width: 100%;
-  height: 36px;
-  gap: 8px;
-  font-size: var(--type-14);
-  font-weight: 600;
-}
-/* Delete on a place the user owns (owners and moderators): over the cover's top-right corner. */
-.placeDelete {
+.placeTile .placeDelete {
   position: absolute;
   z-index: 1;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  cursor: pointer;
+  top: 10px;
+  right: 10px;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--r-sm);
   color: var(--text);
-  background: var(--panel);
+  background: var(--black-60);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-outquad);
 }
-.placeDelete:disabled {
-  cursor: default;
+.placeTile:is(:hover, :focus-within) .placeDelete {
+  opacity: 1;
+}
+.placeTile .placeDelete[data-variant]:hover {
+  background: var(--white-10);
+}
+.placeTile .placeDelete[data-variant]:active {
+  background: var(--black-80);
+}
+.placeTile .placeDelete:disabled {
   opacity: 0.5;
 }
 /* ADD PLACE: the grid's first tile for owners and moderators, opening the Edit Community form. */
-.addPlace {
+.placeGrid .addPlace {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 160px;
-  padding: 12px;
-  border: 2px dashed var(--white-10);
-  border-radius: 14px;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  gap: 6px;
+  min-block-size: 350px;
+  border-radius: var(--r-md);
+  font-size: var(--type-18);
+  font-weight: 600;
   color: var(--text);
-  background: transparent;
+  background: var(--white-5);
+  box-shadow: inset 0 0 0 3px var(--white-5);
 }
-.placeCover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.placeGrid .addPlace[data-variant]:hover {
+  background: var(--white-10);
 }
-.placeName {
-  margin-top: 10px;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--text);
-}
-.placeMeta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--ink-6);
-}
-.placeLike {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.placePos {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.addPlaceIcon {
+  inline-size: 50px;
+  block-size: 50px;
 }
 
-/* Photos — square thumbnail grid. */
 .photoGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, 272px);
+  gap: 4px;
 }
-.photo {
-  aspect-ratio: 1;
-  border-radius: 12px;
+.photoGrid .photo {
+  position: relative;
+  block-size: 201px;
   overflow: hidden;
-  cursor: pointer;
+  border-radius: 0;
 }
 .photo img {
   width: 100%;
@@ -391,6 +349,17 @@
 }
 .photo:hover img {
   transform: scale(1.06);
+}
+.photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.photo:is(:hover, :focus-visible)::after {
+  opacity: 1;
 }
 
 /* Upcoming Events sidebar. */
@@ -739,6 +708,14 @@
 .sectionEmptyImage {
   width: 100px;
   height: 100px;
+}
+.photosEmpty p {
+  max-width: 550px;
+  color: var(--text);
+}
+.photosEmpty p button[data-variant] {
+  color: var(--brand);
+  text-decoration: underline;
 }
 .memberSkeleton {
   display: flex;

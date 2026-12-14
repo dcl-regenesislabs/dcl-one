@@ -44,6 +44,9 @@ pub enum PostUpdateSets {
     EarlyBillboard,
     ColliderUpdate,
     PlayerUpdate,
+    /// A run held to its parcels (`--bounds`) puts a player that something took off the set back
+    /// on it: after the frame's movement, before anything reads the player's position.
+    PlayerHold,
     CameraUpdate,
     /// IK chain: foot-IK (pelvis drop / leg rotations) and head-IK (head
     /// bone gaze) plus a transform-propagate for the avatar subtree. Producers

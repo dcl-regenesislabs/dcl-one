@@ -244,3 +244,125 @@ describe('response header rules', () => {
     });
   });
 });
+
+type PermissionHandler = (
+  webContents: { getURL(): string },
+  permission: string,
+  callback: (granted: boolean) => void,
+  details: { isMainFrame: boolean; requestingUrl: string; mediaTypes?: string[] },
+) => void;
+
+async function loadPermissionHandler(): Promise<PermissionHandler> {
+  vi.resetModules();
+  vi.clearAllMocks();
+  await import('../src/security-restrictions');
+
+  const created = mocks.appOn.mock.calls.find(([event]) => event === 'web-contents-created');
+  const setPermissionRequestHandler = vi.fn();
+  (created![1] as (event: unknown, contents: unknown) => void)(
+    {},
+    {
+      on: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      session: { setPermissionRequestHandler },
+    },
+  );
+  return setPermissionRequestHandler.mock.calls[0][0] as PermissionHandler;
+}
+
+describe('permission requests', () => {
+  let handler: PermissionHandler;
+  let callback: ReturnType<typeof vi.fn>;
+  let appUrl: string;
+
+  beforeEach(async () => {
+    handler = await loadPermissionHandler();
+    callback = vi.fn();
+    appUrl = 'file:///Applications/app.asar/index.html';
+  });
+
+  describe('when the app page asks to lock the pointer for the Bevy viewport', () => {
+    beforeEach(() => {
+      handler({ getURL: () => appUrl }, 'pointerLock', callback, {
+        isMainFrame: true,
+        requestingUrl: appUrl,
+      });
+    });
+
+    it('should grant it, so the cursor stays inside the viewport while the camera turns', () => {
+      expect(callback).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('when the Bevy engine page in the inspector frame asks to lock the pointer', () => {
+    beforeEach(async () => {
+      const { setInspectorOrigin } = await import('../src/modules/inspector-origin');
+      setInspectorOrigin('http://localhost:4567');
+      handler({ getURL: () => appUrl }, 'pointerLock', callback, {
+        isMainFrame: false,
+        requestingUrl: 'http://localhost:4567/bevy-engine/engine.html?realm=x',
+      });
+    });
+
+    it('should grant it, so clicking the viewport locks the cursor inside it', () => {
+      expect(callback).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('when a page on another local port asks to lock the pointer', () => {
+    beforeEach(async () => {
+      const { setInspectorOrigin } = await import('../src/modules/inspector-origin');
+      setInspectorOrigin('http://localhost:4567');
+      handler({ getURL: () => appUrl }, 'pointerLock', callback, {
+        isMainFrame: false,
+        requestingUrl: 'http://localhost:3001/index.html',
+      });
+    });
+
+    it('should refuse it', () => {
+      expect(callback).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('when the inspector server has stopped and its old origin asks to lock the pointer', () => {
+    beforeEach(async () => {
+      const { setInspectorOrigin } = await import('../src/modules/inspector-origin');
+      setInspectorOrigin('http://localhost:4567');
+      setInspectorOrigin(null);
+      handler({ getURL: () => appUrl }, 'pointerLock', callback, {
+        isMainFrame: false,
+        requestingUrl: 'http://localhost:4567/bevy-engine/engine.html',
+      });
+    });
+
+    it('should refuse it', () => {
+      expect(callback).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('when a remote page asks to lock the pointer', () => {
+    beforeEach(() => {
+      handler({ getURL: () => 'https://evil.example/' }, 'pointerLock', callback, {
+        isMainFrame: true,
+        requestingUrl: 'https://evil.example/',
+      });
+    });
+
+    it('should refuse it', () => {
+      expect(callback).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('when the app page asks for an unrelated permission', () => {
+    beforeEach(() => {
+      handler({ getURL: () => appUrl }, 'geolocation', callback, {
+        isMainFrame: true,
+        requestingUrl: appUrl,
+      });
+    });
+
+    it('should refuse it', () => {
+      expect(callback).toHaveBeenCalledWith(false);
+    });
+  });
+});

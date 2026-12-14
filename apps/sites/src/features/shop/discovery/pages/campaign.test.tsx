@@ -127,8 +127,11 @@ describe("the overview while a campaign runs", () => {
     mount(<Overview />, "/shop/overview", { ...active({ banner: null, items: [], collections: [] }) });
     // The campaign answers first, then the Shop's hero draws: under a loaded runner that takes past the default second.
     expect(await screen.findByTestId("hero-title", {}, { timeout: 5_000 })).toHaveTextContent("A New Way to Shop");
-    await waitFor(() => expect(screen.queryByTestId("hero-pending")).toBeNull());
-    expect(screen.queryByTestId("campaign-rail")).toBeNull();
+    // The rail loads independently of the hero and shows a placeholder until its items resolve.
+    await waitFor(() => {
+      expect(screen.queryByTestId("hero-pending")).toBeNull();
+      expect(screen.queryByTestId("campaign-rail")).toBeNull();
+    }, { timeout: 5_000 });
   });
 });
 

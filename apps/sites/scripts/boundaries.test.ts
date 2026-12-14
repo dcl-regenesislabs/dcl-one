@@ -54,6 +54,29 @@ function aliasTarget(spec: string): string | undefined {
 const owner = (abs: string) => layers.find((l) => abs.startsWith(l.absRoot + path.sep));
 const rel = (abs: string) => path.relative(SITES, abs);
 
+// Test tooling under src, which is no layer: it may import any layer, and no layer may import it. src/captures builds
+// the Shop's pages and walks its buy flows in a browser (src/captures/buy.browser.test.ts).
+const TEST_TOOLING = ["captures"];
+
+/** The imports in `src` (the source of `file`) that reach test tooling, by its alias or by a relative path. */
+function toolingImports(file: string, src: string): string[] {
+  const out: string[] = [];
+  for (const spec of specifiers(src)) {
+    const alias = aliasTarget(spec);
+    const reaches =
+      alias !== undefined
+        ? TEST_TOOLING.includes(alias)
+        : spec.startsWith(".") &&
+          TEST_TOOLING.some((dir) => {
+            const abs = path.resolve(path.dirname(file), spec);
+            const root = path.join(SRC, dir);
+            return abs === root || abs.startsWith(root + path.sep);
+          });
+    if (reaches) out.push(`${rel(file)}: imports the test tooling "${spec}" \u{2014} production code may not`);
+  }
+  return out;
+}
+
 const WAIVED = new Set([
   "src/data/lib/auth/pair-store.test.ts -> @/routes/routes/internal.pair",
 ]);
@@ -107,6 +130,35 @@ describe("layer boundaries", () => {
         expect(byName.has(dep), `${l.name} mayImport ${dep} names a real layer`).toBe(true);
       }
     }
+  });
+
+  it("every folder under src is a layer or test tooling, and the test tooling is no layer", () => {
+    const folders = fs
+      .readdirSync(SRC, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(folders).toEqual([...Object.keys(rules), ...TEST_TOOLING].sort());
+    for (const dir of TEST_TOOLING) expect(rules, `src/${dir} is no layer`).not.toHaveProperty(dir);
+  });
+
+  it("no layer imports the test tooling, by its alias or by a relative path", () => {
+    const found = layers.flatMap((l) => walk(l.absRoot).flatMap((file) => toolingImports(file, fs.readFileSync(file, "utf8"))));
+    expect(found).toEqual([]);
+  });
+
+  it("the test tooling check catches an import of it by alias and by a relative path, and no other", () => {
+    const file = path.join(SRC, "features", "shop", "page.ts");
+    const source = [
+      'import { FLOWS } from "@/captures/flows";',
+      'import { sitesTarget } from "../../captures/target";',
+      'import { a } from "@/features/a";',
+      'import b from "./captures";',
+    ].join("\n");
+    expect(toolingImports(file, source)).toEqual([
+      'src/features/shop/page.ts: imports the test tooling "@/captures/flows" \u{2014} production code may not',
+      'src/features/shop/page.ts: imports the test tooling "../../captures/target" \u{2014} production code may not',
+    ]);
   });
 
   it("no layer imports a layer it may not depend on", () => {

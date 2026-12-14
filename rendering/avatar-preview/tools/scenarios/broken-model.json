@@ -1,0 +1,149 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=orthographic&debug=1",
+  "steps": [
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { if (window.__messages.some((m) => m.type === 'load' || m.type === 'error') || Date.now() - start > 60000) done(true); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "probe": "(() => { const blob = new Blob(['glTF this is not a model'], { type: 'model/gltf-binary' }); window.postMessage({ type: 'update', payload: { options: { blob: { id: 'broken-wearable', name: '', description: '', image: '', thumbnail: '', i18n: [], data: { category: 'hat', hides: [], replaces: [], removesDefaultHiding: [], tags: [], representations: [{ bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'], mainFile: 'broken.glb', contents: [{ key: 'broken.glb', blob }], overrideHides: [], overrideReplaces: [] }] } } } } }, '*'); return true; })()"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const after = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (after.length || Date.now() - start > 60000) setTimeout(() => { const all = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); done({ types: all.map((m) => m.type), message: all.some((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message)) }); }, 3000); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "call": [
+        "scene",
+        "getMetrics"
+      ]
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        256,
+        256
+      ]
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+      "id": "broken-wearable"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).find((m) => m.type === 'load' || m.type === 'error'); if (got) done({ type: got.type, within6s: performance.now() - window.__sentAt < 6000 }); else if (Date.now() - start > 30000) done({ type: null, within6s: false }); else setTimeout(tick, 50); }; tick(); })"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const after = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (after.length || Date.now() - start > 60000) setTimeout(() => { const all = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); done({ types: all.map((m) => m.type), message: all.some((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message)) }); }, 3000); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "call": [
+        "scene",
+        "getMetrics"
+      ]
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "probe": "(() => { const blob = new Blob(['glTF this is not a model'], { type: 'model/gltf-binary' }); window.postMessage({ type: 'update', payload: { options: { blob: { id: 'broken-emote', name: '', description: '', image: '', thumbnail: '', i18n: [], emoteDataADR74: { category: 'dance', tags: [], loop: false, representations: [{ bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'], mainFile: 'broken.glb', contents: [{ key: 'broken.glb', blob }] }] } } } } }, '*'); return true; })()"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const after = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (after.length || Date.now() - start > 60000) setTimeout(() => { const all = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); done({ types: all.map((m) => m.type), message: all.some((m) => m.type === 'error' && /requested emote's model could not be loaded/.test(m.payload.message)) }); }, 3000); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "call": [
+        "emote",
+        "getLength"
+      ]
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "probe": "(() => { window.__sentAt = performance.now(); window.postMessage({ type: 'update', payload: { options: { urns: ['urn:decentraland:off-chain:base-avatars:blue_bandana'], emote: 'urn:decentraland:off-chain:base-emotes:preview-broken-emote' } } }, '*'); return true; })()"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).find((m) => m.type === 'load' || m.type === 'error'); if (got) { const at = performance.now() - window.__sentAt; setTimeout(() => done({ types: window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type), within6s: at < 6000 }), 3000); } else if (Date.now() - start > 30000) done({ types: [], within6s: false }); else setTimeout(tick, 50); }; tick(); })"
+    }
+  ],
+  "expect": [
+    {
+      "step": 3,
+      "equals": {
+        "types": [
+          "error"
+        ],
+        "message": true
+      }
+    },
+    {
+      "step": 4,
+      "rejects": "No requested item is loaded"
+    },
+    {
+      "step": 5,
+      "resolves": true
+    },
+    {
+      "step": 9,
+      "equals": {
+        "types": [
+          "load"
+        ],
+        "message": false
+      }
+    },
+    {
+      "step": 10,
+      "resolves": true
+    },
+    {
+      "step": 13,
+      "equals": {
+        "types": [
+          "error"
+        ],
+        "message": true
+      }
+    },
+    {
+      "step": 14,
+      "resolves": true
+    },
+    {
+      "step": 8,
+      "equals": {
+        "type": "load",
+        "within6s": true
+      }
+    },
+    {
+      "step": 17,
+      "equals": {
+        "types": [
+          "load"
+        ],
+        "within6s": true
+      }
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true",
+      "wearable": "a blob whose model is not a glb (corrupt, truncated or plain text): error 'Error loading the wearable. Please try again.' about 0.2 s after the update, no load; a good model sent next loads",
+      "emote": "an emote blob whose model is not a glb: the same error about 0.25 s after the update, no load; a good emote sent next loads"
+    },
+    "before": {
+      "renderer": "this page at 96534ad7ec",
+      "wearable": "load and no error; getMetrics rejects 'No requested item is loaded'",
+      "emote": "load about 10 s after the update and no error",
+      "same urn": "a good model sent under the urn of the one that failed: load about 11 s after the update"
+    }
+  }
+}

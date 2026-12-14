@@ -20,6 +20,8 @@ export {
   type BlogLinkProps,
   BlogNotFound,
   type BlogNotFoundKind,
+  BlogPreviewRefused,
+  type BlogPreviewRefusal,
   type BlogRouting,
   BlogRoutingProvider,
   BlogSearchForm,

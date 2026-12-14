@@ -72,8 +72,13 @@ shared row key sets (`expected.body.item_keys`, named by other entries'
 carry `harness.skip`; any other skip is `BAD` (`SKIPPED` in
 `tests/explore_parity.rs`).
 
-Forty-three entries record dcl-one's accepted answer rather than the old service's
-(`ACCEPTED_ENTRIES` in the harness). Eleven cover accepted divergences on upstream routes: two are `GET /api/status`: the old services mount
+The harness pins 45 entries to dcl-one's accepted answers (`ACCEPTED_ENTRIES`).
+Thirteen cover changes to upstream routes. For `events.profile_face.not_an_address`
+and `events.profile_body.not_an_address`, the original service redirects to
+`https://decentraland.org/images/male.png` (`decentraland-gatsby@9.0.1
+dist/entities/Profile/routes.js:13-24,51-71`). The node redirects to its bundled
+PNG and keeps the 302 status and one-day cache policy. Two more cover
+`GET /api/status`. The old services mount
 the framework's `status()` without a handler of their own (`events@b60d5bbd
 src/server.ts:48-58`, `places@e660fbc2 src/server.ts:78`, `decentraland-gatsby@9.0.1
 dist/entities/Route/routes/status.js:9-26`), so `data` is exactly `{image, version,

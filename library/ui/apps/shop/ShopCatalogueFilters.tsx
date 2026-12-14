@@ -5,7 +5,6 @@ import { useId, useState, type ComponentType, type FocusEvent, type KeyboardEven
 
 import { t } from '../../../shop/discovery/intl'
 import type { FilterStatus } from '../../../shop/discovery/lib/urlFilters'
-import { CATEGORIES, subCategoryLabel } from '../../../shop/discovery/lib/categories'
 import {
   PRICE_SLIDER_MAX,
   PRICE_SLIDER_STEPS,
@@ -136,7 +135,6 @@ export type ShopCatalogueFiltersProps = {
 
 export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
   const { category, subCategory, priceMin, priceMax, rarities, status, smart, deals } = props
-  const [openCategory, setOpenCategory] = useState(true)
   const [openPrice, setOpenPrice] = useState(true)
   const [openRarity, setOpenRarity] = useState(false)
   const [openStatus, setOpenStatus] = useState(true)
@@ -222,13 +220,6 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
     if (event.key === 'Enter') setSettled(true)
   }
 
-  const categorySummary = props.collections
-    ? t('categories.collections')
-    : subCategory
-      ? subCategoryLabel(subCategory)
-      : category !== 'all'
-        ? t(CATEGORIES.find((c) => c.key === category)?.labelKey ?? '')
-        : ''
   const priceSummary = min != null || max != null ? `${priceMin || '0'}-${priceMax || '∞'}` : ''
   const raritySummary = RARITIES.filter((r) => rarities.includes(r))
     .map(rarityLabel)
@@ -247,9 +238,11 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
           variant="filterSection"
           divider
           title={t('categories.shopAll')}
-          open={openCategory}
-          onToggle={() => setOpenCategory((o) => !o)}
-          summary={categorySummary}
+          // The design's Shop All has no chevron: always open, and pressed it goes back to every category, as the Shop's
+          // Shop All row does on decentraland.org.
+          onPick={() => props.onCategory('all')}
+          picked={category === 'all' && !props.collections}
+          testId="shop-all"
         >
           <ShopCategoryFilter
             category={category}
@@ -276,7 +269,7 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
               onToggle={() => setOpenPrice((o) => !o)}
               summary={priceSummary}
             >
-              <div onBlur={settleOnLeave}>
+              <div className={styles.filter_price} onBlur={settleOnLeave}>
                 <PriceRange
                   min={{
                     label: t('assets.min'),

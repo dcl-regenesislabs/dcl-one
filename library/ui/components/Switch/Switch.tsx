@@ -5,7 +5,8 @@ export type SwitchProps = Omit<
   InputHTMLAttributes<HTMLInputElement>,
   'type' | 'role' | 'children' | 'dangerouslySetInnerHTML' | 'size'
 > & {
-  /** The accessible name; shown before the switch unless `labelHidden`. */
+  /** The text shown before the switch (unless `labelHidden`), and its accessible name by default: an `aria-label`
+   *  passed to the input names it instead. */
   label: string
   labelHidden?: boolean
   ref?: Ref<HTMLInputElement>

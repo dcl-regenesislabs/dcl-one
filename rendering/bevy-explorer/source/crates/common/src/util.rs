@@ -479,18 +479,25 @@ impl VolumePanning<'_, '_> {
     ) -> (f32, f32) {
         let player = self.player.single().ok().map(|player| player.translation());
         let primary_camera = self.primary_camera.0;
-        let listeners = self
-            .receivers
-            .iter()
-            .filter(|(_, _, receiver)| layers.unwrap_or_default().intersects(&receiver.layers))
-            .map(|(entity, transform, _)| {
-                let origin = match player {
-                    Some(player) if entity == primary_camera => player,
-                    _ => transform.translation(),
-                };
-                (transform, origin)
-            });
+        let listeners = self.listeners(layers).map(|(entity, transform)| {
+            let origin = match player {
+                Some(player) if entity == primary_camera => player,
+                _ => transform.translation(),
+            };
+            (transform, origin)
+        });
         Self::mix(translation, Rolloff::NearbyVoice, listeners)
+    }
+
+    /// The listeners that hear a sound on `layers`.
+    fn listeners<'a>(
+        &'a self,
+        layers: Option<&'a RenderLayers>,
+    ) -> impl Iterator<Item = (Entity, &'a GlobalTransform)> + 'a {
+        self.receivers
+            .iter()
+            .filter(move |(_, _, receiver)| layers.unwrap_or_default().intersects(&receiver.layers))
+            .map(|(entity, transform, _)| (entity, transform))
     }
 
     fn volume_and_panning_with(
@@ -500,15 +507,15 @@ impl VolumePanning<'_, '_> {
         rolloff: Rolloff,
     ) -> (f32, f32) {
         let listeners = self
-            .receivers
-            .iter()
-            .filter(|(_, _, receiver)| layers.unwrap_or_default().intersects(&receiver.layers))
-            .map(|(_, transform, _)| (transform, transform.translation()));
+            .listeners(layers)
+            .map(|(_, transform)| (transform, transform.translation()));
         Self::mix(translation, rolloff, listeners)
     }
 
     /// The gain and panning of a sound at `translation`, summed over the listeners: each is a
-    /// transform that gives the direction and the point the distance is measured from.
+    /// transform that gives the direction and the point the distance is measured from. A sound
+    /// nobody hears is centred, and one inside half a metre of a listener fades to the centre:
+    /// this holds for every positioned sound, not only voices.
     fn mix<'a>(
         translation: Vec3,
         rolloff: Rolloff,

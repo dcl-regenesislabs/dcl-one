@@ -1281,6 +1281,10 @@
           "kind": "regular"
         },
         {
+          "name": "frameRenderer.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "frameRenderer.ts",
           "kind": "regular"
         },

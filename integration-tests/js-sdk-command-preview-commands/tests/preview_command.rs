@@ -178,6 +178,63 @@ async fn updating_glb_file() {
     };
 }
 
+/// Updating multiple txt file should send UpdateScene
+#[tokio::test]
+async fn updating_multiple_txt_file() {
+    tokio::select! {
+        _ = runner(
+            &["assets/a.txt", "assets/b.txt", "assets/c.txt"],
+            &[
+                FileModifications::Update("assets/a.txt"),
+                FileModifications::Update("assets/b.txt"),
+                FileModifications::Update("assets/c.txt")
+            ],
+            &[Expectiation::UpdateScene]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Updating multiple png file should send UpdateScene
+#[tokio::test]
+async fn updating_multiple_png_file() {
+    tokio::select! {
+        _ = runner(
+            &["assets/a.png", "assets/b.png", "assets/c.png"],
+            &[
+                FileModifications::Update("assets/a.png"),
+                FileModifications::Update("assets/b.png"),
+                FileModifications::Update("assets/c.png")
+            ],
+            &[Expectiation::UpdateScene]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Updating multiple glb file should send UpdateModel with type UmtChange
+#[tokio::test]
+async fn updating_multiple_glb_file() {
+    tokio::select! {
+        _ = runner(
+            &["assets/a.glb", "assets/b.glb", "assets/c.glb"],
+            &[
+                FileModifications::Update("assets/a.glb"),
+                FileModifications::Update("assets/b.glb"),
+                FileModifications::Update("assets/c.glb")
+            ],
+            &[Expectiation::UpdateModel("assets/c.glb", UpdateModelType::UmtChange)]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
 /// Removing a txt file should send UpdateScene
 #[tokio::test]
 async fn removing_txt_file() {

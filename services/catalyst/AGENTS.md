@@ -20,6 +20,7 @@ before planning, dispatching or merging work.
 - Catalyst code must pass clippy with no warnings, with and without the `ts` feature: `cd services/catalyst && cargo clippy --workspace --all-targets -- -D warnings`, then again with `--features catalyst/ts`. Every `#[allow]`/`#[expect]` carries a `reason`.
 - Catalyst code must be formatted with rustfmt: `bash tooling/dev-fmt.sh --check` (`tooling/dev-fmt.sh` to apply). It formats the workspace members, not the vendored `library/vendor/rusty_enet`.
 - Catalyst dependencies must pass cargo-deny (`deny.toml`; give every ignored advisory a reason). Run the commands at the top of `deny.toml`; they take cargo-deny from the flake's nixpkgs, as CI does.
+- A change to an input of a public surface (the statistics reader and what feeds it, a shared view, a route's data) that claims to leave the surface unchanged carries a "Public surface before/after" table in its PR description, made with `scripts/public-surface-diff.py` as [docs/public-surface-diff.md](docs/public-surface-diff.md) describes.
 
 Comms pipeline agents (`.claude/agents/`, start the session here): `comms-architect`,
 `comms-ci-engineer` (`build`, `gate`, `audit`, `release`), `divergence-analyst`.

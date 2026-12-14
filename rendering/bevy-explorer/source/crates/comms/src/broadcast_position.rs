@@ -347,6 +347,7 @@ fn broadcast_position(
             Option<&HeadSync>,
             Option<&PointAtSync>,
             Option<&LocomotionSpeeds>,
+            Option<&GroundCarry>,
         ),
         With<PrimaryUser>,
     >,
@@ -355,14 +356,14 @@ fn broadcast_position(
     mut last_index: Local<u32>,
     time: Res<Time>,
     wallet: Res<Wallet>,
-    carry: Option<Res<GroundCarry>>,
 ) {
     // An authoritative server has no avatar to announce — hammurabi's reportPosition is
     // a no-op. Suppress so clients never see a ghost server player.
     if common::structs::server_mode() {
         return;
     }
-    let Ok((player, dynamics, scene_anim, head_sync, point_at, speeds)) = player.single() else {
+    let Ok((player, dynamics, scene_anim, head_sync, point_at, speeds, carry)) = player.single()
+    else {
         return;
     };
     let (_, rotation, translation) = player.to_scale_rotation_translation();

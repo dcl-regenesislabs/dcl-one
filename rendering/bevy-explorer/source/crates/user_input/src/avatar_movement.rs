@@ -67,7 +67,6 @@ impl Plugin for AvatarMovementPlugin {
         );
 
         app.init_resource::<AvatarMovementInfo>();
-        app.init_resource::<GroundCarry>();
         app.add_event::<PlayerTeleported>();
         app.init_resource::<LastMovementStep>();
         app.register_required_components::<PrimaryUser, LocomotionSpeeds>();
@@ -920,6 +919,7 @@ fn is_startup_portable(scene: &RendererSceneContext, portables: &PortableScenes)
 
 // (scene entity, collider id) of collider player is standing on
 #[derive(Component, Default)]
+#[require(GroundCarry)]
 pub struct GroundCollider(pub Option<(Entity, ColliderId, GlobalTransform)>);
 
 fn apply_ground_collider_movement(
@@ -929,33 +929,30 @@ fn apply_ground_collider_movement(
         &ContainerEntity,
     )>,
     scenes: Query<&RendererSceneContext>,
-    mut player: Query<(&mut Transform, &GroundCollider), With<PrimaryUser>>,
+    mut player: Query<(&mut Transform, &GroundCollider, &mut GroundCarry), With<PrimaryUser>>,
     frame: Res<FrameCount>,
     // mut info: ResMut<AvatarMovementInfo>,
     // time: Res<Time>,
     movement_control: Res<EngineMovementControl>,
-    mut carry: ResMut<GroundCarry>,
-    // How far the ground has moved the player since the last tick of the ground's scene.
-    mut moved_since_tick: Local<Vec3>,
     mut teleports: EventReader<PlayerTeleported>,
 ) {
+    let teleported = teleports.read().last().is_some();
+    let Ok((mut transform, ground, mut carry)) = player.single_mut() else {
+        return;
+    };
     // A teleport leaves the ground the player stood on: what that ground carried it at is not
     // sent from the new place.
-    if teleports.read().last().is_some() {
-        carry.velocity = Vec3::ZERO;
-        *moved_since_tick = Vec3::ZERO;
+    if teleported {
+        *carry = GroundCarry::default();
     }
 
     if movement_control.avatar_physics_suppressed() {
-        carry.velocity = Vec3::ZERO;
-        *moved_since_tick = Vec3::ZERO;
+        *carry = GroundCarry::default();
         return;
     }
 
-    let Ok((mut transform, GroundCollider(Some((ground_entity, _, _))))) = player.single_mut()
-    else {
-        carry.velocity = Vec3::ZERO;
-        *moved_since_tick = Vec3::ZERO;
+    let GroundCollider(Some((ground_entity, _, _))) = ground else {
+        *carry = GroundCarry::default();
         return;
     };
 
@@ -968,8 +965,7 @@ fn apply_ground_collider_movement(
         container,
     )) = ground_transforms.get(*ground_entity)
     else {
-        carry.velocity = Vec3::ZERO;
-        *moved_since_tick = Vec3::ZERO;
+        *carry = GroundCarry::default();
         return;
     };
 
@@ -997,7 +993,7 @@ fn apply_ground_collider_movement(
         if moved.length() < 5.0 {
             // don't add ground collider movement to external_velocity, else we bounce/slide off everything
             transform.translation = new_translation;
-            *moved_since_tick += moved;
+            carry.moved_since_tick += moved;
         } else {
             debug!("skipped");
         }
@@ -1007,8 +1003,8 @@ fn apply_ground_collider_movement(
     // over the tick's length; on any other frame it stays as it was.
     if let Ok(scene) = scenes.get(container.root) {
         if scene.last_update_frame == frame.0 && scene.last_update_dt > 0.0 {
-            carry.velocity = *moved_since_tick / scene.last_update_dt as f32;
-            *moved_since_tick = Vec3::ZERO;
+            carry.velocity = carry.moved_since_tick / scene.last_update_dt as f32;
+            carry.moved_since_tick = Vec3::ZERO;
         }
     }
 }
@@ -1588,7 +1584,6 @@ mod tests {
         app.init_resource::<FrameCount>()
             .init_resource::<EngineMovementControl>()
             .add_event::<PlayerTeleported>()
-            .insert_resource(GroundCarry { velocity: Vec3::X })
             .add_systems(PostUpdate, apply_ground_collider_movement);
         let root = app.world_mut().spawn_empty().id();
         let ground = app
@@ -1607,12 +1602,19 @@ mod tests {
             ))
             .id();
         let id = ColliderId::new(SceneEntityId::ROOT, None, 0);
-        app.world_mut().spawn((
-            PrimaryUser::default(),
-            Transform::default(),
-            GroundCollider(Some((ground, id, GlobalTransform::IDENTITY))),
-        ));
-        let carry = |app: &App| app.world().resource::<GroundCarry>().velocity;
+        let player = app
+            .world_mut()
+            .spawn((
+                PrimaryUser::default(),
+                Transform::default(),
+                GroundCollider(Some((ground, id, GlobalTransform::IDENTITY))),
+                GroundCarry {
+                    velocity: Vec3::X,
+                    ..default()
+                },
+            ))
+            .id();
+        let carry = |app: &App| app.world().get::<GroundCarry>(player).unwrap().velocity;
 
         app.update();
         assert_eq!(carry(&app), Vec3::X);

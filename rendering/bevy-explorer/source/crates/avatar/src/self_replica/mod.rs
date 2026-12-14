@@ -1416,6 +1416,7 @@ type SendingPlayer<'w, 's> = Query<
         Option<&'static HeadSync>,
         Option<&'static PointAtSync>,
         Option<&'static LocomotionSpeeds>,
+        Option<&'static GroundCarry>,
     ),
     With<PrimaryUser>,
 >;
@@ -1438,7 +1439,6 @@ fn send_to_loopback(
     mut teleports: EventReader<PlayerTeleported>,
     keys: Res<ButtonInput<KeyCode>>,
     player: SendingPlayer,
-    carry: Option<Res<GroundCarry>>,
 ) {
     // the latest teleport of the frame, as the client coalesces them
     let teleport = teleports.read().last().map(|teleport| teleport.position);
@@ -1452,7 +1452,7 @@ fn send_to_loopback(
         return;
     };
     let player = player.single().ok();
-    if let Some((transform, dynamics, scene_anim, head_sync, point_at, speeds)) = player {
+    if let Some((transform, dynamics, scene_anim, head_sync, point_at, speeds, carry)) = player {
         let (_, rotation, translation) = transform.to_scale_rotation_translation();
         let frame = PlayerFrame {
             time: time.elapsed_secs_f64(),

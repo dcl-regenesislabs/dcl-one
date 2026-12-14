@@ -80,6 +80,11 @@ export type PlaceCardProps = {
   friends?: ReactNode
   /** Grid only. Secondary actions supplied by the host. */
   actions?: ReactNode
+  /**
+   * Grid only. Keep the creator, rating and coordinates shown while hover or focus reveals the
+   * actions and JUMP IN, which open beneath them as the cover gives up their room.
+   */
+  keepDetails?: boolean
   creator?: PlaceCardCreator
   /** The word before the creator's name. */
   byLabel?: string
@@ -144,6 +149,7 @@ export function PlaceCard({
   rating,
   friends,
   actions,
+  keepDetails = false,
   creator,
   byLabel = 'By',
   jumpLabel = 'Jump in',
@@ -153,7 +159,7 @@ export function PlaceCard({
 }: PlaceCardProps) {
   // The cover is a CSS background, so it has no <img> to mark eager; a high-priority preload stands in.
   if (priority && image && !loading) preload(image, { as: 'image', fetchPriority: 'high' })
-  const gridClass = product === 'explorer' ? `${styles.card} ${styles.explorer}` : styles.card
+  const gridClass = [styles.card, product === 'explorer' && styles.explorer, keepDetails && styles.keepDetails].filter(Boolean).join(' ')
   if (loading) {
     return (
       <div className={styles.container} role="progressbar" aria-label={loadingLabel} aria-busy="true">

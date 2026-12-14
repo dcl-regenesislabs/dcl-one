@@ -242,6 +242,71 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   but reaches 120%. The compositor only upscales, so the range is 50–100%. A saved value
   between steps or outside that range moves to the nearest step in it once, when the saved
   settings are migrated, so the slider shows what is rendered.
+- **Auto Graphics lowers graphics slowly, never raises them before a boundary, and lowers
+  shadows first.** The setting is saved and off by default; what it lowers holds for the
+  session only. While it is on and no host set a
+  render scale for the run, a controller (`visuals::auto_graphics`) moves down a ladder built from
+  the player's settings: the shadows off (the sun's, and the scene lights' shadow casters:
+  `ShadowSetting::Off` sets both), then the render scale in 10% steps down to 50%, then bloom
+  off, each rung only when the player has that setting on. The order is what measured the most
+  frame time on the web in Genesis Plaza: shadows off took 7 to 9 ms, 50% render scale about
+  9 ms, bloom off about 5 ms once shadows were off, and fog, imposters, sky reflection, depth of
+  field, lens flare, avatar outline and anti-aliasing less than the run-to-run spread. Lowered
+  values are run overrides of shadows, render scale and bloom: never saved, with their settings
+  shown disabled while lowered. Each override records who set it: the controller ends only the
+  overrides it owns; a host's, the console's or a launch flag's override of the render scale,
+  shadows or bloom stops it (even at the value it applied) and stays; and an outside end of one
+  of its overrides (`/run_overrides clear`) stops it until the next boundary.
+  - It reads the frame's wall time, the CPU timers and the GPU time of the frame-time
+    breakdown. Where the GPU time is present, a descent needs its median over the reading to be
+    at least the CPU side's; where it is absent or unreliable (a browser on macOS, an adapter
+    with no GPU time) the wall time and the CPU timers decide alone, and that path is the one
+    measured to help. The breakdown's bottleneck verdict is not used: it names the frame-rate
+    cap or the present wait before it looks at the GPU time, and a GPU-bound frame shows up
+    natively as present wait.
+  - Descents are slow. A new controller (start, after a boundary, after a settings change)
+    reads nothing for 30 seconds. A descent starts when the median frame times of the last two 30 second readings are over
+    the target by 20% of it between them (one reading 20% over starts it alone, one marginal
+    reading does not), the CPU side is under 85% of the frame, the GPU time (where
+    present) is at least the CPU side. Each rung is then read over 10 seconds after a 1 second settle, and
+    the descent ends on the first rung whose frame is shorter than where the descent started
+    (by the larger of 1.5 ms and 6%). A frame near its target is not enough by itself: after a
+    descent that started just over the threshold it shows the frame eased, not that the rung
+    did it. The gain is measured across rungs because frames snap to the display's refresh, so
+    one rung alone may change nothing. Nothing
+    waits after a kept rung: its own reading counts as the one before, so the next 30 second
+    reading on it can start the next descent, about 40 seconds a rung while the frame stays
+    over the target. Since graphics are never raised, a longer wait would only keep the player
+    on a slow frame. A descent in which no rung helped stays
+    on the lowest rung and none is tried until the next boundary: a trial cannot tell a rung's
+    effect from a change of load under it, and an unclear result costs quality until the next
+    teleport rather than frame time. It returns to where it started only when it shows the
+    frame pinned at the display's refresh (below).
+  - It never raises graphics before a boundary: a frame held at its cap shows no headroom, so
+    a climb could only be tried as a visible trial. The player's graphics come back at a
+    boundary: a loading screen or teleport, leaving the world (signed out, held before it or
+    without a realm), a change of a setting the ladder is built from, the setting turned off,
+    or a host's session render scale; the given-up state is reset at the same boundaries. Walking
+    into another scene without a loading screen is not a boundary: the lowered rung and the
+    given-up state stay. The lowest rung announced stays for the session, and is cleared when
+    the setting is turned off or the ladder inputs change. An inactive viewport or an unfocused
+    window only pauses the controller: it drops the reading in progress and ends a descent on
+    the rung it started from.
+  - On the web a frame whose main schedules take longer than one refresh cannot get shorter by
+    lowering graphics, which the CPU check covers only when the CPU side is most of the frame.
+    That check has a known blind band: the CPU side counts as most of the frame from 85% of it,
+    and on the web the scene loop expands to fill about one target frame when scenes are busy,
+    so frames between roughly 1.10 and 1.18 times the target can read as CPU-bound and are not
+    acted on.
+  - Where the display's refresh is unknown (the web), a frame pinned at a common refresh
+    period and over the target, which a full descent in which no rung helped did not shorten,
+    is taken as the display's rate and becomes the effective target; a frame clearly shorter
+    than that period clears it, and it survives a boundary.
+  - The HUD shows two messages for a run of descents, not one a rung: one when a rung lower
+    than the lowest the player was told about for this ladder is kept (graphics are being
+    lowered), and one where it ended, which names what is lowered: a reading on a rung that
+    starts no descent, or the lowest rung. The same depth is not announced again after each
+    teleport.
 - **Sun shadows keep bevy's default bias.** Unity's `DepthBias` (1.75 or 1.56 texels, times
   URP's soft kernel radius 2.5) is a depth bias, not a normal bias, and carried over as bevy's
   normal bias it offset each lookup about half a metre on Low at 60 m, dropping thin and contact
@@ -875,11 +940,21 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   better than a late answer. A share of the target frame, not a fixed time, keeps the cap the same
   part of the main thread at any frame rate. See [Interaction](interaction.md#scene-raycasts).
 
-- **The player camera's look speed is the engine's own.** The three zoom levels, their orbit
-  rings, fields of view, shoulder offsets and the 0.5 s blend between them are unity-explorer's.
-  The pointer still turns the camera through this engine's sensitivity and smoothing settings, so
-  the vertical travel across an orbit and the easing of a turn differ from unity-explorer's, which
-  runs each level's axes with their own gain, acceleration and deceleration.
+- **The player camera turns at this engine's look speed, through unity-explorer's easing.** Each
+  zoom level eases its yaw and pitch as unity-explorer's axes do: the acceleration and
+  deceleration times are its own, and the speed is kept per second, so a long frame turns by the
+  motion it carried. In first person the pitch eases to 0.87 of its speed over the last tenth of
+  its range, what unity-explorer's slowdown keeps at 60 fps. unity-explorer brakes the speed once a
+  frame there, so it slows more the higher the frame rate; a fixed share slows alike at any. The
+  third-person and drone pitches do not slow: unity-explorer's slow only while a frame moves their
+  0 to 1 axis by more than Cinemachine's damping cutoff, which at 144 fps and above it never does.
+  The mouse, the gamepad stick and the camera keys turn 0.005 radians per input unit after the
+  sensitivity settings. unity-explorer's mouse gain, a tenth of a degree per unit, is not used:
+  what one unit of mouse motion is in each client (raw device counts or accelerated points,
+  physical or logical pixels, the web build's pointer-lock movement) has not been compared, so the
+  same gain may not turn the same. One Pointer sensitivity setting scales both axes, where
+  unity-explorer has a horizontal and a vertical slider. The Camera smoothing setting stays: Smoothed is unity-explorer's easing,
+  Raw turns at once and Drunk keeps its heavy filter.
 - **The camera's field of view does not widen while running.** unity-explorer adds up to 15
   degrees in first and third person while the avatar runs.
 - **The zoom levels have no gamepad D-pad or stick binding.** unity-explorer steps the level with
@@ -935,9 +1010,6 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   Ctrl+Cmd+F on macOS), always leaves fullscreen. Escape is locked whatever Cancel is bound to, so
   with Cancel moved to another key, that key, the fullscreen key or a held Escape leaves
   fullscreen. A browser that refuses the list of bound keys gets Escape alone locked.
-- **A scene that forces first person on a drone camera keeps the player's aim.** unity-explorer's
-  first-person camera then comes back with the aim it had when the player last left first person.
-  Here the camera has one aim, so first person looks along the heading and pitch the drone had.
 - **A scene camera transition takes at most 60 s.** A virtual camera's `defaultTransition` time,
   or the time its speed gives over the distance, is capped at 60 s; a time or speed of 0, a
   negative or a value that is not a finite number is instant. Unity applies neither. Without the
@@ -1052,10 +1124,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **No camera-to-player dither in photo mode.** unity-explorer keeps fading what stands between the
   camera and the avatar; here the fade showed in the photos, so the dither depth is zero while the
   mode is on and the player camera's depth comes back when it closes.
-- **The photo camera looks through the player camera's input path.** unity-explorer turns it by a
+- **The photo camera looks through the player camera's settings.** unity-explorer turns it by a
   rotation speed times the frame time, which depends on the frame rate and ignores the sensitivity
-  setting; here the pointer delta goes through the player camera's sensitivity and smoothing
-  settings, scaled by 0.17, which matches the Unity feel at 60 fps.
+  setting; here the pointer delta goes through the Pointer sensitivity and Camera smoothing
+  settings and turns at the player camera's look speed scaled by 0.17, which matches the Unity
+  feel at 60 fps. Smoothed is the light filter here, not the player camera's axis easing.
 - **The photo camera's wheel zoom is per line, and a held zoom button zooms per second.**
   unity-explorer scales the scroll delta by 50 everywhere but macOS, per frame; here a wheel line
   (16 pixels of a trackpad's scroll, on every platform including web) zooms as Unity's 60 fps frame

@@ -52,7 +52,8 @@
   .card {
     --footer-scale: min(100cqw, 358px);
     --card-height: calc(var(--cover-rest) + var(--footer-scale) * 99 / 358);
-    --cover-rest: calc(100cqw * 201 / 358);
+    /* A host may set --dcl-place-cover-ratio (height / width) for a taller or shorter cover. */
+    --cover-rest: calc(100cqw * var(--dcl-place-cover-ratio, 201 / 358));
     --cover-revealed: calc(var(--cover-rest) - var(--footer-scale) * 78 / 358);
     --cover-loading: calc(var(--cover-rest) + var(--footer-scale) * 25 / 358);
     --rest-gap: var(--dcl-space-12);
@@ -501,8 +502,56 @@
     }
   }
 
+  /* keepDetails: the card keeps its height and the cover takes what the footer leaves; the
+     actions row opens beneath the details, so the cover gives up exactly the room it takes. */
+  @media (hover: hover) {
+    .keepDetails:has(.reveal) {
+      block-size: var(--card-height);
+    }
+
+    .keepDetails:has(.reveal) .media {
+      flex: 1 1 0;
+      block-size: auto;
+      min-block-size: 0;
+    }
+
+    .keepDetails:has(.reveal) .body {
+      flex: none;
+      gap: var(--rest-gap);
+    }
+
+    .keepDetails .swap:has(.reveal) {
+      grid-template-rows: auto 0fr;
+      transition: grid-template-rows 250ms ease-out;
+    }
+
+    .keepDetails:is(:hover, :focus-within):not(:has(.nameLink:focus-visible)) .swap:has(.reveal),
+    .keepDetails:has(.reveal [aria-expanded='true']) .swap:has(.reveal) {
+      grid-template-rows: auto 1fr;
+    }
+
+    .keepDetails .meta:has(+ .reveal) {
+      grid-area: auto;
+      margin-block-end: 0;
+      opacity: 1;
+    }
+
+    .keepDetails .reveal {
+      grid-area: auto;
+      min-block-size: 0;
+      margin-block-end: 0;
+      overflow: hidden;
+      transform: none;
+    }
+
+    .keepDetails .reveal > :first-child {
+      margin-block-start: var(--action-gap);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .card:has(.reveal) {
+    .card:has(.reveal),
+    .keepDetails .swap:has(.reveal) {
       transition: none;
     }
   }

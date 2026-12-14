@@ -8,6 +8,7 @@
 // forward SystemApi results verbatim.
 
 import type {
+  AutoGraphicsNotice,
   Color3,
   CommunityVoiceStatus,
   ConnectivitySnapshot,
@@ -289,6 +290,7 @@ export type PageToScene =
   | GetInvitableCommunitiesRequest
   | InviteToCommunityRequest
   | GetCommunityDetailRequest
+  | GetCommunityPhotosRequest
   | GetCommunityNotificationsRequest
   | SetCommunityNotificationsRequest
   | GetCommunityChannelsRequest
@@ -1296,6 +1298,13 @@ export interface PlatformBanMessage {
   ban: PlatformBanNotice
 }
 
+/** What Auto Graphics lowered for the session, when it starts lowering graphics and when it stops
+ *  (scene → page). Not repeated on `hello`. */
+export interface AutoGraphicsMessage {
+  kind: 'autoGraphics'
+  notice: AutoGraphicsNotice
+}
+
 /** Check the platform ban now (a click on a ban notification). Answered by a
  *  PlatformBanCheckedMessage once the engine's check ends. */
 export interface CheckPlatformBanRequest {
@@ -2022,11 +2031,25 @@ export interface CommunityEvent {
   startsAt: number
 }
 
-/** A camera-reel photo shared in the community (Photos tab). */
-export interface CommunityPhoto {
+/** A page of the public photos taken at a community's places, newest first (page → scene → signed
+ *  POST camera-reel /api/places/images with the community's place ids). */
+export interface GetCommunityPhotosRequest {
+  kind: 'getCommunityPhotos'
   id: string
-  url: string
-  thumbnail?: string
+  offset: number
+  limit: number
+}
+
+/** The answer to GetCommunityPhotosRequest, naming the offset it is for (scene → page). */
+export interface CommunityPhotosMessage {
+  kind: 'communityPhotos'
+  id: string
+  offset: number
+  photos: GalleryPhoto[]
+  /** How many photos the community's places have in all. */
+  total: number
+  /** The read failed; `photos` is empty. */
+  failed?: boolean
 }
 
 /** Request the per-community detail when the modal opens. */
@@ -2039,7 +2062,6 @@ export interface CommunityDetailMessage {
   id: string
   places: CommunityPlace[]
   events: CommunityEvent[]
-  photos: CommunityPhoto[]
 }
 
 /** The failures of the card's Notifications toggle, each with its own text: the read of whether the
@@ -3100,6 +3122,7 @@ export type SceneToPage =
   | OutfitEquippedMessage
   | RequestFailedMessage
   | CommunityDetailMessage
+  | CommunityPhotosMessage
   | CommunityNotificationsMessage
   | CommunityInvitesMessage
   | CommunityInvitesCountMessage
@@ -3151,6 +3174,7 @@ export type SceneToPage =
   | ItemPurchaseRequestMessage
   | ShopRequestMessage
   | PlatformBanMessage
+  | AutoGraphicsMessage
   | PlatformBanCheckedMessage
   | SceneBanMessage
   | EditorSceneResultMessage

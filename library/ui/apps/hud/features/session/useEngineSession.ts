@@ -434,6 +434,28 @@ function withMemberPage<T extends CommunityMember>(prev: readonly T[], page: rea
   return [...prev, ...page.filter((m) => !held.has(m.address.toLowerCase()))]
 }
 
+/** How many photos the card's Photos tab reads at a time. */
+export const COMMUNITY_PHOTOS_PAGE = 15
+
+/** The open card's Photos tab: the public photos taken at the community's places, read so far. */
+export interface CommunityPhotos {
+  /** The community they belong to. */
+  id: string
+  photos: GalleryPhoto[]
+  /** How many photos the community's places have in all (the service's count). */
+  total: number
+  /** The first page is being read. */
+  loading: boolean
+  /** A further page is being read. */
+  loadingMore: boolean
+  /** Every page is held. */
+  done: boolean
+  /** The first page could not be read. */
+  failed: boolean
+  /** A further page could not be read. */
+  moreFailed: boolean
+}
+
 /** The open card's Announcements tab: the pages read so far, newest first. */
 export interface CommunityPosts {
   /** The community they belong to. */
@@ -558,6 +580,12 @@ export interface CommunitiesState {
   invite: (id: string, address: string) => void
   /** Lift a member's ban (the card's Banned section); the section is read again after it. */
   unban: (id: string, address: string) => void
+  /** The open card's photos, null until the card's places are read (they say where to look). */
+  photos: CommunityPhotos | null
+  /** Read the next page of photos, when the grid's end comes into view or the viewer nears it. */
+  loadMorePhotos: () => void
+  /** Read the photos again from the first page (after a failed read). */
+  retryPhotos: () => void
   /** The open card's announcements, null until its first page is asked for. */
   posts: CommunityPosts | null
   /** Read a community's first page of announcements (the card opening). */
@@ -1947,6 +1975,25 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     communityPostsRef.current = next(communityPostsRef.current)
     setCommunityPosts(communityPostsRef.current)
   }, [])
+  // The open card's photos; `communityPhotosAsked` is the offset of the page on its way (-1: none),
+  // `communityPhotosNext` the offset the next page starts at, and `communityPhotosPlaces` the place
+  // ids the photos were read for: they are read again when the card's places change.
+  const [communityPhotos, setCommunityPhotos] = useState<CommunityPhotos | null>(null)
+  const communityPhotosRef = useRef<CommunityPhotos | null>(null)
+  const communityPhotosAsked = useRef(-1)
+  const communityPhotosNext = useRef(0)
+  const communityPhotosPlaces = useRef<string | null>(null)
+  const updateCommunityPhotos = useCallback((next: (prev: CommunityPhotos | null) => CommunityPhotos | null) => {
+    communityPhotosRef.current = next(communityPhotosRef.current)
+    setCommunityPhotos(communityPhotosRef.current)
+  }, [])
+  /** The card's photos from the first page; without places there is nothing to ask for. */
+  const startCommunityPhotos = useCallback((id: string, hasPlaces: boolean) => {
+    communityPhotosNext.current = 0
+    communityPhotosAsked.current = hasPlaces ? 0 : -1
+    updateCommunityPhotos(() => ({ id, photos: [], total: 0, loading: hasPlaces, loadingMore: false, done: !hasPlaces, failed: false, moreFailed: false }))
+    if (hasPlaces) driverRef.current?.send({ kind: 'getCommunityPhotos', id, offset: 0, limit: COMMUNITY_PHOTOS_PAGE })
+  }, [updateCommunityPhotos])
   const [communitiesOpen, setCommunitiesOpen] = useState(false)
   // read by the bridge handler, which outlives each render
   const communitiesOpenRef = useRef(false)
@@ -2878,7 +2925,37 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           // only the card open now: a re-read for a card already closed must not replace its detail
           if (msg.id !== detailWanted.current) break
           setCommunityDetail(msg)
+          // the photos are those taken at the card's places: read with the first detail, and again
+          // when a later one lists other places (one linked or removed)
+          {
+            const placeIds = msg.places.map((p) => p.id).join(',')
+            if (communityPhotosPlaces.current !== placeIds) {
+              communityPhotosPlaces.current = placeIds
+              startCommunityPhotos(msg.id, placeIds !== '')
+            }
+          }
           break
+        case 'communityPhotos': {
+          const current = communityPhotosRef.current
+          // only the page asked for last, for the card open now
+          if (current == null || current.id !== msg.id || msg.offset !== communityPhotosAsked.current) break
+          communityPhotosAsked.current = -1
+          if (msg.failed === true) {
+            // a further page that failed leaves the ones held; the grid's end offers to read it again
+            updateCommunityPhotos((prev) => (prev == null ? prev : { ...prev, loading: false, loadingMore: false, failed: prev.photos.length === 0, moreFailed: prev.photos.length > 0 }))
+            break
+          }
+          communityPhotosNext.current = msg.offset + COMMUNITY_PHOTOS_PAGE
+          updateCommunityPhotos((prev) => {
+            if (prev == null) return prev
+            // a photo taken since the last page shifts the list: each is kept once
+            const photos = msg.offset === 0 ? msg.photos : [...prev.photos, ...msg.photos.filter((p) => !prev.photos.some((q) => q.id === p.id))]
+            // an empty page ends the list whatever the count says, so the end never asks forever
+            const done = msg.photos.length === 0 || communityPhotosNext.current >= msg.total
+            return { ...prev, photos, total: msg.total, loading: false, loadingMore: false, done, failed: false }
+          })
+          break
+        }
         case 'events':
         case 'eventAttending':
         case 'eventPlaces':
@@ -5059,8 +5136,24 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     if (detailWanted.current !== id) setMemberSections({})
     detailWanted.current = id
     setCommunityDetail(null) // clear stale detail while the new one loads
+    // and its photos, which wait for the card's places
+    communityPhotosPlaces.current = null
+    communityPhotosAsked.current = -1
+    updateCommunityPhotos(() => null)
     driverRef.current?.send({ kind: 'getCommunityDetail', id })
-  }, [setMemberSections])
+  }, [setMemberSections, updateCommunityPhotos])
+  const loadMoreCommunityPhotos = useCallback(() => {
+    const current = communityPhotosRef.current
+    if (current == null || current.loading || current.loadingMore || current.done || current.failed) return
+    communityPhotosAsked.current = communityPhotosNext.current
+    updateCommunityPhotos((prev) => (prev == null ? prev : { ...prev, loadingMore: true, moreFailed: false }))
+    driverRef.current?.send({ kind: 'getCommunityPhotos', id: current.id, offset: communityPhotosNext.current, limit: COMMUNITY_PHOTOS_PAGE })
+  }, [updateCommunityPhotos])
+  const retryCommunityPhotos = useCallback(() => {
+    const current = communityPhotosRef.current
+    if (current == null || current.loading) return
+    startCommunityPhotos(current.id, true)
+  }, [startCommunityPhotos])
   const playEmote = useCallback((urn: string) => {
     driverRef.current?.send({ kind: 'triggerEmote', urn })
     setEmotesOpen(false)
@@ -6392,7 +6485,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview, showOutfits,
       outfitHistory, randomizeOutfit, undoOutfit, redoOutfit
     },
-    communities: { list: communities, loaded: communitiesLoaded, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, notifications: communityNotifications, loadNotifications: loadCommunityNotifications, setNotifications: setCommunityNotificationsFor, members: communityMembers, loadMembers: loadCommunityMembers, loadMoreMembers: loadMoreCommunityMembers, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, requestsReceived, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, loadMoreMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },
+    communities: { list: communities, loaded: communitiesLoaded, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, notifications: communityNotifications, loadNotifications: loadCommunityNotifications, setNotifications: setCommunityNotificationsFor, members: communityMembers, loadMembers: loadCommunityMembers, loadMoreMembers: loadMoreCommunityMembers, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, requestsReceived, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, loadMoreMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, photos: communityPhotos, loadMorePhotos: loadMoreCommunityPhotos, retryPhotos: retryCommunityPhotos, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },
     map: mapSlice,
     minimap: minimapSlice,
     places: { open: placesOpen, toggle: togglePlaces, close: closePlaces, readSigned: readSignedPlace, worldAccess },

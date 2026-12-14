@@ -520,14 +520,17 @@ pub enum CameraShoulder {
     Left,
 }
 
+/// Radians the player camera turns per pointer unit after the pointer sensitivity setting, and
+/// per unit of camera stick or key input.
+pub const LOOK_RADIANS_PER_UNIT: f32 = 0.005;
+
 // main camera entity
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PrimaryCamera {
     // settings
     /// The player's own zoom level; a scene's override wins while it is set.
     pub level: CameraZoomLevel,
     pub shoulder: CameraShoulder,
-    pub sensitivity: f32,
     // impl details (todo: move to separate private struct)
     pub initialized: bool,
     pub yaw: f32,
@@ -590,6 +593,8 @@ pub struct CinematicSettings {
     pub pitch_range: Option<f32>,
     pub roll_range: Option<f32>,
     pub look_at_entity: Option<Entity>,
+    /// How the camera moves to this view: none is the player camera's own move, and a
+    /// transition with no mode is a cut.
     pub transition: Option<CameraTransition>,
     /// vertical fov, in radians
     pub fov: f32,
@@ -616,23 +621,6 @@ impl CameraOverride {
                 c0.origin == c1.origin
             }
             _ => false,
-        }
-    }
-}
-
-impl Default for PrimaryCamera {
-    fn default() -> Self {
-        Self {
-            sensitivity: 5.0,
-            initialized: Default::default(),
-            yaw: Default::default(),
-            pitch: Default::default(),
-            roll: Default::default(),
-            level: Default::default(),
-            shoulder: Default::default(),
-            scene_override: None,
-            scene_override_owner: None,
-            last_move: None,
         }
     }
 }

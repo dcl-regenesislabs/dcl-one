@@ -24,7 +24,10 @@ const cardAccess = {
 
 type Travel = (place: DiscoverPlace) => boolean
 
-export function PlaceCard({ place, onClick, onTravel }: { place: DiscoverPlace; onClick: () => void; onTravel?: Travel }): React.JSX.Element {
+/** `signedRow`: the row came from a signed read, so it already holds the player's votes, and a
+ *  World's access is read at once rather than when the pointer first reaches the card.
+ *  `keepDetails`: the creator, rating and coordinates stay shown while the actions are. */
+export function PlaceCard({ place, onClick, onTravel, signedRow = false, keepDetails = false }: { place: DiscoverPlace; onClick: () => void; onTravel?: Travel; signedRow?: boolean; keepDetails?: boolean }): React.JSX.Element {
   const session = useOptionalSession()
   const creator = useCreatorName(placeCreator(place))
   const card: ComponentProps<typeof SharedPlaceCard> = {
@@ -37,14 +40,15 @@ export function PlaceCard({ place, onClick, onTravel }: { place: DiscoverPlace; 
     coords: placeCoords(place),
     rating: placeRating(place),
     featured: placeIsFeatured(place),
-    players: placePlayers(place)
+    players: placePlayers(place),
+    keepDetails
   }
-  return session && onTravel ? <BrowsablePlace place={place} card={card} onTravel={onTravel} /> : <SharedPlaceCard {...card} />
+  return session && onTravel ? <BrowsablePlace place={place} card={card} onTravel={onTravel} signedRow={signedRow} /> : <SharedPlaceCard {...card} />
 }
 
-function BrowsablePlace({ place, card, onTravel }: { place: DiscoverPlace; card: ComponentProps<typeof SharedPlaceCard>; onTravel: Travel }): React.JSX.Element {
+function BrowsablePlace({ place, card, onTravel, signedRow }: { place: DiscoverPlace; card: ComponentProps<typeof SharedPlaceCard>; onTravel: Travel; signedRow: boolean }): React.JSX.Element {
   const [reached, setReached] = useState(false)
-  const actions = usePlaceActions(place, { readSigned: reached, readAccess: reached, sharedAccess: true })
+  const actions = usePlaceActions(place, { readSigned: !signedRow && reached, readAccess: signedRow || reached, sharedAccess: true })
   const { access, counts, signingIn } = actions
   const jump = () => onTravel(place)
   return (

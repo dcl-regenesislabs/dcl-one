@@ -28,7 +28,6 @@ import type {
   CommunityInvitesMessage,
   CommunityMember,
   CommunityMemberSection,
-  CommunityPhoto,
   CommunityPlace,
   CommunityPlaceOption,
   CommunityPlaceOptionsMessage,
@@ -38,11 +37,12 @@ import type {
   CommunityRequestsGroup,
   CommunitySaveResultMessage,
   DiscoverPlace,
+  GalleryPhoto,
   ManageCommunityRequestRequest
 } from '@explorer-core/engine/protocol'
 
 // Community events live on the (public) events-api, filtered by community_id. Community photos
-// are the camera-reel photos taken in the community's places (as unity-explorer's card: a signed
+// are the public camera-reel photos taken in the community's places, a page at a time (a signed
 // POST /api/places/images with the place ids). Community thumbnails are NOT
 // in the upstream list response — Unity builds them from the id against the assets CDN
 // (DecentralandUrl.CommunityThumbnail); a dcl-one deployment sends `thumbnailUrl`, which wins.
@@ -84,7 +84,7 @@ type PlaceRaw = {
   owner?: string | null
 }
 type EventRaw = { id: string; name?: string; image?: string; next_start_at?: string; start_at?: string }
-type PhotoRaw = { id: string; url?: string; thumbnailUrl?: string }
+type PhotoRaw = { id: string; url?: string; thumbnailUrl?: string; dateTime?: string; isPublic?: boolean }
 
 // Reads take the v2 endpoints, which answer with addresses instead of embedding a profile the
 // service had to resolve per row. Writes (and /places, which carries no profile) have no v2.
@@ -334,43 +334,36 @@ function placeDetail(row: PlaceRaw & Partial<DiscoverPlace>): DiscoverPlace {
   }
 }
 
-async function detail(id: string): Promise<{ places: CommunityPlace[]; events: CommunityEvent[]; photos: CommunityPhoto[] }> {
+// The place ids of the community whose card was read last, for its photos: the card asks for them
+// once its places are in.
+let cardPlaces: { id: string; placeIds: string[] } | null = null
+
+async function detail(id: string): Promise<{ places: CommunityPlace[]; events: CommunityEvent[] }> {
   const placesBase = await base('v1')
   const eventsBase = `${await serviceBase('events')}/api/events`
   // The id reaches us from the service (a uuid), but it lands in a URL — encode it so it
   // can only ever be one path segment / one query value.
   const cid = encodeURIComponent(id)
   const [placesRes, eventsRes] = await Promise.all([
-    // as unity-explorer's card: no limit, so the service's full page (100); the photos query and
-    // the PLACES tab both take every id it lists
+    // no limit, so the service's full page (100); the photos read and the PLACES tab both take
+    // every id it lists
     signed<{ results?: PlaceRaw[] }>(`${placesBase}/${cid}/places`).catch(() => undefined),
     getJson<{ data?: { events?: EventRaw[] } }>(`${eventsBase}?community_id=${cid}&list=upcoming`).catch(() => undefined)
   ])
   // As unity-explorer's card: the community's place ids, then each place from the places service
   // (title, picture, owner). The social service's own row is the fallback when that read fails.
   const placeRows = placesRes?.results ?? []
-  const [destinations, photosRes] = await Promise.all([
+  // a failed places read keeps the ids known before it
+  if (placesRes != null) cardPlaces = { id, placeIds: placeRows.map((pl) => pl.id) }
+  const destinations =
     placeRows.length > 0
-      ? serviceBase('places')
+      ? await serviceBase('places')
           .then((b) => signed<(PlaceRaw & Partial<DiscoverPlace>)[]>(`${b}/api/destinations`, 'POST', placeRows.map((pl) => pl.id)))
           .catch((e: unknown) => {
             console.error('[communities] places details failed', e)
             return undefined
           })
-      : undefined,
-    placeRows.length > 0
-      ? serviceBase('cameraReel')
-          .then((b) =>
-            signed<{ images?: PhotoRaw[] }>(`${b}/api/places/images?limit=30&offset=0`, 'POST', {
-              placesIds: placeRows.map((pl) => pl.id)
-            })
-          )
-          .catch((e: unknown) => {
-            console.error('[communities] photos failed', e)
-            return undefined
-          })
       : undefined
-  ])
   const byId = new Map((destinations ?? []).map((d) => [d.id, d]))
   const me = (getPlayer()?.userId ?? '').toLowerCase()
   const places: CommunityPlace[] = placeRows.map((row) => {
@@ -392,12 +385,28 @@ async function detail(id: string): Promise<{ places: CommunityPlace[]; events: C
     thumbnail: e.image,
     startsAt: Date.parse(e.next_start_at ?? e.start_at ?? '') || 0
   }))
-  const photos: CommunityPhoto[] = (photosRes?.images ?? []).filter((ph) => ph.url != null).map((ph) => ({
-    id: ph.id,
-    url: ph.url ?? '',
-    thumbnail: ph.thumbnailUrl ?? ph.url
-  }))
-  return { places, events, photos }
+  return { places, events }
+}
+
+// The camera reel takes at most this many place ids in one read, and answers at most this many photos.
+const PHOTO_PLACES = 100
+const PHOTOS_LIMIT = 100
+
+/** A page of the public photos taken at the community's places, newest first, as the gallery lists
+ *  a photo. `total` is the answer's `maxImages`: on this read, how many photos match. The place ids
+ *  are the ones the card's places read listed, or read alone when another community's were last. */
+async function photosPage(id: string, offset: number, limit: number): Promise<{ photos: GalleryPhoto[]; total: number }> {
+  const placeIds = (cardPlaces?.id === id ? cardPlaces.placeIds : await linkedPlaceIds(id)).slice(0, PHOTO_PLACES)
+  if (placeIds.length === 0) return { photos: [], total: 0 }
+  const from = Math.max(0, Math.floor(offset))
+  const count = Math.min(PHOTOS_LIMIT, Math.max(1, Math.floor(limit)))
+  const res = await signed<{ images?: PhotoRaw[]; maxImages?: number }>(`${await serviceBase('cameraReel')}/api/places/images?limit=${count}&offset=${from}`, 'POST', { placesIds: placeIds })
+  const images = res?.images
+  if (!Array.isArray(images)) throw new Error('photos answer has no images list')
+  const photos = images
+    .filter((i) => typeof i.url === 'string')
+    .map((i): GalleryPhoto => ({ id: i.id, url: i.url as string, thumbnailUrl: i.thumbnailUrl, dateTime: i.dateTime ?? '', isPublic: i.isPublic }))
+  return { photos, total: typeof res?.maxImages === 'number' ? res.maxImages : from + images.length }
 }
 
 // The announcements, POSTS_PAGE at a time, newest first, with their authors' names and faces. The
@@ -1185,7 +1194,15 @@ export function registerCommunities(ctx: Ctx): void {
     ctx.send({ kind: 'communityNotifications', id: msg.id, subscribed: done ? msg.subscribed : !msg.subscribed })
   })
   ctx.on('getCommunityDetail', async (msg) => {
-    const { places, events, photos } = await detail(msg.id).catch(() => ({ places: [], events: [], photos: [] }))
-    ctx.send({ kind: 'communityDetail', id: msg.id, places, events, photos })
+    const { places, events } = await detail(msg.id).catch(() => ({ places: [], events: [] }))
+    ctx.send({ kind: 'communityDetail', id: msg.id, places, events })
+  })
+  // The Photos tab, a page at a time. A failed read answers too, so the tab stops loading.
+  ctx.on('getCommunityPhotos', async (msg) => {
+    const read = await photosPage(msg.id, msg.offset, msg.limit).catch((e: unknown) => {
+      console.error('[communities] photos failed', e)
+      return undefined
+    })
+    ctx.send({ kind: 'communityPhotos', id: msg.id, offset: msg.offset, photos: read?.photos ?? [], total: read?.total ?? 0, ...(read == null ? { failed: true } : {}) })
   })
 }

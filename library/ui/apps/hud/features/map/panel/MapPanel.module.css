@@ -530,48 +530,53 @@
   right: 0;
   height: 46px;
 }
+/* Placement and size. The shared Button (navigate, navigateExit) draws the navigation looks; JUMP IN and
+   REMIND ME keep their own (unity's SemiBold 16px label). */
 .primaryButton {
   position: absolute;
   top: 0;
+  width: 210px;
+  height: 46px;
+  font-size: var(--type-16);
+}
+.navigation {
+  left: 0;
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  /* The design's buttons change colour only: no size change and no press bounce. */
+  transition:
+    background-color var(--dur-tap) linear,
+    border-color var(--dur-tap) linear,
+    color var(--dur-tap) linear;
+}
+.startNavigation {
+  font-size: var(--type-15);
+}
+.jumpIn,
+.remindLarge {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  width: 210px;
-  height: 46px;
   padding: 0;
   border: none;
   border-radius: var(--r-md);
   font-family: inherit;
-  font-size: var(--type-16);
   text-transform: uppercase;
   cursor: pointer;
-  transition: background-color var(--dur-tap) linear;
-}
-.startNavigation {
-  left: 0;
-  background: var(--map-nav-tint);
-  color: var(--brand);
-  font-weight: var(--fw-bold);
-}
-.startNavigation:hover {
-  background: var(--map-nav-hover);
-}
-.startNavigation:active {
-  background: var(--map-nav-press);
-}
-.exitNavigation {
-  left: 0;
-  border: 2px solid var(--map-live);
-  background: var(--white);
-  color: var(--map-live);
-  font-weight: var(--fw-bold);
+  transition:
+    background-color var(--dur-tap) linear,
+    border-color var(--dur-tap) linear,
+    color var(--dur-tap) linear;
 }
 .jumpIn {
   left: 220px;
   background: var(--brand);
   color: var(--text);
   font-weight: var(--fw-semibold);
+}
+.jumpIn:hover {
+  background: var(--map-jump-hover);
 }
 .jumpIn:active {
   background: var(--map-jump-press);
@@ -598,10 +603,13 @@
   background: var(--map-action);
   color: var(--map-ink);
   cursor: pointer;
-  transition: background-color var(--dur-tap) linear;
+  transition:
+    background-color var(--dur-tap) linear,
+    border-color var(--dur-tap) linear,
+    color var(--dur-tap) linear;
 }
 .action:hover {
-  background: var(--white);
+  background: var(--text);
 }
 .action:active {
   background: var(--map-action-press);
@@ -633,13 +641,13 @@
 .tabs {
   position: absolute;
   top: 211px;
-  left: 0;
-  right: 0;
+  left: -20px; /* the rules reach the card's edges, past the header's margin */
+  right: -20px;
   display: flex;
   justify-content: center;
   height: 40px;
-  border-top: 1.5px solid var(--map-rule);
-  border-bottom: 1.5px solid var(--map-rule);
+  border-top: 1px solid var(--dcl-transparencies-black-10);
+  border-bottom: 1px solid var(--dcl-transparencies-black-10);
 }
 .tab {
   position: relative;
@@ -669,17 +677,24 @@
   min-height: 0;
   overflow-y: auto;
 }
+/* Location and parcels, the description, then where the place appears, 30px apart. */
 .overview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 20px 50px;
+  gap: 30px;
+  padding: 26px 20px 50px;
+}
+.overview .label {
+  font-size: var(--type-16);
 }
 .additional {
   display: grid;
   grid-template-columns: 150px 1fr;
-  height: 70px;
-  align-content: center;
+}
+.overviewSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .label {
   margin: 0;
@@ -690,9 +705,6 @@
 }
 .labelLarge {
   font-size: var(--type-16);
-}
-.descriptionLabel {
-  margin-top: 10px;
 }
 .value {
   display: flex;
@@ -710,7 +722,7 @@
 .tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   min-height: 36px;
   margin: 0;
   padding: 0;
@@ -858,7 +870,7 @@
 }
 .eventButtons {
   display: flex;
-  gap: 6px;
+  gap: 10px;
   margin-top: 4px;
   pointer-events: auto;
 }
@@ -871,18 +883,39 @@
   height: 34px;
   padding: 0;
   border: none;
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: var(--text);
+  box-shadow: 0 0 0 1.5px var(--map-rule); /* a 1.5px outline outside the box */
   color: var(--map-ink);
   font-family: inherit;
   font-size: var(--type-14);
   font-weight: var(--fw-semibold);
   text-transform: uppercase;
   cursor: pointer;
+  transition:
+    background-color var(--dur-tap) linear,
+    box-shadow var(--dur-tap) linear,
+    color var(--dur-tap) linear;
+}
+/* A live event's card: JUMP IN in REMIND ME's place, the place's JUMP IN fill. */
+.eventJumpIn {
+  background: var(--brand);
+  box-shadow: none;
+  color: var(--text);
+  font-weight: var(--fw-bold);
+}
+.eventJumpIn:hover {
+  background: var(--map-jump-hover);
+}
+.eventJumpIn:active {
+  background: var(--map-jump-press);
 }
 .remind[aria-pressed='true'],
 .remindLarge[aria-pressed='true'] {
   color: var(--brand);
+}
+.remind[aria-pressed='true'] {
+  box-shadow: 0 0 0 1.5px var(--map-remind-on-ring);
 }
 .eventButtons .shareAnchor {
   flex: none;
@@ -895,10 +928,15 @@
   height: 34px;
   padding: 0;
   border: none;
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: var(--text);
+  box-shadow: 0 0 0 1.5px var(--map-rule);
   color: var(--map-ink);
   cursor: pointer;
+  transition:
+    background-color var(--dur-tap) linear,
+    box-shadow var(--dur-tap) linear,
+    color var(--dur-tap) linear;
 }
 .eventArrow {
   position: absolute;
@@ -999,10 +1037,14 @@
   text-decoration: underline;
   text-transform: uppercase;
 }
+/* The map is a light surface: the shared navigation buttons' snow ring would not show on it. */
 .action:focus-visible,
-.primaryButton:focus-visible,
+.navigation:focus-visible,
+.jumpIn:focus-visible,
+.remindLarge:focus-visible,
 .tab:focus-visible,
 .remind:focus-visible,
+.eventJumpIn:focus-visible,
 .eventShare:focus-visible,
 .eventOpen:focus-visible,
 .photo:focus-visible,
@@ -1015,8 +1057,12 @@
 @media (prefers-reduced-motion: reduce) {
   .slide,
   .result,
-  .primaryButton,
+  .jumpIn,
+  .remindLarge,
+  .navigation,
   .action,
+  .remind,
+  .eventShare,
   .eventRow {
     transition: none;
   }

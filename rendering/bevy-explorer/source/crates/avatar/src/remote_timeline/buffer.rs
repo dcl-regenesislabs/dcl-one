@@ -169,18 +169,22 @@ impl SampleBuffer {
         if sample.server_secs <= self.horizon {
             return Inserted::Stale;
         }
-        let entry = Entry {
+        let mut entry = Entry {
             sample,
             resolved: sample.pose.position,
         };
         let index = self
             .entries
             .partition_point(|e| e.sample.server_secs <= sample.server_secs - DUPLICATE_SECS);
-        let outcome = if self
+        let outcome = if let Some(kept) = self
             .entries
             .get(index)
-            .is_some_and(|e| e.sample.server_secs < sample.server_secs + DUPLICATE_SECS)
+            .filter(|e| e.sample.server_secs < sample.server_secs + DUPLICATE_SECS)
         {
+            // The tick stays a teleport whichever of its states says so.
+            if kept.sample.kind == SampleKind::Teleport {
+                entry.sample.kind = SampleKind::Teleport;
+            }
             self.entries[index] = entry;
             Inserted::Duplicate
         } else if index == 0 && self.entries.len() >= CAPACITY {
@@ -444,7 +448,7 @@ pub(super) mod tests {
         assert!((buffer.points()[1].yaw - 1.0).abs() < 1e-6);
     }
 
-    /// The later state of one tick replaces the earlier, whatever kind each is.
+    /// The later state of one tick replaces the earlier, a full state or a delta alike.
     #[test]
     fn a_state_of_the_same_tick_replaces_the_one_kept() {
         let mut buffer = SampleBuffer::new(Tier::Near);
@@ -461,6 +465,22 @@ pub(super) mod tests {
         );
         assert_eq!(buffer.points().len(), 1);
         assert_eq!(buffer.points()[0].position, second);
+    }
+
+    /// A teleport replaced by a later state of its tick is still a teleport: the avatar snaps to
+    /// it, however short the distance.
+    #[test]
+    fn a_teleport_keeps_its_flag_under_a_later_state_of_its_tick() {
+        let mut buffer = SampleBuffer::new(Tier::Near);
+        buffer.insert(at(0.1));
+        let landed = moving(Vec3::new(3.0, 0.0, 0.0), Vec3::X, true);
+        buffer.insert(sample(0.2, SampleKind::Teleport, landed));
+        assert_eq!(
+            buffer.insert(sample(0.2002, SampleKind::Delta, landed)),
+            Inserted::Duplicate
+        );
+        let point = buffer.points()[1];
+        assert!(point.teleport && point.snap);
     }
 
     #[test]

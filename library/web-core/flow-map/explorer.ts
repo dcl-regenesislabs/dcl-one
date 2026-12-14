@@ -1579,7 +1579,7 @@ apps/bevy-explorer/src/play and the engine crates in rendering/bevy-explorer/sou
 \u{2502}
 \u{251C}\u{2500}\u{2500} TRAVEL (Events \u{B7} Places \u{B7} Map \u{B7} photos): parcel \u{23F3} teleport \u{B7}
 \u{2502}    world \u{23F3} changeRealm \u{25B6} LOADING "TRAVELLING TO <realm>" \u{B7} no confirm step
-\u{2502}    chat world link \u{25B6} VISIT WORLD? \u{2500}[CONTINUE] \u{B7} refused \u{25B6} "Can't travel there"
+\u{2502}    chat world link \u{25B6} CHANGE REALM? \u{2500}[CONTINUE] \u{B7} refused \u{25B6} "Can't travel there"
 \u{2502}
 \u{251C}\u{2500}\u{2500} SCENE LIFECYCLE (engine)
 \u{2502}    GET /entities/active/scenes places every scene \u{B7} fallback POST

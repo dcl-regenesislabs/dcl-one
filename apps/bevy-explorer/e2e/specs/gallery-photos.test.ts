@@ -6,7 +6,7 @@
 // (library/ui/apps/hud/features/gallery) shows each photo as `Open photo`, with a `Photo options`
 // button that opens the `Photo options` menu: `Set as Public` (a toggle, `menuitemcheckbox`),
 // `Share on X`, `Copy Link`, `Download` and `Delete`; the opened photo (`Photo` dialog, PhotoDetail.tsx)
-// offers the same Share on X, Copy Link, Download and Delete, and its Close (Escape does not close it). A public photo shows in the own passport's PHOTOS tab.
+// offers the same Share on X, Copy Link, Download and Delete, and its Close (Escape closes it too). A public photo shows in the own passport's PHOTOS tab.
 //
 // | QA case            | Here                                                                       | Class   |
 // | Camera Shortcuts   | in photo mode W moves the camera, R raises and F lowers it, Q tilts it, U hides and shows the HUD | Partial |

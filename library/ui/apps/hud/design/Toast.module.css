@@ -11,3 +11,12 @@
   transform-origin: top center;
   pointer-events: none;
 }
+/* A notice at a place of its own: its centre, in canvas px from the screen's top middle. The host starts 16px
+   down and is scaled from its top middle, so the place is counted from there. */
+.placed {
+  position: absolute;
+  top: calc(var(--toast-y) - 16px);
+  left: calc(50% + var(--toast-dx, 0px));
+  width: max-content;
+  transform: translate(-50%, -50%);
+}

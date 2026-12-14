@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { GalleryPage } from '../../features/gallery/GalleryPage'
+import { reelToastPlace } from '../../features/gallery/reelActions'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { pending } from '@explorer-core/lib/analytics'
 import type { GalleryState, ProfileState, ReelPage } from '../../features/session/useEngineSession'
@@ -81,6 +82,22 @@ describe('GalleryPage', () => {
     const { container } = renderPage(g)
     expect(container.querySelector('h1')).toBeNull()
     expect(g.fetchPage).not.toHaveBeenCalled()
+  })
+
+  it("places the camera reel's notices on its header band while it is open, and not as the lobby's compact page", async () => {
+    expect(reelToastPlace()).toBeUndefined()
+    const closed = renderPage(gallery(photos, { open: false }))
+    expect(reelToastPlace()).toBeUndefined()
+    closed.unmount()
+    const open = renderPage(gallery(photos))
+    await screen.findAllByRole('button', { name: 'Open photo' })
+    expect(reelToastPlace()).toEqual({ y: 104 })
+    open.unmount()
+    expect(reelToastPlace()).toBeUndefined()
+    const compact = render(<GalleryPage gallery={gallery(photos)} profile={profile} onNavigate={vi.fn()} onJumpIn={vi.fn()} compact={{ onTravel: vi.fn() }} />)
+    await screen.findAllByRole('button', { name: 'Open photo' })
+    expect(reelToastPlace()).toBeUndefined()
+    compact.unmount()
   })
 
   it('shows the empty state when the reel is empty', async () => {

@@ -1022,6 +1022,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   unity-explorer disables. Jump In treats a photo as taken in a World when the HUD's `worldOfRealm`
   accepts its realm, so hyphenated ENS names and Worlds-server realm URLs count, where
   unity-explorer's test is `^[a-zA-Z0-9.]+\.eth$` and sends those photos to a Genesis City parcel.
+- **Where the camera reel's notices show.** Over the Gallery's header band and over the opened
+  photo, as in unity-explorer, and the opened photo's info panel opens as it was last left. Two
+  differences. A notice that is up while the info panel slides stays where it was shown;
+  unity-explorer's moves with the photo. The notices of the lobby's Gallery, of the passport's
+  Photos tab and of anything shown after the Gallery closes join the HUD's stack at the top of
+  the screen, since those surfaces have no band of their own.
 - **The third-person and drone cameras collide with scene geometry.** Each is pulled in front of
   the scene colliders on both `CL_PHYSICS` and `CL_POINTER` and of the terrain, with unity-explorer's
   camera radius, distances and easing times. The layer rule is unity-explorer's, kept so a scene

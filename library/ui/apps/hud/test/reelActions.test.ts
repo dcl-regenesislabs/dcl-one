@@ -8,7 +8,8 @@ const { native, showToast } = vi.hoisted(() => ({ native: { value: false }, show
 vi.mock('@hud-host', async (original) => ({ ...(await original<object>()), isNativeHud: () => native.value }))
 vi.mock('../design', async (original) => ({ ...(await original<object>()), showToast }))
 
-const { REEL_MESSAGES, confirmReelDelete, downloadReel, reelZipName, shareReelToX, shareToXUrl, withImageExtension } = await import('../features/gallery/reelActions')
+const { GALLERY_TOAST_PLACE, REEL_MESSAGES, confirmReelDelete, copyReelLink, downloadReel, placeReelToasts, reelToastPlace, reelZipName, shareReelToX, shareToXUrl, viewerToastPlace, withImageExtension } =
+  await import('../features/gallery/reelActions')
 const { PopupHost } = await import('../design')
 const { useOwnReelActions } = await import('../features/gallery/useOwnReelActions')
 
@@ -36,6 +37,40 @@ afterEach(() => {
 })
 
 const toasts = (): string[] => showToast.mock.calls.map((c) => c[0] as string)
+
+describe("where the camera reel's notices show", () => {
+  const placeOf = (call: number): unknown => (showToast.mock.calls[call][1] as { at?: unknown }).at
+
+  it('is the stack at the top of the screen until a surface places them', async () => {
+    copyReelLink('p1')
+    await vi.waitFor(() => expect(toasts()).toEqual([REEL_MESSAGES.linkCopied]))
+    expect(placeOf(0)).toBeUndefined()
+  })
+
+  it("is the Gallery's header band while the Gallery is the surface, and the photo once it is opened over it", async () => {
+    const leaveGallery = placeReelToasts(GALLERY_TOAST_PLACE)
+    copyReelLink('p1')
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1))
+    expect(placeOf(0)).toEqual({ y: 104 })
+    const leaveViewer = placeReelToasts(viewerToastPlace(true))
+    copyReelLink('p1')
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2))
+    expect(placeOf(1)).toEqual({ y: 44, dx: -240 })
+    leaveViewer()
+    expect(reelToastPlace()).toEqual({ y: 104 })
+    leaveGallery()
+    expect(reelToastPlace()).toBeUndefined()
+  })
+
+  it('leaving a surface under the opened photo keeps the photo as the place', () => {
+    const leaveGallery = placeReelToasts(GALLERY_TOAST_PLACE)
+    const leaveViewer = placeReelToasts(viewerToastPlace(false))
+    leaveGallery()
+    expect(reelToastPlace()).toEqual({ y: 44, dx: 0 })
+    leaveViewer()
+    expect(reelToastPlace()).toBeUndefined()
+  })
+})
 
 describe('shareReelToX', () => {
   it('opens a tab on web', () => {

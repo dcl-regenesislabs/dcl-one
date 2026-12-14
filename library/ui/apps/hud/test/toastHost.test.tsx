@@ -37,6 +37,35 @@ describe('the queue', () => {
     expect(host.children).toHaveLength(3)
   })
 
+  it('draws a placed toast at its place, out of the stack, in the same live region', () => {
+    const { container } = render(<ToastHost />)
+    act(() => {
+      showToast('stacked')
+      showToast('placed', { at: { y: 104 } })
+      showToast('shifted', { at: { y: 44, dx: -240 } })
+    })
+    expect(notices()).toEqual(['stacked', 'placed', 'shifted'])
+    const host = container.firstElementChild as HTMLElement
+    const [stacked, placed, shifted] = [...host.children] as HTMLElement[]
+    expect(stacked).toHaveAttribute('role', 'status')
+    expect(placed.style.getPropertyValue('--toast-y')).toBe('104px')
+    expect(placed.style.getPropertyValue('--toast-dx')).toBe('0px')
+    expect(within(placed).getByRole('status')).toHaveTextContent('placed')
+    expect(shifted.style.getPropertyValue('--toast-y')).toBe('44px')
+    expect(shifted.style.getPropertyValue('--toast-dx')).toBe('-240px')
+  })
+
+  it('moves a keyed toast to the place it is shown at next, and back to the stack with none', () => {
+    const { container } = render(<ToastHost />)
+    const host = (): HTMLElement => container.firstElementChild as HTMLElement
+    act(() => showToast('1 of 3', { key: 'progress', duration: null, at: { y: 104 } }))
+    expect((host().firstElementChild as HTMLElement).style.getPropertyValue('--toast-y')).toBe('104px')
+    act(() => showToast('2 of 3', { key: 'progress', duration: null }))
+    expect(host().children).toHaveLength(1)
+    expect(host().firstElementChild).toHaveAttribute('role', 'status')
+    expect(notices()).toEqual(['2 of 3'])
+  })
+
   it('draws nothing with no toast, and a toast shown before the host mounts once it does', () => {
     act(() => {
       showToast('early')

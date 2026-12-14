@@ -6,7 +6,7 @@
 // place (a progress count), and dismissToast(key) takes it down. One can stay until dismissed
 // (`duration: null`), offer one action and a Dismiss button; only those toasts take pointer input.
 
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { ControlButton } from './ControlButton'
 import { Close } from './Glyphs'
 import styles from './Toast.module.css'
@@ -33,6 +33,11 @@ export interface ToastOptions {
   dismissible?: boolean
   /** The text is still changing (a progress count): assistive tech waits for the settled text. */
   busy?: boolean
+  /**
+   * Shown over what it is about, out of the stack at the top: where the notice's centre goes, in canvas px. `y` is
+   * from the screen's top edge and `dx` from its middle (0 unset).
+   */
+  at?: { y: number; dx?: number }
 }
 
 interface ToastItem extends ToastOptions {
@@ -85,44 +90,52 @@ export function ToastHost(): React.JSX.Element {
   const list = useSyncExternalStore(subscribe, getSnapshot)
   return (
     <div className={styles.host} aria-live="polite">
-      {list.map((t) => (
-        <Toast
-          key={t.id}
-          appearance="hud"
-          placement="inline"
-          variant={t.tone === 'error' ? 'error' : 'text'}
-          duration={0}
-          icon={t.icon}
-          aria-busy={t.busy === true ? true : undefined}
-          action={
-            t.action != null || t.dismissible === true ? (
-              <>
-                {t.action != null && (
-                  <Button
-                    appearance="hud"
-                    variant="secondary"
-                    size="sm"
-                    aria-label={t.action.ariaLabel}
-                    onClick={() => {
-                      remove(t.id)
-                      t.action?.onClick()
-                    }}
-                  >
-                    {t.action.label}
-                  </Button>
-                )}
-                {t.dismissible === true && (
-                  <ControlButton size="sm" shape="circle" aria-label="Dismiss" aria-pressed={undefined} onClick={() => remove(t.id)}>
-                    <Close size={14} />
-                  </ControlButton>
-                )}
-              </>
-            ) : undefined
-          }
-        >
-          {t.content}
-        </Toast>
-      ))}
+      {list.map((t) => {
+        const toast = (
+            <Toast
+              key={t.id}
+              appearance="hud"
+              placement="inline"
+              variant={t.tone === 'error' ? 'error' : 'text'}
+              duration={0}
+              icon={t.icon}
+              aria-busy={t.busy === true ? true : undefined}
+              action={
+                t.action != null || t.dismissible === true ? (
+                  <>
+                    {t.action != null && (
+                      <Button
+                        appearance="hud"
+                        variant="secondary"
+                        size="sm"
+                        aria-label={t.action.ariaLabel}
+                        onClick={() => {
+                          remove(t.id)
+                          t.action?.onClick()
+                        }}
+                      >
+                        {t.action.label}
+                      </Button>
+                    )}
+                    {t.dismissible === true && (
+                      <ControlButton size="sm" shape="circle" aria-label="Dismiss" aria-pressed={undefined} onClick={() => remove(t.id)}>
+                        <Close size={14} />
+                      </ControlButton>
+                    )}
+                  </>
+                ) : undefined
+              }
+            >
+              {t.content}
+            </Toast>
+        )
+        if (t.at == null) return toast
+        return (
+          <div key={t.id} className={styles.placed} style={{ '--toast-y': `${t.at.y}px`, '--toast-dx': `${t.at.dx ?? 0}px` } as CSSProperties}>
+            {toast}
+          </div>
+        )
+      })}
     </div>
   )
 }

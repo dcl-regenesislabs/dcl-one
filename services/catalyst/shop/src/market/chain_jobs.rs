@@ -336,6 +336,7 @@ impl Acquisition {
 }
 
 use crate::chain_index::runtime::schedule;
+use crate::chain_index::runtime::supervisor::{self, NetworkDriver, any_cancelled};
 use schedule::Phase;
 
 /// A task in flight: the slots it runs for and, for a shared walk, the count
@@ -377,138 +378,128 @@ async fn run(
         ctx.cancel.cancelled().await;
         return Ok(());
     }
-    let supervisor = Arc::new(supervisor);
-    // Every lease is asked for at once; each acquisition's first attempt
-    // waits the projection's first-pass delay, as a leased periodic job does.
-    let start = Instant::now();
-    let mut slots: Vec<Slot> = supervisor
-        .projections
-        .iter()
-        .map(|_| Slot::new(start))
-        .collect();
-    let mut tasks: JoinSet<Done> = JoinSet::new();
-    let mut running: HashMap<tokio::task::Id, Running> = HashMap::new();
-    // Stopping is terminal: nothing is dispatched once the token fires.
-    while !ctx.cancel.is_cancelled() {
-        for i in 0..slots.len() {
-            if ctx.cancel.is_cancelled() {
-                break;
-            }
-            let projection = &supervisor.projections[i];
-            if slots[i].phase != Phase::Idle {
-                continue;
-            }
-            let now = Instant::now();
-            if slots[i]
-                .acquisition
-                .as_ref()
-                .is_some_and(|a| a.lost.is_cancelled())
-            {
-                lost_lease(
-                    projection,
-                    &mut slots[i],
-                    now,
-                    standby_wait(&leases, &projection.lease),
-                );
-            }
-            if now < slots[i].due {
-                continue;
-            }
-            if slots[i].acquisition.is_none() {
-                let slot = &mut slots[i];
-                let Some(leases) = &leases else {
-                    slot.acquisition = Some(Acquisition::new(projection, None));
-                    slot.due = now + cfgs[i].first_delay(&projection.lease);
-                    slot.line = "waiting for the first pass".into();
-                    continue;
-                };
-                let (leases, name) = (leases.clone(), projection.lease.clone());
-                let handle =
-                    tasks.spawn(async move { Done::Requested(leases.try_acquire(&name).await) });
-                running.insert(handle.id(), Running::one(i));
-                slot.phase = Phase::Requesting;
-                slot.line = "asking for the lease".into();
-                continue;
-            }
-            // Defer even a carried solo fallback before its gate, lease
-            // ownership checks or RPC preflight. Keep its budget in place.
-            if defer_for_rpc(&supervisor, i, &mut slots[i]) {
-                continue;
-            }
-            let others = companions(&supervisor, &slots, i, now);
-            if others.is_empty() {
-                dispatch_attempt(
-                    &ctx,
-                    &supervisor,
-                    i,
-                    &mut slots[i],
-                    &mut tasks,
-                    &mut running,
-                );
-            } else {
-                let mut members = vec![i];
-                members.extend(others);
-                dispatch_group(
-                    &ctx,
-                    &supervisor,
-                    members,
-                    &mut slots,
-                    &mut tasks,
-                    &mut running,
-                );
-            }
+    let stop = ctx.cancel.clone();
+    let driver = ShopDriver {
+        ctx,
+        supervisor: Arc::new(supervisor),
+        cfgs,
+        leases,
+        running: HashMap::new(),
+    };
+    supervisor::run(driver, stop).await;
+    Ok(())
+}
+
+/// Bind the shared scheduling loop to Shop's lease backend, provider
+/// cooldowns, pass factories and publication lifecycle.
+struct ShopDriver {
+    ctx: JobContext,
+    supervisor: Arc<Supervisor>,
+    cfgs: Vec<PeriodicCfg>,
+    leases: Option<Arc<dyn TakeLease>>,
+    running: HashMap<tokio::task::Id, Running>,
+}
+
+impl NetworkDriver for ShopDriver {
+    type Acquisition = Acquisition;
+    type Checkpoint = Checkpoint;
+    type Budget = Budget;
+    type Done = Done;
+
+    fn projection_count(&self) -> usize {
+        self.supervisor.projections.len()
+    }
+
+    fn lost(acquisition: &Acquisition) -> &CancellationToken {
+        &acquisition.lost
+    }
+
+    fn expire(&mut self, i: usize, slot: &mut Slot, now: Instant) {
+        let projection = &self.supervisor.projections[i];
+        lost_lease(
+            projection,
+            slot,
+            now,
+            standby_wait(&self.leases, &projection.lease),
+        );
+    }
+
+    fn dispatch(&mut self, i: usize, slots: &mut [Slot], tasks: &mut JoinSet<Done>, now: Instant) {
+        let projection = &self.supervisor.projections[i];
+        let slot = &mut slots[i];
+        if slot.acquisition.is_none() {
+            let Some(leases) = &self.leases else {
+                slot.acquisition = Some(Acquisition::new(projection, None));
+                slot.due = now + self.cfgs[i].first_delay(&projection.lease);
+                slot.line = "waiting for the first pass".into();
+                return;
+            };
+            let (leases, name) = (leases.clone(), projection.lease.clone());
+            let handle =
+                tasks.spawn(async move { Done::Requested(leases.try_acquire(&name).await) });
+            self.running.insert(handle.id(), Running::one(i));
+            slot.phase = Phase::Requesting;
+            slot.line = "asking for the lease".into();
+            return;
         }
-        ctx.progress(progress_line(&supervisor, &slots));
-        // Standing by once a request was answered without its lease and no
-        // lease is held: not while the first requests are in flight, nor
-        // right after a lease was lost.
-        let holding = slots.iter().any(|s| s.acquisition.is_some());
-        let stood_by = slots.iter().any(|s| s.stood_by);
-        ctx.set_state((!holding && stood_by).then_some(JobState::Standby));
-        let next = slots
-            .iter()
-            .filter(|s| s.phase == Phase::Idle)
-            .map(|s| s.due)
-            .min();
-        let idle_leases: Vec<CancellationToken> = slots
-            .iter()
-            .filter(|s| s.phase == Phase::Idle)
-            .filter_map(|s| s.acquisition.as_ref())
-            .map(|a| a.lost.clone())
-            .collect();
-        tokio::select! {
-            biased;
-            _ = ctx.cancel.cancelled() => break,
-            Some(done) = tasks.join_next_with_id(), if !tasks.is_empty() => {
-                settle(&ctx, &supervisor, &cfgs, &mut slots, &mut tasks, &mut running, done, &leases, false).await;
-            }
-            _ = any_cancelled(idle_leases) => {}
-            _ = sleep_until(next) => {}
+        // Defer even a carried solo fallback before its gate, lease
+        // ownership checks or RPC preflight. Keep its budget in place.
+        if defer_for_rpc(&self.supervisor, i, slot) {
+            return;
+        }
+        let others = companions(&self.supervisor, slots, i, now);
+        if others.is_empty() {
+            dispatch_attempt(
+                &self.ctx,
+                &self.supervisor,
+                i,
+                &mut slots[i],
+                tasks,
+                &mut self.running,
+            );
+        } else {
+            let mut members = vec![i];
+            members.extend(others);
+            dispatch_group(
+                &self.ctx,
+                &self.supervisor,
+                members,
+                slots,
+                tasks,
+                &mut self.running,
+            );
         }
     }
-    // Every attempt watches the process's token, and a lease request runs to
-    // its end: collect them all (a lease taken meanwhile is let go, no close
-    // starts), then let the leases go.
-    while let Some(done) = tasks.join_next_with_id().await {
+
+    fn progress(&self, slots: &[Slot], standby: bool) {
+        self.ctx.progress(progress_line(&self.supervisor, slots));
+        self.ctx.set_state(standby.then_some(JobState::Standby));
+    }
+
+    async fn settle(
+        &mut self,
+        slots: &mut [Slot],
+        tasks: &mut JoinSet<Done>,
+        done: Result<(tokio::task::Id, Done), tokio::task::JoinError>,
+        stopping: bool,
+    ) {
         settle(
-            &ctx,
-            &supervisor,
-            &cfgs,
-            &mut slots,
-            &mut tasks,
-            &mut running,
+            &self.ctx,
+            &self.supervisor,
+            &self.cfgs,
+            slots,
+            tasks,
+            &mut self.running,
             done,
-            &leases,
-            true,
+            &self.leases,
+            stopping,
         )
         .await;
     }
-    for slot in &mut slots {
-        if let Some(acquisition) = slot.acquisition.take() {
-            acquisition.release().await;
-        }
+
+    async fn release(&mut self, acquisition: Acquisition) {
+        acquisition.release().await;
     }
-    Ok(())
 }
 
 fn defer_for_rpc(supervisor: &Supervisor, i: usize, slot: &mut Slot) -> bool {
@@ -788,23 +779,6 @@ fn lost_lease(projection: &Projection, slot: &mut Slot, now: Instant, standby: D
         tracing::warn!(lease = %projection.lease, acquisition = a.number, "marketplace chain index: lease lost; standing by");
     }
     slot.line = "lease lost; standing by".into();
-}
-
-/// Resolves when any of `tokens` fires: an idle projection's lease lost
-/// wakes the supervisor, so its acquisition ends without waiting for its
-/// backoff. Pending when there are none.
-async fn any_cancelled(tokens: Vec<CancellationToken>) {
-    if tokens.is_empty() {
-        return std::future::pending().await;
-    }
-    futures::future::select_all(tokens.iter().map(|t| t.cancelled().boxed())).await;
-}
-
-async fn sleep_until(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
 }
 
 fn progress_line(supervisor: &Supervisor, slots: &[Slot]) -> String {

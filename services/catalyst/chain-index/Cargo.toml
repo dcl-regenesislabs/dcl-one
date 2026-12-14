@@ -10,6 +10,8 @@ dcl-http = { workspace = true, features = ["db"] }
 catalyst-shared = { path = "../shared" }
 chrono.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

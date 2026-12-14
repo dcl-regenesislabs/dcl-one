@@ -589,10 +589,13 @@ pub async fn retry(state: &SharedState, curator: Curator) -> Result<EventOut, Ap
         .await?;
     }
     tx.commit().await?;
-    if let Some(notice) = recorded.notice {
-        state
-            .notices
-            .send(&state.guarded, id, &curated.name, curator.signer(), notice);
+    match recorded.notice {
+        Some(notice) => {
+            state
+                .notices
+                .send(&state.guarded, id, &curated.name, curator.signer(), notice)
+        }
+        None => state.notices.sync(&state.guarded, id),
     }
     Ok(start.redacted())
 }

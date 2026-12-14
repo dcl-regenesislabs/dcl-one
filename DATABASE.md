@@ -4714,6 +4714,64 @@ the stamp index scans of `collection_events_collection_created_idx` (under
 0.03 ms); a validation's verdict an index scan of
 `collection_events_verdict_validation_idx` (0.01 ms).
 
+## Builder curation Slack threads workload
+
+The builder threads its curators' Slack notices per review in
+`builder.collection_slack_threads`
+(`services/catalyst/builder/src/curation/slack_threads.rs`,
+`curation/slack.rs`, `validator/report.rs`): one row per review thread in
+`SLACK_CURATION_CHANNEL`, with the channel id and `ts` Slack answered for
+its root and the reactions the bot set on it. A collection's current thread
+is its newest row. The object pass creates the table; no numbered step is
+needed, since no existing table changes.
+
+Writers and readers, each after the write that caused the notice commits,
+in the notice's background task, never inside a request's transaction and
+never holding a connection across a Slack call:
+
+- A notice that starts a review (a publication, each third-party batch, or
+  changes submitted on an approved collection) inserts a row after Slack
+  answers its root. Every other notice and a verdict's report read the
+  newest row (`collection_slack_threads_collection_created_idx`) and reply
+  under it; with none, a root in another channel or a root Slack says is
+  gone (the row is deleted), they post a short root and insert its row. A
+  reply Slack put in another channel than the thread's becomes the root of
+  a new row.
+- After every notice, report and reaction sync, one statement reads the
+  collection (primary key), its newest collection curation
+  (`collection_curations_collection_created_key`), for a third-party
+  collection each item's newest item curation (`items_collection_created_idx`
+  then `item_curations_item_created_key`), its newest
+  `review.automated_started` event and its newest `review.approved` event
+  (`collection_events_collection_created_idx`); the start's verdict is read
+  as "Builder review timeline workload" reads it. The reactions those call
+  for are diffed against the row's `reactions`, and the row is updated by
+  primary key only when Slack took a change.
+- Reaction syncs also follow a first review request, a retry and every item
+  curation write; a curator decision, assignment, comment, appeal and
+  validator verdict reach it through their notice or report.
+- A verdict's report reads its items' names from `builder.items` by primary
+  key in the verdict's transaction and, after commit, each picture it names
+  from the item-files tree by hash; `builder.validation_pictures` keeps those
+  bytes from the collector while the request is kept.
+- Rows die with their collection (`ON DELETE CASCADE`); the import's
+  start-over empties the table with the builder tables it truncates.
+
+Invariants:
+
+- A collection's notices, reports and syncs run one at a time in the order
+  they were sent, within one process; two replicas that notify one
+  collection at the same moment may both start a thread, and the newer row
+  is the current one.
+- `reactions` names only the emoji Slack confirmed: at most one for the
+  curator and one for the automated review (checked at no more than 8).
+- Slack never decides a write: every Slack failure is logged and leaves the
+  row as it was, or deletes it when its root is gone.
+
+Size: a few rows per collection, one per review (a publication or changes
+submitted after an approval), so at most a few thousand rows, never updated
+more than once per notice.
+
 ## Email outbox claims
 
 `social.notification_deliveries` (Social's email channel) and

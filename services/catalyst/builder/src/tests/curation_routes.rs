@@ -81,10 +81,12 @@ impl FakeSlack {
                         .fetch_optional(&pool)
                         .await
                         .unwrap();
+                        let mut seen = fake.seen.lock().unwrap();
                         if ok {
-                            fake.seen.lock().unwrap().push((body, status));
+                            seen.push((body, status));
                         }
-                        axum::Json(json!({ "ok": ok })).into_response()
+                        let ts = format!("1767225600.{:06}", seen.len());
+                        axum::Json(json!({ "ok": ok, "channel": "C0EXAMPLE1", "ts": ts })).into_response()
                     }
                 },
             ),
@@ -975,7 +977,19 @@ async fn slack_hears_of_a_decision_only_after_it_is_committed() {
     );
     n.state.notices.settled().await;
     let seen = slack.seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen[0].0["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("🎨 Review of <"),
+        "a collection with no thread gets a short root first: {seen:?}"
+    );
+    let seen = &seen[1..];
+    assert_eq!(
+        seen[0].0["thread_ts"], "1767225600.000001",
+        "the decision replies in the review's thread"
+    );
     assert_eq!(
         seen[0].1.as_deref(),
         Some("approved"),
@@ -1007,7 +1021,7 @@ async fn slack_hears_of_a_decision_only_after_it_is_committed() {
         statuses(&n.pool, Curation::Collection, id).await,
         ["rejected"]
     );
-    assert_eq!(slack.texts().len(), 1);
+    assert_eq!(slack.texts().len(), 2);
 }
 
 /// Without a Slack channel the writes answer as before and nothing is sent.
@@ -1353,7 +1367,11 @@ async fn the_chains_creator_on_the_committee_asks_for_a_review_as_its_creator() 
     assert_eq!(status, 200, "{body}");
     n.state.notices.settled().await;
     let texts = slack.texts();
-    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert_eq!(texts.len(), 2, "a short root, then the request: {texts:?}");
+    assert!(
+        texts[1].starts_with("🔁 Review requested again for "),
+        "{texts:?}"
+    );
 }
 
 /// A creator whose address the chain copy holds in another case still reads

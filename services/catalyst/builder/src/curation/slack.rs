@@ -5,23 +5,38 @@
 //! `BUILDER_URL`) and a person by a link to their page, labelled with the
 //! shortened address.
 //!
+//! Each review of a collection has a thread in the channel
+//! ([`super::slack_threads`]): a publication or changes submitted on an
+//! approved collection start one, every other notice replies in the current
+//! one, and the reactions on its first message show the review's state. A
+//! validator's verdict is reported in that thread too
+//! ([`crate::validator::report`]).
+//!
 //! A notice is a side effect of a committed write: [`Notices::send`] runs it
 //! after the transaction, in its own task, through the guarded client that
-//! follows no redirect, under [`TIMEOUT`]; a failure is logged without the
-//! token and never reaches the request. Untrusted text (a collection's name,
-//! a comment, an appeal note) is put on one line, cut and made inert
-//! ([`escape`]), so it can't mention, link or format. Without a token or a channel nothing is sent.
+//! follows no redirect, each call under [`TIMEOUT`]; a failure is logged
+//! without the token and never reaches the request. A collection's notices
+//! run one after another in the order they were sent. Untrusted text (a
+//! collection's name, a comment, an appeal note) is put on one line, cut and
+//! made inert ([`escape`]), so it can't mention, link or format. Without a
+//! token or a channel nothing is sent.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::sync::oneshot;
 use uuid::Uuid;
+
+use crate::storage::Storage;
 
 /// Slack's Web API.
 pub const API: &str = "https://slack.com/api";
-/// How long one post may take.
+/// How long one call may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// The most characters of a collection's name a notice quotes.
 pub const MAX_NAME: usize = 300;
@@ -179,7 +194,7 @@ impl Links {
 
     /// `address` as a link to its shop page (a creator) or its profile (a
     /// curator), labelled with the shortened address.
-    fn person(&self, address: &str, curator: bool) -> String {
+    pub(crate) fn person(&self, address: &str, curator: bool) -> String {
         let label = shorten(address);
         let Some(origin) = self.origin() else {
             return label;
@@ -192,7 +207,7 @@ impl Links {
         format!("<{origin}{path}{}|{label}>", address.to_ascii_lowercase())
     }
 
-    fn collection(&self, collection: Uuid, name: &str) -> String {
+    pub(crate) fn collection(&self, collection: Uuid, name: &str) -> String {
         let line = one_line(name);
         let quoted: String = if line.chars().count() > MAX_NAME {
             line.chars().take(MAX_NAME).chain(['…']).collect()
@@ -314,25 +329,49 @@ pub fn shorten(address: &str) -> String {
     format!("{head}...{tail}")
 }
 
-/// The configured channel and the notices still being sent.
-#[derive(Clone, Debug, Default)]
+/// Each collection's last queued notice: its turn and the signal it sends when done.
+type Queues = Arc<Mutex<HashMap<Uuid, (u64, oneshot::Receiver<()>)>>>;
+
+/// The configured channel, the notices still being sent and the last one
+/// sent of each collection, which the next one waits for.
+#[derive(Clone)]
 pub struct Notices {
     pub slack: Option<Slack>,
     pub links: Links,
+    pool: PgPool,
+    blobs: Arc<Storage>,
     in_flight: Arc<AtomicUsize>,
+    queues: Queues,
+    turns: Arc<AtomicU64>,
+    channel_id: Arc<Mutex<Option<String>>>,
+}
+
+impl std::fmt::Debug for Notices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Notices")
+            .field("slack", &self.slack)
+            .field("links", &self.links)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Notices {
-    pub fn new(slack: Option<Slack>, links: Links) -> Self {
+    /// `pool` holds the review threads, `blobs` the validator's pictures.
+    pub fn new(slack: Option<Slack>, links: Links, pool: PgPool, blobs: Arc<Storage>) -> Self {
         Self {
             slack,
             links,
+            pool,
+            blobs,
             in_flight: Arc::default(),
+            queues: Arc::default(),
+            turns: Arc::default(),
+            channel_id: Arc::default(),
         }
     }
 
-    /// Posts `notice` in its own task through `client`; nothing without a
-    /// channel.
+    /// Posts `notice` in the collection's review thread, in its own task
+    /// through `client`; nothing without a channel.
     pub fn send(
         &self,
         client: &dcl_http::Outbound,
@@ -341,14 +380,84 @@ impl Notices {
         actor: &str,
         notice: Notice,
     ) {
-        let Some(slack) = self.slack.clone() else {
+        let Some(bot) = self.bot(client) else {
             return;
         };
         let text = self.links.text(collection, name, actor, &notice);
-        let client = client.clone();
+        let new_review = notice.starts_review();
+        self.queue(collection, async move {
+            bot.notice(collection, &text, new_review).await
+        });
+    }
+
+    /// Sets the reactions of the collection's current review thread to its
+    /// review's state, in its own task through `client`.
+    pub fn sync(&self, client: &dcl_http::Outbound, collection: Uuid) {
+        let Some(bot) = self.bot(client) else {
+            return;
+        };
+        self.queue(collection, async move { bot.sync(collection).await });
+    }
+
+    /// Reports the validator's verdict in the collection's review thread, in
+    /// its own task through `client`.
+    pub fn report(
+        &self,
+        client: &dcl_http::Outbound,
+        collection: Uuid,
+        report: crate::validator::report::Report,
+    ) {
+        let Some(bot) = self.bot(client) else {
+            return;
+        };
+        self.queue(
+            collection,
+            async move { bot.report(collection, &report).await },
+        );
+    }
+
+    fn bot(&self, client: &dcl_http::Outbound) -> Option<Bot> {
+        Some(Bot {
+            client: client.clone(),
+            slack: self.slack.clone()?,
+            links: self.links.clone(),
+            pool: self.pool.clone(),
+            blobs: self.blobs.clone(),
+            channel_id: self.channel_id.clone(),
+        })
+    }
+
+    /// Runs `job` once the collection's previous one has finished, so a
+    /// thread's messages and reactions follow the order of the writes.
+    fn queue<F>(&self, collection: Uuid, job: F)
+    where
+        F: Future<Output = sqlx::Result<()>> + Send + 'static,
+    {
         let held = InFlight::hold(&self.in_flight);
+        let (done, waited) = oneshot::channel::<()>();
+        let turn = self.turns.fetch_add(1, Ordering::SeqCst);
+        let previous = self
+            .queues
+            .lock()
+            .expect("queues")
+            .insert(collection, (turn, waited));
+        let queues = self.queues.clone();
         tokio::spawn(async move {
-            post(&client, &slack, &text).await;
+            if let Some((_, previous)) = previous {
+                let _ = previous.await;
+            }
+            if let Err(error) = job.await {
+                tracing::warn!(%collection, %error, "a curation notice's thread could not be read or written");
+            }
+            let mut queues = queues.lock().expect("queues");
+            if queues
+                .get(&collection)
+                .is_some_and(|(last, _)| *last == turn)
+            {
+                queues.remove(&collection);
+            }
+            drop(queues);
+            drop(done);
             drop(held);
         });
     }
@@ -358,6 +467,20 @@ impl Notices {
         while self.in_flight.load(Ordering::SeqCst) > 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+}
+
+impl Notice {
+    /// Whether the notice opens a new review, which gets a thread of its own.
+    fn starts_review(&self) -> bool {
+        matches!(
+            self,
+            Notice::Published { .. }
+                | Notice::ThirdPartyPublished { .. }
+                | Notice::ReviewRequested {
+                    after_rejection: false
+                }
+        )
     }
 }
 
@@ -378,45 +501,114 @@ impl Drop for InFlight {
     }
 }
 
-async fn post(client: &dcl_http::Outbound, slack: &Slack, text: &str) {
-    let sent = client
-        .post(format!(
-            "{}/chat.postMessage",
-            slack.api.trim_end_matches('/')
-        ))
-        .header("authorization", format!("Bearer {}", slack.token))
-        .timeout(TIMEOUT)
-        .json(&json!({
-            "channel": slack.channel,
+/// What a notice's task posts with.
+pub(crate) struct Bot {
+    pub client: dcl_http::Outbound,
+    pub slack: Slack,
+    pub links: Links,
+    pub pool: PgPool,
+    pub blobs: Arc<Storage>,
+    /// The channel's id, learned from Slack's answers: the configured
+    /// channel may be a name, and Slack answers and reacts only by id.
+    pub channel_id: Arc<Mutex<Option<String>>>,
+}
+
+/// A Web API call's body: JSON, or a form for the methods that take only
+/// one (the upload's handshake).
+pub(crate) enum Body {
+    Json(Value),
+    Form(Vec<(&'static str, String)>),
+}
+
+/// Where a posted message is: its channel's id and its `ts`.
+pub(crate) struct Posted {
+    pub channel: String,
+    pub ts: String,
+}
+
+/// Slack's error codes for a message that is gone (deleted) or not in the
+/// channel named.
+pub(crate) fn missing_message(error: &str) -> bool {
+    matches!(error, "thread_not_found" | "message_not_found")
+}
+
+impl Bot {
+    /// Calls the Web API `method` with the bot's token: its answer, or the
+    /// error code (Slack's, or `http_<status>` and `request_failed`); an
+    /// error in `harmless` counts as done.
+    pub async fn call(&self, method: &str, body: Body, harmless: &[&str]) -> Result<Value, String> {
+        let request = self
+            .client
+            .post(format!("{}/{method}", self.slack.api.trim_end_matches('/')))
+            .header("authorization", format!("Bearer {}", self.slack.token))
+            .timeout(TIMEOUT);
+        let request = match body {
+            Body::Json(body) => request.json(&body),
+            Body::Form(fields) => request
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(
+                    url::form_urlencoded::Serializer::new(String::new())
+                        .extend_pairs(fields)
+                        .finish(),
+                ),
+        };
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::warn!(
+                    method,
+                    connect = error.is_connect(),
+                    timeout = error.is_timeout(),
+                    channel = %self.slack.channel,
+                    "a curation notice did not reach Slack"
+                );
+                return Err("request_failed".into());
+            }
+        };
+        let status = response.status();
+        let answer: Value = response.json().await.unwrap_or(Value::Null);
+        let error: String = answer["error"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(64)
+            .collect();
+        if harmless.contains(&error.as_str()) {
+            return Ok(answer);
+        }
+        if status.is_success() && answer["ok"].as_bool() == Some(true) {
+            return Ok(answer);
+        }
+        let error = if error.is_empty() {
+            format!("http_{}", status.as_u16())
+        } else {
+            error
+        };
+        tracing::warn!(method, %status, %error, channel = %self.slack.channel, "Slack refused a curation notice");
+        Err(error)
+    }
+
+    /// Posts `text` to the channel, in the thread of `thread` when given.
+    pub async fn post(&self, text: &str, thread: Option<&str>) -> Result<Posted, String> {
+        let mut body = json!({
+            "channel": self.slack.channel,
             "text": text,
             "unfurl_links": false,
             "unfurl_media": false,
-        }))
-        .send()
-        .await;
-    match sent {
-        Ok(response) => {
-            let status = response.status();
-            let answer: Option<serde_json::Value> = response.json().await.ok();
-            let ok = answer.as_ref().and_then(|a| a["ok"].as_bool()) == Some(true);
-            if !status.is_success() || !ok {
-                let error = answer
-                    .as_ref()
-                    .and_then(|a| a["error"].as_str())
-                    .unwrap_or_default()
-                    .chars()
-                    .take(64)
-                    .collect::<String>();
-                tracing::warn!(%status, %error, channel = %slack.channel, "Slack refused a curation notice");
-            }
+        });
+        if let Some(thread) = thread {
+            body["thread_ts"] = json!(thread);
         }
-        Err(error) => {
-            tracing::warn!(
-                connect = error.is_connect(),
-                timeout = error.is_timeout(),
-                channel = %slack.channel,
-                "a curation notice did not reach Slack"
-            );
+        let answer = self.call("chat.postMessage", Body::Json(body), &[]).await?;
+        match (answer["channel"].as_str(), answer["ts"].as_str()) {
+            (Some(channel), Some(ts)) => {
+                *self.channel_id.lock().expect("channel id") = Some(channel.to_string());
+                Ok(Posted {
+                    channel: channel.to_string(),
+                    ts: ts.to_string(),
+                })
+            }
+            _ => Err("no_ts".into()),
         }
     }
 }
@@ -555,6 +747,30 @@ mod tests {
             text.contains(&format!("|{}…>", "x".repeat(MAX_NAME))),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_publication_and_changes_after_an_approval_start_a_review_thread() {
+        for (notice, starts) in [
+            (Notice::Published { items: 1 }, true),
+            (Notice::ThirdPartyPublished { items: 1 }, true),
+            (
+                Notice::ReviewRequested {
+                    after_rejection: false,
+                },
+                true,
+            ),
+            (
+                Notice::ReviewRequested {
+                    after_rejection: true,
+                },
+                false,
+            ),
+            (Notice::Verdict { approved: true }, false),
+            (Notice::AutomatedPassed { stale: 0 }, false),
+        ] {
+            assert_eq!(notice.starts_review(), starts, "{notice:?}");
+        }
     }
 
     #[test]

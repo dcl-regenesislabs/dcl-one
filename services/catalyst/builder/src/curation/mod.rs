@@ -23,6 +23,7 @@ pub mod forum_posts;
 pub mod forum_text;
 pub mod rows;
 pub mod slack;
+pub mod slack_threads;
 pub mod transitions;
 pub mod writes;
 

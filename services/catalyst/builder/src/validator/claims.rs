@@ -168,7 +168,7 @@ impl Outcome {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum Severity {
     Error,
@@ -184,21 +184,13 @@ enum BodyShape {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Finding {
-    rule: String,
-    check: String,
-    #[allow(
-        dead_code,
-        reason = "deny_unknown_fields accepts the verdict only with it; nothing reads it"
-    )]
+pub(crate) struct Finding {
+    pub(crate) rule: String,
+    pub(crate) check: String,
     severity: Severity,
-    message: String,
+    pub(crate) message: String,
     #[serde(rename = "where")]
     location: Option<String>,
-    #[allow(
-        dead_code,
-        reason = "deny_unknown_fields accepts the verdict only with it; nothing reads it"
-    )]
     body_shape: Option<BodyShape>,
     #[allow(
         dead_code,
@@ -210,40 +202,45 @@ struct Finding {
         reason = "deny_unknown_fields accepts the verdict only with it; nothing reads it"
     )]
     limit: Option<f64>,
-    fix: Option<String>,
+    pub(crate) fix: Option<String>,
     docs: Option<String>,
+}
+
+impl Finding {
+    pub(crate) fn is_error(&self) -> bool {
+        self.severity == Severity::Error
+    }
+
+    pub(crate) fn body_shape(&self) -> Option<&'static str> {
+        self.body_shape.as_ref().map(|shape| match shape {
+            BodyShape::Male => "male",
+            BodyShape::Female => "female",
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ResultItem {
-    item_id: String,
-    content_hash: String,
+pub(crate) struct ResultItem {
+    pub(crate) item_id: String,
+    pub(crate) content_hash: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    passed: Option<bool>,
-    findings: Vec<Finding>,
-    visual_summary: Option<String>,
-    #[allow(
-        dead_code,
-        reason = "deny_unknown_fields accepts the verdict only with it; nothing reads it"
-    )]
-    unsupported: Option<bool>,
-    error: Option<String>,
+    pub(crate) passed: Option<bool>,
+    pub(crate) findings: Vec<Finding>,
+    pub(crate) visual_summary: Option<String>,
+    pub(crate) unsupported: Option<bool>,
+    pub(crate) error: Option<String>,
     #[serde(default)]
-    pictures: Vec<PictureRef>,
+    pub(crate) pictures: Vec<PictureRef>,
 }
 
 /// A picture of the item the claim stored ([`super::pictures`]), with the
 /// view it shows.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PictureRef {
-    hash: String,
-    #[allow(
-        dead_code,
-        reason = "kept on the timeline through the raw result; the node checks only its shape"
-    )]
-    view: String,
+pub(crate) struct PictureRef {
+    pub(crate) hash: String,
+    pub(crate) view: String,
 }
 
 /// The validator's verdict on a claim: builder-server's validation result
@@ -325,11 +322,13 @@ fn one_line(text: &str) -> String {
     }
 }
 
-/// What the curators are told once a verdict's transaction commits.
+/// What the curators are told once a verdict's transaction commits: the
+/// verdict's report, then the notices.
 #[derive(Default)]
 pub struct Told {
     collection: Option<Uuid>,
     name: String,
+    report: Option<super::report::Report>,
     notices: Vec<crate::curation::slack::Notice>,
 }
 
@@ -338,6 +337,9 @@ impl Told {
         let Some(collection) = self.collection else {
             return;
         };
+        if let Some(report) = self.report {
+            state.notices.report(&state.guarded, collection, report);
+        }
         for notice in self.notices {
             state
                 .notices
@@ -554,9 +556,34 @@ pub async fn settle(
         stale = %stale.join(" "),
         "builder validation verdict"
     );
+    let names: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as("SELECT id, name FROM builder.items WHERE id = ANY($1)")
+            .bind(&item_ids)
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect();
+    let report = super::report::Report {
+        validation,
+        outcome: verdict.verdict,
+        reason: verdict.reason,
+        rules_version: verdict.rules_version,
+        items: verdict
+            .items
+            .into_iter()
+            .map(|item| {
+                let name = Uuid::parse_str(&item.item_id)
+                    .ok()
+                    .and_then(|id| names.get(&id).cloned())
+                    .unwrap_or_else(|| item.item_id.clone());
+                (name, item)
+            })
+            .collect(),
+    };
     Ok(Told {
         collection: Some(collection),
         name,
+        report: Some(report),
         notices,
     })
 }

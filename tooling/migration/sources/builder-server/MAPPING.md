@@ -513,8 +513,9 @@ psql "$TARGET_DATABASE_URL" -X -f tooling/migration/sources/builder-server/start
    a `builder.collection_publications` or `builder.validation_requests` row,
    which only a builder write makes.
 4. It empties the nine tables the check reads, with
-   `builder.collection_publications`, `builder.validation_requests` and
-   the requests' `builder.validation_pictures`.
+   `builder.collection_publications`, `builder.validation_requests`, the
+   requests' `builder.validation_pictures` and the curators' Slack threads
+   (`builder.collection_slack_threads`).
 5. It deletes every row of `dcl_migration.builder_imported` and the
    `builder-server` rows of `dcl_migration.checkpoint`.
 

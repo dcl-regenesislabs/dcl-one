@@ -448,6 +448,24 @@ CREATE INDEX collection_events_automated_started_idx ON builder.collection_event
 CREATE INDEX collection_events_creator_text_idx ON builder.collection_events (actor_address, created_at)
     WHERE type IN ('review.comment', 'review.appeal_requested');
 
+CREATE TABLE builder.collection_slack_threads (
+    id uuid NOT NULL,
+    collection_id uuid NOT NULL,
+    channel_id text NOT NULL,
+    ts text NOT NULL,
+    reactions text[] NOT NULL DEFAULT '{}',
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', clock_timestamp()),
+    CONSTRAINT collection_slack_threads_pkey PRIMARY KEY (id),
+    CONSTRAINT collection_slack_threads_collection_id_fkey FOREIGN KEY (collection_id)
+        REFERENCES builder.collections (id) ON DELETE CASCADE,
+    CONSTRAINT collection_slack_threads_channel_id_check CHECK (char_length(channel_id) BETWEEN 1 AND 64),
+    CONSTRAINT collection_slack_threads_ts_check CHECK (char_length(ts) BETWEEN 1 AND 64),
+    CONSTRAINT collection_slack_threads_reactions_check CHECK (cardinality(reactions) <= 8)
+);
+
+CREATE INDEX collection_slack_threads_collection_created_idx
+    ON builder.collection_slack_threads (collection_id, created_at DESC, id DESC);
+
 CREATE UNIQUE INDEX collection_events_verdict_validation_idx
     ON builder.collection_events (collection_id, type, (payload->>'validationId'), (COALESCE(payload->>'reason', '')))
     WHERE type IN ('review.automated_passed', 'review.automated_rejected', 'review.automated_error',

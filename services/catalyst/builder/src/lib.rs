@@ -565,11 +565,16 @@ impl State {
         content_sync: Arc<crate::content::SyncStatus>,
         settings: Settings,
     ) -> anyhow::Result<Self> {
-        let notices = curation::slack::Notices::new(settings.slack.clone(), settings.links.clone());
         let blobs = blobs
             .item_files()
             .cloned()
             .context("the builder keeps its files in the blob store's item-files tree")?;
+        let notices = curation::slack::Notices::new(
+            settings.slack.clone(),
+            settings.links.clone(),
+            pool.clone(),
+            blobs.clone(),
+        );
         let mut limits = limits::Limits::default();
         limits.node_bytes = settings.unpublished_max_bytes.unwrap_or(limits.node_bytes);
         limits.node_files = settings.unpublished_max_files.unwrap_or(limits.node_files);

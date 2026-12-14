@@ -18,7 +18,8 @@
 //! settles its request and is logged; only with the review flow on does it
 //! act on the collection's curation ([`crate::review`]).
 //! The validator stores the pictures it renders of a claim's items
-//! ([`pictures`]) and its verdict names them.
+//! ([`pictures`]) and its verdict names them; a verdict from the current
+//! claim is reported in the collection's Slack review thread ([`report`]).
 //! The `builder-validation-requests` job ([`sweep`]) abandons a request
 //! after its third lapsed lease, expires one left unsettled for
 //! [`UNSETTLED_FOR`], each with a notice to the curators, deletes settled
@@ -27,6 +28,7 @@
 
 pub mod claims;
 pub mod pictures;
+pub mod report;
 
 use std::collections::HashMap;
 use std::time::Duration;

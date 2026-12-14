@@ -23,6 +23,7 @@
 
 use bevy::{
     ecs::entity::EntityHashMap,
+    math::DVec3,
     platform::collections::HashSet,
     prelude::*,
     render::primitives::{Frustum, Sphere},
@@ -421,9 +422,29 @@ pub(crate) struct RemoteTimeline {
     /// [`slide_remote_run_ons`]: what the avatar's capsule ran into along it moved it there. Zero
     /// with nothing in its way, or off a run-on.
     blocked: Vec3,
-    /// The buffer's revision whose whole run-on was swept and met nothing: it is not swept again.
-    clear_run_on: Option<u64>,
+    /// The last sweep of the run-on, which later frames of the same run-on go by.
+    swept: Option<SweptRunOn>,
 }
+
+/// What [`slide_remote_run_ons`] found when it swept an avatar's run-on.
+struct SweptRunOn {
+    /// The buffer's revision the run-on is past the newest state of.
+    revision: u64,
+    /// `None` when the whole run-on met nothing.
+    blocked: Option<BlockedRunOn>,
+}
+
+/// A run-on that meets something on its way.
+struct BlockedRunOn {
+    /// The colliders the capsule starts in, by scene: they are not in its way.
+    started_in: EntityHashMap<HashSet<ColliderId>>,
+    /// How far the run-on had run when it was last swept, and how far off its path the capsule
+    /// ended.
+    last: Option<(Vec3, Vec3)>,
+}
+
+/// A run-on that meets something is swept again once it has run this much further, m.
+const RESWEEP_DISTANCE: f32 = 0.001;
 
 impl RemoteTimeline {
     /// A new avatar's playback.
@@ -441,7 +462,7 @@ impl RemoteTimeline {
             states: StateSampler::default(),
             locomotion: None,
             blocked: Vec3::ZERO,
-            clear_run_on: None,
+            swept: None,
         }
     }
 
@@ -883,41 +904,65 @@ fn advance_remote_playheads(
 /// Moves each remote avatar's run-on past its newest state through the scenes' colliders, by
 /// the rules the local player moves by ([`slide_avatar`]): the avatar is drawn where its capsule
 /// gets to. A run-on is first swept whole. One that meets nothing is not swept again, so an
-/// avatar costs one sweep for each state it runs past; one that meets something is moved along
-/// as far as it has run, every frame. A collider the capsule starts in is not in its way: a
-/// position off the wire can be inside the floor its sender stands on.
+/// avatar costs one sweep for each state it runs past; one that meets something is swept as far
+/// as it has run, once in each frame it has run [`RESWEEP_DISTANCE`] further, so not once it has
+/// halted. A collider the capsule starts in is not in its way: a position off the wire can be
+/// inside the floor its sender stands on.
 fn slide_remote_run_ons(
     mut timelines: Query<&mut RemoteTimeline>,
     mut scenes: Query<(Entity, &mut SceneColliderData)>,
 ) {
-    for mut timeline in timelines.iter_mut() {
+    // How far off the straight run `by` from `from` the capsule ends; `None` when nothing is in
+    // its way.
+    fn slide(
+        scenes: &mut Query<(Entity, &mut SceneColliderData)>,
+        from: DVec3,
+        by: Vec3,
+        started_in: &EntityHashMap<HashSet<ColliderId>>,
+    ) -> Option<Vec3> {
+        let (end, _, sweeps) = slide_avatar(scenes, from, by.as_dvec3(), 1.0, |scene| {
+            started_in.get(&scene).into_iter().flatten().collect()
+        });
+        (sweeps > 1).then(|| (end - from).as_vec3() - by)
+    }
+    for timeline in timelines.iter_mut() {
+        let timeline = timeline.into_inner();
         timeline.blocked = Vec3::ZERO;
         let Some(run_on) = timeline.run_on() else {
             continue;
         };
         let revision = timeline.buffer.revision();
-        if timeline.clear_run_on == Some(revision) {
-            continue;
-        }
         let from = run_on.from.as_dvec3();
-        let started_in: EntityHashMap<HashSet<ColliderId>> = scenes
-            .iter_mut()
-            .filter(|(_, colliders)| colliders.reaches_avatar(from))
-            .map(|(scene, mut colliders)| (scene, colliders.avatar_overlaps(from)))
-            .filter(|(_, overlapped)| !overlapped.is_empty())
-            .collect();
-        // How far off the straight run `by` the capsule ends; `None` when nothing is in its way.
-        let mut slide = |by: Vec3| {
-            let (end, _, sweeps) = slide_avatar(&mut scenes, from, by.as_dvec3(), 1.0, |scene| {
-                started_in.get(&scene).into_iter().flatten().collect()
-            });
-            (sweeps > 1).then(|| (end - from).as_vec3() - by)
+        let swept = match &mut timeline.swept {
+            Some(swept) if swept.revision == revision => swept,
+            swept => {
+                let started_in: EntityHashMap<HashSet<ColliderId>> = scenes
+                    .iter_mut()
+                    .filter(|(_, colliders)| colliders.reaches_avatar(from))
+                    .map(|(scene, mut colliders)| (scene, colliders.avatar_overlaps(from)))
+                    .filter(|(_, overlapped)| !overlapped.is_empty())
+                    .collect();
+                let blocked = slide(&mut scenes, from, run_on.whole, &started_in)
+                    .is_some()
+                    .then_some(BlockedRunOn {
+                        started_in,
+                        last: None,
+                    });
+                swept.insert(SweptRunOn { revision, blocked })
+            }
         };
-        if slide(run_on.whole).is_none() {
-            timeline.clear_run_on = Some(revision);
+        let Some(blocked) = &mut swept.blocked else {
             continue;
+        };
+        if blocked
+            .last
+            .is_none_or(|(so_far, _)| so_far.distance(run_on.so_far) >= RESWEEP_DISTANCE)
+        {
+            let off =
+                slide(&mut scenes, from, run_on.so_far, &blocked.started_in).unwrap_or_default();
+            blocked.last = Some((run_on.so_far, off));
         }
-        timeline.blocked = slide(run_on.so_far).unwrap_or_default();
+        timeline.blocked = blocked.last.map_or(Vec3::ZERO, |(_, off)| off);
     }
 }
 

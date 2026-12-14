@@ -57,11 +57,11 @@ describe('profile passport', () => {
     expect(screen.getByRole('link', { name: /x account/i })).toHaveAttribute('href', 'https://x.com/kurd')
   })
 
-  it('shows up to three mutual friends and how many there are, on another user only', () => {
+  it('shows how many mutual friends there are and then up to three of them, on another user only', () => {
     const mutuals = ['Ana', 'Bo', 'Cy', 'Di'].map((name, i) => ({ address: `0x${i}`, name }))
     const { rerender } = render(<ProfilePassport profile={profile} mutuals={mutuals} onClose={vi.fn()} />)
     const row = screen.getByText('4 Mutual').parentElement as HTMLElement
-    expect(Array.from(row.children).map((el) => el.textContent)).toEqual(['A', 'B', 'C', '4 Mutual'])
+    expect(Array.from(row.children).map((el) => el.textContent)).toEqual(['4 Mutual', 'A', 'B', 'C'])
     rerender(<ProfilePassport profile={profile} mutuals={[]} onClose={vi.fn()} />)
     expect(screen.queryByText(/Mutual/)).toBeNull()
     rerender(<ProfilePassport profile={profile} mutuals={mutuals} isSelf onClose={vi.fn()} />)
@@ -102,11 +102,13 @@ describe('profile passport', () => {
     vi.unstubAllGlobals()
   })
 
-  it('marks an official wallet', () => {
+  it('marks an official wallet with the logo alone, named DCL Foundation', () => {
     const { rerender } = render(<ProfilePassport profile={profile} onClose={vi.fn()} />)
-    expect(screen.queryByText('DCL Foundation')).toBeNull()
+    expect(screen.queryByRole('img', { name: 'DCL Foundation' })).toBeNull()
     rerender(<ProfilePassport profile={{ ...profile, official: true }} onClose={vi.fn()} />)
-    expect(screen.getByText('DCL Foundation')).toBeInTheDocument()
+    const mark = screen.getByRole('img', { name: 'DCL Foundation' })
+    expect(mark.textContent).toBe('')
+    expect(mark.querySelector('svg')).not.toBeNull()
   })
 
   it('orders the header actions: friendship, Chat, Call, Jump to Location, the menu, Close', () => {

@@ -7,11 +7,11 @@
 
 import {
   Button,
-  CloseButton,
   CopyFeedback,
   DclLogo,
   EmptyState,
   FriendCTA,
+  GeneralCloseThick,
   GeneralExternalLink,
   GeneralLink,
   MaskIcon,
@@ -883,9 +883,8 @@ export function ProfilePassport({
               {!claimed && tag && <span className={styles.tag}>{tag}</span>}
               {claimed && <VerifiedBadge size={16} />}
               {profile.official === true && (
-                <span className={styles.official}>
+                <span className={styles.official} role="img" aria-label="DCL Foundation" title="DCL Foundation">
                   <DclLogo size={16} />
-                  DCL Foundation
                 </span>
               )}
               <CopyButton value={claimed ? base : profile.name} label="name" copied="Name copied!" />
@@ -925,7 +924,7 @@ export function ProfilePassport({
               <span className={styles.addr}>{shortWallet(profile.address)}</span>
               <CopyButton value={profile.address} label="address" copied="User ID copied!" />
             </div>
-            {!isSelf && <MutualFriends list={mutuals} size={20} className={styles.mutual} />}
+            {!isSelf && <MutualFriends list={mutuals} size={20} countFirst className={styles.mutual} />}
           </div>
           <div className={styles.headActions}>
             {/* Tips open below: the panel clips at its top edge, which a tip above these buttons would cross. */}
@@ -972,7 +971,9 @@ export function ProfilePassport({
                 )}
               </div>
             )}
-            <CloseButton variant="filled" className={styles.close} onClick={onClose} />
+            <ControlButton className={`${styles.headIconBtn} ${styles.close}`} aria-label="Close" aria-pressed={undefined} onClick={onClose}>
+              <GeneralCloseThick size={30} className={styles.closeIcon} aria-hidden="true" />
+            </ControlButton>
           </div>
         </header>
 

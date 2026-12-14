@@ -63,8 +63,15 @@
 .control {
   width: 235px;
 }
+/* The 20px control holds its cross whole: no padding to squeeze it. */
 .clear {
   flex: none;
+  padding: 0;
+}
+.clearIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* CANCEL and SAVE under a line, at the section's right edge. */

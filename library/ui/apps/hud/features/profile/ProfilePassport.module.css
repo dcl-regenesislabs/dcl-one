@@ -217,24 +217,14 @@
 .claimBtn:hover {
   filter: brightness(1.1);
 }
+/* An official wallet's mark: the logo alone, the size of the verified mark beside it. */
 .official {
   display: inline-flex;
   flex: none;
-  align-items: center;
-  gap: 2px;
-  height: 22px;
-  margin: 0 4px;
-  padding: 0 6px 0 4px;
-  border-radius: var(--r-xs);
-  background: var(--white-10);
-  color: var(--text);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  white-space: nowrap;
+  margin: 0 2px;
 }
 .mutual {
   margin-top: 6px;
-  font-size: var(--type-14);
 }
 
 .headActions {
@@ -258,13 +248,14 @@
 .headIconBtn:active:not(:disabled) {
   background: var(--black-60);
 }
-/* The shared close button, set apart from the actions and filled as they are. */
+/* Close: the same square control, set apart from the actions. Its cross is 16px across. */
 .close {
   margin-left: 10px;
-  background: var(--black-60);
 }
-.close:hover:not(:disabled) {
-  background: var(--white-3);
+.closeIcon {
+  flex: none;
+  width: 30px;
+  height: 30px;
 }
 /* --- tabs ----------------------------------------------------------------- */
 /* The shared underline strip, sized for the passport: 16px labels in 90px tabs on a

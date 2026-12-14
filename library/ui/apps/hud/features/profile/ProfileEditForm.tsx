@@ -155,7 +155,7 @@ function InfoCell({
               setCleared((n) => n + 1)
             }}
           >
-            <Close size={16} strokeWidth={3} />
+            <Close size={14} strokeWidth={3} className={styles.clearIcon} />
           </ControlButton>
         )}
       </div>
@@ -357,7 +357,7 @@ export function ProfileLinksEditor({
               disabled={saving}
               onClick={() => remove(i)}
             >
-              <Close size={16} strokeWidth={3} />
+              <Close size={14} strokeWidth={3} className={styles.clearIcon} />
             </ControlButton>
           </span>
         ))}

@@ -29,8 +29,10 @@ export interface ReelGridLayout {
   monthSpacing: number
   /** The scroller fades out over this many px at its top and bottom. */
   edgeFade?: number
-  /** Draw the scroll handle down the right edge, in place of the browser's scrollbar. */
-  scrollThumb?: boolean
+  /** Draw the scroll handle down the right edge, in place of the browser's scrollbar: the white pill, or
+   *  with `outline` the rimmed one, which `thumbClassName` places. */
+  scrollThumb?: boolean | 'outline'
+  thumbClassName?: string
 }
 
 export interface ReelGridMenu {
@@ -223,7 +225,11 @@ export function ReelGrid({
           <ReelMenu key={openPhoto.id} photo={openPhoto} anchor={menuFor.anchor} trigger={menuFor.trigger} openedWith={menuFor.openedWith} menu={menu} onClose={() => setMenuFor(null)} />
         )}
       </div>
-      {layout.scrollThumb && <ScrollThumb target={scrollRef} tone="solid" className={styles.thumb} />}
+      {layout.scrollThumb === 'outline' ? (
+        <ScrollThumb target={scrollRef} className={layout.thumbClassName} />
+      ) : (
+        layout.scrollThumb && <ScrollThumb target={scrollRef} tone="solid" className={styles.thumb} />
+      )}
     </div>
   )
 }

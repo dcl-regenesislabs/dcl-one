@@ -1127,6 +1127,15 @@ class DevTest(unittest.TestCase):
         offline = dev.runtime_env({**self.config, 'profile': 'offline', 'collections_index': True})
         self.assertNotIn('MARKETPLACE_COLLECTIONS_INDEX_OWNS', offline)
 
+    def test_the_registry_index_runs_only_when_the_stack_asks_for_it(self):
+        for profile in ('mirror', 'testnet'):
+            self.assertNotIn('MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED',
+                             dev.runtime_env({**self.config, 'profile': profile}))
+            env = dev.runtime_env({**self.config, 'profile': profile, 'registry_index': True})
+            self.assertEqual(env['MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED'], 'true')
+        offline = dev.runtime_env({**self.config, 'profile': 'offline', 'registry_index': True})
+        self.assertNotIn('MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED', offline)
+
     def test_the_base_wearables_are_read_once_from_the_node_after_listing_them_at_the_sync_peer(self):
         requests = []
 

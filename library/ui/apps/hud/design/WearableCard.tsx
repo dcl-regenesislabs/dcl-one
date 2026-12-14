@@ -9,12 +9,12 @@ import { rarityTile } from './rarityArt'
 
 export type Rarity = WearableCardRarity
 
-export function WearableCard(props: Omit<WearableCardProps, 'art' | 'labels'>): React.JSX.Element {
+export function WearableCard(props: Omit<WearableCardProps, 'art'>): React.JSX.Element {
   return (
     <SharedWearableCard
       {...props}
       art={{ tile: rarityTile(props.rarity), flap, ring, hoverPanel }}
-      labels={{ incompatible: 'Not compatible with equipped body shape.' }}
+      labels={{ incompatible: 'Not compatible with equipped body shape.', ...props.labels }}
     />
   )
 }

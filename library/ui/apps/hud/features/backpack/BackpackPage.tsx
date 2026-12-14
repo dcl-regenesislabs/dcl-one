@@ -615,7 +615,7 @@ export function BackpackPage({
           sections={BACKPACK_TABS}
           activeId={tab}
           onSelect={(id) => {
-            if (id !== tab) switchTab(id as BackpackTab)
+            if (id !== tab && (id === 'wearables' || id === 'emotes')) switchTab(id)
           }}
           controls={{
             filters: (
@@ -747,8 +747,10 @@ export function BackpackPage({
                 </div>
                 <div className={styles.gridArea} role="region" aria-label="Catalog" aria-busy={catalogBusy}>
                   {!backpack.failed && <div className={styles.breadcrumb}>
-                    {/* the design draws All as the breadcrumb's light root, never orange; the category and the search term are */}
-                    <Chip label="All" icon={<MaskIcon src={allIcon} size={32} />} onClick={() => { pick('all'); setQuery('') }} />
+                    {/* All is pressed while it is the filter, but the design draws it as the breadcrumb's light root, never orange */}
+                    <span className={styles.crumbRoot}>
+                      <Chip label="All" icon={<MaskIcon src={allIcon} size={32} />} selected={cat === 'all' && query === ''} onClick={() => { pick('all'); setQuery('') }} />
+                    </span>
                     {cat !== 'all' && (
                       <>
                         <span className={styles.crumbArrow} aria-hidden="true"><MaskIcon src={arrowLeftIcon} size={15} /></span>

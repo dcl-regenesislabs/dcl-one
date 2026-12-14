@@ -35,6 +35,12 @@ describe('body shape', () => {
     expect(screen.getByText('Not compatible with equipped body shape.')).toBeInTheDocument()
   })
 
+  it('a caller can replace the card text, the incompatible line included', () => {
+    render(<WearableCard name="Beard" incompatible labels={{ incompatible: 'Does not fit.' }} />)
+    expect(screen.getByText('Does not fit.')).toBeInTheDocument()
+    expect(screen.queryByText('Not compatible with equipped body shape.')).toBeNull()
+  })
+
   it('the backpack marks items that do not fit the current body shape', () => {
     const s = fakeSession()
     const backpack = {

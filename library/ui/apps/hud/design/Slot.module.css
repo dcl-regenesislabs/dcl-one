@@ -127,9 +127,10 @@
   transition: opacity var(--dur-tap) linear;
 }
 
-/* Shown while the slot is hovered or anything in it has the keyboard's focus. */
+/* Shown while the slot is hovered or anything in it has the keyboard's focus; a mouse click's focus does not keep
+   it after the pointer leaves. */
 .root:hover .unequip,
-.root:focus-within .unequip {
+.root:has(:focus-visible) .unequip {
   opacity: 1;
   pointer-events: auto;
 }

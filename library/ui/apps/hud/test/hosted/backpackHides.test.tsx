@@ -49,3 +49,14 @@ describe('backpack hides', () => {
     expect(label.nextElementSibling).toHaveTextContent(/^Hair$/)
   })
 })
+
+describe('backpack breadcrumb', () => {
+  it('All reads as pressed while it is the filter, and not once a category is picked', async () => {
+    renderBackpack()
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Hair' }))
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})

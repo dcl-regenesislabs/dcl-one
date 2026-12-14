@@ -351,6 +351,14 @@
   height: 42px;
   margin-bottom: 42px;
 }
+/* All keeps the light root's look while it is pressed: the shared Chip would draw a pressed chip orange. */
+.crumbRoot {
+  display: contents;
+}
+.crumbRoot > span {
+  background: var(--dcl-neutrals-snow);
+  color: var(--dcl-neutrals-shadow);
+}
 .crumbArrow {
   display: flex;
   align-items: center;
@@ -971,8 +979,7 @@
   z-index: 5;
 }
 
-/* Empty results: centred over the grid and detail area. */
-/* centred between the grid's left edge and the card's right edge (1004px on the page) */
+/* Empty results: centred between the grid's left edge and the card's right edge (1004px on the page). */
 .emptyState {
   position: absolute;
   left: 0;
@@ -980,14 +987,13 @@
   width: 1004px;
   --es-pad: 0;
 }
-/* 30px between the art and the text, as the design spaces them */
+/* The design's 30px between the art and the text: these 14px, the empty state's 4px under its icon and its 12px gap. */
 .emptyArt {
   display: block;
   margin-bottom: 14px;
 }
-/* The modal's card has no detail column: it ends 628px past the grid's left edge. */
-/* the modal's card is 984px wide: the empty state is centred in the 620px between the grid's left edge and the
-   card's right edge, 10px clear of each */
+/* The modal's card has no detail column: the empty state is centred in the 620px between the grid's left edge and
+   the card's right edge, 10px clear of each. */
 .inModal .emptyState {
   left: 10px;
   width: 600px;

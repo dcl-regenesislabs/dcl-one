@@ -36,6 +36,7 @@ describe("/blog/preview", () => {
   describe.each([
     ["the draft is found", VALID, () => json({ items: [DRAFT], total: 1 }), 200, "ok"],
     ["the link misses its token", "contentful_id=draft-post&contentful_env=master", () => json({ items: [] }), 400, "invalid-link"],
+    ["the environment is malformed", VALID.replace("master", ".."), () => json({ items: [] }), 400, "invalid-link"],
     ["the token is refused", VALID, () => json({}, 401), 401, "denied"],
     ["no draft has that slug", VALID, () => json({ items: [], total: 0 }), 404, "not-found"],
     ["the preview API fails", VALID, () => json({}, 500), 503, "unavailable"],

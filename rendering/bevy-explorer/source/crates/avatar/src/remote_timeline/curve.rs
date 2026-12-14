@@ -40,7 +40,7 @@ const EXTRAPOLATE_REACH_SECS: f64 = 0.2;
 /// second, 63 ms after the correction. Doubled while the path is at rest: 5% in 0.15 s, at most
 /// 11.6 times its size a second.
 const OFFSET_RATE: f64 = 15.8;
-/// A body is braking when the newest pair lost more than this much horizontal speed, m/s. A
+/// A body is braking when the newest pair lost more than this much speed, m/s. A
 /// smaller loss is a turn's slowdown or a sent speed's rounding.
 const BRAKING_SPEED_LOSS: f32 = 0.5;
 /// A braking pair's deceleration points back along the course within 30°, as the cosine: a turn
@@ -602,12 +602,11 @@ fn hermite(chord: f64, m0: f64, m1: f64, u: f64) -> (f64, f64) {
 /// (a slope or a lift under it: see [`Point::full_velocity`]).
 ///
 /// A player can turn, stop or jump again at any instant, so the path only ever shortens that
-/// line, and only where the newest regular pair shows the body slowing down:
-/// - braking (it lost more than [`BRAKING_SPEED_LOSS`] of horizontal speed to a deceleration
-///   straight back along its course): it keeps slowing at the pair's rate, under the same fade,
-///   and halts at zero instead of turning back;
-/// - rising (both points airborne, rising and slowing): it slows at the pair's rate, under the
-///   same fade, and holds its height there, at or under the apex.
+/// line, and only where the newest regular pair shows the body braking: it lost more than
+/// [`BRAKING_SPEED_LOSS`] of speed to a deceleration straight back along its course. It then
+/// keeps slowing at the pair's rate, under the same fade, and halts at zero instead of turning
+/// back. The rule is one for every direction: a rise straight up slows to its apex by it, and a
+/// jump on the run, which slows across its course, runs on along its velocity.
 fn extrapolate(points: &[Point], t: f64, reach: f64) -> CurvePose {
     let n = points.len() - 1;
     let last = &points[n];
@@ -619,25 +618,18 @@ fn extrapolate(points: &[Point], t: f64, reach: f64) -> CurvePose {
         }
         _ => Vec3::ZERO,
     };
-    if last.grounded && !last.full_velocity {
-        velocity.y = 0.0;
-    }
+    velocity = run_velocity(last, velocity);
     let ahead = t - last.s;
-    let (braking, rising) =
-        regular_last_pair(points).map_or((0.0, 0.0), |(previous, current, span)| {
-            (
-                braking_rate(previous, current, span),
-                rise_rate(previous, current, span),
-            )
-        });
+    let braking = last_regular(points).zip(regular_last_pair(points)).map_or(
+        0.0,
+        |((a, b), (previous, current, span))| {
+            braking_rate(run_velocity(a, previous), run_velocity(b, current), span)
+        },
+    );
     let (travel, speed) = braked_travel(ahead, braking, reach);
-    let (rise, rise_speed) = braked_travel(ahead, rising, reach);
-    let (travel, rise) = (travel as f32, rise as f32);
-    let position = last.position + horizontal(velocity) * travel + Vec3::Y * velocity.y * rise;
-    let velocity = horizontal(velocity) * speed as f32 + Vec3::Y * velocity.y * rise_speed as f32;
     CurvePose {
-        position,
-        velocity,
+        position: last.position + velocity * travel as f32,
+        velocity: velocity * speed as f32,
         yaw: wrap_angle(last.yaw),
         extrapolating: true,
     }
@@ -686,10 +678,19 @@ fn horizontal(velocity: Vec3) -> Vec3 {
     Vec3::new(velocity.x, 0.0, velocity.z)
 }
 
+/// The velocity a body at `point` runs on at, of the `velocity` it was sent: across the ground
+/// alone while it is on the ground, unless its velocity is how the body moves.
+fn run_velocity(point: &Point, velocity: Vec3) -> Vec3 {
+    if point.grounded && !point.full_velocity {
+        horizontal(velocity)
+    } else {
+        velocity
+    }
+}
+
 /// How fast a braking pair slows past its end, as a share of the newest speed per second: the
 /// pair's deceleration along the newest course over that speed. Zero unless it is braking.
 fn braking_rate(previous: Vec3, current: Vec3, span: f32) -> f64 {
-    let (previous, current) = (horizontal(previous), horizontal(current));
     let speed = current.length();
     if speed == 0.0 || speed >= previous.length() - BRAKING_SPEED_LOSS {
         return 0.0;
@@ -728,17 +729,6 @@ fn braked_travel(ahead: f64, rate: f64, reach: f64) -> (f64, f64) {
         0.0
     };
     (travel - rate * moment, speed)
-}
-
-/// How fast a rise slows past its end, as a share of the newest vertical speed per second: the
-/// pair's deceleration, both points rising. Zero otherwise.
-fn rise_rate(previous: Vec3, current: Vec3, span: f32) -> f64 {
-    let accel = (current.y - previous.y) / span;
-    if current.y > 0.0 && accel < 0.0 {
-        f64::from(-accel / current.y)
-    } else {
-        0.0
-    }
 }
 
 /// A path's run-on past its newest point, for its caller to move the avatar's capsule along
@@ -1856,10 +1846,18 @@ mod tests {
 
     /// A jump from the floor at 0 sampled every 100 ms up to `last`·0.1 s.
     fn jump(last: usize) -> SampleBuffer {
-        let mut samples = vec![(0.0, moving(Vec3::ZERO, Vec3::X * LAUNCH.x, true))];
+        jump_at(LAUNCH, last)
+    }
+
+    /// The same jump made on the spot.
+    const STRAIGHT_UP: Vec3 = Vec3::new(0.0, JUMP_SPEED, 0.0);
+
+    /// [`jump`] taking off at `launch`.
+    fn jump_at(launch: Vec3, last: usize) -> SampleBuffer {
+        let mut samples = vec![(0.0, moving(Vec3::ZERO, Vec3::X * launch.x, true))];
         for k in 1..=last {
             let s = 0.1 * k as f64;
-            let (position, velocity) = ballistic(s, Vec3::ZERO, LAUNCH);
+            let (position, velocity) = ballistic(s, Vec3::ZERO, launch);
             samples.push((s, airborne(position, velocity, 1)));
         }
         buffer_of(samples)
@@ -1874,12 +1872,12 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_rise_slows_to_its_apex_and_holds_it() {
-        // The jump's rise stalled after the sample at 0.3 s, rising at 2.9 m/s, 145 ms under its
-        // apex.
-        let buffer = jump(3);
+    fn a_stalled_rise_straight_up_slows_to_its_apex_and_holds_it() {
+        // A jump on the spot whose rise stalled after the sample at 0.3 s, rising at 2.9 m/s,
+        // 145 ms under its apex: it slows straight back along its course, so it is braking.
+        let buffer = jump_at(STRAIGHT_UP, 3);
         let apex = JUMP_SPEED * JUMP_SPEED / (2.0 * -GRAVITY);
-        let truth = |t: f64| ballistic(t, Vec3::ZERO, LAUNCH).0.y;
+        let truth = |t: f64| ballistic(t, Vec3::ZERO, STRAIGHT_UP).0.y;
         let mut previous = f32::MIN;
         for t in millis(0.3, 1.5) {
             let y = pose_at(&buffer, t, EdgeMode::default()).position.y;
@@ -1910,19 +1908,33 @@ mod tests {
         }
     }
 
+    /// A jump on the run slows across its course, not back along it: its stalled rise runs on
+    /// along its velocity like any other run-on, over its apex.
     #[test]
-    fn a_double_jump_at_the_apex_of_a_stalled_rise_is_not_drawn_under_the_newest_sample() {
-        // The rise of `a_stalled_rise_slows_to_its_apex_and_holds_it`, whose player jumps again
-        // at the apex.
+    fn a_stalled_rise_on_the_run_runs_on_along_its_velocity() {
         let buffer = jump(3);
         let last = *buffer.points().last().unwrap();
+        for t in millis(0.3, 1.5) {
+            let pose = pose_at(&buffer, t, EdgeMode::default());
+            let travel = first_order_travel(t - last.s);
+            let straight = last.position + last.velocity.unwrap() * travel;
+            assert!((pose.position - straight).length() < 1e-4, "t {t}");
+        }
+    }
+
+    #[test]
+    fn a_double_jump_at_the_apex_of_a_stalled_rise_is_not_drawn_under_the_newest_sample() {
+        // The rise of `a_stalled_rise_straight_up_slows_to_its_apex_and_holds_it`, whose player
+        // jumps again at the apex.
+        let buffer = jump_at(STRAIGHT_UP, 3);
+        let last = *buffer.points().last().unwrap();
         let at_apex = 0.3 + f64::from(last.velocity.unwrap().y / -GRAVITY);
-        let (apex, _) = ballistic(at_apex, Vec3::ZERO, LAUNCH);
+        let (apex, _) = ballistic(at_apex, Vec3::ZERO, STRAIGHT_UP);
         let truth = |t: f64| {
             if t < at_apex {
-                ballistic(t, Vec3::ZERO, LAUNCH).0.y
+                ballistic(t, Vec3::ZERO, STRAIGHT_UP).0.y
             } else {
-                ballistic(t - at_apex, apex, LAUNCH).0.y
+                ballistic(t - at_apex, apex, STRAIGHT_UP).0.y
             }
         };
         for t in millis(0.3, 1.0) {

@@ -17008,7 +17008,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/Slot.module.css",
-      "sha256": "6cc378f34eb573b4072cb7eae6b078a08c61c91ca6f9a38d5960af138a961e7d"
+      "sha256": "9132fbc33ebd6ebdf8a61c54412789a7b939bca8a88d25bd9438798e36fcc04f"
     },
     {
       "path": "library/ui/apps/hud/design/Slot.tsx",
@@ -17044,7 +17044,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/WearableCard.tsx",
-      "sha256": "16586796068087e4c0c09d7b3e04d92d63e17a44f527d5344aa340a45d567788"
+      "sha256": "8b5f069bda58c28830ead468859b8166637ab113f775573f2648dddbcb5a8530"
     },
     {
       "path": "library/ui/apps/hud/design/icons.tsx",
@@ -17076,11 +17076,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.module.css",
-      "sha256": "024ef971dcf1cbbdc991310a1476fbe156e9978f86f939ea176ddac0421afba5"
+      "sha256": "1728b9c09d6356f0596f2dab0652e6733412a7dba506e8668d9fd9ee80d30efd"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
-      "sha256": "7221464865988c40781ab442c6b187e725947a840ebb2ad557fa4089c5fa8dcb"
+      "sha256": "f3a3e7441d0e3c9a89d6e9c9d91a4feb3f043c822bd402772942c079d3ee10e2"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/OutfitSlotCard.tsx",
@@ -18740,7 +18740,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/backpackHides.test.tsx",
-      "sha256": "a68bdb88ba4b2f3aa486f0edbefa69a152e2929ef65511db8469976f84808410"
+      "sha256": "89fdcf75ce80fa286e11583406a0f7b2c925fe5587d3a9e2efcfc629f9067fad"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/backpackHints.test.tsx",
@@ -18788,7 +18788,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/bodyShape.test.tsx",
-      "sha256": "dcd025e31f4800821b840f7e4b330fae4ec8970c88974299d3c1e477c3901985"
+      "sha256": "32919cf481f28346eb81e94f14606167837467de5a4fcace2d2ccdc3c54d2afb"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/bridgeReadiness.test.ts",

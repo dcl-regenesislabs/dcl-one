@@ -173,12 +173,19 @@ function DownloadActions({
 type StoreBadgeProps = {
   appearance?: DownloadAppearance
   badge: 'app_store' | 'google_play'
+  label?: string
   href: string
   onClick?: Click
 }
 
 /** The phone's store download, as a new-tab link across its column: "Download on" and the store's mark. */
-function StoreBadge({ badge, href, onClick, appearance = 'default' }: StoreBadgeProps) {
+function StoreBadge({
+  badge,
+  href,
+  onClick,
+  appearance = 'default',
+  label = 'Download on'
+}: StoreBadgeProps) {
   const googlePlay = badge === 'google_play'
   return (
     <ButtonDownload
@@ -189,7 +196,7 @@ function StoreBadge({ badge, href, onClick, appearance = 'default' }: StoreBadge
       target="_blank"
       onClick={onClick}
       platform={googlePlay ? 'google-play' : 'apple'}
-      label="Download on"
+      label={label}
       platformLabel={googlePlay ? 'Google Play' : 'App Store'}
     />
   )

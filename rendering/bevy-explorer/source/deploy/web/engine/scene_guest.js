@@ -29,6 +29,11 @@ const MAX_GUEST_MEMORY_PAGES = MAX_GUEST_MEMORY_BYTES / 65536;
 // what a guest may hand the host to compile, as the native host has it
 const MAX_JIT_MODULE_BYTES = 4 * 1024 * 1024;
 const MAX_JIT_MODULES = 1024;
+// what a guest has had compiled stays for the scene's life: the bytes it may hand over in all
+const MAX_JIT_BYTES = 256 * 1024 * 1024;
+
+// calls whose answer the guest has not taken; a guest with this many is ended
+const MAX_OPEN_CALLS = 16384;
 
 // Where a module's memory section (id 5) starts, or -1 for a module without one.
 function memorySection(bytes) {
@@ -98,6 +103,16 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   // calls in flight: handle -> a promise that settles once its event is queued
   const pending = new Map();
   const cancelled = new Set();
+  // calls whose last answer the guest has not taken
+  const open = new Set();
+  const openCall = () => {
+    if (open.size >= MAX_OPEN_CALLS) {
+      throw new GuestFatal(`the scene has ${MAX_OPEN_CALLS} calls whose answers it has not taken`);
+    }
+    const handle = ++lastHandle;
+    open.add(handle);
+    return handle;
+  };
   // streams that have not ended: handle -> the op's stream, which a cancel stops
   const streams = new Map();
   // what a waiting guest is woken by: an event, or a call settling
@@ -122,7 +137,7 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   };
 
   const start = (call) => {
-    const handle = ++lastHandle;
+    const handle = openCall();
     const queued = call
       .then(
         (payload) => ({ handle, kind: EVENT_RESULT, payload }),
@@ -131,6 +146,7 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
       .then((event) => {
         pending.delete(handle);
         if (!cancelled.delete(handle)) events.push(event);
+        else open.delete(handle);
         wake();
       });
     pending.set(handle, queued);
@@ -141,7 +157,7 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   // it settled as the call comes back: what the page said while the scene was busy is then read
   // in one tick, not one message a tick.
   const settled = (payload) => {
-    const handle = ++lastHandle;
+    const handle = openCall();
     events.push({ handle, kind: EVENT_RESULT, payload });
     return handle;
   };
@@ -149,7 +165,7 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   // The op can hear an event while the guest is still in the call that made the stream, so each
   // is queued once the guest is off the stack, as a result is.
   const startStream = (method, request) => {
-    const handle = ++lastHandle;
+    const handle = openCall();
     const stream = ops.op_guest_stream(handle, method, request, (kind, payload) => {
       Promise.resolve().then(() => {
         if (!streams.has(handle)) return;
@@ -282,11 +298,14 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
           for (let at = events.length - 1; at >= 0; at--) {
             if (events[at].handle === handle) events.splice(at, 1);
           }
+          open.delete(handle);
           return;
         }
         const queued = events.findIndex((event) => event.handle === handle);
-        if (queued >= 0) events.splice(queued, 1);
-        else if (pending.has(handle)) cancelled.add(handle);
+        if (queued >= 0) {
+          events.splice(queued, 1);
+          open.delete(handle);
+        } else if (pending.has(handle)) cancelled.add(handle);
       },
       crdt_send: (ptr, len) => {
         firstMessage();
@@ -309,6 +328,7 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
         if (!event || event.payload.length > cap >>> 0) return -1;
         view(ptr, event.payload.length).set(event.payload);
         events.shift();
+        if (event.kind !== EVENT_ITEM) open.delete(event.handle);
         return event.payload.length;
       },
       log: (level, ptr, len) => {
@@ -333,6 +353,8 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   let guest;
   let jitEnv;
   let jitModules = 0;
+  let jitBytes = 0;
+  let jitBudgetSpent = false;
   if (source !== undefined) {
     const text = encoder.encode(source);
     imports.dcl_engine = {
@@ -345,7 +367,19 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
       },
       jit_compile: (ptr, len) => {
         try {
-          if (len >>> 0 > MAX_JIT_MODULE_BYTES || jitModules >= MAX_JIT_MODULES) return -1;
+          if (len >>> 0 > MAX_JIT_MODULE_BYTES || jitModules >= MAX_JIT_MODULES) {
+            return -1;
+          }
+          if (jitBytes + (len >>> 0) > MAX_JIT_BYTES) {
+            if (!jitBudgetSpent) {
+              jitBudgetSpent = true;
+              console.warn(
+                `the scene's guest has handed over ${MAX_JIT_BYTES} bytes to compile: what it asks for next stays interpreted`,
+              );
+            }
+            return -1;
+          }
+          jitBytes += len >>> 0;
           if (!jitEnv) {
             const table = guest.__indirect_function_table;
             if (!(table instanceof WebAssembly.Table)) return -1;

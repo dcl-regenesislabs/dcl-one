@@ -1,12 +1,5 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ComponentType,
-  type KeyboardEvent,
-  type ReactNode
-} from 'react'
+import { useId, useState, type ComponentType, type ReactNode } from 'react'
+import { LanguageDropdown } from '../../../components/LanguageDropdown/LanguageDropdown'
 import {
   ChevronDown as GeneralDownArrow,
   Discord,
@@ -18,12 +11,12 @@ import {
   YouTube
 } from './DownloadSuccessSocialIcons'
 import wordmark from '../assets/dcl_name.svg'
-import flagCn from '../assets/flags/1f1e8-1f1f3.svg'
-import flagEs from '../assets/flags/1f1ea-1f1f8.svg'
-import flagFr from '../assets/flags/1f1eb-1f1f7.svg'
-import flagGb from '../assets/flags/1f1ec-1f1e7.svg'
-import flagJp from '../assets/flags/1f1ef-1f1f5.svg'
-import flagKr from '../assets/flags/1f1f0-1f1f7.svg'
+import flagCn from '../../../assets/flags/1f1e8-1f1f3.svg'
+import flagEs from '../../../assets/flags/1f1ea-1f1f8.svg'
+import flagFr from '../../../assets/flags/1f1eb-1f1f7.svg'
+import flagGb from '../../../assets/flags/1f1ec-1f1e7.svg'
+import flagJp from '../../../assets/flags/1f1ef-1f1f5.svg'
+import flagKr from '../../../assets/flags/1f1f0-1f1f7.svg'
 import styles from './DownloadSuccessFooter.module.css'
 
 type FooterLink = { label: ReactNode; href: string; external?: boolean }
@@ -39,8 +32,6 @@ type DownloadSuccessFooterProps = {
   menuLabel: ReactNode
   columns: readonly FooterColumn[]
   language: {
-    /** Names the list of languages. */
-    listLabel: string
     /** Names the trigger with the current language, e.g. "Change language: English". */
     triggerLabel: (current: string) => string
     locales: readonly FooterLocale[]
@@ -55,7 +46,7 @@ type DownloadSuccessFooterProps = {
   onSocialClick?: (platform: string) => void
 }
 
-// The flags source Sites shows for its six languages (twemoji, vendored under assets/flags).
+// The flags source Sites shows for its six languages (twemoji, vendored under library/ui/assets/flags).
 const FLAGS: Record<string, string> = {
   en: flagGb,
   es: flagEs,
@@ -116,7 +107,7 @@ function Newsletter({ newsletter }: { newsletter: DownloadSuccessFooterProps['ne
       <p className={styles.newsletterTitle}>{newsletter.title}</p>
       <iframe
         className={styles.embed}
-        title="Newsletter subscription"
+        title={typeof newsletter.title === 'string' ? newsletter.title : 'Newsletter subscription'}
         src={newsletter.src}
         scrolling="no"
       />
@@ -124,137 +115,14 @@ function Newsletter({ newsletter }: { newsletter: DownloadSuccessFooterProps['ne
   )
 }
 
-/** Listbox switcher: opening focuses the selected option, arrows/Home/End move (one tab stop),
-    Enter/Space pick, Escape or picking closes and returns focus to the trigger, Tab closes. */
 function LanguageSwitcher({ language }: { language: DownloadSuccessFooterProps['language'] }) {
-  const { locales, current, onChange } = language
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
-  const root = useRef<HTMLDivElement | null>(null)
-  const trigger = useRef<HTMLButtonElement | null>(null)
-  const options = useRef<(HTMLButtonElement | null)[]>([])
-  const selected = locales.find((locale) => locale.code === current) ?? {
-    code: current,
-    label: current
-  }
-
-  const close = (restoreFocus: boolean) => {
-    setOpen(false)
-    if (restoreFocus) trigger.current?.focus()
-  }
-
-  const openList = () => {
-    setActive(
-      Math.max(
-        0,
-        locales.findIndex((locale) => locale.code === current)
-      )
-    )
-    setOpen(true)
-  }
-
-  useEffect(() => {
-    if (open) options.current[active]?.focus()
-  }, [open, active])
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') close(true)
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const last = locales.length - 1
-    const move: Record<string, number> = {
-      ArrowDown: active >= last ? 0 : active + 1,
-      ArrowUp: active <= 0 ? last : active - 1,
-      Home: 0,
-      End: last
-    }
-    if (event.key in move) {
-      event.preventDefault()
-      setActive(move[event.key]!)
-    } else if (event.key === 'Tab') {
-      close(false)
-    }
-  }
-
   return (
-    <div className={styles.language} ref={root}>
-      <button
-        ref={trigger}
-        type="button"
-        className={styles.languageTrigger}
-        aria-label={language.triggerLabel(selected.label)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? close(false) : openList())}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            openList()
-          }
-        }}
-      >
-        {FLAGS[selected.code] ? (
-          <img className={styles.flag} src={FLAGS[selected.code]} alt="" width={16} height={16} />
-        ) : null}
-        {selected.label}
-        <GeneralDownArrow
-          width={20}
-          height={20}
-          aria-hidden="true"
-          className={open ? styles.chevronOpen : styles.chevron}
-        />
-      </button>
-      {open ? (
-        <div
-          className={styles.languageList}
-          role="listbox"
-          aria-label={language.listLabel}
-          onKeyDown={onListKey}
-        >
-          {locales.map((locale, index) => (
-            <button
-              key={locale.code}
-              ref={(element) => {
-                options.current[index] = element
-              }}
-              type="button"
-              role="option"
-              tabIndex={index === active ? 0 : -1}
-              aria-selected={locale.code === current}
-              className={styles.languageOption}
-              onClick={() => {
-                close(true)
-                if (locale.code !== current) onChange(locale.code)
-              }}
-            >
-              {FLAGS[locale.code] ? (
-                <img
-                  className={styles.flag}
-                  src={FLAGS[locale.code]}
-                  alt=""
-                  width={16}
-                  height={16}
-                />
-              ) : null}
-              {locale.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+    <LanguageDropdown
+      languages={language.locales.map((locale) => ({ ...locale, flag: FLAGS[locale.code] }))}
+      value={language.current}
+      label={language.triggerLabel}
+      onChange={language.onChange}
+    />
   )
 }
 

@@ -7,7 +7,18 @@
    The flap's 45px corner, the shine's conic stops, the 2.5px shine and the 1.429px face border keep
    the design's sizes; they have no tokens. */
 @layer dcl.components {
+  /* What a catalogue card with a note grows by while it is hovered (see .note): the info's space/8 gap, the note 4px
+     under the creator (space/4 less that gap), its body/xs line and the room under it, which reaches 6px over the 40px
+     actions (they rise 14px above the 26px row they cover, less the info's 8px gap). A host that keeps the room, so a
+     row does not grow under the pointer, reads --shop-card-note-growth; it is on the root because a cell cannot read
+     its card's properties. */
+  :root {
+    --shop-card-note-growth: calc(var(--dcl-space-4) + 1.43 * var(--dcl-font-size-body-xs) + 40px - 26px - var(--dcl-space-8) + 6px);
+  }
+
   .card {
+    /* The room under the note: the growth less the note's 4px and its line. */
+    --shop-card-note-after: calc(var(--shop-card-note-growth) - var(--dcl-space-4) - 1.43 * var(--dcl-font-size-body-xs));
     --shop-card-rarity: var(--dcl-neutrals-gray);
     --shop-card-rarity-light: var(--dcl-neutrals-gray);
 
@@ -189,6 +200,14 @@
     height: 45.12px;
     padding: var(--dcl-space-4) 0 0 var(--dcl-space-4);
     color: var(--dcl-text-primary);
+    transition: opacity 0.15s ease;
+  }
+
+  /* Artwork that covers the whole thumbnail while it shows (a LAND card's drone shot, an earlier sibling carrying
+     data-covers-flap) takes the flap away meanwhile. */
+  [data-covers-flap] ~ .flap {
+    opacity: 0;
+    transition: opacity 0.22s ease;
   }
 
   .flapShape {
@@ -258,6 +277,40 @@
     z-index: 3;
     bottom: 6px;
     left: 6px;
+  }
+
+  /* The ribbon: the flap's shape turned to the thumbnail's bottom right, on Primary Dark 2 (white reads at
+     5.3:1 on it), its words one to a line along the diagonal. The 56px corner has no token. */
+  .ribbon {
+    position: absolute;
+    z-index: 3;
+    right: 0;
+    bottom: 0;
+    width: 56px;
+    height: 56px;
+    color: var(--dcl-neutrals-white);
+    pointer-events: none;
+  }
+
+  .ribbon > .flapShape {
+    transform: rotate(180deg);
+  }
+
+  .ribbon .flapSolid {
+    fill: var(--dcl-primary-primary-dark-2);
+  }
+
+  .ribbonText {
+    position: absolute;
+    top: 70%;
+    left: 70%;
+    width: min-content;
+    transform: translate(-50%, -50%) rotate(-45deg);
+    font-size: var(--dcl-font-size-caption);
+    font-weight: 600;
+    line-height: 1.1;
+    text-align: center;
+    text-transform: uppercase;
   }
 
   /* It fills a card stretched to its grid row, so a row of cards ends level. */
@@ -619,7 +672,7 @@
 
     .catalogue.hasActions[data-note]:is(:hover, :has(:focus-visible)) .note {
       display: flex;
-      margin-block: calc(var(--dcl-space-4) - var(--dcl-space-8)) calc(40px - 26px - var(--dcl-space-8) + 6px);
+      margin-block: calc(var(--dcl-space-4) - var(--dcl-space-8)) var(--shop-card-note-after);
     }
 
     .catalogue.hasActions[data-note]:is(:hover, :has(:focus-visible)) .creator {
@@ -715,6 +768,138 @@
     .catalogue:hover:not(.selected, :has(:focus-visible))::after {
       opacity: 0;
     }
+  }
+
+  /* The tile variant (a profile's item grids): a short card, the name and the rarity label under the
+     thumbnail. One with a price or actions lifts on hover or keyboard focus: it grows by a tenth from its
+     top edge, over the cards around it, and a dark panel inside the ring holds the price and the 40px
+     actions under the card. The panel hangs below the card, so the grid keeps its rows; the frame adds up
+     its fixed rooms, 32px for the price line and 48px for the actions. The ring sits 6px off the card,
+     3px wide, over a ruby and lavender glow, and takes in the panel only while the card is lifted. The
+     panel answers the pointer while it shows, so its actions can be reached from the card. The 20px label
+     height, the 3px ring, the glow and the 100ms lift have no tokens. */
+  .tile {
+    --shop-card-price-room: 0px;
+    --shop-card-actions-room: 0px;
+    --shop-card-panel: calc(var(--shop-card-price-room) + var(--shop-card-actions-room));
+
+    transform-origin: 50% 0;
+    transition: transform 100ms linear;
+  }
+
+  .tile.priced {
+    --shop-card-price-room: 32px;
+  }
+
+  .tile.hasActions {
+    --shop-card-actions-room: 48px;
+  }
+
+  .tile::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -6px -6px calc(-6px - var(--shop-card-panel));
+    border-radius: calc(var(--dcl-radius-lg) + 6px);
+    background: color-mix(in srgb, var(--dcl-brand-purple-dark) 35%, var(--dcl-neutrals-black));
+    box-shadow:
+      0 -2px 12px color-mix(in srgb, var(--dcl-brand-ruby) 60%, transparent),
+      0 2px 12px color-mix(in srgb, var(--dcl-brand-lavender) 60%, transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .tile::after {
+    inset: -6px;
+    padding: 3px;
+    border-radius: calc(var(--dcl-radius-lg) + 6px);
+    transition: none;
+  }
+
+  .tile .info {
+    gap: var(--dcl-space-4);
+    min-height: 0;
+    padding: var(--dcl-space-8) var(--dcl-space-8) var(--dcl-space-12);
+  }
+
+  .tile .rarity {
+    display: inline-flex;
+    box-sizing: border-box;
+    align-items: center;
+    height: 20px;
+    padding: 0 var(--dcl-space-4);
+    background: color-mix(in srgb, var(--shop-card-rarity) 10%, transparent);
+  }
+
+  /* The label stays: the actions have the panel, not its row. */
+  .tile.hasActions:is(:hover, :has(:focus-visible)) .meta {
+    opacity: 1;
+  }
+
+  .panel {
+    position: absolute;
+    z-index: 2;
+    top: 100%;
+    right: 0;
+    left: 0;
+    display: flex;
+    box-sizing: border-box;
+    flex-direction: column;
+    gap: var(--dcl-space-8);
+    padding: 0 var(--dcl-space-8) var(--dcl-space-8);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .tile .price {
+    height: 24px;
+    font-size: var(--dcl-font-size-heading-4);
+    line-height: 24px;
+  }
+
+  .tile .price > span {
+    gap: var(--dcl-space-8);
+  }
+
+  .tile .price svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* In the panel's flow; the panel shows and hides them. The first action takes the row's spare width. */
+  .tile .actions {
+    position: static;
+    opacity: 1;
+    pointer-events: inherit;
+  }
+
+  .tile .actions > * {
+    flex: none;
+  }
+
+  .tile .actions > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tile.lifts:is(:hover, :has(:focus-visible)) {
+    z-index: 2;
+    transform: scale(1.1);
+  }
+
+  .tile.lifts:is(:hover, :has(:focus-visible))::before,
+  .tile.lifts:is(:hover, :has(:focus-visible)) .panel {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .tile.lifts:is(:hover, :has(:focus-visible))::after {
+    inset: -6px -6px calc(-6px - var(--shop-card-panel));
+  }
+
+  /* A tile with nothing to show does not answer the pointer; keyboard focus and selection still ring it. */
+  .tile:not(.lifts):hover:not(.selected, :has(:focus-visible))::after {
+    opacity: 0;
   }
 
   /* Forced colours drop the ring (a masked background), so keyboard focus gets an outline. */
@@ -813,6 +998,21 @@
     }
   }
 
+  /* A skeleton for cards with a note keeps the note's room wherever the note shows at rest (no hover, or a phone):
+     its line in body/xs and the info's 8px gap, over the 112px info (114px on a phone, where the note takes two lines). Where the card can be hovered, the note waits
+     for hover and the rail's cell keeps that room instead. */
+  @media (hover: none), (max-width: 720px) {
+    .skeletonCatalogue[data-note] .skeletonInfo {
+      flex-basis: calc(112px + var(--dcl-space-8) + 1.43 * var(--dcl-font-size-body-xs));
+    }
+  }
+
+  @media (max-width: 720px) {
+    .skeletonCatalogue[data-note] .skeletonInfo {
+      flex-basis: calc(114px + var(--dcl-space-8) + 2 * 1.43 * var(--dcl-font-size-body-xs));
+    }
+  }
+
   @keyframes shop-card-sweep {
     from {
       background-position-x: 100%;
@@ -830,6 +1030,7 @@
     }
 
     .card::after,
+    .tile,
     .catalogue .actions,
     .catalogue .creator,
     .catalogue .meta {

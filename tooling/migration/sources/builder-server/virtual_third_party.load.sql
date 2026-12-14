@@ -16,7 +16,7 @@ WITH refreshed AS (
   RETURNING v.id, pg_temp.builder_virtual_third_party_fingerprint(v) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'virtual_third_party', id, fingerprint FROM refreshed
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;
 
 WITH inserted AS (
   INSERT INTO builder.virtual_third_parties AS v (id, managers, raw_metadata, is_programmatic, created_at, updated_at)

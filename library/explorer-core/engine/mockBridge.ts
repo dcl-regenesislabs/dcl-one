@@ -5,6 +5,7 @@
 
 import {
   bridgeChannelName,
+  COMMUNITY_MEMBERS_PAGE,
   type ActiveCommunityVoiceChat,
   type AppNotification,
   type Badge,
@@ -217,11 +218,24 @@ const mockMemberChanges = new Map<string, Map<string, string | null>>()
 // The Members tab's other sections, by community: join requests received, invites sent and bans.
 const mockPerson = (n: number, name: string): CommunityRequestMember => ({ address: `0x${(0xa0 + n).toString(16).padStart(40, '0')}`, name, role: 'none', requestId: `rq-${n}` })
 const mockSections: Record<CommunityMemberSection, Map<string, CommunityRequestMember[]>> = {
-  requests: new Map([['c8', [mockPerson(1, 'Fenix#a1b2'), mockPerson(2, 'Moonwalker'), mockPerson(3, 'Gaia#77fe')]]]),
+  requests: new Map([
+    ['c8', [mockPerson(1, 'Fenix#a1b2'), mockPerson(2, 'Moonwalker'), mockPerson(3, 'Gaia#77fe')]],
+    ['c5', [mockPerson(7, 'Nova#5e1f')]]
+  ]),
   invites: new Map([['c8', [mockPerson(4, 'Orbit'), mockPerson(5, 'Lumen#0c3d')]]]),
   banned: new Map([['c8', [{ ...mockPerson(6, 'Troll#dead'), requestId: '' }]]])
 }
 const mockSection = (section: CommunityMemberSection, id: string): CommunityRequestMember[] => mockSections[section].get(id) ?? []
+// A section read again after a change: every row, replacing the card's list.
+const mockSectionReread = (section: CommunityMemberSection, id: string): SceneToPage => ({
+  kind: 'communityMemberSection',
+  id,
+  section,
+  page: 1,
+  members: mockSection(section, id),
+  total: mockSection(section, id).length,
+  whole: true
+})
 
 // The communities whose notifications the mock user turned off.
 const mockOptedOut = new Set<string>()
@@ -230,7 +244,7 @@ const mockCommunities: Community[] = [
   { id: 'c2', name: 'Chiri Storytelling', description: "This space brings to life Chiri's adventures. Gathering cozy Social Gamers, Creators, Digi Fashion lovers, Virtual Citizens & more!", thumbnail: '', membersCount: 374, role: 'none', ownerName: 'Chiri', privacy: 'private' },
   { id: 'c3', name: 'VTATV', description: 'Virtual television and live shows broadcast from inside Decentraland.', thumbnail: '', membersCount: 186, role: 'none', ownerName: 'VTATV', pendingInviteId: 'inv-c3' },
   { id: 'c4', name: 'ABC Decentraland', description: 'Adventures and education for newcomers to the metaverse.', thumbnail: '', membersCount: 436, role: 'none', ownerName: 'BillyTeacoin' },
-  { id: 'c5', name: 'Toxic Events', description: 'The wildest parties and events in DCL.', thumbnail: '', membersCount: 601, role: 'member', ownerName: 'ToxicWaifu' },
+  { id: 'c5', name: 'Toxic Events', description: 'The wildest parties and events in DCL.', thumbnail: '', membersCount: 601, role: 'moderator', ownerName: 'ToxicWaifu', privacy: 'private' },
   { id: 'c6', name: 'Last Slice Creators', description: 'A community of pizza-loving 3D creators.', thumbnail: '', membersCount: 164, role: 'none', ownerName: 'Lastraum', privacy: 'private', pendingInviteId: 'inv-c6' },
   { id: 'c7', name: 'SheFi', description: 'Empowering women in web3 and DeFi.', thumbnail: '', membersCount: 310, role: 'none', ownerName: 'msjoedor' },
   { id: 'c8', name: 'Community Building DCL', description: 'Helping communities grow in Decentraland.', thumbnail: '', membersCount: 639, role: 'owner', ownerName: 'TheCryptKeeper', privacy: 'private' },
@@ -435,6 +449,8 @@ const mockSettings: Setting[] = [
   level('Shadows Distance', 'graphics', 100, 100, 10),
   choice('Play current scene streams only', 'graphics', ON_OFF, 0),
   choice('Jiggle Bones', 'graphics', ON_OFF, 1),
+  // The engine names this category 'Performance' (capitalised), which the Settings tab opened by the Auto Graphics message matches exactly.
+  choice('Auto Graphics', 'Performance', ON_OFF, 0),
   level('Master Volume', 'audio', 100),
   { ...level('Scene Volume', 'audio', 100), description: 'The volume of music and sound effects played by scenes in the world.' },
   { ...level('System Volume', 'audio', 100), description: 'The volume of interface sounds: menu buttons, chat pings and call alerts.' },
@@ -743,6 +759,35 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   const communityChannels = (): CommunityChannel[] =>
     emptyAccount ? [] :
     mockCommunities.filter((c) => c.role === 'owner' || c.role === 'moderator' || c.role === 'member').map((c) => ({ id: c.id, name: c.name, thumbnail: c.thumbnail ?? '', role: c.role }))
+  // A community's members: the named ones, then enough more for the card's list to have pages. Some
+  // carry what a member's row does: the user's friendship with them, and a chosen name colour.
+  const MOCK_MEMBER_NAMES = [...memberNames, ...Array.from({ length: 31 }, (_, i) => `Member${i + 15}`)]
+  const mockMembers = (id: string): CommunityMember[] =>
+    MOCK_MEMBER_NAMES.map((name, i): CommunityMember | null => {
+      const changed = mockMemberChanges.get(id)
+      const base = i === 0 ? 'owner' : i < 3 ? 'moderator' : 'member'
+      // a transfer hands the owner's role over: the old owner (the first row) becomes a moderator
+      const handedOver = i === 0 && [...(changed?.values() ?? [])].includes('owner')
+      const role = changed?.has(memberAddr(i)) === true ? changed.get(memberAddr(i)) : handedOver ? 'moderator' : base
+      if (role == null) return null
+      return {
+        address: memberAddr(i),
+        name,
+        role,
+        picture: `https://i.pravatar.cc/80?u=${name}`,
+        // every third name unclaimed, so the rows show the #tag
+        hasClaimedName: i % 3 !== 2,
+        ...(i === 1 ? { nameColor: { r: 0.25, g: 0.92, b: 1 } } : {}),
+        friendship: i === 3 ? 'friend' : i === 4 ? 'requested' : 'none'
+      }
+    }).filter((m) => m != null)
+  // The page of members each card asked for last: a re-read after a change covers them all.
+  const mockMembersPage = new Map<string, number>()
+  const membersReread = (id: string): SceneToPage => {
+    const page = mockMembersPage.get(id) ?? 1
+    const all = mockMembers(id)
+    return { kind: 'communityMembers', id, page, members: all.slice(0, page * COMMUNITY_MEMBERS_PAGE), total: all.length, whole: true }
+  }
   const onlineMembers = (): CommunityMember[] => [
     // the mock user is in the server's list too: the HUD must not count them
     { address: o.userId, name: 'You', role: 'member' },
@@ -866,6 +911,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Mirrors the real session domain's latch, so a page that says hello after the player spawned
   // (a reload) is re-told, as the bridge scene does.
   let playerSpawned = false
+  // ?mockautographics=1: the sample Auto Graphics notice goes a few seconds after the mock reports the world
+  // shown (the first sceneLoading with visible: false), once the HUD's chrome is up to take it.
+  let autoGraphicsSent = false
+  const onWorldShown = (): void => {
+    if (autoGraphicsSent || new URLSearchParams(location.search).get('mockautographics') !== '1') return
+    autoGraphicsSent = true
+    setTimeout(() => reply({ kind: 'autoGraphics', notice: { lowering: false, shadowsOff: true, renderScalePercent: 70, bloomOff: false } }), 4000)
+  }
   const spawnPlayer = (): void => {
     setTimeout(() => {
       playerSpawned = true
@@ -886,6 +939,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
           }
         })
         if (pending > 0 && mockHold() !== 'loading') setTimeout(() => tick(i + 1), 250)
+        else if (pending === 0) onWorldShown()
       }
       tick(0)
     }, 500)
@@ -1542,7 +1596,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       if (msg.open != null) reply({ kind: 'passportPreviewState', id: msg.open.id, state: 'failed' })
       return
     }
-    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewEmote') return
+    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewZoom' || msg.kind === 'passportPreviewEmote') return
     if (msg.kind === 'interactableArea') return
     if (msg.kind === 'minimapConfig') {
       // No engine in mock mode — the Camera style has nothing to render. The DOM styles
@@ -1677,7 +1731,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       // as the bridge, a ban adds the member to the Banned section and sends it again
       if (msg.action === 'ban') {
         mockSections.banned.set(msg.id, [...mockSection('banned', msg.id), { address: msg.address, name: msg.address.slice(0, 10), role: 'none', requestId: '' }])
-        reply({ kind: 'communityMemberSection', id: msg.id, section: 'banned', members: mockSection('banned', msg.id), total: mockSection('banned', msg.id).length })
+        reply(mockSectionReread('banned', msg.id))
       }
       mockMemberChanges.set(msg.id, changes)
       const c = mockCommunities.find((x) => x.id === msg.id)
@@ -1686,8 +1740,8 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
         reply({ kind: 'community', community: { ...c } })
         reply({ kind: 'communities', communities: mockMine() })
       }
-      const reread: Envelope = { to: 'scene', msg: { kind: 'getCommunityDetail', id: msg.id } }
-      setTimeout(() => void ch.onmessage?.(new MessageEvent('message', { data: reread })), 300)
+      // as the bridge: every page of members the card has, read again
+      setTimeout(() => reply(membersReread(msg.id)), 300)
       return
     }
     // The Invites & Requests section: the invites, the requests the user's owned or moderated
@@ -1705,13 +1759,15 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'unbanCommunityMember') {
       mockSections.banned.set(msg.id, mockSection('banned', msg.id).filter((m) => m.address !== msg.address))
-      reply({ kind: 'communityMemberSection', id: msg.id, section: 'banned', members: mockSection('banned', msg.id), total: mockSection('banned', msg.id).length })
+      reply(mockSectionReread('banned', msg.id))
       return
     }
     if (msg.kind === 'getCommunityInvitesCount') {
       const invites = mockCommunities.filter((c) => c.pendingInviteId != null).length
-      const received = mockCommunities.filter((c) => (c.role === 'owner' || c.role === 'moderator') && c.privacy === 'private').reduce((n, c) => n + mockSection('requests', c.id).length, 0)
-      setTimeout(() => reply({ kind: 'communityInvitesCount', count: invites + received }), 300)
+      const managed = mockCommunities.filter((c) => (c.role === 'owner' || c.role === 'moderator') && c.privacy === 'private')
+      const received = Object.fromEntries(managed.map((c) => [c.id, mockSection('requests', c.id).length]))
+      const count = invites + Object.values(received).reduce((n, t) => n + t, 0)
+      setTimeout(() => reply({ kind: 'communityInvitesCount', count, received }), 300)
       return
     }
     if (msg.kind === 'getCommunityInvites') {
@@ -1719,8 +1775,16 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       return
     }
     if (msg.kind === 'getCommunityMemberSection') {
-      const members = mockSection(msg.section, msg.id)
-      setTimeout(() => reply({ kind: 'communityMemberSection', id: msg.id, section: msg.section, members, total: members.length }), 300)
+      const all = mockSection(msg.section, msg.id)
+      const from = (msg.page - 1) * COMMUNITY_MEMBERS_PAGE
+      setTimeout(() => reply({ kind: 'communityMemberSection', id: msg.id, section: msg.section, page: msg.page, members: all.slice(from, from + COMMUNITY_MEMBERS_PAGE), total: all.length }), 300)
+      return
+    }
+    if (msg.kind === 'getCommunityMembers') {
+      const all = mockMembers(msg.id)
+      const from = (msg.page - 1) * COMMUNITY_MEMBERS_PAGE
+      mockMembersPage.set(msg.id, msg.page)
+      setTimeout(() => reply({ kind: 'communityMembers', id: msg.id, page: msg.page, members: all.slice(from, from + COMMUNITY_MEMBERS_PAGE), total: all.length }), 300)
       return
     }
     if (msg.kind === 'manageCommunityRequest') {
@@ -1740,14 +1804,13 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       } else {
         for (const section of ['requests', 'invites'] as const) {
           mockSections[section].set(msg.id, mockSection(section, msg.id).filter((m) => m.requestId !== msg.requestId))
-          reply({ kind: 'communityMemberSection', id: msg.id, section, members: mockSection(section, msg.id), total: mockSection(section, msg.id).length })
+          reply(mockSectionReread(section, msg.id))
         }
         // as the bridge, an accepted request reads the card's members and the community again
         if (msg.intention === 'accepted' && c != null) {
           c.membersCount += 1
           reply({ kind: 'community', community: { ...c } })
-          const reread: Envelope = { to: 'scene', msg: { kind: 'getCommunityDetail', id: msg.id } }
-          setTimeout(() => void ch.onmessage?.(new MessageEvent('message', { data: reread })), 300)
+          setTimeout(() => reply(membersReread(msg.id)), 300)
         }
       }
       sendInvites()
@@ -1913,25 +1976,27 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       setTimeout(() => reply({ kind: 'communityNotifications', id: msg.id, subscribed: msg.subscribed }), 200)
       return
     }
+    if (msg.kind === 'getCommunityPhotos') {
+      // 40 photos a day apart, so the tab pages; none for the community the mock user owns, whose
+      // tab shows the owner's empty text
+      const all = msg.id === 'c8' ? [] : Array.from({ length: 40 }, (_, i) => ({
+        id: `ph${i}`,
+        url: `https://picsum.photos/seed/dclph${i}/1200/800`,
+        thumbnailUrl: `https://picsum.photos/seed/dclph${i}/300/300`,
+        isPublic: true,
+        dateTime: String(Math.floor((Date.now() - i * 24 * 60 * 60 * 1000) / 1000))
+      }))
+      reply({ kind: 'communityPhotos', id: msg.id, offset: msg.offset, photos: all.slice(msg.offset, msg.offset + msg.limit), total: all.length })
+      return
+    }
     if (msg.kind === 'getCommunityDetail') {
-      const addr = memberAddr
       const day = 24 * 60 * 60 * 1000
       reply({
         kind: 'communityDetail',
         id: msg.id,
-        members: memberNames
-          .map((name, i) => {
-            const changed = mockMemberChanges.get(msg.id)
-            const base = i === 0 ? 'owner' : i < 3 ? 'moderator' : 'member'
-            // a transfer hands the owner's role over: the old owner (the first row) becomes a moderator
-            const handedOver = i === 0 && [...(changed?.values() ?? [])].includes('owner')
-            const role = changed?.has(addr(i)) === true ? changed.get(addr(i)) : handedOver ? 'moderator' : base
-            // every third name unclaimed, so the rows show the #tag
-            return role == null ? null : { address: addr(i), name, role, picture: `https://i.pravatar.cc/80?u=${name}`, hasClaimedName: i % 3 !== 2 }
-          })
-          .filter((m) => m != null),
-        // the mock user owns the first, so an owner or moderator can delete it from the card
-        places: [
+        // the mock user owns the first, so an owner or moderator can delete it from the card; Toxic
+        // Events, where the mock user is a member, has none, so its tab shows the members' empty text
+        places: msg.id === 'c5' ? [] : [
           {
             id: 'pl1',
             title: 'Music Festival Main Stage',
@@ -1939,7 +2004,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             positions: '-66,56',
             likeRate: 1,
             isMine: true,
-            detail: { id: 'pl1', title: 'Music Festival Main Stage', description: '', image: 'https://picsum.photos/seed/mfest/420/260', positions: ['-66,56'], base_position: '-66,56', owner: null, like_rate: 1, user_like: true }
+            detail: { id: 'pl1', title: 'Music Festival Main Stage', description: '', image: 'https://picsum.photos/seed/mfest/420/260', positions: ['-66,56'], base_position: '-66,56', owner: null, contact_name: 'Mojito', like_rate: 1, user_like: true }
           },
           {
             id: 'pl2',
@@ -1950,11 +2015,6 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             detail: { id: 'pl2', title: 'Art Week World', description: '', image: 'https://picsum.photos/seed/artweek/420/260', positions: ['0,0'], owner: null, world: true, world_name: 'artweek.dcl.eth', like_rate: 0.5 }
           }
         ].filter((pl) => !(mockRemovedPlaces.get(msg.id)?.has(pl.id) ?? false)),
-        photos: Array.from({ length: 9 }, (_, i) => ({
-          id: `ph${i}`,
-          url: `https://picsum.photos/seed/dclph${i}/600/600`,
-          thumbnail: `https://picsum.photos/seed/dclph${i}/300/300`
-        })),
         events: [
           { id: 'e1', name: 'Watch scary movies with Cult Horror Club', thumbnail: 'https://picsum.photos/seed/horror1/200/120', startsAt: Date.now() + 1 * day },
           { id: 'e2', name: 'Pride Sound Set with Artist X', thumbnail: 'https://picsum.photos/seed/pride/200/120', startsAt: Date.now() + 1 * day + 6 * 60 * 60 * 1000 },

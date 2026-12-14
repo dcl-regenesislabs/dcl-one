@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000
+Subject: an extension can light the imposter's surface its own way, dithered over its visibility range
+Date: 2026-12-05T03:09:20+00:00
+
+---
+diff --git a/src/render.rs b/src/render.rs
+index 5ca469a51b5e3c3cf1fb20a258c9e591d529f943..4887083a39afcccbff8321cc280a8a9716ce536f 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -15,6 +15,8 @@ use crate::{
+ 
+ pub const BINDINGS_HANDLE: Handle<Shader> = weak_handle!("41cdb8d9-25b9-4401-9986-33c19d184969");
+ pub const FRAGMENT_HANDLE: Handle<Shader> = weak_handle!("a7a24f93-e6a5-4ff0-b9c8-caf8c1c0cd97");
++pub const FRAGMENT_FUNCTIONS_HANDLE: Handle<Shader> =
++    weak_handle!("6f0d3c52-8a1e-4b7c-9d2f-3e5a7b9c1d48");
+ pub const SHARED_HANDLE: Handle<Shader> = weak_handle!("4ad87b7e-0802-4fd0-aa65-7de1474fd6bf");
+ pub const VERTEX_HANDLE: Handle<Shader> = weak_handle!("a3511116-2c4e-4f43-b69a-7c9391eaab54");
+ 
+@@ -62,6 +64,12 @@ impl Plugin for ImposterRenderPlugin {
+             "shaders/fragment.wgsl",
+             Shader::from_wgsl
+         );
++        load_internal_asset!(
++            app,
++            FRAGMENT_FUNCTIONS_HANDLE,
++            "shaders/fragment_functions.wgsl",
++            Shader::from_wgsl
++        );
+         load_internal_asset!(app, SHARED_HANDLE, "shaders/shared.wgsl", Shader::from_wgsl);
+         load_internal_asset!(app, VERTEX_HANDLE, "shaders/vertex.wgsl", Shader::from_wgsl);
+ 
+diff --git a/src/shaders/fragment.wgsl b/src/shaders/fragment.wgsl
+index 5f13d18c2470af086c524bdf0a108450689f6b8e..98fb22f2ec6fd7fd94679ec71239c0b369987dcc 100644
+--- a/src/shaders/fragment.wgsl
++++ b/src/shaders/fragment.wgsl
+@@ -1,7 +1,6 @@
+ #import bevy_pbr::{
+     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+     pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
+-    view_transformations::{direction_view_to_world, position_view_to_world, position_world_to_clip}
+ }
+ 
+ #ifdef PREPASS_PIPELINE
+@@ -10,90 +9,14 @@
+  #import bevy_pbr::forward_io::FragmentOutput;
+ #endif
+ 
+-#import boimp::shared::{ImposterVertexOut, unpack_pbrinput, weighted_props};
+-#import boimp::bindings::{imposter_data, sample_positions_from_camera_dir, sample_uvs_unbounded, sample_tile, sample_tile_material};
++#import boimp::shared::ImposterVertexOut;
++#import boimp::fragment::imposter_pbr_input;
+ 
+ @fragment
+ fn fragment(in: ImposterVertexOut) -> FragmentOutput {
+     var out: FragmentOutput;
+ 
+-    let inv_rot = mat3x3(
+-        in.inverse_rotation_0c,
+-        in.inverse_rotation_1c,
+-        in.inverse_rotation_2c,
+-    );
+-
+-    let camera_world_position = position_view_to_world(vec3<f32>(0.0));
+-#ifdef VIEW_PROJECTION_ORTHOGRAPHIC
+-    let back_vec = direction_view_to_world(vec3<f32>(0.0, 0.0, 1.0));
+-#else
+-    let back_vec = camera_world_position - in.world_position;
+-#endif
+-
+-    // For looking-up views past horizontal, snap to the closest in-grid
+-    // angle (the horizon ring). The grid has no tile coverage above
+-    // horizontal in hemispherical mode, so without this the closest-3
+-    // tiles selection swings to whatever's nearest in uv and the
+-    // imposter jumps; clamping freezes it at its horizontal appearance.
+-    // Only applies in hemispherical mode — spherical covers all
+-    // directions and horizontal mode is a 1D ring around the equator.
+-#ifdef GRID_HEMISPHERICAL
+-    let back = normalize(vec3<f32>(back_vec.x, max(back_vec.y, 0.0), back_vec.z));
+-#else
+-    let back = normalize(back_vec);
+-#endif
+-
+-    let samples = sample_positions_from_camera_dir(back * inv_rot);
+-
+-    let uv_a = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[0], in.content_half_extent);
+-    let uv_b = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[1], in.content_half_extent);
+-
+-    let props_a = sample_tile_material(uv_a, samples.tile_indices[0], vec2(0.0));
+-    let props_b = sample_tile_material(uv_b, samples.tile_indices[1], vec2(0.0));
+-
+-#ifndef GRID_HORIZONTAL
+-    let uv_c = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[2], in.content_half_extent);
+-    let props_c = sample_tile_material(uv_c, samples.tile_indices[2], vec2(0.0));
+-#endif
+-
+-    let weights = samples.tile_weights;
+-    let props_ab = weighted_props(props_a, props_b, weights.x / max(weights.x + weights.y, 0.0001));
+-#ifndef GRID_HORIZONTAL
+-    let props_final = weighted_props(props_ab, props_c, (weights.x + weights.y) / (weights.x + weights.y + weights.z));
+-#else 
+-    let props_final = props_ab;
+-#endif
+-
+-    if props_final.rgba.a < 0.01 {
+-        discard;
+-        // out.color = vec4(0.0, 0.2, 0.0, 0.2);
+-        // return out;
+-    }
+-
+-// we can discard based on actual depth if we have the depth prepass data
+-#ifdef DEPTH_PREPASS
+-#ifndef PREPASS_PIPELINE
+-    let existing_depth_ndc = bevy_pbr::prepass_utils::prepass_depth(in.position, 0u);
+-    // Reconstruct surface from imposter *center* (`base_world_position`),
+-    // not from the cube-face fragment position. The stored depth encodes
+-    // `(P - C) · T / scale`, so the center is the correct origin to add
+-    // the parallax offset to.
+-    let imposted_ndc = position_world_to_clip(in.base_world_position + back * props_final.depth * imposter_data.center_and_scale.w);
+-    let imposter_depth_ndc = imposted_ndc.z / imposted_ndc.w;
+-    
+-    if imposter_depth_ndc < existing_depth_ndc {
+-        // out.color = vec4<f32>(0.0, 0.5, 0.0, 0.5);
+-        // return out;
+-        discard;
+-    }
+-#endif
+-#endif
+-
+-    var pbr_input = unpack_pbrinput(props_final, in.position);    
+-    pbr_input.N = inv_rot * normalize(pbr_input.N);
+-    pbr_input.world_normal = pbr_input.N;
+-
+-    pbr_input.material.base_color.a *= imposter_data.alpha;
++    var pbr_input = imposter_pbr_input(in);
+ 
+ #ifdef PREPASS_PIPELINE
+     #ifdef NORMAL_PREPASS
+diff --git a/src/shaders/fragment_functions.wgsl b/src/shaders/fragment_functions.wgsl
+new file mode 100644
+index 0000000000000000000000000000000000000000..45a5dff5844551d7a9725c1c0fecb8deb7bc8d2d
+--- /dev/null
++++ b/src/shaders/fragment_functions.wgsl
+@@ -0,0 +1,109 @@
++#define_import_path boimp::fragment
++
++#import bevy_pbr::{
++    pbr_types::PbrInput,
++    view_transformations::{direction_view_to_world, position_view_to_world, position_world_to_clip}
++}
++
++#import boimp::shared::{ImposterVertexOut, unpack_pbrinput, weighted_props};
++#import boimp::bindings::{imposter_data, sample_positions_from_camera_dir, sample_uvs_unbounded, sample_tile, sample_tile_material};
++
++// the imposter's surface at this fragment: ready to light, and where the baked surface stands
++// in the world (the pbr input's own world position is the render mesh's, where the fragment is
++// drawn), for the depth an effect reads
++struct ImposterSurface {
++    pbr_input: PbrInput,
++    world_position: vec3<f32>,
++}
++
++// the imposter's surface at this fragment, ready to light: discards where the imposter is
++// transparent or hidden. an extension's fragment shader can call it in place of boimp's own
++// fragment shader, and light the result its own way.
++fn imposter_pbr_input(in: ImposterVertexOut) -> PbrInput {
++    return imposter_surface(in).pbr_input;
++}
++
++// as `imposter_pbr_input`, with where the baked surface stands
++fn imposter_surface(in: ImposterVertexOut) -> ImposterSurface {
++    let inv_rot = mat3x3(
++        in.inverse_rotation_0c,
++        in.inverse_rotation_1c,
++        in.inverse_rotation_2c,
++    );
++
++    let camera_world_position = position_view_to_world(vec3<f32>(0.0));
++#ifdef VIEW_PROJECTION_ORTHOGRAPHIC
++    let back_vec = direction_view_to_world(vec3<f32>(0.0, 0.0, 1.0));
++#else
++    let back_vec = camera_world_position - in.world_position;
++#endif
++
++    // For looking-up views past horizontal, snap to the closest in-grid
++    // angle (the horizon ring). The grid has no tile coverage above
++    // horizontal in hemispherical mode, so without this the closest-3
++    // tiles selection swings to whatever's nearest in uv and the
++    // imposter jumps; clamping freezes it at its horizontal appearance.
++    // Only applies in hemispherical mode — spherical covers all
++    // directions and horizontal mode is a 1D ring around the equator.
++#ifdef GRID_HEMISPHERICAL
++    let back = normalize(vec3<f32>(back_vec.x, max(back_vec.y, 0.0), back_vec.z));
++#else
++    let back = normalize(back_vec);
++#endif
++
++    let samples = sample_positions_from_camera_dir(back * inv_rot);
++
++    let uv_a = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[0], in.content_half_extent);
++    let uv_b = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[1], in.content_half_extent);
++
++    let props_a = sample_tile_material(uv_a, samples.tile_indices[0], vec2(0.0));
++    let props_b = sample_tile_material(uv_b, samples.tile_indices[1], vec2(0.0));
++
++#ifndef GRID_HORIZONTAL
++    let uv_c = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[2], in.content_half_extent);
++    let props_c = sample_tile_material(uv_c, samples.tile_indices[2], vec2(0.0));
++#endif
++
++    let weights = samples.tile_weights;
++    let props_ab = weighted_props(props_a, props_b, weights.x / max(weights.x + weights.y, 0.0001));
++#ifndef GRID_HORIZONTAL
++    let props_final = weighted_props(props_ab, props_c, (weights.x + weights.y) / (weights.x + weights.y + weights.z));
++#else 
++    let props_final = props_ab;
++#endif
++
++    if props_final.rgba.a < 0.01 {
++        discard;
++        // out.color = vec4(0.0, 0.2, 0.0, 0.2);
++        // return out;
++    }
++
++    // Reconstruct surface from imposter *center* (`base_world_position`),
++    // not from the cube-face fragment position. The stored depth encodes
++    // `(P - C) · T / scale`, so the center is the correct origin to add
++    // the parallax offset to.
++    let surface_world_position = in.base_world_position + back * props_final.depth * imposter_data.center_and_scale.w;
++
++// we can discard based on actual depth if we have the depth prepass data
++#ifdef DEPTH_PREPASS
++#ifndef PREPASS_PIPELINE
++    let existing_depth_ndc = bevy_pbr::prepass_utils::prepass_depth(in.position, 0u);
++    let imposted_ndc = position_world_to_clip(surface_world_position);
++    let imposter_depth_ndc = imposted_ndc.z / imposted_ndc.w;
++    
++    if imposter_depth_ndc < existing_depth_ndc {
++        // out.color = vec4<f32>(0.0, 0.5, 0.0, 0.5);
++        // return out;
++        discard;
++    }
++#endif
++#endif
++
++    var pbr_input = unpack_pbrinput(props_final, in.position);    
++    pbr_input.N = inv_rot * normalize(pbr_input.N);
++    pbr_input.world_normal = pbr_input.N;
++
++    pbr_input.material.base_color.a *= imposter_data.alpha;
++
++    return ImposterSurface(pbr_input, surface_world_position);
++}
+diff --git a/src/shaders/shared.wgsl b/src/shaders/shared.wgsl
+index a401d9915f507938c42ad011d3113f4411838cb6..5542f2022f8c2f10de8f28e1fa385e75480c9bb1 100644
+--- a/src/shaders/shared.wgsl
++++ b/src/shaders/shared.wgsl
+@@ -32,6 +32,11 @@ struct ImposterVertexOut {
+     // the caller sizes the mesh to the baked content). Used to bound look-up
+     // parallax to the content's actual extent rather than the tile footprint.
+     @location(5) content_half_extent: vec3<f32>,
++#ifdef VISIBILITY_RANGE_DITHER
++    // how far the imposter has dithered over its visibility range, for an extension's fragment
++    // shader to apply with `pbr_functions::visibility_range_dither`; boimp's own does not
++    @location(7) @interpolate(flat) visibility_range_dither: i32,
++#endif
+ }
+ 
+ struct UnpackedMaterialProps {
+diff --git a/src/shaders/vertex.wgsl b/src/shaders/vertex.wgsl
+index 05e2a46d1bb8fb1f1a74e77ef2e37bec90763fde..249c9d4bf15f9c25144a6952bb977cb317ea1f70 100644
+--- a/src/shaders/vertex.wgsl
++++ b/src/shaders/vertex.wgsl
+@@ -49,5 +49,12 @@ fn vertex(vertex: Vertex) -> ImposterVertexOut {
+ 
+     out.position = position_world_to_clip(out.world_position);
+ 
++#ifdef VISIBILITY_RANGE_DITHER
++    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
++        vertex.instance_index,
++        model[3],
++    );
++#endif
++
+     return out;
+ }

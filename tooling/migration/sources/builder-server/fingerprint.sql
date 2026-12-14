@@ -58,3 +58,56 @@ LANGUAGE plpgsql AS $$ BEGIN
   PERFORM 1 FROM builder.items i WHERE i.collection_id = ANY(unit_collections) OR i.id = ANY(unit_items)
     ORDER BY i.id FOR UPDATE;
 END $$;
+
+-- `run --keep-node-rows`: the node's own rows are kept and recorded as adopted (node_untouched.sql).
+CREATE OR REPLACE FUNCTION pg_temp.builder_keep_node_rows() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce(current_setting('dcl_migration.keep_node_rows', true), '') = 'on'
+$$;
+
+-- PL/pgSQL, so this file also loads where the ledger predates `adopted` (start_over.sql).
+CREATE OR REPLACE FUNCTION pg_temp.builder_adopted(row_step text, row_id text) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$ BEGIN
+  RETURN EXISTS (SELECT 1 FROM dcl_migration.builder_imported m WHERE m.step = row_step AND m.id = row_id AND m.adopted);
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.builder_adopted_count() RETURNS bigint LANGUAGE plpgsql STABLE AS $$
+DECLARE n bigint := 0; BEGIN
+  -- pg_catalog, not information_schema, which hides a table the role holds no privilege on.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute att JOIN pg_catalog.pg_class rel ON rel.oid = att.attrelid
+              JOIN pg_catalog.pg_namespace nsp ON nsp.oid = rel.relnamespace
+              WHERE nsp.nspname = 'dcl_migration' AND rel.relname = 'builder_imported' AND att.attname = 'adopted'
+              AND att.attnum > 0 AND NOT att.attisdropped) THEN
+    EXECUTE 'SELECT count(*) FROM dcl_migration.builder_imported WHERE adopted' INTO n;
+  END IF;
+  RETURN n;
+END $$;
+
+-- Deletes the node's own collections and items that hold what an upstream row needs, with what
+-- cascades from them, and forgets their ledger rows. Cheques of a deleted collection survive
+-- (`ON DELETE SET NULL`); their recorded fingerprint follows.
+CREATE OR REPLACE FUNCTION pg_temp.builder_displace(gone_collections uuid[], gone_items uuid[]) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE gone uuid[]; cheques uuid[]; BEGIN
+  IF cardinality(gone_collections) = 0 AND cardinality(gone_items) = 0 THEN RETURN; END IF;
+  gone := ARRAY(SELECT i.id FROM builder.items i WHERE i.collection_id = ANY(gone_collections) OR i.id = ANY(gone_items));
+  cheques := ARRAY(SELECT q.id FROM builder.slot_usage_cheques q WHERE q.collection_id = ANY(gone_collections));
+  DELETE FROM dcl_migration.builder_imported WHERE step = 'collection' AND id = ANY(gone_collections::text[]);
+  DELETE FROM dcl_migration.builder_imported WHERE step = 'item' AND id = ANY(gone::text[]);
+  DELETE FROM dcl_migration.builder_imported
+   WHERE step = 'item_content'
+     AND id = ANY(ARRAY(SELECT c.item_id::text || ':' || c.file FROM builder.item_contents c WHERE c.item_id = ANY(gone)));
+  DELETE FROM dcl_migration.builder_imported
+   WHERE step = 'item_curation'
+     AND id = ANY(ARRAY(SELECT k.id::text FROM builder.item_curations k WHERE k.item_id = ANY(gone)));
+  DELETE FROM dcl_migration.builder_imported
+   WHERE step = 'collection_curation'
+     AND id = ANY(ARRAY(SELECT k.id::text FROM builder.collection_curations k WHERE k.collection_id = ANY(gone_collections)));
+  DELETE FROM dcl_migration.builder_imported
+   WHERE step = 'collection_event'
+     AND id = ANY(ARRAY(SELECT e.id::text FROM builder.collection_events e WHERE e.collection_id = ANY(gone_collections)));
+  DELETE FROM builder.items WHERE id = ANY(gone);
+  DELETE FROM builder.collections WHERE id = ANY(gone_collections);
+  UPDATE dcl_migration.builder_imported m SET fingerprint = pg_temp.builder_slot_usage_cheque_fingerprint(q)
+    FROM builder.slot_usage_cheques q
+   WHERE q.id = ANY(cheques) AND m.step = 'slot_usage_cheque' AND m.id = q.id::text;
+END $$;

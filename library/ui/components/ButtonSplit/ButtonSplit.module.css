@@ -43,6 +43,10 @@
   .root[data-size] .main {
     border-radius: var(--split-radius) 0 0 var(--split-radius);
   }
+  /* The positioned menu wrapper would otherwise paint over the main action's outline. */
+  .main:focus-visible {
+    z-index: 1;
+  }
   /* Square at every height, with Figma's divider: a 1px stroke inside its left edge. */
   .root[data-size] .menu {
     width: var(--button-height);

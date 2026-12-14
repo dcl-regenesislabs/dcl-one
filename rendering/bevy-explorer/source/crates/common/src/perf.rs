@@ -20,6 +20,13 @@ pub enum SamplingPausedReason {
     ViewportInactive,
 }
 
+/// Why the frames are not a measurement right now (the loading screen, not in the world, an
+/// inactive viewport or an unfocused window), in that order of precedence; `None` while they are.
+/// Written once per frame by the frame inputs, read by whatever must not treat the frames of a
+/// pause as a measurement.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SamplingPause(pub Option<SamplingPausedReason>);
+
 /// Whether frames are being sampled right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -2,6 +2,7 @@ import { privateKey } from '@/data/lib/creators/queryKeys'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TradeCreation } from '@dcl/schemas'
 import {
+  identityOf,
   readContract,
   sendContractTransaction,
   signTypedData,
@@ -9,6 +10,8 @@ import {
   type ContractCall,
   type Session
 } from '@/data/lib/creators/auth'
+import { intentProvider, type ConfirmedIntent } from '@shop/market/lib/intentProvider'
+import type { ListingIntent } from '@shop/market/lib/signingIntent'
 import { errorCode, track } from '@/data/lib/creators/analytics'
 import type { Collection } from '@/data/lib/creators/collections'
 import { allCollectionItemsKey } from './useCollection'
@@ -39,7 +42,7 @@ import {
   type PricedSale,
   type SalePrice
 } from '@/data/lib/creators/sales'
-import { createTrade, fetchSignatureIndexes, fetchTrade, tradeSigner } from '@/data/lib/creators/trades'
+import { createTrade, fetchSignatureIndexes, fetchTrade, tradeSigner, type UnsignedTrade } from '@/data/lib/creators/trades'
 
 // Collections whose sales this tab enabled: the builder reports minters from its chain copy, which
 // lags the transaction by a while, so a refetch in between must not bring the Enable Sales step back.
@@ -97,10 +100,14 @@ function orderDeps(session: Session, chainId: number) {
     fetchSignatureIndexes,
     sendTransaction: (call: ContractCall) => sendContractTransaction(session, call),
     waitForTransaction: (hash: string) => waitForTransaction(chainId, hash),
-    signTrade: tradeSigner(
-      (domain, types, primaryType, value) => signTypedData(session, domain, types, primaryType, value),
-      chainId
-    ),
+    // The wallet signs the order only as the creator confirmed it (`listingIntent`), while they are still signed in.
+    signTrade: (trade: UnsignedTrade, intent: ConfirmedIntent<ListingIntent>) => {
+      const bound = { ...session, provider: intentProvider(session.provider, intent, () => identityOf(session.address) !== null) }
+      return tradeSigner(
+        (domain, types, primaryType, value) => signTypedData(bound, domain, types, primaryType, value),
+        chainId
+      )(trade)
+    },
     createTrade: (trade: TradeCreation) => createTrade(session.address, trade)
   }
 }
@@ -218,6 +225,9 @@ export function useUpdatePrice(session: Session | null) {
         { ...variables, address: session.address, chainId },
         {
           ...orderDeps(session, chainId),
+          // A managed session signs through the in-app wallet, which signs the new order without asking: the old one must
+          // be provably the account's own. A web3 session's browser wallet shows the new order to its user.
+          signsWithoutAsking: session.kind === 'managed',
           onSigned,
           onCancelled: terms => {
             // The old order is gone even if the new one never lands.

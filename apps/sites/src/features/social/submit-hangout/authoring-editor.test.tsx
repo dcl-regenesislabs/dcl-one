@@ -50,6 +50,16 @@ describe("when a signed-in creator opens the single-page Events editor", () => {
     expect(screen.getByRole("group", { name: "Event details" })).toBeTruthy();
   });
 
+  it("should order the Location, Community, Contact email and featured asset fields", () => {
+    const email = screen.getByRole("textbox", { name: "Contact email" });
+    const location = screen.getByRole("group", { name: "Location" });
+    const community = screen.getByRole("combobox", { name: "Community" });
+    const picker = screen.getByRole("textbox", { name: "Search featured items or collections" });
+    expect(location.compareDocumentPosition(community) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(community.compareDocumentPosition(email) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(email.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("should keep each field's limits, type and rows", () => {
     expect(screen.getByRole("textbox", { name: "Event Name" })).toHaveProperty("maxLength", 150);
     expect(screen.getByRole("textbox", { name: "Event Description" })).toHaveProperty("maxLength", 5000);

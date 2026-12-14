@@ -5,7 +5,7 @@ import type { CartLine } from "../model/purchase";
 import { isPolygon } from "../model/chain";
 import type { Session } from "../model/settlement";
 
-/** `pending` while the flag has not answered or the wallet session is still being read back: show neither. */
+/** Access stays pending while the wallet or flag could still change the answer. */
 export type MarketplaceAccess = "pending" | "on" | "off";
 
 /**
@@ -25,9 +25,13 @@ export function marketplaceAccess(
   audience: MarketplaceAudience,
 ): MarketplaceAccess {
   if (!offered || flag === false) return "off";
-  if (flag === null || wallet.resolving) return "pending";
-  if (audience === "everyone" || wallet.session.kind === "web3") return "on";
-  if (audience !== "mana" || wallet.session.kind !== "web2") return "off";
+  if (wallet.resolving) return "pending";
+  // A session that can never qualify is off at once, without waiting for the flag.
+  const kind = wallet.session.kind;
+  const broad = audience === "everyone" || kind === "web3";
+  if (!broad && (audience !== "mana" || kind !== "web2" || wallet.manaHeld === false)) return "off";
+  if (flag === null) return "pending";
+  if (broad) return "on";
   // A web2 account's MANA still being read is pending, not none: a gate holding the page then waits one balance read
   // instead of sending a holder away. A failed read is a `false` (mana-held.tsx), and inline actions hide while pending.
   return wallet.manaHeld === true ? "on" : wallet.manaHeld === null ? "pending" : "off";

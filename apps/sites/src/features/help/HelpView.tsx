@@ -1,32 +1,22 @@
-import { HelpAccordion, HelpChatBanner, HelpPage, HelpSection, HelpStatus, type HelpTab } from "@dcl/one-ui";
-import { useState } from "react";
+import { HelpAccordion, HelpChatBanner, HelpPage, HelpSection, HelpStatus, SitesLocaleContext, type HelpTab } from "@dcl/one-ui";
+import { useContext, useState } from "react";
 
 import { useAuth } from "@/data/lib/auth/context";
 import type { Service } from "@/data/lib/help/status";
 
 import {
   CREATOR_FUND_CONTACT_EMAIL,
-  CREATOR_FUND_CONTACT_PROMPT,
   CREATOR_FUND_CONTACT_TRACKING_NAME,
   CREATOR_FUND_FAQ,
 } from "../creator-fund/faq";
-import { FULL_FAQ_URL, HELP_COPY, HELP_FAQ, HELP_SUPPORT_UPDATES } from "./content";
+import { FULL_FAQ_URL, SUPPORT_EMAIL, helpContent, type HelpContent } from "./content";
 import { useIntercom, type IntercomSettings } from "./intercom";
 import { useServiceStatus } from "./useServiceStatus";
 
 export type HelpTabId = "faq" | "creator-fund" | "support-updates";
 
-const TABS: readonly HelpTab<HelpTabId>[] = [
-  { id: "faq", label: HELP_COPY.tabs.faq, icon: "faq" },
-  { id: "creator-fund", label: HELP_COPY.tabs.creatorFund, icon: "creatorFund" },
-  { id: "support-updates", label: HELP_COPY.tabs.supportUpdates, icon: "supportUpdates" },
-];
-
 const INTERCOM_SETTINGS: IntercomSettings = { alignment: "right" };
 
-const faqItems = HELP_FAQ.map((item, index) => ({ id: `faq-${index}`, ...item }));
-const supportItems = HELP_SUPPORT_UPDATES.map((item, index) => ({ id: `support-${index}`, ...item }));
-const creatorFundItems = CREATOR_FUND_FAQ.map(({ id, question, answer }) => ({ id, question, answer }));
 const creatorFundTracking = new Map(CREATOR_FUND_FAQ.map((entry) => [entry.id, entry.trackingName]));
 
 export type HelpViewProps = {
@@ -39,14 +29,17 @@ export type HelpViewProps = {
   readonly initialTab?: HelpTabId;
 };
 
-function CreatorFundSection({ onClick }: { onClick?: (button: string) => void }) {
+function CreatorFundSection({ copy, onClick }: {
+  copy: HelpContent["creatorFund"];
+  onClick?: (button: string) => void;
+}) {
   return (
     <HelpSection
-      title={HELP_COPY.creatorFund.title}
-      description={HELP_COPY.creatorFund.paragraph}
+      title={copy.title}
+      description={copy.paragraph}
       footer={
         <>
-          {CREATOR_FUND_CONTACT_PROMPT}{" "}
+          {copy.contactPrompt}{" "}
           <a
             href={`mailto:${CREATOR_FUND_CONTACT_EMAIL}`}
             onClick={() => onClick?.(CREATOR_FUND_CONTACT_TRACKING_NAME)}
@@ -57,7 +50,7 @@ function CreatorFundSection({ onClick }: { onClick?: (button: string) => void })
       }
     >
       <HelpAccordion
-        items={creatorFundItems}
+        items={copy.items}
         onOpen={(id) => {
           const name = creatorFundTracking.get(id);
           if (name) onClick?.(name);
@@ -74,6 +67,13 @@ export function HelpView({
   onCreatorFundClick,
   initialTab = "faq",
 }: HelpViewProps) {
+  const locale = useContext(SitesLocaleContext)?.locale ?? "en";
+  const copy = helpContent[locale];
+  const tabs: readonly HelpTab<HelpTabId>[] = [
+    { id: "faq", label: copy.tabs.faq, icon: "faq" },
+    { id: "creator-fund", label: copy.tabs.creatorFund, icon: "creatorFund" },
+    { id: "support-updates", label: copy.tabs.supportUpdates, icon: "supportUpdates" },
+  ];
   const [tab, setTab] = useState<HelpTabId>(initialTab);
   const report = useServiceStatus(services);
   // The signed-in account as the page knows it now, so signing in or out here reaches the chat.
@@ -84,42 +84,43 @@ export function HelpView({
 
   return (
     <HelpPage
-      title={HELP_COPY.title}
-      description={HELP_COPY.description}
-      tabs={TABS}
+      title={copy.title}
+      description={copy.description}
+      tabs={tabs}
       activeTab={tab}
       onTabChange={setTab}
       status={
         <HelpStatus
-          label={HELP_COPY.status.title}
+          label={copy.status.title}
+          serviceStateLabels={copy.status.serviceStates}
           report={
             report && {
               overall: report.overall,
-              overallText: HELP_COPY.status[report.overall],
+              overallText: copy.status[report.overall],
               services: report.services,
             }
           }
-          detailsLabel={HELP_COPY.status.details}
+          detailsLabel={copy.status.details}
           detailsHref={statusPageUrl}
         />
       }
       banner={
         <HelpChatBanner
-          title={HELP_COPY.chat.title}
+          title={copy.chat.title}
           subtitle={
-            showContact ? `${HELP_COPY.chat.contactPrompt} ${HELP_COPY.chat.supportEmail}.` : HELP_COPY.chat.subtitle
+            showContact ? `${copy.chat.contactPrompt} ${SUPPORT_EMAIL}.` : copy.chat.subtitle
           }
-          actionLabel={HELP_COPY.chat.button}
+          actionLabel={copy.chat.button}
           {...(showContact
             ? {
                 emailAction: {
-                  address: HELP_COPY.chat.supportEmail,
-                  label: HELP_COPY.chat.emailButton,
-                  copyLabel: HELP_COPY.chat.copyEmailButton,
-                  copiedLabel: HELP_COPY.chat.emailCopied,
-                  copySuccessAnnouncement: HELP_COPY.chat.copyEmailSuccess,
-                  copyFailureAnnouncement: HELP_COPY.chat.copyEmailFailure,
-                  copyFailureHint: HELP_COPY.chat.copyEmailRetryHint,
+                  address: SUPPORT_EMAIL,
+                  label: copy.chat.emailButton,
+                  copyLabel: copy.chat.copyEmailButton,
+                  copiedLabel: copy.chat.emailCopied,
+                  copySuccessAnnouncement: copy.chat.copyEmailSuccess,
+                  copyFailureAnnouncement: copy.chat.copyEmailFailure,
+                  copyFailureHint: copy.chat.copyEmailRetryHint,
                 },
                 onAction: chatAvailable ? openChat : undefined,
               }
@@ -130,20 +131,20 @@ export function HelpView({
       {tab === "faq" ? (
         <HelpSection
           key="faq"
-          title={HELP_COPY.faq.title}
+          title={copy.faq.title}
           description={
             <>
-              {HELP_COPY.faq.paragraph} <a href={FULL_FAQ_URL}>{HELP_COPY.faq.ctaLink}.</a>
+              {copy.faq.paragraph} <a href={FULL_FAQ_URL}>{copy.faq.ctaLink}.</a>
             </>
           }
         >
-          <HelpAccordion items={faqItems} />
+          <HelpAccordion items={copy.faq.items.map((item, index) => ({ id: `faq-${index}`, ...item }))} />
         </HelpSection>
       ) : tab === "creator-fund" ? (
-        <CreatorFundSection key="creator-fund" onClick={onCreatorFundClick} />
+        <CreatorFundSection copy={copy.creatorFund} key="creator-fund" onClick={onCreatorFundClick} />
       ) : (
-        <HelpSection key="support-updates" title={HELP_COPY.supportUpdates.title}>
-          <HelpAccordion items={supportItems} />
+        <HelpSection key="support-updates" title={copy.supportUpdates.title}>
+          <HelpAccordion items={copy.supportUpdates.items.map((item, index) => ({ id: `support-${index}`, ...item }))} />
         </HelpSection>
       )}
     </HelpPage>

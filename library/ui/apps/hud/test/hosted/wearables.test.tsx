@@ -21,6 +21,20 @@ describe('wearables domain', () => {
     expect(h.driver.sentOf('getEmotes')).toHaveLength(1)
   })
 
+  it('loadLook asks for the look once a session, without the emotes and without opening the backpack', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().backpack.loadLook?.())
+    act(() => h.session().backpack.loadLook?.())
+    expect(h.driver.sentOf('getWearables')).toHaveLength(1)
+    expect(h.driver.sentOf('getEmotes')).toHaveLength(0)
+    expect(h.session().backpack.open).toBe(false)
+    // The Backpack opened later asks for its emotes, not the look again.
+    act(() => h.session().backpack.toggle())
+    expect(h.driver.sentOf('getWearables')).toHaveLength(1)
+    expect(h.driver.sentOf('getEmotes')).toHaveLength(1)
+  })
+
   it('catalogPage populates the grid; the wearables stream carries the equipped set', async () => {
     const h = renderSession()
     await enterAsGuest(h)

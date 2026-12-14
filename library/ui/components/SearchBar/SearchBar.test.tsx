@@ -199,6 +199,40 @@ describe('when a SearchBar takes the hud appearance', () => {
     expect(screen.getByRole('textbox', { name: 'Search friends' })).toHaveValue('')
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
   })
+
+  it.each(['{Enter}', ' '])(
+    'should leave the focus on the box, not on the page or a text field, when %s presses the clear button',
+    async (key) => {
+      render(<Hud variant="light" initial="moj" />)
+      const field = screen.getByRole('textbox', { name: 'Search friends' })
+      field.focus()
+      await userEvent.tab()
+      expect(screen.getByRole('button', { name: 'Clear search' })).toHaveFocus()
+      await userEvent.keyboard(key)
+      expect(field).toHaveValue('')
+      const box = field.parentElement!
+      expect(box).toHaveFocus()
+      expect(box).toHaveAttribute('tabindex', '-1')
+    }
+  )
+
+  it('should leave no focus behind on the box once the focus moves on, so a press there focuses the field', async () => {
+    render(<Hud variant="light" initial="moj" />)
+    const field = screen.getByRole('textbox', { name: 'Search friends' })
+    field.focus()
+    await userEvent.tab()
+    await userEvent.keyboard('{Enter}')
+    const box = field.parentElement!
+    await userEvent.click(screen.getByTestId('magnifier'))
+    expect(field).toHaveFocus()
+    expect(box).not.toHaveAttribute('tabindex')
+  })
+
+  it('should not move the focus to the box when the pointer presses the clear button', async () => {
+    render(<Hud variant="light" initial="moj" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.getByRole('textbox', { name: 'Search friends' }).parentElement).not.toHaveFocus()
+  })
 })
 
 describe('when a default SearchBar gets a leading visual', () => {

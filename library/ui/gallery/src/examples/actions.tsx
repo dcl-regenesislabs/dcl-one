@@ -14,6 +14,7 @@ import {
   GeneralBell,
   GeneralCopy,
   GeneralEdit,
+  GeneralExternalLink,
   GeneralZoomIn,
   GeneralRightArrow,
   HintsButton,
@@ -354,6 +355,18 @@ export const actionEntries: GalleryEntry[] = [
               </Button>
               <Button appearance="hud" size="sm" radius="md">
                 radius md
+              </Button>
+              <Button appearance="hud" size="card">
+                Buy
+              </Button>
+              <Button
+                appearance="hud"
+                variant="secondary"
+                size="cardIcon"
+                href="#item"
+                aria-label="Open the item on the web"
+              >
+                <GeneralExternalLink size={20} />
               </Button>
             </div>
             <div className={layout.strip}>

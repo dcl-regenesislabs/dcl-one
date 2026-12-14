@@ -129,6 +129,11 @@ pub static NEW_SCENE_SENDER: Lazy<
 /// and for tests, which build a fresh runtime per app and must not kill the process.
 pub static EXIT_ON_SIDECAR_LOSS: AtomicBool = AtomicBool::new(false);
 
+/// Set before `init_runtime` on a scene server: the sidecar hands freed memory back to the
+/// system at once, instead of after an allocator delay that a quiet scene thread never reaches,
+/// so what a scene's load frees stops counting against the pod.
+pub static RETURN_FREED_MEMORY: AtomicBool = AtomicBool::new(false);
+
 /// Set before `init_runtime` to have the sidecar run every scene's javascript in V8 instead
 /// of the wasm container. Only a sidecar built with the `v8` feature can: any other says so
 /// and runs them in the container.
@@ -297,6 +302,9 @@ async fn start_host(
                                 .any(|allowed| name.as_os_str() == *allowed))
                 }));
         }
+    }
+    if RETURN_FREED_MEMORY.load(Ordering::SeqCst) {
+        command.env("MIMALLOC_PURGE_DELAY", "0");
     }
     if prewarm {
         command.arg(PREWARM_ARGUMENT);

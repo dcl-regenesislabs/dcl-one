@@ -1,0 +1,63 @@
+{
+  "query": "urn=urn:decentraland:matic:collections-v2:0x412a5aae6ba1a98c32cb32da5e051eb9e81dfa3c:0&type=avatar&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__outfits = []; const log = console.log; console.log = (...a) => { log(...a); const line = String(a[0]); if (line.startsWith('-> {\"op\":\"outfit\"')) window.__outfits.push(JSON.parse(line.slice(3)).bodyShape); }; return true; })()"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {}
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "probe": "window.__outfits"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "bodyShape": "urn:decentraland:off-chain:base-avatars:BaseFemale"
+      }
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "probe": "window.__outfits"
+    }
+  ],
+  "expect": [
+    {
+      "step": 3,
+      "equals": true
+    },
+    {
+      "step": 4,
+      "equals": [
+        "urn:decentraland:off-chain:base-avatars:BaseMale"
+      ]
+    },
+    {
+      "step": 8,
+      "equals": [
+        "urn:decentraland:off-chain:base-avatars:BaseMale",
+        "urn:decentraland:off-chain:base-avatars:BaseFemale"
+      ]
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true (bodyShape: the page's, else the profile's, else male)",
+      "body": "male"
+    },
+    "before": {
+      "renderer": "dcl.dev/avatar-preview and this page at bd38288e62",
+      "body": "female"
+    }
+  }
+}

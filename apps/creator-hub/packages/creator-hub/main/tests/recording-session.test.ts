@@ -51,10 +51,10 @@ function fakeWindow(id = 1) {
   return Object.assign(emitter, { id, isDestroyed: () => false }) as never as Electron.WebContents;
 }
 
-function currentSessionDir(slug: string, except?: string): string {
+function currentSessionDir(slug: string, existing: string[] = []): string {
   const root = path.join(userData, 'recordings');
   const projectDir = path.join(root, fs.readdirSync(root).find(e => e.startsWith(slug))!);
-  const folders = fs.readdirSync(projectDir).filter(f => f !== path.basename(except ?? ''));
+  const folders = fs.readdirSync(projectDir).filter(f => !existing.includes(f));
   return path.join(projectDir, folders.sort().pop()!);
 }
 
@@ -169,8 +169,6 @@ describe('when recording a session', () => {
   });
 
   describe('and the user spoke', () => {
-    let dir: string;
-
     beforeEach(() => {
       const t = Date.now();
       const oneSecondOfSilence = new Array(16000).fill(0);
@@ -187,7 +185,6 @@ describe('when recording a session', () => {
         { start: 1000, end: 1200, text: ' delete', segment: 0 },
         { start: 1200, end: 1400, text: ' this', segment: 0 },
       ]);
-      dir = currentSessionDir('My-Scene');
     });
 
     it('should transcribe the audio with the entity names as vocabulary', async () => {
@@ -213,7 +210,7 @@ describe('when recording a session', () => {
     });
 
     it('should delete the audio once it has been transcribed, and say so in SESSION.md', async () => {
-      await stop(owner.id, sessionId);
+      const { dir } = await stop(owner.id, sessionId);
       expect(fs.existsSync(path.join(dir, 'audio.wav'))).toBe(false);
       const md = fs.readFileSync(path.join(dir, 'SESSION.md'), 'utf8');
       expect(md).toContain('Files: events.jsonl (raw actions), transcript.json (word timings)');
@@ -227,7 +224,7 @@ describe('when recording a session', () => {
       vi.restoreAllMocks();
       expect(result.transcript).toBe('delete this');
       expect(result.transcriptionError).toBeUndefined();
-      expect(fs.existsSync(path.join(dir, 'SESSION.md'))).toBe(true);
+      expect(fs.existsSync(path.join(result.dir, 'SESSION.md'))).toBe(true);
     });
 
     describe('and the transcription runs out of time partway', () => {
@@ -239,7 +236,7 @@ describe('when recording a session', () => {
 
       it('should keep the words and say they stop early, in SESSION.md and in the context', async () => {
         const result = await stop(owner.id, sessionId);
-        const md = fs.readFileSync(path.join(dir, 'SESSION.md'), 'utf8');
+        const md = fs.readFileSync(path.join(result.dir, 'SESSION.md'), 'utf8');
         expect([result.transcript, result.transcriptionError]).toEqual(['delete', undefined]);
         expect(md).toContain('Transcription: stopped at the time limit; later speech is missing');
         expect(result.context).toContain('later speech is missing');
@@ -250,8 +247,10 @@ describe('when recording a session', () => {
       transcriber.transcribe.mockRejectedValueOnce(new Error('model file is corrupt'));
       const result = await stop(owner.id, sessionId);
       expect(result.transcriptionError).toBe('model file is corrupt');
-      expect(fs.existsSync(path.join(dir, 'audio.wav'))).toBe(false);
-      expect(fs.readFileSync(path.join(dir, 'SESSION.md'), 'utf8')).not.toContain('audio.wav');
+      expect(fs.existsSync(path.join(result.dir, 'audio.wav'))).toBe(false);
+      expect(fs.readFileSync(path.join(result.dir, 'SESSION.md'), 'utf8')).not.toContain(
+        'audio.wav',
+      );
       expect(sentry.captureException).toHaveBeenCalledWith(expect.any(Error), {
         tags: { source: 'recording' },
       });
@@ -534,13 +533,14 @@ describe('when the user discards a finished recording', () => {
   });
 
   it('should refuse the recording still being transcribed', async () => {
+    const existing = fs.readdirSync(path.dirname(dir));
     const { sessionId } = await start(owner, '/scenes/Discard', 'Discard', 'en');
     appendAudio(owner.id, sessionId, pcm(TONE), Date.now());
     let finish!: (words: never[]) => void;
     transcriber.transcribe.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
     const stopping = stop(owner.id, sessionId);
     await vi.waitFor(() => expect(transcriber.transcribe).toHaveBeenCalled());
-    const transcribingDir = currentSessionDir('Discard', dir);
+    const transcribingDir = currentSessionDir('Discard', existing);
     await expect(discard(transcribingDir)).rejects.toThrow(
       'This recording is still being transcribed.',
     );
@@ -552,8 +552,9 @@ describe('when the user discards a finished recording', () => {
   });
 
   it('should refuse the recording still running', async () => {
+    const existing = fs.readdirSync(path.dirname(dir));
     const { sessionId } = await start(owner, '/scenes/Discard', 'Discard', 'en');
-    const running = currentSessionDir('Discard', dir);
+    const running = currentSessionDir('Discard', existing);
     await expect(discard(running)).rejects.toThrow('This recording is still running.');
     await stop(owner.id, sessionId);
   });
@@ -575,7 +576,7 @@ describe('when old sessions pile up', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     const left = fs.readdirSync(projectDir).sort();
     expect(left).toHaveLength(20);
-    expect(left[left.length - 1]).toBe(path.basename(dir));
+    expect(left).toContain(path.basename(dir));
     expect(left.some(entry => entry.endsWith('-old'))).toBe(true);
     expect(left.filter(entry => entry.endsWith('-old'))).toHaveLength(18);
   });

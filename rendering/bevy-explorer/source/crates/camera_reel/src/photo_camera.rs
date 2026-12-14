@@ -3,7 +3,7 @@
 //! the rendered camera lags it by `follow_damping`.
 
 use bevy::prelude::*;
-use common::structs::CameraSmoothing;
+use common::structs::{CameraSmoothing, LOOK_RADIANS_PER_UNIT};
 
 use crate::smooth_damp::{follow_damp_fraction, smooth_damp};
 
@@ -25,7 +25,7 @@ pub struct PhotoCameraSettings {
     pub fov_damping: f32,
     pub min_fov: f32,
     pub max_fov: f32,
-    /// The player camera's turn per pointer delta, scaled by this.
+    /// The share of the player camera's turn per pointer unit that the photo camera turns by.
     pub look_scale: f32,
     /// Degrees a frame may turn the camera.
     pub max_rotation_per_frame: f32,
@@ -124,14 +124,6 @@ pub struct PhotoCameraInput {
     pub cursor_locked: bool,
 }
 
-/// How the player camera turns, which the photo camera follows.
-#[derive(Clone, Copy, Debug)]
-pub struct Look {
-    /// The player camera's sensitivity setting.
-    pub sensitivity: f32,
-    pub smoothing: CameraSmoothing,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Damped {
     pub current: f32,
@@ -177,7 +169,7 @@ pub struct PhotoCamera {
     pub roll: f32,
     pub fov: Damped,
     pub tilt: Damped,
-    /// The smoothed pointer delta, the player camera's filter state.
+    /// The smoothed pointer delta, the smoothing setting's filter state.
     look_smoothed: Vec2,
     cursor_was_locked: bool,
     /// False until the opening transition lands and the follow target takes over.
@@ -331,7 +323,7 @@ impl PhotoCamera {
         &mut self,
         input: &PhotoCameraInput,
         settings: &PhotoCameraSettings,
-        look: &Look,
+        smoothing: CameraSmoothing,
         dt: f32,
     ) {
         let aim = if input.cursor_locked || input.mouse_dragging {
@@ -339,7 +331,7 @@ impl PhotoCamera {
         } else {
             Vec2::ZERO
         };
-        self.rotate(aim, settings, look, dt);
+        self.rotate(aim, settings, smoothing, dt);
         let reset_tilt = input.cursor_locked != self.cursor_was_locked;
         self.tilt_by(input.tilting, settings, reset_tilt, dt);
         self.zoom(input.zoom_lines, input.zoom_held, settings, dt);
@@ -351,9 +343,15 @@ impl PhotoCamera {
         );
     }
 
-    fn rotate(&mut self, aim: Vec2, settings: &PhotoCameraSettings, look: &Look, dt: f32) {
-        let turn = look.smoothing.smooth(aim, &mut self.look_smoothed, dt) * look.sensitivity
-            / 1000.0
+    fn rotate(
+        &mut self,
+        aim: Vec2,
+        settings: &PhotoCameraSettings,
+        smoothing: CameraSmoothing,
+        dt: f32,
+    ) {
+        let turn = smoothing.smooth(aim, &mut self.look_smoothed, dt)
+            * LOOK_RADIANS_PER_UNIT
             * settings.look_scale;
         let max = settings.max_rotation_per_frame;
         let horizontal = turn.x.to_degrees().clamp(-max, max);
@@ -415,10 +413,7 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
-    const LOOK: Look = Look {
-        sensitivity: 5.0,
-        smoothing: CameraSmoothing::Smoothed,
-    };
+    const SMOOTHED: CameraSmoothing = CameraSmoothing::Smoothed;
 
     fn camera() -> PhotoCamera {
         PhotoCamera::new(Transform::IDENTITY, 60.0, PhotoModeSource::Console)
@@ -523,7 +518,7 @@ mod tests {
             cam.requested_move(&still, &settings, DT, Vec3::ZERO),
             Vec3::ZERO
         );
-        cam.steer(&still, &settings, &LOOK, DT);
+        cam.steer(&still, &settings, SMOOTHED, DT);
         assert!(off_aim(&cam.target, point) < 0.01);
         assert_eq!(cam.fov.current, 40.0);
     }
@@ -606,13 +601,13 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..30 {
-            cam.steer(&input, &settings, &LOOK, DT);
+            cam.steer(&input, &settings, SMOOTHED, DT);
         }
         assert!(cam.yaw < 0.0, "mouse right turns right: {}", cam.yaw);
         assert!(cam.pitch < 0.0, "mouse down looks down: {}", cam.pitch);
         assert!(cam.pitch >= settings.min_vertical_angle);
         let before = cam.yaw;
-        cam.steer(&input, &settings, &LOOK, DT);
+        cam.steer(&input, &settings, SMOOTHED, DT);
         assert!(before - cam.yaw <= settings.max_rotation_per_frame + 1e-4);
     }
 
@@ -620,18 +615,14 @@ mod tests {
     fn a_pointer_delta_turns_as_the_player_camera_would_times_the_look_scale() {
         let settings = PhotoCameraSettings::default();
         let mut cam = camera();
-        let raw = Look {
-            sensitivity: 5.0,
-            smoothing: CameraSmoothing::Raw,
-        };
+        let raw = CameraSmoothing::Raw;
         let input = PhotoCameraInput {
             aim: Vec2::new(100.0, 0.0),
             cursor_locked: true,
             ..Default::default()
         };
-        cam.steer(&input, &settings, &raw, DT);
-        // the player camera turns raw * sensitivity / 1000 radians
-        let player_turn = (100.0f32 * 5.0 / 1000.0).to_degrees();
+        cam.steer(&input, &settings, raw, DT);
+        let player_turn = (100.0 * LOOK_RADIANS_PER_UNIT).to_degrees();
         assert!(
             (-cam.yaw - player_turn * settings.look_scale).abs() < 1e-4,
             "{}",
@@ -639,7 +630,7 @@ mod tests {
         );
         // the same delta at half the frame rate turns the same
         let mut slow = camera();
-        slow.steer(&input, &settings, &raw, DT * 2.0);
+        slow.steer(&input, &settings, raw, DT * 2.0);
         assert!((slow.yaw - cam.yaw).abs() < 1e-5);
     }
 
@@ -651,15 +642,15 @@ mod tests {
             aim: Vec2::new(100.0, 0.0),
             ..Default::default()
         };
-        cam.steer(&free, &settings, &LOOK, DT);
-        cam.steer(&free, &settings, &LOOK, DT);
+        cam.steer(&free, &settings, SMOOTHED, DT);
+        cam.steer(&free, &settings, SMOOTHED, DT);
         assert_eq!(cam.yaw, 0.0);
         let drag = PhotoCameraInput {
             mouse_dragging: true,
             ..free
         };
-        cam.steer(&drag, &settings, &LOOK, DT);
-        cam.steer(&drag, &settings, &LOOK, DT);
+        cam.steer(&drag, &settings, SMOOTHED, DT);
+        cam.steer(&drag, &settings, SMOOTHED, DT);
         assert!(cam.yaw < 0.0);
     }
 
@@ -673,20 +664,20 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..60 {
-            cam.steer(&tilt, &settings, &LOOK, DT);
+            cam.steer(&tilt, &settings, SMOOTHED, DT);
         }
         assert!(cam.roll > 1.0, "tilt left rolls positive: {}", cam.roll);
         let release = PhotoCameraInput {
             tilting: 0.0,
             ..tilt
         };
-        cam.steer(&release, &settings, &LOOK, DT);
+        cam.steer(&release, &settings, SMOOTHED, DT);
         assert!(cam.tilt.target == 0.0);
         let unlocked = PhotoCameraInput {
             cursor_locked: false,
             ..release
         };
-        cam.steer(&unlocked, &settings, &LOOK, DT);
+        cam.steer(&unlocked, &settings, SMOOTHED, DT);
         assert_eq!(cam.roll, 0.0);
     }
 
@@ -698,11 +689,11 @@ mod tests {
             zoom_lines: 1.0,
             ..Default::default()
         };
-        cam.steer(&line, &settings, &LOOK, DT);
+        cam.steer(&line, &settings, SMOOTHED, DT);
         let per_line = 60.0 - cam.fov.target;
         assert!((per_line - 5.0 / 3.0).abs() < 1e-4, "{per_line}");
         let mut slow = camera();
-        slow.steer(&line, &settings, &LOOK, DT * 4.0);
+        slow.steer(&line, &settings, SMOOTHED, DT * 4.0);
         assert!((slow.fov.target - cam.fov.target).abs() < 1e-5);
 
         let mut held = camera();
@@ -710,7 +701,7 @@ mod tests {
             zoom_held: -1.0,
             ..Default::default()
         };
-        held.steer(&button, &settings, &LOOK, 0.25);
+        held.steer(&button, &settings, SMOOTHED, 0.25);
         assert!((held.fov.target - 85.0).abs() < 1e-4, "{}", held.fov.target);
     }
 
@@ -724,7 +715,7 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..600 {
-            cam.steer(&zoom_in, &settings, &LOOK, DT);
+            cam.steer(&zoom_in, &settings, SMOOTHED, DT);
         }
         assert!((cam.fov.target - settings.min_fov).abs() < 1e-4);
         assert!(cam.fov.current >= settings.min_fov - 1e-3);
@@ -733,7 +724,7 @@ mod tests {
             ..zoom_in
         };
         for _ in 0..600 {
-            cam.steer(&zoom_out, &settings, &LOOK, DT);
+            cam.steer(&zoom_out, &settings, SMOOTHED, DT);
         }
         assert!((cam.fov.target - settings.max_fov).abs() < 1e-4);
     }

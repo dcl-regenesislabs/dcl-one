@@ -22,6 +22,7 @@ import { cartLineId, type CartAddInput, type CartStorage, type CartStore } from 
 import { createCartStore, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import AuthorizeStep from "../../checkout/components/AuthorizeStep";
 import {
+  CompleteBody,
   DialogAsset,
   DialogBody,
   DialogButton,
@@ -45,7 +46,7 @@ import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
-import { ShopConfetti, ShopJumpInIcon } from "@dcl/one-ui";
+import { ShopJumpInIcon } from "@dcl/one-ui";
 import { creditsCeil, manaWei, ZERO_MANA } from "@shop/model/money";
 import type { CartLineDisplay } from "@shop/model/purchase";
 import { SHOP_BASE } from "@shop/route-aliases";
@@ -418,7 +419,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   }
 
   const title = phase === "complete" ? TEXT.titleComplete : phase === "error" ? TEXT.titleError : phase === "nofunds" ? TEXT.titleNoFunds : TEXT.titleBuy;
-  const balance = co.balanceError ? "—" : (co.balance?.credits ?? 0).toLocaleString("en-US");
+  const balance = { credits: co.balanceError ? null : (co.balance?.credits ?? 0) };
   return (
     <DialogShell dialog={dialog} label={`Buy ${display.name || TEXT.itemFallback}`} testId="buy-modal" busy={busy} onClose={close} tall={phase === "processing" || phase === "loading"} phase={phase} method={methodMode}>
         {methodMode ? (
@@ -571,17 +572,9 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
         ) : null}
 
         {phase === "complete" ? (
-          <DialogBody>
-            <ShopConfetti className={styles.confetti} />
-            <div className={styles.complete} data-testid="buy-modal-complete">
-              <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
-                <circle cx="32" cy="32" r="32" className={styles.completeMark} />
-                <path d="M20 33l8 8 16-18" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <p className={styles.completeText}>
-                <b>{TEXT.successTitle}</b> {TEXT.successBody}
-              </p>
-            </div>
+          <CompleteBody
+            testId="buy-modal-complete"
+            ctas={
             <DialogCtas stack>
               <DialogButton variant="outline" onClick={() => navigate(myItemsRouteFor([display.category]))}>
                 {TEXT.myItems}
@@ -597,7 +590,10 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
                 </DialogLinkButton>
               )}
             </DialogCtas>
-          </DialogBody>
+            }
+          >
+            <b>{TEXT.successTitle}</b> {TEXT.successBody}
+          </CompleteBody>
         ) : null}
     </DialogShell>
   );

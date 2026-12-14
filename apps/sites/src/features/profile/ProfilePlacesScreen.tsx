@@ -135,6 +135,7 @@ export function ProfilePlacesScreen({ profile, profileReady, own, tabs, onTab, s
               iconWash
               icon={<GeneralFavorites size={48} />}
               title="Nothing saved yet"
+              titleAnnouncedSeparately
               subtitle="Add favorite Places by tapping the heart on a place card or the map in Decentraland. You'll find them all here."
               actions={<JumpInCTA href={EXPLORE_PLACES_HREF} size="lg" label="Explore places" />}
             />

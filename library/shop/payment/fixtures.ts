@@ -116,7 +116,9 @@ export function serverOffer(spec: Spec, session: Session): PurchaseOffer {
       if (quoted !== null) quotes.push({ method, quoted });
     } else {
       const amount = manaQuote(spec);
-      if (amount !== null) quotes.push({ method, amount });
+      // As `policy::quote`: a USD-pegged trade's MANA quote also carries its USD price, the very cents its Credits quote is.
+      const usdCents = "usdWei" in spec.price ? creditsQuote(spec) : null;
+      if (amount !== null) quotes.push(usdCents === null ? { method, amount } : { method, amount, usdCents });
     }
     settlement.push({ method, key: { method, chainId: venue.chainId, contract: venue.contract, call: spec.call } });
   }

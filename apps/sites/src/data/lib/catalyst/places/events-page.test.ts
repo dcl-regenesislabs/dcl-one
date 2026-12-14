@@ -154,6 +154,18 @@ describe("fetchCalendar", () => {
       expect(read).toHaveBeenCalledTimes(1);
       expect(read).toHaveBeenCalledWith({ list: "active", limit: CALENDAR_LIMIT }, {});
     });
+
+    it.each([
+      [0, 0],
+      [199, 199],
+      [200, 200],
+      [201, 200],
+    ])("should show %i active events as %i, stopping at the cap as decentraland.org/events does", async (stored, shown) => {
+      const read = serve(stored, 0);
+      const result = await fetchCalendar({});
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(result.map(({ id }) => id)).toEqual(page(0, shown, "o").map(({ id }) => id));
+    });
   });
 
   describe("when an upper bound is given", () => {

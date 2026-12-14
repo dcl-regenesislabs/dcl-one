@@ -103,7 +103,7 @@
   right: var(--dcl-space-24);
 }
 
-/* Figma's pagination-carrousel pill, centred under the slide. */
+/* Pagination centred under the slide. */
 .dots {
   position: relative;
   z-index: 3;

@@ -1,0 +1,83 @@
+{
+  "query": "urn=urn:decentraland:matic:collections-v2:0x412a5aae6ba1a98c32cb32da5e051eb9e81dfa3c:0&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "document.querySelector('#switcher').getAttribute('data-view')"
+    },
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '0'); return true; })()"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {}
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "probe": "document.querySelector('#switcher').getAttribute('data-view')"
+    },
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '1'); return true; })()"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "urns": []
+      },
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "probe": "document.querySelector('#switcher').getAttribute('data-view')"
+    },
+    {
+      "probe": "localStorage.getItem('PreviewAvatarShown')"
+    }
+  ],
+  "expect": [
+    {
+      "step": 1,
+      "equals": "avatar"
+    },
+    {
+      "step": 5,
+      "equals": true
+    },
+    {
+      "step": 6,
+      "equals": "avatar"
+    },
+    {
+      "step": 10,
+      "equals": true
+    },
+    {
+      "step": 11,
+      "equals": "item"
+    },
+    {
+      "step": 12,
+      "equals": "1"
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true (the wrapper forwards type=avatar for a page that names a urn, a url or base64 item, an emote item or a profile, else type=wearable)",
+      "opens": "the avatar, wearing the hat"
+    },
+    "before": {
+      "renderer": "dcl.dev/avatar-preview and this page at bd38288e62",
+      "opens": "the item on its own (the stored view, else the item)"
+    }
+  }
+}

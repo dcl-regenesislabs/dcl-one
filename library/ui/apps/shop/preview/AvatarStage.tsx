@@ -2,6 +2,9 @@
 // decentraland.org's Shop draws them (shop@32377959 FittingRoom, OutfitPreview). The Bevy avatar preview where the
 // `shop-bevy-avatar-preview` flag and the device allow it, then Unity where the `unity-wearable-preview` flag does,
 // Babylon otherwise; a renderer that fails or stays silent is not asked for again for the rest of the stage's life.
+// Bevy whose engine started (`started`) and then could not draw the first options it was sent (an error not marked
+// `fatal`) is not failed: those options get the stage's unavailable state, as a Babylon failure does, and the next ones
+// are drawn with Bevy again.
 // Covered until the preview has drawn what it was last sent.
 
 import { useState, type ReactNode } from 'react'
@@ -22,7 +25,10 @@ export type AvatarStageProps = {
   unityMode?: 'builder' | 'marketplace'
   /** Over the stage until the preview has drawn what it was last sent. */
   cover?: ReactNode
-  /** In the preview's place when it cannot draw: no WebGL, or Babylon failed. The cover when absent. */
+  /**
+   * In the preview's place when it cannot draw: no WebGL, Babylon failed, or Bevy could not draw these options' content.
+   * The cover when absent.
+   */
   unavailable?: ReactNode
   /**
    * The preview stays invisible until it has drawn what it was last sent, then fades in: for a stage with no cover,
@@ -72,7 +78,7 @@ export function AvatarStage({
   if (current !== visit) setVisit(current)
   const answer = (change: { drawn: true } | { failed: true }) =>
     setVisit((v) => (v.scene === scene ? { ...v, ...change } : v))
-  // A Babylon failure keeps the stage down for this visit only: the next change tries again.
+  // A Babylon failure, or Bevy's content error, keeps the stage down for this visit only: the next change tries again.
   const mounted = settled && !current.failed
   const ready = mounted && current.drawn
 
@@ -88,8 +94,8 @@ export function AvatarStage({
           onLoad={() => answer({ drawn: true })}
           // A fresh iframe has drawn nothing yet, even for the same items (Unity booting again).
           onReplaced={() => setVisit((v) => (v.scene === scene ? { ...v, drawn: false } : v))}
-          onError={() =>
-            renderer === 'bevy'
+          onError={(_message, detail) =>
+            renderer === 'bevy' && !detail?.contentError
               ? setBevyFailed(true)
               : renderer === 'unity'
                 ? setUnityFailed(true)

@@ -1,0 +1,450 @@
+From 0000000000000000000000000000000000000000
+Subject: both palettes weigh their channels with one PaletteWeights, which the v2 saver can override
+Date: 2026-12-05T01:23:17+00:00
+
+---
+diff --git a/src/asset_loader.rs b/src/asset_loader.rs
+index 26b1fd96a1a4878496247adac17e31248dd5ad4e..876cb885a7882aa97095f4bb46dc2a2b3af70b89 100644
+--- a/src/asset_loader.rs
++++ b/src/asset_loader.rs
+@@ -1031,6 +1031,7 @@ pub fn write_asset_v2(
+     image: Image,
+     shrink: bool,
+     rgb_rmse_threshold: f32,
++    weights: &crate::quantize::PaletteWeights,
+ ) -> Result<(), anyhow::Error> {
+     use std::io::Write;
+ 
+@@ -1073,7 +1074,7 @@ pub fn write_asset_v2(
+     // `BOIMP_V2_NO_V3` falls back to the classic idx8/idx12/idx14 chain — both
+     // for A/B testing only. The loader still reads all variants.
+     let allow_v3 = std::env::var("BOIMP_V2_NO_V3").is_err();
+-    let q256 = crate::quantize::quantize(&packs, 256);
++    let q256 = crate::quantize::quantize(&packs, 256, weights);
+     if q256.rgb_rmse >= rgb_rmse_threshold && allow_v3 {
+         let emit_idx10s = std::env::var("BOIMP_V2_V3_IDX10S").is_ok();
+         let writer = if emit_idx10s {
+@@ -1092,6 +1093,7 @@ pub fn write_asset_v2(
+             total_h,
+             packed_offset,
+             packed_size,
++            weights,
+         );
+     }
+ 
+@@ -1101,11 +1103,11 @@ pub fn write_asset_v2(
+     let (variant, q) = if q256.rgb_rmse < rgb_rmse_threshold {
+         ("idx8", q256)
+     } else {
+-        let q4096 = crate::quantize::quantize(&packs, 4096);
++        let q4096 = crate::quantize::quantize(&packs, 4096, weights);
+         if no_idx14 || q4096.rgb_rmse < rgb_rmse_threshold {
+             ("idx12", q4096)
+         } else {
+-            ("idx14", crate::quantize::quantize(&packs, 16384))
++            ("idx14", crate::quantize::quantize(&packs, 16384, weights))
+         }
+     };
+ 
+@@ -1265,6 +1267,7 @@ fn write_asset_v2_idx10s(
+     total_h: u32,
+     packed_offset: UVec2,
+     packed_size: UVec2,
++    weights: &crate::quantize::PaletteWeights,
+ ) -> Result<(), anyhow::Error> {
+     use std::io::Write;
+ 
+@@ -1281,7 +1284,7 @@ fn write_asset_v2_idx10s(
+         }
+     }
+ 
+-    let q = crate::quantize::quantize_10s(packs, &tile_indices, num_tiles, 1024);
++    let q = crate::quantize::quantize_10s(packs, &tile_indices, num_tiles, 1024, weights);
+     let palette_count = q.palette.len() as u32;
+     // R32Uint texels — one palette entry per texel. Square-ish layout for the
+     // shader's `idx → (idx % palette_x, idx / palette_x)` lookup.
+@@ -1418,10 +1421,11 @@ fn write_asset_v2_v3(
+     total_h: u32,
+     packed_offset: UVec2,
+     packed_size: UVec2,
++    weights: &crate::quantize::PaletteWeights,
+ ) -> Result<(), anyhow::Error> {
+     use std::io::Write;
+ 
+-    let q = crate::quantize::quantize_v3(packs, 4096);
++    let q = crate::quantize::quantize_v3(packs, 4096, weights);
+     let palette_count = q.palette.len() as u32;
+     let use_idx8 = palette_count <= 256;
+     let variant = if use_idx8 { "v3idx8" } else { "v3idx12" };
+diff --git a/src/bake.rs b/src/bake.rs
+index dc78241997ff63275f42aca915bf188cfbcff4ae..f8a65fefaa0d1a973e71fe25e95ec4451b8cff1b 100644
+--- a/src/bake.rs
++++ b/src/bake.rs
+@@ -453,12 +453,31 @@ impl ImposterBakeCamera {
+     /// idx8 (≤256-entry palette, 1 B/pixel) or idx12 (≤4096-entry palette,
+     /// 1.5 B/pixel split-textures) variant. The choice is gated by
+     /// `rgb_rmse_threshold` — a per-imposter quality budget on the
+-    /// 256-entry RGB RMSE (0-255 scale; 10 is a good default).
++    /// 256-entry RGB RMSE (0-255 scale; 10 is a good default). The palettes
++    /// are built with the default `PaletteWeights`.
+     pub fn save_asset_callback_v2(
+         &self,
+         path: impl AsRef<Path>,
+         shrink_asset: bool,
+         rgb_rmse_threshold: f32,
++    ) -> impl FnOnce(bevy::prelude::Image) + Send + Sync + 'static {
++        self.save_asset_callback_v2_weighted(
++            path,
++            shrink_asset,
++            rgb_rmse_threshold,
++            crate::quantize::PaletteWeights::default(),
++        )
++    }
++
++    /// `save_asset_callback_v2` with the palette weights given: the relative importance of
++    /// colour, coverage, roughness, metallic, normal and depth, for whichever palette the
++    /// threshold picks.
++    pub fn save_asset_callback_v2_weighted(
++        &self,
++        path: impl AsRef<Path>,
++        shrink_asset: bool,
++        rgb_rmse_threshold: f32,
++        weights: crate::quantize::PaletteWeights,
+     ) -> impl FnOnce(bevy::prelude::Image) + Send + Sync + 'static {
+         let mut path = path.as_ref().to_owned();
+         if path.extension() != Some(OsStr::new("boimp")) {
+@@ -479,6 +498,7 @@ impl ImposterBakeCamera {
+                 image,
+                 shrink_asset,
+                 rgb_rmse_threshold,
++                &weights,
+             ) {
+                 error!("error writing imposter asset (v2): {e}");
+             }
+diff --git a/src/lib.rs b/src/lib.rs
+index eb797de048a7b3d07728970f5d9ba6a01b732f8a..da369a31d7c92c30881f934bef1d601f41d0d50f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -7,4 +7,5 @@ pub mod render;
+ pub use asset_loader::ImposterLoaderSettings;
+ pub use bake::{ImposterBakeBundle, ImposterBakeCamera, ImposterBakePlugin};
+ pub use oct_coords::GridMode;
++pub use quantize::PaletteWeights;
+ pub use render::{Imposter, ImposterData, ImposterRenderPlugin};
+diff --git a/src/quantize.rs b/src/quantize.rs
+index d73ab04a1c30e5c9d40dbb93f912e23e5130155b..ecf15bf874d17086f871bbc54dac3dfbff9d9c51 100644
+--- a/src/quantize.rs
++++ b/src/quantize.rs
+@@ -32,32 +32,73 @@ pub struct QuantResult {
+ 
+ const DIMS: usize = 9;
+ 
+-/// Per-dimension importance weights for the median-cut split-dimension
+-/// selection. The cut picks the dim with the largest *weighted* range, so
+-/// these tilt the cut toward dims whose quantisation error has the biggest
+-/// visual impact.
++/// The relative importance of each channel when a palette is built: how costly an error in it
++/// is. Both palette builders read the same weights: the 256-entry median cut picks the channel
++/// with the widest weighted range to split, and the larger palette's merge weighs the squared
++/// difference of each channel. Depth only counts in the median cut; the larger palette stores
++/// depth per pixel, outside the palette.
+ ///
+-/// Ranked roughly by how forgivable an error is:
+-///  - Depth: highest. A wrong depth bends the runtime parallax decode
+-///    into the *wrong texel* (white sampled from a black region, etc).
+-///  - Normal: shading direction → specular highlights, fresnel, terminator.
+-///    Subtle drifts are visible on smooth surfaces.
+-///  - Roughness / metallic: PBR lighting response. Wrong values flip a
+-///    surface between matte and glossy or between dielectric and metal.
+-///  - Alpha: visibility gate (alpha=0 is already pre-extracted, so this
+-///    only matters for semi-transparent fragments).
+-///  - RGB: most forgivable — a slightly wrong hue at the right place
+-///    reads as "lighting variation" to the eye.
+-///
+-/// Dim order matches the `coords` layout: R, G, B, A, roughness, metallic,
+-/// normal_x, normal_y, depth.
+-const DIM_WEIGHTS: [f32; DIMS] = [
+-    1.0, 1.0, 1.0, // R, G, B — forgivable colour drift
+-    1.0, // alpha
+-    0.5, 0.5, // roughness, metallic — PBR response, visible
+-    1.0, 1.0, // normal x, y — shading direction (5-bit pre-quantised at bake)
+-    3.0, // depth — spatial sampling error, weighted highest
+-];
++/// The defaults favour colour and coverage over normals: an imposter's colour and its
++/// partially-covered edges (leaves, fine detail averaged by the bake's multisampling) are what
++/// the eye compares with the model, while the normals are already coarse.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct PaletteWeights {
++    /// Each of red, green and blue.
++    pub rgb: f32,
++    /// Coverage: partially-covered texels must not merge into opaque ones.
++    pub alpha: f32,
++    pub roughness: f32,
++    pub metallic: f32,
++    /// Each of the normal's two octahedral coordinates.
++    pub normal: f32,
++    /// The median cut only: a wrong depth bends the runtime parallax into the wrong texel.
++    pub depth: f32,
++}
++
++impl Default for PaletteWeights {
++    fn default() -> Self {
++        Self {
++            rgb: 2.0,
++            alpha: 4.0,
++            roughness: 1.0,
++            metallic: 1.0,
++            normal: 0.5,
++            depth: 3.0,
++        }
++    }
++}
++
++impl PaletteWeights {
++    /// In the median cut's `coords` order: R, G, B, A, roughness, metallic, normal x, normal y,
++    /// depth.
++    fn cut(&self) -> [f32; DIMS] {
++        [
++            self.rgb,
++            self.rgb,
++            self.rgb,
++            self.alpha,
++            self.roughness,
++            self.metallic,
++            self.normal,
++            self.normal,
++            self.depth,
++        ]
++    }
++
++    /// In the larger palette's centroid order: the median cut's without depth.
++    fn merge(&self) -> [f32; DIMS_10S] {
++        [
++            self.rgb,
++            self.rgb,
++            self.rgb,
++            self.alpha,
++            self.roughness,
++            self.metallic,
++            self.normal,
++            self.normal,
++        ]
++    }
++}
+ 
+ #[derive(Clone)]
+ struct Point {
+@@ -79,7 +120,7 @@ struct Point {
+     flags: u32,
+ }
+ 
+-pub fn quantize(packs: &[[u8; 8]], k: usize) -> QuantResult {
++pub fn quantize(packs: &[[u8; 8]], k: usize, weights: &PaletteWeights) -> QuantResult {
+     if packs.is_empty() || k == 0 {
+         return QuantResult {
+             palette: vec![],
+@@ -150,6 +191,7 @@ pub fn quantize(packs: &[[u8; 8]], k: usize) -> QuantResult {
+             &mut bucket_of,
+             &mut next_id,
+             cut_budget,
++            &weights.cut(),
+         );
+     }
+     let palette_used = next_id;
+@@ -429,7 +471,11 @@ impl Ord for BucketCandidate {
+ 
+ /// Find the widest weighted-spread dim, sort `indices` along it, locate the
+ /// weighted-median split position, and bundle the result into a candidate.
+-fn evaluate_split(points: &[Point], mut indices: Vec<usize>) -> BucketCandidate {
++fn evaluate_split(
++    points: &[Point],
++    mut indices: Vec<usize>,
++    weights: &[f32; DIMS],
++) -> BucketCandidate {
+     let mut best_dim = 0usize;
+     let mut best_score = 0.0f32;
+     for d in 0..DIMS {
+@@ -444,7 +490,7 @@ fn evaluate_split(points: &[Point], mut indices: Vec<usize>) -> BucketCandidate
+                 hi = v;
+             }
+         }
+-        let score = (hi - lo) * DIM_WEIGHTS[d];
++        let score = (hi - lo) * weights[d];
+         if score > best_score {
+             best_score = score;
+             best_dim = d;
+@@ -506,6 +552,7 @@ fn median_cut(
+     bucket_of: &mut [usize],
+     next_id: &mut usize,
+     k: usize,
++    weights: &[f32; DIMS],
+ ) {
+     if k == 0 || indices.is_empty() {
+         return;
+@@ -519,7 +566,7 @@ fn median_cut(
+         return;
+     }
+ 
+-    let initial = evaluate_split(points, indices.to_vec());
++    let initial = evaluate_split(points, indices.to_vec(), weights);
+ 
+     // A bucket is splittable iff it has at least 2 points and at least one
+     // dim with non-zero weighted spread. Anything else goes directly to
+@@ -546,8 +593,8 @@ fn median_cut(
+         left_indices.truncate(cand.split_at);
+ 
+         for half in [
+-            evaluate_split(points, left_indices),
+-            evaluate_split(points, right_indices),
++            evaluate_split(points, left_indices, weights),
++            evaluate_split(points, right_indices, weights),
+         ] {
+             if half.split_score > 0.0 && half.indices.len() > 1 {
+                 heap.push(half);
+@@ -599,26 +646,6 @@ const DIMS_10S: usize = 8;
+ /// The alpha dimension of a group's centroid.
+ const ALPHA_10S: usize = 3;
+ 
+-/// Per-dimension weights for the merge-cost error metric. Same channel order
+-/// as `DIMS` minus the depth dim — depth is no longer in the palette so it
+-/// doesn't participate in the (mat, norm) distance.
+-///
+-/// Weights contribute *quadratically* to the error (delta is multiplied by
+-/// weight, then squared). Heavily-weighted dims become "expensive" to merge
+-/// across, so the algorithm preserves their diversity at the expense of
+-/// less-weighted dims.
+-///
+-/// Calibration: idx10s' per-tile depth palette gives near-exact runtime
+-/// stability under motion, so less-perfect normals are forgivable for the
+-/// sake of preserving colour diversity. RGB is overweighted to 2.0 (4×
+-/// effective) and normals are underweighted to 0.5 (0.25× effective) —
+-/// 16× ratio in favour of colour over normal.
+-const DIM_WEIGHTS_10S: [f32; DIMS_10S] = [
+-    2.0, 2.0, 2.0, // R, G, B — overweighted to preserve colour diversity
+-    4.0, // alpha — partial coverage (leaf edges) must not merge into opaque groups
+-    1.0, 1.0, // roughness, metallic — PBR response, preserved at parity
+-    0.5, 0.5, // normal x, y — underweighted (depth-palette stabilises motion)
+-];
+ 
+ pub struct QuantResult10s {
+     /// Up to `k` u32 entries. Tight 32-bit pack:
+@@ -659,7 +686,7 @@ struct Group10s {
+     /// `(pixel_index, depth_bucket, tile_index)` per pixel in this group.
+     pixels: Vec<(u32, u8, u16)>,
+     /// 8-D weighted centroid in normalised [0, 1] coords. Order matches
+-    /// `DIM_WEIGHTS_10S`.
++    /// `PaletteWeights::merge`.
+     centroid: [f32; DIMS_10S],
+     /// Visibility weight: sum of alpha across member pixels. Used to weight
+     /// the centroid average when groups merge.
+@@ -715,6 +742,7 @@ pub fn quantize_10s(
+     tile_indices: &[u16],
+     num_tiles: usize,
+     k: usize,
++    weights: &PaletteWeights,
+ ) -> QuantResult10s {
+     assert_eq!(packs.len(), tile_indices.len());
+     let palette_len = k.max(1);
+@@ -793,7 +821,7 @@ pub fn quantize_10s(
+     // Budget is `k - 1` because slot 0 is reserved for alpha=0.
+     let target_slots = (k.saturating_sub(1)) as u32;
+     if initial_total_slots > target_slots {
+-        agglomerative_merge_10s(&mut groups, target_slots);
++        agglomerative_merge_10s(&mut groups, target_slots, &weights.merge());
+     }
+ 
+     // ----- 4. Allocate palette slots ---------------------------------------
+@@ -967,7 +995,7 @@ pub struct QuantResultV3 {
+ /// single-bit bitmap: `slot_count() == 1` for all groups, so each merge saves
+ /// exactly one slot and the merge reduces to standard Ward-linkage clustering
+ /// down to `k - 1` groups.
+-pub fn quantize_v3(packs: &[[u8; 8]], k: usize) -> QuantResultV3 {
++pub fn quantize_v3(packs: &[[u8; 8]], k: usize, weights: &PaletteWeights) -> QuantResultV3 {
+     let palette_len = k.max(1);
+ 
+     if packs.is_empty() || k <= 1 {
+@@ -1026,7 +1054,7 @@ pub fn quantize_v3(packs: &[[u8; 8]], k: usize) -> QuantResultV3 {
+         palette_len
+     );
+     if initial > target {
+-        agglomerative_merge_10s(&mut groups, target);
++        agglomerative_merge_10s(&mut groups, target, &weights.merge());
+     }
+ 
+     let mut palette: Vec<u32> = vec![0; palette_len];
+@@ -1111,7 +1139,11 @@ pub fn quantize_v3(packs: &[[u8; 8]], k: usize) -> QuantResultV3 {
+ /// close in (alpha, normal, rough, metal) but far in RGB. Acceptable for a
+ /// first pass; quality can be tightened later by widening K or extending
+ /// the sort key with normal/alpha dims.
+-fn agglomerative_merge_10s(groups: &mut Vec<Group10s>, target: u32) {
++fn agglomerative_merge_10s(
++    groups: &mut Vec<Group10s>,
++    target: u32,
++    weights: &[f32; DIMS_10S],
++) {
+     /// K-window: each group considers this many neighbours on each side of
+     /// its sort position as merge candidates. Bigger K → better merge
+     /// quality, larger initial heap, more per-merge work.
+@@ -1156,7 +1188,7 @@ fn agglomerative_merge_10s(groups: &mut Vec<Group10s>, target: u32) {
+                 break;
+             }
+             let j = sorted[pos_j];
+-            if let Some(edge) = build_edge(groups, &generations, i, j) {
++            if let Some(edge) = build_edge(groups, &generations, i, j, weights) {
+                 heap.push(edge);
+             }
+         }
+@@ -1220,7 +1252,7 @@ fn agglomerative_merge_10s(groups: &mut Vec<Group10s>, target: u32) {
+                     for offset in 1..=max_off {
+                         let pos_j = pos_i + offset;
+                         let j = sorted[pos_j];
+-                        if let Some(edge) = build_edge(groups, &generations, i, j) {
++                        if let Some(edge) = build_edge(groups, &generations, i, j, weights) {
+                             heap.push(edge);
+                             pushed += 1;
+                         }
+@@ -1275,7 +1307,7 @@ fn agglomerative_merge_10s(groups: &mut Vec<Group10s>, target: u32) {
+             if k == a || !alive[k] {
+                 continue;
+             }
+-            if let Some(new_edge) = build_edge(groups, &generations, a, k) {
++            if let Some(new_edge) = build_edge(groups, &generations, a, k, weights) {
+                 heap.push(new_edge);
+             }
+         }
+@@ -1354,9 +1386,15 @@ impl Ord for MergeEdge {
+ 
+ /// Build a `MergeEdge` for groups `i` and `j` (caller ensures both alive).
+ /// Returns `None` if the merge isn't useful (non-positive savings).
+-fn build_edge(groups: &[Group10s], generations: &[u32], i: usize, j: usize) -> Option<MergeEdge> {
++fn build_edge(
++    groups: &[Group10s],
++    generations: &[u32],
++    i: usize,
++    j: usize,
++    weights: &[f32; DIMS_10S],
++) -> Option<MergeEdge> {
+     let (a, b) = if i < j { (i, j) } else { (j, i) };
+-    let (slots_saved, error) = merge_cost_10s(&groups[a], &groups[b]);
++    let (slots_saved, error) = merge_cost_10s(&groups[a], &groups[b], weights);
+     if slots_saved < 1 {
+         return None;
+     }
+@@ -1383,7 +1421,7 @@ fn build_edge(groups: &[Group10s], generations: &[u32], i: usize, j: usize) -> O
+     })
+ }
+ 
+-fn merge_cost_10s(a: &Group10s, b: &Group10s) -> (i32, f64) {
++fn merge_cost_10s(a: &Group10s, b: &Group10s, weights: &[f32; DIMS_10S]) -> (i32, f64) {
+     // slots_saved = a.slots + b.slots - max_t popcount(a.bitmap[t] | b.bitmap[t])
+     let a_slots = a.slot_count() as i32;
+     let b_slots = b.slot_count() as i32;
+@@ -1399,7 +1437,7 @@ fn merge_cost_10s(a: &Group10s, b: &Group10s) -> (i32, f64) {
+     // error = ward's linkage on the (mat, norm) centroids, weighted by visibility
+     let mut dist_sq = 0.0f64;
+     for d in 0..DIMS_10S {
+-        let delta = (a.centroid[d] - b.centroid[d]) as f64 * DIM_WEIGHTS_10S[d] as f64;
++        let delta = (a.centroid[d] - b.centroid[d]) as f64 * weights[d] as f64;
+         dist_sq += delta * delta;
+     }
+     let factor = if a.weight + b.weight > 0.0 {

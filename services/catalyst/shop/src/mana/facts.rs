@@ -542,7 +542,8 @@ mod store_tests {
                 assert_eq!(
                     quote(&line, PaymentMethod::Mana, None).unwrap(),
                     Quote::Mana {
-                        amount: ManaWei::new(U256::from(2_300_000_000_000_000_001u64))
+                        amount: ManaWei::new(U256::from(2_300_000_000_000_000_001u64)),
+                        usd_cents: None
                     }
                 );
             }

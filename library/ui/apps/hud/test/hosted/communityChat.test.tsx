@@ -153,6 +153,19 @@ describe('community chat domain', () => {
     expect(h.driver.sent.filter((m) => m.kind === 'playUiSound').map((m) => m.sound)).toEqual(['chatUnfocused'])
   })
 
+  it("doesn't carry an account's blocks into the next session's members lists", async () => {
+    const h = renderSession()
+    await enterWithCommunities(h)
+    act(() => h.driver.emit({ kind: 'friends', available: true, friends: [], received: [], sent: [], blocked: [BOB], blockedBy: [] }))
+    act(() => h.session().logout())
+    await enterWithCommunities(h)
+    // the next session's social is not up yet: its lists arrive empty
+    act(() => h.driver.emit({ kind: 'friends', available: false, friends: [], received: [], sent: [], blocked: [], blockedBy: [] }))
+    act(() => h.session().chat.select('community:c1'))
+    act(() => h.driver.emit({ kind: 'communityOnlineMembers', id: 'c1', members: [member(BOB, 'Bob')] }))
+    expect(h.session().chat.communities.find((c) => c.id === 'c1')?.members?.map((m) => m.name)).toEqual(['Bob'])
+  })
+
   it('a line on a community that is not open is dropped', async () => {
     const h = renderSession()
     await enterWithCommunities(h, [FOUNDATION])
@@ -174,9 +187,18 @@ describe('community chat domain', () => {
     expect(h.driver.last('getCommunityOnlineMembers')).toEqual({ kind: 'getCommunityOnlineMembers', id: 'c1' })
     act(() => h.driver.emit({ kind: 'dmHistory', address: 'community:c1', entries: [{ from: MOJITO, message: 'hi', receivedAt: 1000, messageId: `${MOJITO}:6`, reactions: [] }] }))
     expect(chat().messages.map((m) => [m.sender, m.message, m.channel])).toEqual([[MOJITO, 'hi', 'community:c1']])
-    // the members list excludes the local user and anyone they blocked; the count follows it
+    // the members list excludes the local user and anyone blocked either way; the count follows it
     act(() => h.driver.emit({ kind: 'communityOnlineMembers', id: 'c1', members: [member(me(h), 'Me'), member(MOJITO, 'Mojito', 'moderator'), member(BOB, 'Bob')] }))
     expect(chat().communities.find((c) => c.id === 'c1')?.online).toBe(2)
+    expect(chat().communities.find((c) => c.id === 'c1')?.members?.map((m) => m.name)).toEqual(['Mojito', 'Bob'])
+    // Bob blocked by the local user and Mojito blocking them: both leave the list, whatever the case
+    act(() => h.driver.emit({ kind: 'friends', available: true, friends: [], received: [], sent: [], blocked: [BOB.toUpperCase()], blockedBy: [MOJITO.toUpperCase()] }))
+    expect(chat().communities.find((c) => c.id === 'c1')?.online).toBe(0)
+    expect(chat().communities.find((c) => c.id === 'c1')?.members).toEqual([])
+    // a social reconnect sends empty lists: the last known ones still apply
+    act(() => h.driver.emit({ kind: 'friends', available: false, friends: [], received: [], sent: [], blocked: [], blockedBy: [] }))
+    expect(chat().communities.find((c) => c.id === 'c1')?.members).toEqual([])
+    act(() => h.driver.emit({ kind: 'friends', available: true, friends: [], received: [], sent: [], blocked: [], blockedBy: [] }))
     expect(chat().communities.find((c) => c.id === 'c1')?.members?.map((m) => m.name)).toEqual(['Mojito', 'Bob'])
     // a member leaving and another arriving; a listed member's update (which names them only, so
     // it carries the default role) keeps their listed role

@@ -3,8 +3,21 @@
 // (light Select / ruby Switch / arrow Slider). Data + actions via the bridge relay
 // of BevyApi.getSettings / setSetting.
 
-import { Button, Slider, Switch, Tooltip } from '@dcl/one-ui'
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import {
+  Button,
+  GeneralAudio,
+  GeneralChat,
+  GeneralControls,
+  GeneralFilters,
+  GeneralGameplay,
+  GeneralGraphics,
+  GeneralLobby,
+  GeneralOptimize,
+  Slider,
+  Switch,
+  Tooltip
+} from '@dcl/one-ui'
+import { memo, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
 import { Select, Tabs, showConfirm } from '../../design'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { NO_STAGE_CHOICE } from '@explorer-core/engine/lobbyStage'
@@ -21,6 +34,7 @@ import { setAskBeforeLeaving, useAskBeforeLeaving } from './askBeforeLeaving'
 import { useAllowedLaunchValues } from './allowedLaunchValues'
 import { forgetLaunchValues } from '@explorer-core/lib/launchAllowed'
 import styles from './SettingsPanel.module.css'
+import { getSettingsTab, setSettingsTab, subscribeSettingsTab } from './settingsTab'
 
 // The Controls tab holds the engine's Controls rows and, in a card of its own under them, the key
 // bindings: (action, keys[]) rows from the bindings relay, not numeric engine settings. The tab is
@@ -49,44 +63,20 @@ function tabRank(category: string): number {
   return i < 0 ? TAB_ORDER.length : i
 }
 
-const TAB_GLYPH: Record<string, React.JSX.Element> = {
-  graphics: (
-    <>
-      <rect x="2.5" y="4" width="15" height="10" rx="2" />
-      <path d="M6.5 17h7" />
-    </>
-  ),
-  audio: (
-    <>
-      <path d="M3 8v4h3l4 3.5v-11L6 8H3z" />
-      <path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.5 6.5 0 0 1 0 9" />
-    </>
-  ),
-  controls: (
-    <>
-      <path d="M8 2.5h4v4l-2 2-2-2v-4zM8 17.5h4v-4l-2-2-2 2v4zM2.5 8v4h4l2-2-2-2h-4zM17.5 8v4h-4l-2-2 2-2h4z" />
-    </>
-  ),
-  chat: (
-    <>
-      <path d="M4.5 3.5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H10l-3.5 3v-3h-2a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z" />
-      <path d="M6.5 7.2h7M6.5 10h4.5" />
-    </>
-  ),
+// Each tab's shared icon at 24px. A category without one (only the engine's General) shows the shared
+// sliders icon.
+const TAB_ICON: Record<string, typeof GeneralChat> = {
+  graphics: GeneralGraphics,
+  audio: GeneralAudio,
+  controls: GeneralControls,
+  chat: GeneralChat,
+  gameplay: GeneralGameplay,
+  performance: GeneralOptimize,
+  lobby: GeneralLobby
 }
-const OTHER_GLYPH = (
-  <>
-    <path d="M3 6h9M15.5 6H17M3 14h1.5M8 14h9" />
-    <circle cx="13.7" cy="6" r="1.8" />
-    <circle cx="6.3" cy="14" r="1.8" />
-  </>
-)
 function TabGlyph({ category }: { category: string }): React.JSX.Element {
-  return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {TAB_GLYPH[category.toLowerCase()] ?? OTHER_GLYPH}
-    </svg>
-  )
+  const Icon = TAB_ICON[category.toLowerCase()] ?? GeneralFilters
+  return <Icon size={24} aria-hidden="true" />
 }
 
 // The reference client groups a tab's rows under headings. The engine sends a category and no
@@ -340,19 +330,6 @@ function AllowedLaunchValuesField(): React.JSX.Element | null {
   )
 }
 
-// The full page and the lobby's compact Settings open on the tab last picked in either.
-let lastTab: string | null = null
-
-/** Open the page, the next time it shows, on `tab` (the System panel's Mouse / Key Controls row). */
-export function openSettingsTab(tab: string): void {
-  lastTab = tab
-}
-
-/** Forget the last tab: for tests. */
-export function resetSettingsTab(): void {
-  lastTab = null
-}
-
 type SettingsPanelProps = {
   settings: SettingsState
   bindings: BindingsState
@@ -371,12 +348,8 @@ export function SettingsPanel({ settings, bindings, profile, lobbyStage, compact
     },
     [settings.list]
   )
-  // The full page stays mounted while closed, so the shared value is read on each render.
-  const [, rerender] = useState(0)
-  const setTab = (next: string): void => {
-    lastTab = next
-    rerender((n) => n + 1)
-  }
+  // The full page stays mounted while closed, and the tab can be set from outside it.
+  const lastTab = useSyncExternalStore(subscribeSettingsTab, getSettingsTab)
   const { refresh } = settings
   // The engine changes settings itself, so each compact open re-reads them.
   useEffect(() => {
@@ -423,7 +396,7 @@ export function SettingsPanel({ settings, bindings, profile, lobbyStage, compact
         className={styles.tabs}
         items={categories.map((c) => ({ id: c, label: tabLabel(c), icon: <TabGlyph category={c} /> }))}
         value={activeTab}
-        onChange={setTab}
+        onChange={setSettingsTab}
         aria-label="Settings categories"
       />
       <button type="button" className={styles.reset} onClick={resetAll}>

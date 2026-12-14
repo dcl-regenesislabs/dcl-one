@@ -81,6 +81,9 @@ button.shop-subnav__icon {
   .shop-subnav__credits { order: 1; }
   .shop-subnav__icon { order: 4; }
   .shop-subnav__icon[data-kind="fav"] { order: 3; margin-left: auto; }
+  /* Before the favourites, so it leads the icons at their edge. */
+  .shop-subnav__icon[data-kind="holiday"] { order: 3; margin-left: auto; }
+  .shop-subnav__icon[data-kind="holiday"] + .shop-subnav__icon[data-kind="fav"] { margin-left: 0; }
 }
 @media (max-width: 768px) {
   .shop-subnav { padding: 12px 16px 0; }
@@ -133,6 +136,18 @@ button.shop-subnav__icon {
 [data-site-layout-content] > .cs.shop-chrome > .cs__tools {
   position: sticky;
   top: var(--site-header-h);
+}
+
+/* The Shop's two pinned bars (the site's top bar and the Shop's tools row) keep their backdrop blur. On a desktop each
+   gets its own compositing layer: without it Chrome drops a blurred bar for a frame now and then while the page scrolls
+   under it, a flash. Not under 1024px, where a transform would make the top bar the containing block of the phone
+   menu's fixed drawer. */
+@media (min-width: 1024px) {
+  [data-site-layout]:has(.shop-chrome) > [data-site-layout-navigation],
+  [data-site-layout-content] > .cs.shop-chrome > .cs__tools {
+    will-change: transform;
+    transform: translateZ(0);
+  }
 }
 
 .shop-chrome .page-loading {

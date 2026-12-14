@@ -8,8 +8,8 @@ use bevy::{
     prelude::*,
 };
 use common::structs::{
-    sun_cascades, AppConfig, PrimaryCameraRes, ShadowSetting, ShadowlessLight, StageLight,
-    SUN_LOW_MAX_DISTANCE,
+    sun_cascades, AppConfig, ConfigField, PrimaryCameraRes, ShadowSetting, ShadowlessLight,
+    StageLight, SUN_LOW_MAX_DISTANCE,
 };
 
 use super::{AppSetting, EnumAppSetting, IntAppSetting};
@@ -62,6 +62,11 @@ impl AppSetting for ShadowSetting {
 
     fn load(config: &AppConfig) -> Self {
         config.graphics.shadow_settings
+    }
+
+    /// Rests while Auto Graphics lowers the shadows for this run.
+    fn is_disabled(config: &AppConfig) -> bool {
+        config.is_overridden(ConfigField::Shadows)
     }
 
     fn category() -> super::SettingCategory {

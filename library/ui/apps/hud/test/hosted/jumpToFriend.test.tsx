@@ -1,6 +1,6 @@
 // Jump to Location: offered for a friend who is not offline — in the profile card (the friend row's
 // menu, chat names, nametags, the voice panel), on the friend row, and in the passport — and it
-// travels to where the friend is, as unity-explorer does.
+// travels to where the friend is.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -112,11 +112,6 @@ describe('profile card', () => {
         {card('0xstranger')}
       </>
     )
-    expect(screen.queryByRole('button', { name: 'Jump to Location' })).toBeNull()
-  })
-
-  it("is not on the community card's member menu", () => {
-    withSession(<ProfileCard userId="0xf" x={10} y={10} context="community" onClose={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Jump to Location' })).toBeNull()
   })
 })

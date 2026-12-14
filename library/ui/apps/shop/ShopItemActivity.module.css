@@ -18,30 +18,6 @@
   justify-content: space-between;
 }
 
-/* tab-horizontal: 64px, 16px Semi Bold capitals, text/secondary; the selected one text/primary over the 4px ruby bar.
-   space/8 apart, space/4 at their sides. */
-.tabs {
-  gap: var(--dcl-space-8);
-  padding: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.tabs [role="tab"],
-.tabs [role="tab"][aria-selected="true"] {
-  padding: 0 var(--dcl-space-4);
-  font-size: var(--dcl-font-size-label-md-caps);
-  font-weight: 600;
-  line-height: normal;
-  letter-spacing: 0;
-  text-transform: uppercase;
-  color: var(--dcl-text-secondary);
-}
-
-.tabs [role="tab"][aria-selected="true"] {
-  color: var(--dcl-text-primary);
-}
-
 .panel {
   display: flex;
   flex: 1;
@@ -214,28 +190,17 @@
   margin-top: auto;
 }
 
-/* The pagination takes the footer's free width, so it lays its page numbers out (not the phone's counter) wherever they
-   fit, flush right. */
-.footer > nav {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-  min-width: 0;
-  /* No vertical room, but the Pager's inline padding stays: the NavArrow glyph overhangs its button, and without it the
-     pager's own overflow-x scroller overflows by a few pixels (a 15px scrollbar where scrollbars take room). The end
-     margin keeps the last arrow on the table's edge. */
-  padding-block: 0;
-  margin-inline-end: calc(-1 * var(--dcl-space-4));
-}
-
-/* table-cell, type price: the MANA mark at 20px beside body/sm-strong. */
-.priceCell :is(svg, img) {
-  width: 20px !important;
-  height: 20px !important;
-}
-
 /* The latest sales' table role: no box of its own, so its header and rows stay in the block's layout. */
 .table {
   display: contents;
+}
+
+/* A row's placeholder while its tab's reads haven't answered: one bar across the row, at the row's height. */
+.placeholder {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: var(--dcl-space-16);
+  border-radius: var(--dcl-radius-sm);
 }
 
 .summary {
@@ -263,17 +228,6 @@
     margin-inline: calc(-50vw + 50%);
     padding: var(--dcl-space-16);
     border-radius: 0;
-  }
-
-  .tabs {
-    gap: var(--dcl-space-4);
-  }
-
-  .tabs [role="tab"],
-  .tabs [role="tab"][aria-selected="true"] {
-    font-size: var(--dcl-font-size-label-xs-caps);
-    line-height: 1.25;
-    letter-spacing: 0.5px;
   }
 
   .sortSlot {

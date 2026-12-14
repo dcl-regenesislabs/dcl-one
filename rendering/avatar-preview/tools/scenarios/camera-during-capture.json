@@ -1,0 +1,71 @@
+{
+  "query": "urn=urn:decentraland:matic:collections-v2:0x412a5aae6ba1a98c32cb32da5e051eb9e81dfa3c:0&profile=default1&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__box = () => new Promise((done) => { const id = 'box' + Math.random().toString(36).slice(2); const listen = (e) => { if (e.data?.type !== 'controller_response' || e.data.payload?.id !== id) return; window.removeEventListener('message', listen); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const { data } = g.getImageData(0, 0, c.width, c.height); const w = c.width, h = c.height; const at = (x, y) => (y * w + x) * 4; const bg = at(5, 60); let top = h, bottom = -1, left = w, right = -1; for (let y = 40; y < h; y += 2) for (let x = 0; x < w - 70; x += 2) { const p = at(x, y); if (Math.max(Math.abs(data[p] - data[bg]), Math.abs(data[p + 1] - data[bg + 1]), Math.abs(data[p + 2] - data[bg + 2])) > 48) { top = Math.min(top, y); bottom = Math.max(bottom, y); left = Math.min(left, x); right = Math.max(right, x); } } done({ top, bottom, left, right, width: right - left, height: bottom - top }); }; img.src = e.data.payload.result; }; window.addEventListener('message', listen); window.postMessage({ type: 'controller_request', payload: { id, namespace: 'scene', method: 'getScreenshot', params: [] } }, '*'); }); window.__boxes = {}; return true; })()"
+    },
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '1'); return true; })()"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {}
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"before\"] = b))"
+    },
+    {
+      "probe": "new Promise((done) => { const answers = {}; const listen = (e) => { if (e.data?.type === 'controller_response' && e.data.payload?.id?.startsWith('held')) { answers[e.data.payload.id] = e.data.payload.ok; if (Object.keys(answers).length === 2) { window.removeEventListener('message', listen); done(answers) } } }; window.addEventListener('message', listen); window.postMessage({ type: 'controller_request', payload: { id: 'held-shot', namespace: 'scene', method: 'getScreenshot', params: [512, 512] } }, '*'); window.postMessage({ type: 'controller_request', payload: { id: 'held-zoom', namespace: 'scene', method: 'changeZoom', params: [0.15] } }, '*'); setTimeout(() => done(answers), 15000) })"
+    },
+    {
+      "waitMs": 2000
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"after\"] = b))"
+    },
+    {
+      "probe": "(() => { const b = window.__boxes; return { avatarShown: b.after.height > 500, zoomedIn: b.after.width > b.before.width * 1.25 }; })()"
+    },
+    {
+      "probe": "window.__boxes"
+    }
+  ],
+  "expect": [
+    {
+      "step": 4,
+      "equals": true
+    },
+    {
+      "step": 7,
+      "equals": {
+        "held-shot": true,
+        "held-zoom": true
+      }
+    },
+    {
+      "step": 10,
+      "equals": {
+        "avatarShown": true,
+        "zoomedIn": true
+      }
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true",
+      "zoom": "changeZoom(0.15) zooms in whatever the capture (two clicks: the subject 1.4 times as wide)"
+    },
+    "before": {
+      "renderer": "this page at bd38288e62",
+      "zoom": "the zoom sent during the capture is lost: the switch back puts the avatar view's earlier zoom back (width 236 px before, 232 px after)"
+    }
+  }
+}

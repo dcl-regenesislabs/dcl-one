@@ -447,7 +447,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 302 to `avatar.snapshots.face256 || face` of the profile this node holds, else `https://decentraland.org/images/male.png` (also for a non-address); `Cache-Control: max-age=86400` (decentraland-gatsby Profile/routes.js). */
+        /** @description Redirects (302, `Cache-Control: max-age=86400`) to a same-origin snapshot or `/profile-images/event-avatars/{entity}/face.png`. If no picture is available, the image route returns a bundled PNG with `Cache-Control: no-store`. Missing profiles, missing avatars and invalid addresses redirect to `/profile-images/event-avatars/default.png`. */
         get: operations["get_profile_face"];
         put?: never;
         post?: never;
@@ -464,7 +464,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 302 to `avatar.snapshots.body` of the profile this node holds, else `https://decentraland.org/images/male.png` (also for a non-address); `Cache-Control: max-age=86400` (decentraland-gatsby Profile/routes.js). */
+        /** @description Redirects (302, `Cache-Control: max-age=86400`) to a same-origin snapshot or `/profile-images/event-avatars/{entity}/body.png`. If no picture is available, the image route returns a bundled PNG with `Cache-Control: no-store`. Missing profiles, missing avatars and invalid addresses redirect to `/profile-images/event-avatars/default.png`. */
         get: operations["get_profile_body"];
         put?: never;
         post?: never;

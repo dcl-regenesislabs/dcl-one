@@ -120,13 +120,13 @@ it("keeps a legacy overlay flag in flow unless the native header surface is expl
     expect(ordinary).toContain('data-header-layout="native"');
     expect(ordinary).not.toContain('data-header-overlay');
     expect(ordinary).toContain('data-surface="solid"');
-    expect(ordinary).not.toContain('data-landing');
   }
-  const home = shell(<SitesLayout active="play" overlayNav headerSurface="overlay">Hero</SitesLayout>);
+  const home = shell(<SitesLayout active="play" shadeOnScroll overlayNav headerSurface="overlay">Hero</SitesLayout>);
   expect(home).toContain('data-header-overlay="true"');
-  // The bar's landing look comes from the path, as decentraland.org's Layout derives it: bare while signed out.
-  expect(home).toContain('data-landing="true"');
-  expect(home).toContain('data-bare="true"');
+  expect(home).toContain('data-shade-on-scroll="true"');
+  expect(home).not.toContain('data-transparent');
+  expect(home).toContain('href="/shop/overview"');
+  expect(home).toContain('aria-label="Open menu"');
   const fallback = renderToString(<QueryClientProvider client={new QueryClient()}><MemoryRouter><SitesLayout active="play" overlayNav headerSurface="overlay">Hero</SitesLayout></MemoryRouter></QueryClientProvider>);
   expect(fallback).not.toContain('data-header-overlay');
 });

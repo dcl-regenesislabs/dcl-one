@@ -1,10 +1,10 @@
 import { createContext } from 'react'
-import enFlag from '../assets/flags/1f1ec-1f1e7.svg'
-import esFlag from '../assets/flags/1f1ea-1f1f8.svg'
-import frFlag from '../assets/flags/1f1eb-1f1f7.svg'
-import zhFlag from '../assets/flags/1f1e8-1f1f3.svg'
-import koFlag from '../assets/flags/1f1f0-1f1f7.svg'
-import jaFlag from '../assets/flags/1f1ef-1f1f5.svg'
+import enFlag from '../../../assets/flags/1f1ec-1f1e7.svg'
+import esFlag from '../../../assets/flags/1f1ea-1f1f8.svg'
+import frFlag from '../../../assets/flags/1f1eb-1f1f7.svg'
+import zhFlag from '../../../assets/flags/1f1e8-1f1f3.svg'
+import koFlag from '../../../assets/flags/1f1f0-1f1f7.svg'
+import jaFlag from '../../../assets/flags/1f1ef-1f1f5.svg'
 
 export const SITES_LANGUAGES = [
   { code: 'en', label: 'English', flag: enFlag },

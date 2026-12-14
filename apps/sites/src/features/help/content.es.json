@@ -1,0 +1,139 @@
+{
+  "title": "Centro de Ayuda",
+  "description": "Consulta las preguntas frecuentes y las actualizaciones de soporte, o utiliza las opciones de contacto que aparecen abajo para obtener ayuda.",
+  "tabs": {
+    "faq": "PREGUNTAS FRECUENTES",
+    "creatorFund": "FONDO PARA CREADORES",
+    "supportUpdates": "ACTUALIZACIONES DE SOPORTE"
+  },
+  "faq": {
+    "title": "Preguntas Frecuentes",
+    "paragraph": "¿No encuentras tu pregunta? Consulta la lista completa de preguntas frecuentes",
+    "ctaLink": "aquí",
+    "items": [
+      {
+        "question": "¿Cómo entro a Decentraland?",
+        "answer": "Descarga la aplicación en decentraland.org/download e instálala. Inicia sesión con Google, Discord, otra cuenta social o una billetera digital como MetaMask o Coinbase. Una vez completada la verificación, abre la aplicación y selecciona «Jump Into Decentraland». Podrás personalizar tu avatar, explorar el mundo creado por la comunidad y conocer gente en los eventos."
+      },
+      {
+        "question": "¿Necesito criptomonedas o una billetera digital para usar Decentraland?",
+        "answer": "Decentraland es gratuito. No necesitas tener criptomonedas ni una billetera para empezar. En el Marketplace puedes pagar con tarjeta de crédito o débito además de criptomonedas. Si inicias sesión con una cuenta social como Google o Discord, se creará una billetera digital para tu cuenta automáticamente."
+      },
+      {
+        "question": "¿Qué equipo necesito para usar Decentraland?",
+        "answer": "En Windows necesitas Windows 10 de 64 bits o posterior, un Intel i5 de séptima generación o un AMD Ryzen 5, una Nvidia RTX serie 20 o AMD Radeon serie RX 5000, 6 GB de VRAM, 16 GB de RAM y 8 GB de almacenamiento. En Mac necesitas macOS 11 Big Sur o posterior, un chip Apple M1, 16 GB de RAM y 8 GB de almacenamiento. También puedes descargar Decentraland para Android o iOS en Google Play o el App Store. Consulta las especificaciones completas en docs.decentraland.org/faqs/decentraland-101."
+      },
+      {
+        "question": "¿Cómo exploro Decentraland y me desplazo?",
+        "answer": "Genesis City es un mundo abierto formado por parcelas de la comunidad con coordenadas. También hay Worlds, espacios 3D más pequeños a los que puedes teletransportarte. En Genesis City, muévete con las flechas o las teclas WASD, elige un destino en el mapa o escribe /goto x,y en el chat. Para visitar un World, escribe /goto WorldName con el nombre del mundo."
+      },
+      {
+        "question": "¿Cómo consigo Wearables, Emotes, LAND y NAMEs en el Marketplace?",
+        "answer": "En decentraland.org/marketplace encontrarás cientos de Wearables y Emotes de la comunidad para personalizar tu avatar. También puedes comprar o alquilar LAND en Genesis City u obtener un NAME único con su propio World. Puedes pagar con tarjeta o con distintas criptomonedas. La propiedad de lo que compras queda registrada en la blockchain y puedes revenderlo cuando quieras."
+      },
+      {
+        "question": "¿Cómo puedo conocer gente en Decentraland?",
+        "answer": "Visita decentraland.org/events para encontrar eventos actuales y próximos. Asiste a uno y empieza a conversar. La comunidad da la bienvenida a quienes llegan por primera vez. Hay recorridos y encuentros semanales para principiantes, como ABC DCL - Adventures of Decentraland."
+      },
+      {
+        "question": "¿Dónde me informo sobre los eventos del mundo?",
+        "answer": "La página oficial decentraland.org/events reúne los eventos que publica la comunidad. Consúltala con frecuencia, sigue a Decentraland en redes como X o suscríbete al boletín semanal en decentraland.beehiiv.com."
+      },
+      {
+        "question": "¿Cómo tomo fotos en Decentraland?",
+        "answer": "Pulsa C para abrir la cámara. En la esquina inferior derecha aparecen los controles. La galería admite hasta 1000 fotos que puedes compartir mediante un enlace o descargar. Activa «Set as Public» para destacar tus favoritas en tu perfil de Decentraland."
+      },
+      {
+        "question": "¿Cómo puedo participar en la gobernanza de Decentraland?",
+        "answer": "La DAO es el centro de la gobernanza comunitaria de Decentraland. Consulta los temas en debate en decentraland.org/governance, conoce la opinión de la comunidad y añade tus comentarios. Encontrarás más información en decentraland.org/dao."
+      }
+    ]
+  },
+  "creatorFund": {
+    "title": "Fondo para creadores",
+    "paragraph": "Respuestas sobre la temporada beta del Fondo para creadores.",
+    "contactPrompt": "¿Tienes preguntas o necesitas ayuda? Escríbenos a",
+    "items": [
+      {
+        "id": "join",
+        "question": "¿Cómo me uno?",
+        "answer": "La inscripción abre en Creator Hub el 11 de noviembre. Debes tener al menos 18 años y ser dueño del LAND, NAME o Mundo donde está desplegada tu experiencia. Firma los Términos del Programa con la wallet propietaria; una inscripción cubre todos los LAND, NAME y Mundos elegibles de esa wallet."
+      },
+      {
+        "id": "rewards",
+        "question": "¿Cómo se deciden las recompensas?",
+        "answer": "La asignación de cada ciclo se reparte entre las experiencias que califican según el tiempo de juego activo, la retención de jugadores y los nuevos jugadores de Decentraland. Las métricas de Creator Hub son informativas; las recompensas finales se calculan tras la revisión y un filtrado adicional, por lo que las cifras usadas pueden diferir de tu panel."
+      },
+      {
+        "id": "worlds",
+        "question": "¿Cuentan los Mundos?",
+        "answer": "Sí. Cuentan tanto las Escenas en Genesis City como los Mundos."
+      },
+      {
+        "id": "wallet",
+        "question": "¿Puedo usar una wallet de pago personalizada?",
+        "answer": "Sí. Las recompensas se pagan a la wallet de pago que configures en Creator Hub, que puede ser cualquier wallet o cuenta de exchange que controles. Si no la has configurado 7 días después de que termine un ciclo, se pierde el pago de la recompensa."
+      },
+      {
+        "id": "transfer",
+        "question": "¿Qué pasa si transfiero mi LAND, NAME o Mundo durante un ciclo?",
+        "answer": "Si lo transfieres durante un ciclo, la actividad de ese ciclo no cuenta para nadie. El nuevo propietario cuenta desde el siguiente ciclo. Las recompensas de los ciclos completados antes de la transferencia se siguen pagando a la wallet de pago registrada para cada uno de esos ciclos. Si lo mueves a otra wallet que controlas, avísanos antes de la transferencia y podremos tratarlo como una continuación de tu participación."
+      },
+      {
+        "id": "runs",
+        "question": "¿Quién gestiona el Fondo para creadores?",
+        "answer": "El Fondo para creadores fue creado y está financiado por DCL Regenesis Labs Foundation y la Decentraland Foundation. Lo opera la Decentraland Foundation."
+      },
+      {
+        "id": "after",
+        "question": "¿Qué pasa después de la Beta Season?",
+        "answer": "La Season 1 está prevista de enero a marzo de 2027. Las fechas y novedades se confirmarán el 28 de diciembre."
+      },
+      {
+        "id": "grant",
+        "question": "¿Es una subvención?",
+        "answer": "No. Las subvenciones apoyan proyectos antes de su lanzamiento. El Fondo para creadores recompensa a las experiencias que ya están activas y creciendo en Decentraland."
+      }
+    ]
+  },
+  "supportUpdates": {
+    "title": "Actualizaciones de Soporte",
+    "items": [
+      {
+        "question": "Atención Creadores: Actualizaciones de Backface Culling",
+        "answer": "Backface Culling ahora está activado por defecto en el motor en todos los materiales de los modelos.\n\nPor qué: Optimización significativa de rendimiento.\nCómo: Debido a que es una optimización del motor, también afecta a materiales que ya están publicados.\n\nPuntos de Acción:\nTe animamos a revisar tus escenas siguiendo la sección de Solución de Problemas en la documentación.\n\nAlgunos escenarios que vale la pena revisar primero:\n- Banderas, cortinas, paredes hechas de Planos: Si una pared hecha de un plano con un material de una sola cara, no se verá desde el otro lado.\n- Hierba / Hojas de un árbol hechas de Planos con materiales de una sola cara: Mismo caso que el anterior.\n- Interior de Cubos y otras formas que actúan como habitaciones: Si el material del cubo apunta hacia afuera, no se verá desde el interior."
+      },
+      {
+        "question": "Extensión de Visual Studio - Fin del Soporte",
+        "answer": "Con el enfoque en el Creator Hub, la extensión de Visual Studio ya no tiene soporte.\n\nLa extensión ha sido eliminada del VS Marketplace."
+      },
+      {
+        "question": "Player.logs - Cómo obtenerlos",
+        "answer": "A continuación se muestra una guía sobre cómo encontrar y generar el archivo Player.log. Estos archivos pueden ser útiles para solucionar problemas reportados.\n\nAbre el chat en la aplicación de escritorio de Decentraland y escribe: /logs\n\nO:\n\nPara Windows:\nNavega a: C:\\Users\\{YourUserName}\\AppData\\LocalLow\\Decentraland\\Explorer\nEncuentra el archivo llamado Player.log\n\nPara Mac:\nAbre Finder y presiona Cmd + Shift + G para abrir el diálogo \"Ir a la carpeta\".\nIngresa la ruta: /Users/UserName/Library/Logs/Decentraland/Explorer/\nEncuentra el archivo llamado Player.log\n\nEl archivo Player.log mostraría problemas con la sesión actual/activa.\nEl archivo Player-prev.log mostraría problemas con la sesión anterior.\n\nLogs del Launcher (output.log):\nWindows: C:\\Users\\username\\AppData\\Roaming\\DecentralandLauncherLight\nMac: /Users/UserName/Library/Logs/DecentralandLauncherLight"
+      }
+    ]
+  },
+  "status": {
+    "title": "Estado del Sistema",
+    "details": "Ver Detalles",
+    "ok": "Todo Operativo",
+    "down": "Servicios Inactivos",
+    "slow": "Experimentando Problemas",
+    "serviceStates": {
+      "ok": "en línea",
+      "down": "fuera de servicio"
+    }
+  },
+  "chat": {
+    "title": "¿Necesitas ayuda?",
+    "subtitle": "¡Nuestro equipo de soporte está aquí para responder tus preguntas!",
+    "button": "CHATEAR AHORA",
+    "contactPrompt": "También puedes contactar con soporte en",
+    "emailButton": "Enviar un correo a soporte",
+    "copyEmailButton": "Copiar correo electrónico",
+    "emailCopied": "Copiado",
+    "copyEmailSuccess": "Se copió el correo electrónico de soporte.",
+    "copyEmailFailure": "No se pudo copiar el correo electrónico de soporte.",
+    "copyEmailRetryHint": "No se pudo copiar. Inténtalo de nuevo"
+  }
+}

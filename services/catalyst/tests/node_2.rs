@@ -10,6 +10,8 @@
 // Support shared by several modules, loaded once; the modules `use crate::<name>`.
 #[path = "support/db.rs"]
 mod db;
+#[path = "support/serve.rs"]
+mod serve;
 
 #[path = "ab_cdn_two_processes.rs"]
 mod ab_cdn_two_processes;

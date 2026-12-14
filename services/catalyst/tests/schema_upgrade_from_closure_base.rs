@@ -146,6 +146,7 @@ fn expected_pending_steps() -> Vec<&'static str> {
             "0133_blob_handoff_pins_expiry_index",
             "0134_shop_account_listing_token_right_guard",
             "0135_shop_land_data_time",
+            "0136_shop_account_listing_authz_event_guard",
         ])
         .collect()
 }

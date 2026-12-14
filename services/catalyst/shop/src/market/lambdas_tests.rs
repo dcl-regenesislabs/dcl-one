@@ -1718,7 +1718,9 @@ async fn cold_wearables_answer_the_base_leg_on_a_one_connection_pool() {
     for cap in [2, 1] {
         let narrow = PgPoolOptions::new()
             .max_connections(cap)
-            .acquire_timeout(std::time::Duration::from_millis(400))
+            // The pool also applies this limit to its initial connection.
+            // Match the other narrow-pool fixtures while keeping the cap.
+            .acquire_timeout(std::time::Duration::from_secs(2))
             .connect_with((*pool.connect_options()).clone())
             .await
             .unwrap();

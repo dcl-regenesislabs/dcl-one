@@ -183,17 +183,6 @@
   font-weight: 600;
 }
 
-.shop-pay__mixed {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  color: #cfcdd4;
-}
-.shop-pay__mixed input {
-  accent-color: #ff2d55;
-}
-.shop-pay__network,
 .shop-pay__state {
   margin: 0;
   font-size: 13px;
@@ -201,12 +190,6 @@
 }
 .shop-pay__state {
   color: #ffb27d;
-}
-.shop-pay__reasons {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  color: #cfcdd4;
 }
 .shop-pay__outage,
 .shop-pay__mismatch {

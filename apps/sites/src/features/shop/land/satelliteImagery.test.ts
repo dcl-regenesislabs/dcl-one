@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TILE_BASE_URL, tileUrl } from "@explorer-core/features/map/satellitePyramid";
+
 import { landAerial, readSatelliteManifest, sameManifest, satelliteImages, tileImage, viewRect } from "./satelliteImagery";
 
 /** A tile's level, from its URL (`…/<level>/<x>%2C<y>.jpg`). */
 const levelOf = (url: string) => Number(url.split("/").at(-2));
+/** Whether an image is one of the base chunks rather than a tile of the node's pyramid. */
+const isBase = (url: string) => url.startsWith(TILE_BASE_URL);
+/** The node's pyramid tiles among a view's images. */
+const pyramid = (images: readonly { url: string }[]) => images.filter((image) => !isBase(image.url));
 
 const manifest = new Map([
   ["2,6", "2026-11-09-143044"],
@@ -40,8 +46,18 @@ describe("tileImage", () => {
 describe("satelliteImages", () => {
   const view = { center: { x: -36, y: -108 }, zoom: 10, nw: { x: -60, y: -96 }, se: { x: -12, y: -120 } };
 
-  it("lists the level-3 tiles in view first, then the sharper level the view asks for", () => {
+  it("draws the base chunks in view first, under the level-3 tiles, as the in-world map does", () => {
     const images = satelliteImages(manifest, BASE, view, 40);
+    // the view spans parcels -61..-12 west to east, in base columns 2 and 3 of row 6
+    const base = images.filter((image) => isBase(image.url));
+    expect(base.map((image) => image.url)).toEqual([tileUrl(2, 6), tileUrl(3, 6)]);
+    expect(images.slice(0, base.length)).toEqual(base);
+    // each chunk covers its level-3 square: the same place as section 2,6's own level-3 tile
+    expect(base[0]).toEqual({ ...tileImage(manifest, BASE, { level: 3, i: 2, j: 6 }), url: tileUrl(2, 6) });
+  });
+
+  it("lists the level-3 tiles in view first, then the sharper level the view asks for", () => {
+    const images = pyramid(satelliteImages(manifest, BASE, view, 40));
     const levels = images.map((image) => levelOf(image.url));
     const firstDetail = levels.findIndex((level) => level > 3);
     expect(firstDetail).toBeGreaterThan(0);
@@ -50,20 +66,27 @@ describe("satelliteImages", () => {
     // 40 device px per parcel, between level 3 (25.6 image px per parcel) and level 4 (51.2): levelFor leans to 4
     expect(levels[firstDetail]).toBe(4);
     // 20 is nearer level 3, which the level-3 tiles already are: no finer level is asked for
-    expect(satelliteImages(manifest, BASE, view, 20).every((image) => levelOf(image.url) === 3)).toBe(true);
+    expect(pyramid(satelliteImages(manifest, BASE, view, 20)).every((image) => levelOf(image.url) === 3)).toBe(true);
   });
 
-  it("asks for the level-3 tiles only when they are sharp enough, and skips sections with no capture", () => {
-    const images = satelliteImages(manifest, BASE, view, 4);
+  it("asks for the level-3 tiles only when they are sharp enough, and leaves a section with no capture to its chunk", () => {
+    const images = pyramid(satelliteImages(manifest, BASE, view, 4));
     expect(images.every((image) => levelOf(image.url) === 3)).toBe(true);
     expect(images.every((image) => image.url.includes("/sections/2%2C6/"))).toBe(true);
-    expect(satelliteImages(new Map(), BASE, view, 20)).toEqual([]);
+    // section 3,6 has no capture: its base chunk is all that draws there
+    expect(satelliteImages(new Map(), BASE, view, 20).map((image) => image.url)).toEqual([tileUrl(2, 6), tileUrl(3, 6)]);
   });
 
-  it("asks a whole-city view for the 16 level-3 tiles nearest its centre, as the in-world map does, and leaves the atlas at its edges", () => {
+  it("asks a whole-city view for the 16 level-3 tiles nearest its centre over all 64 base chunks, as the in-world map does", () => {
     const all = new Map(Array.from({ length: 64 }, (_, n) => [`${n % 8},${Math.floor(n / 8)}`, "v"] as const));
     const city = { center: { x: 0, y: 0 }, zoom: 1, nw: { x: -170, y: 169 }, se: { x: 169, y: -170 } };
-    const images = satelliteImages(all, BASE, city, 2);
+    const all64 = satelliteImages(all, BASE, city, 2);
+    // the whole 8×8 grid is drawn: no part of the photo is left to the atlas
+    expect(new Set(all64.filter((image) => isBase(image.url)).map((image) => image.url))).toEqual(
+      new Set(Array.from({ length: 64 }, (_, n) => tileUrl(n % 8, Math.floor(n / 8)))),
+    );
+    expect(all64.slice(0, 64).every((image) => isBase(image.url))).toBe(true);
+    const images = pyramid(all64);
     expect(images).toHaveLength(16);
     const sections = images.map((image) => decodeURIComponent(image.url.split("/sections/")[1]!.split("/")[0]!));
     // the middle four sections, not a corner

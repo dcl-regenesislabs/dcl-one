@@ -14,6 +14,7 @@ import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLegacyOrders } from "@shop/market/lib/api";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
 import { markListingCancelled } from "../../market/lib/dead-listings";
 import { cancelLegacyOrder } from "../../market/purchase/executeOrder";
 import { parseManaInput } from "../../market/lib/mana";
@@ -98,8 +99,19 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
       go("approve");
       await ensureApproval({ provider: provider!, review, contractAddress: token.contractAddress, chainId: token.chainId as ChainId });
       go("sign");
+      // The listing as confirmed here: this token, this price to this account, until this date.
+      const confirmed = confirmIntent({
+        kind: "listing",
+        account: account ?? "",
+        chainId: token.chainId as ChainId,
+        asset: { kind: "token", contract: token.contractAddress, tokenId: BigInt(token.tokenId) },
+        price: { kind: "mana", wei: amount },
+        beneficiary: account ?? "",
+        uses: 1,
+        expiresAtMs,
+      });
       const trade = await createManaListing({
-        provider: provider!,
+        provider: intentProvider(provider!, confirmed, () => review.live()),
         review,
         nft: { contractAddress: token.contractAddress, tokenId: token.tokenId, chainId: token.chainId as ChainId },
         priceWei: amount,

@@ -132,12 +132,29 @@ const state = {
   options: parseOptions(location.search),
   overrides: {},
   engineReady: false,
+  // the engine has reported `started` (its render device exists and its frames run), and the
+  // content errors that came before it, posted right after `started`
+  started: false,
+  heldErrors: [],
   applying: null,
   // `apply` runs not yet settled: until they have sent their commands the engine still shows the
   // earlier options, so a metrics read would count the earlier item
   applyRuns: 0,
+  // those runs themselves, which a sized capture waits for
+  runs: new Set(),
   // sized screenshots in flight that hold the item view for their capture
   itemShots: 0,
+  // sized screenshots in flight (the engine renders each until its bones are at rest), and an
+  // update that came meanwhile, kept aside: it applies when the last of them ends, so it cannot
+  // reach an image, and the options read until then are the ones the engine shows. A capture
+  // asked while an update is being applied starts once that update's commands are sent
+  captures: 0,
+  heldUpdate: false,
+  // camera calls that came during a sized capture: the capture's camera is not moved, and the
+  // switch back from a held item view puts the visitor's framing back, so they go to the engine
+  // after the last capture
+  heldCamera: [],
+  heldOverrides: undefined,
   emote: { urn: null, playing: false, paused: false, time: 0, length: 0, hasSound: false },
   // emote events wait for `load`: a host expects the avatar before its animation
   loadSent: false,
@@ -163,7 +180,8 @@ function request(op, extra = {}) {
   // the Unity renderer's answer before the preview has loaded
   if (!state.engineReady) return Promise.reject(new Error('The preview is reloading'));
   // and while an update is being applied; from its commands on, the engine refuses until `load`
-  if (op === 'metrics' && state.applyRuns > 0) return Promise.reject(new Error('The preview is reloading'));
+  // (a held update counts: it is still to be applied)
+  if (op === 'metrics' && (state.applyRuns > 0 || state.heldUpdate)) return Promise.reject(new Error('The preview is reloading'));
   const id = nextId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -179,6 +197,13 @@ function onEngineEvent(json) {
   const event = JSON.parse(json);
   state.log(`<- ${json.length > 200 ? json.slice(0, 200) + '…' : json}`);
   switch (event.type) {
+    case 'started':
+      // once per page; never after a start failure was posted
+      if (state.started || reportedFatal) break;
+      state.started = true;
+      send('started', null);
+      for (const message of state.heldErrors.splice(0)) send('error', { message });
+      break;
     case 'load':
       ui.loading(false);
       send('load', { renderer: RENDERER });
@@ -186,7 +211,7 @@ function onEngineEvent(json) {
       for (const held of state.heldEvents.splice(0)) send('emote_event', held);
       break;
     case 'error':
-      send('error', { message: event.message });
+      contentError(event.message);
       break;
     case 'emote': {
       const e = state.emote;
@@ -229,6 +254,8 @@ function onEngineEvent(json) {
     }
     case 'screenshot':
     case 'metrics':
+    case 'springBones':
+    case 'springBonePoses':
     case 'requestFailed': {
       const pending = state.pending.get(event.id);
       if (!pending) break;
@@ -346,6 +373,16 @@ async function fetchItem(o) {
 
 // --- items that are not on the catalyst: registered with the engine by definition and file urls ---
 const registered = new Map(); // urn -> registration key, so an unchanged item is sent once
+// definition id -> urn of the wearables registered so far: a host names an item by the id it gave
+// it, and an unsaved model file gives the definition `<item id>:<content hashes>`
+const definitionUrns = new Map();
+// spring bone params by the item id the host named (lower case): a definition sent later under
+// that id or an extension of it (a newly picked model file) gets them too
+const springParams = new Map();
+const extendsId = (id, hostId) => {
+  const lower = id.toLowerCase();
+  return lower === hostId || lower.startsWith(`${hostId}:`);
+};
 const dataUrl = (json) => `data:application/json,${encodeURIComponent(JSON.stringify(json))}`;
 
 function registerCollectible(kind, urn, metadata, files) {
@@ -390,6 +427,12 @@ function registerDefinition(def) {
     : { ...def, thumbnail: def.thumbnail || '',
         data: { tags: [], hides: [], replaces: [], ...def.data, representations: toNames(def.data?.representations) } };
   const urn = inlineUrn(def.id, isEmote);
+  if (!isEmote && typeof def.id === 'string') {
+    definitionUrns.set(def.id, urn);
+    for (const [hostId, params] of springParams) {
+      if (extendsId(def.id, hostId)) request('springBones', { urn, params }).catch((e) => console.error(e));
+    }
+  }
   registerCollectible(isEmote ? 'emote' : 'wearable', urn, { ...metadata, id: urn }, files);
   const data = isEmote ? def.emoteDataADR74 : def.data;
   return {
@@ -421,6 +464,15 @@ const BUILDER_FACE = {
 };
 const BUILDER_SKIN = '#cc9b76';
 
+// the urns among `worn` that are the page's own items, whose model failing is an `error` in place of
+// `load`: every item the host sends as a definition (a draft), else the one item of a page that
+// names exactly one. Two or more named items are an outfit, which draws without one that fails, as
+// a profile's or the defaults' wearables do
+function ownItems(drafts, named, worn) {
+  const own = new Set((drafts.length ? drafts : named.length === 1 ? named : []).map((i) => i.urn));
+  return worn.filter((i) => own.has(i.urn)).map((i) => i.urn);
+}
+
 // builder mode, as the Unity renderer loads it: the page's own items, then the requested urns (the
 // page's win a category), dressed with base wearables where nothing covers it (and the face's
 // unless `disableFace`), a male body unless one is asked for, the builder's skin and black hair
@@ -448,10 +500,12 @@ async function resolveBuilder(o, peer) {
     outfit: {
       op: 'outfit', bodyShape,
       wearables: [...wearables.map((i) => i.urn), ...defaults],
+      requested: ownItems(local, requested, wearables),
       skin: hexOf(o.skin, BUILDER_SKIN), hair: hexOf(o.hair, '#000000'), eyes: hexOf(o.eyes, '#000000'),
       hideFace: !!o.disableFace,
     },
     itemEmote: local.find((i) => i.isEmote)?.urn ?? null,
+    emoteOwn: true,
     solo: null,
     locked: false,
   };
@@ -467,10 +521,12 @@ async function resolveProfile(o, peer) {
       op: 'outfit',
       bodyShape: avatar.bodyShape || BODY.female,
       wearables: [...(avatar.wearables || [])],
+      requested: [],
       skin: color(avatar.skin), hair: color(avatar.hair), eyes: color(avatar.eyes),
       hideFace: !!o.disableFace,
     },
     itemEmote: null,
+    emoteOwn: false,
     solo: null,
     locked: false,
   };
@@ -487,7 +543,10 @@ async function resolveOutfit(o) {
   if (o.profile) {
     const avatar = await fetchProfile(peer, o.profile);
     outfit.bodyShape = o.bodyShape || avatar.bodyShape || null;
-    outfit.wearables = [...(avatar.wearables || [])];
+    // `disableDefaultWearables` leaves the profile's wearables off: only the requested items are
+    // worn, on its body and in its colours unless the page names its own (the creators' emote
+    // mannequin: a black, bare, faceless body)
+    outfit.wearables = o.disableDefaultWearables ? [] : [...(avatar.wearables || [])];
     outfit.skin = o.skin || (avatar.skin?.color ? hex(avatar.skin.color) : null);
     outfit.hair = o.hair || (avatar.hair?.color ? hex(avatar.hair.color) : null);
     outfit.eyes = o.eyes || (avatar.eyes?.color ? hex(avatar.eyes.color) : null);
@@ -498,10 +557,13 @@ async function resolveOutfit(o) {
   const described = await describe(peer, urns);
   const items = urns.map((urn) => ({ urn, isEmote: false, category: null, bodyShapes: [],
     ...described.get(urn.toLowerCase()), ...(urn === item?.urn && item.category === 'emote' ? { isEmote: true } : {}) }));
-  items.push(...await inlineDefinitions(o));
+  const drafts = await inlineDefinitions(o);
+  const named = [...items];
+  items.push(...drafts);
   itemEmote = items.find((i) => i.isEmote)?.urn ?? null;
   const wearables = items.filter((i) => !i.isEmote);
-  outfit.bodyShape = outfit.bodyShape || BODY.female;
+  // the page's body shape, else the profile's, else male
+  outfit.bodyShape = outfit.bodyShape || BODY.male;
   const fits = (i) => !i.bodyShapes.length || i.bodyShapes.some((b) => b.toLowerCase() === outfit.bodyShape.toLowerCase());
   // the item view exists for one wearable on its own (an emote or several items only show worn),
   // locked to it when the item has no representation for the avatar's body shape
@@ -509,11 +571,15 @@ async function resolveOutfit(o) {
   const locked = !!solo && !fits(solo);
   const worn = wearables.filter(fits);
   outfit.wearables = [...worn.map((i) => i.urn), ...outfit.wearables];
+  outfit.requested = ownItems(drafts, named, worn);
   // shown even where another wearable would hide it: the item is what the page is about
   outfit.forceRender = [...new Set(worn.map((i) => i.category).filter(Boolean))];
   outfit.hideFace = !!o.disableFace;
   for (const k of ['skin', 'hair', 'eyes']) if (outfit[k] && !outfit[k].startsWith('#')) outfit[k] = '#' + outfit[k];
-  return { outfit, itemEmote, solo, locked };
+  // the emote is the previewed item, whose model failing is an `error`, only by the same rule as a
+  // wearable; among other named items it is a piece of an outfit
+  const emoteOwn = !!itemEmote && ownItems(drafts, named, items).includes(itemEmote);
+  return { outfit, itemEmote, emoteOwn, solo, locked };
 }
 
 // an emote option: an item's urn, a base emote name, or nothing playable (idle). A named default
@@ -574,9 +640,7 @@ function cameraFrom(o) {
     c.alpha = Math.atan2(dx, dz);
     c.beta = Math.asin(dy / c.radius);
   } else {
-    // `zoomScale` is extra zoom over the rest, as the Unity renderer takes it: 2 shows the subject
-    // twice as large
-    c.radius = DEFAULT_RADIUS / (o.zoomScale > 0 ? o.zoomScale : 1);
+    c.radius = DEFAULT_RADIUS;
   }
   const mode = modeOf(o);
   if (PROFILE_MODES.includes(mode)) {
@@ -597,6 +661,7 @@ function cameraFrom(o) {
       panning: false,
       fitSubject: false,
       fixed: true,
+      zoomScale: 1,
       reset: true,
     };
   }
@@ -621,6 +686,9 @@ function cameraFrom(o) {
     zoomMin: zoom.min,
     zoomMax: zoom.max,
     zoomStart: zoom.start,
+    // `zoomScale` is extra zoom over the zoom and its range, as the Unity renderer takes it: 2 shows
+    // the subject twice as large, fitted (the builder view) or not, and the zoom steps keep their size
+    zoomScale: o.zoomScale > 0 ? o.zoomScale : 1,
     autoCenter: !o.disableAutoCenter,
     // the builder view fits the avatar whatever its size, as the renderer's builder camera does
     fitSubject: mode === 'builder',
@@ -669,10 +737,15 @@ const hidesControls = (o) => !!o.hideControls || o.zoom != null || o.wheelZoom !
   || !!o.showThumbnailBoundaries || o.camera === 'static';
 // whether a visitor can pick the view: the switcher shows with the page's controls
 const switcherAvailable = (o) => !o.disableSwitcher && !hidesControls(o);
+// the view a page that names no `mode` opens on: the avatar when the page names a urn, an item by
+// `url` or `base64`, or a profile, else the item on its own (a draft sent as `blob`, a marketplace
+// item)
+const namesAvatar = (o) => !!(o.urns?.length || o.urls?.length || o.base64s?.length || o.profile);
 
-function sendCamera() {
-  const c = state.camera;
-  command({ op: 'camera', alpha: c.alpha, beta: c.beta, radius: c.radius, target: c.target });
+// a host's camera call, or, while a sized capture is in flight, held until the last one ends
+function cameraCall(cmd) {
+  if (state.captures > 0) state.heldCamera.push(cmd);
+  else command(cmd);
 }
 
 async function apply() {
@@ -683,19 +756,20 @@ async function apply() {
     state.loadSent = false;
     state.heldEvents = [];
     ui.loading(true, o);
-    const { outfit, itemEmote, solo, locked } = await resolveOutfit(o);
+    const { outfit, itemEmote, emoteOwn, solo, locked } = await resolveOutfit(o);
     state.itemEmote = itemEmote;
     state.solo = solo;
     state.locked = locked;
     state.lastBodyShape = outfit.bodyShape;
     // the view picked on the switcher for this item while the page still asks for the same `type`, else the view the
-    // page asks for (`type`), else the one last picked (stored), else the item, as Unity opens. A page with neither
-    // `mode` nor `type` that offers no switcher (the creators' thumbnail editor frames the item under its own
-    // controls) opens on the item instead of the stored view; it has a pick only if an earlier update showed the
-    // switcher for the same item and `type`
+    // page asks for (`type`); on a page with neither `mode` nor `type`, the one its subject calls for (`namesAvatar`),
+    // except that such a page offering no switcher (the creators' thumbnail editor frames the item under its own
+    // controls) opens on the item; on a page that names its mode, the one last picked (stored), else the item, as
+    // Unity opens. A page that offers no switcher has a pick only if an earlier update showed the switcher for the
+    // same item and `type`
     const picked = state.picked && solo && state.picked.urn === solo.urn && state.picked.type === o.type ? state.picked.item : null;
     const itemView = !!solo && (locked || (picked ?? (o.type === 'wearable' ? true : o.type === 'avatar' ? false
-      : !o.mode && !switcherAvailable(o) ? true : !savedAvatarShown())));
+      : !o.mode ? (!switcherAvailable(o) || !namesAvatar(o)) : !savedAvatarShown())));
     state.view = itemView ? 'item' : 'avatar';
     ui.configure(o);
     command(cameraFrom(o));
@@ -725,7 +799,8 @@ async function apply() {
       || (o.disableDefaultEmotes ? null : await emoteUrn(o.emote, modeOf(o) === 'builder', peer));
     if (urn) {
       state.emote.urn = urn;
-      command({ op: 'emote', urn, loop: false });
+      // `item`: the emote is the previewed item, whose model failing is an `error` in place of `load`
+      command({ op: 'emote', urn, loop: false, item: emoteOwn && urn === itemEmote });
     } else if (state.emote.urn) {
       // an update that no longer names an emote: the engine keeps playing the last one until told
       state.emote.urn = null;
@@ -733,11 +808,11 @@ async function apply() {
     }
   })();
   state.applying = run;
-  try { await run; } catch (e) { console.error(e); send('error', { message: String(e?.message ?? e) }); } finally { state.applyRuns -= 1; }
+  state.runs.add(run);
+  try { await run; } catch (e) { console.error(e); contentError(String(e?.message ?? e)); } finally { state.applyRuns -= 1; state.runs.delete(run); }
 }
 
 // --- controller ---
-const unsupported = (what) => Promise.reject(new Error(`${what} is not supported by the ${RENDERER} renderer yet`));
 const controller = {
   scene: {
     // a pixel size renders the view off screen at exactly that size; without one, the canvas as it
@@ -749,11 +824,25 @@ const controller = {
       // the visitor last picked: the view switches at once for the capture and back after it, the
       // visitor's turn, zoom and pan put back. Overlapping captures share one switch: the view goes
       // back when the last of them has answered
-      const o = options();
-      const itemShot = sized && !o.mode && !o.type && !!state.solo && !state.locked
-        && (state.view !== 'item' || state.itemShots > 0);
       let held = false;
+      let counted = false;
       try {
+        if (sized) {
+          counted = true;
+          state.captures += 1;
+          // updates already being applied send their outfit and item after their lookups: the
+          // capture starts once all of them have (later updates wait for the capture, as
+          // counted), or after a request's 15 s if a lookup hangs
+          if (state.runs.size > 0) {
+            let timer;
+            const late = new Promise((resolve) => { timer = setTimeout(resolve, 15000); });
+            await Promise.race([Promise.allSettled([...state.runs]), late]);
+            clearTimeout(timer);
+          }
+        }
+        const o = options();
+        const itemShot = sized && !o.mode && !o.type && !!state.solo && !state.locked
+          && (state.view !== 'item' || state.itemShots > 0);
         if (itemShot) {
           held = true;
           if (state.itemShots++ === 0) {
@@ -764,25 +853,48 @@ const controller = {
         const reply = await request('screenshot', sized ? { width, height } : {});
         return `data:image/png;base64,${reply.png}`;
       } finally {
-        // back to the page's view, as an update or a click meanwhile may have set it
-        if (held && --state.itemShots === 0) {
-          command({ op: 'view', item: state.view === 'item', instant: true });
-          command({ op: 'camera', autoRotate: autoRotateFor(options()) });
+        // the capture ends here whatever the view's restore does, or later updates stay held
+        const last = counted && --state.captures === 0;
+        try {
+          // back to the page's view, as an update or a click meanwhile may have set it
+          if (held && --state.itemShots === 0) {
+            command({ op: 'view', item: state.view === 'item', instant: true });
+            command({ op: 'camera', autoRotate: autoRotateFor(options()) });
+          }
+        } finally {
+          // then the camera calls that came meanwhile, taken whatever the restore did, so none
+          // waits for a later capture
+          const calls = last ? state.heldCamera.splice(0) : [];
+          try {
+            for (const cmd of calls) command(cmd);
+          } finally {
+            // then an update that came during the capture
+            if (last && state.heldUpdate) {
+              state.heldUpdate = false;
+              state.overrides = state.heldOverrides;
+              state.heldOverrides = undefined;
+              apply();
+            }
+          }
         }
       }
     },
     getMetrics: async () => { const m = await request('metrics'); return { triangles: m.triangles, materials: m.materials, textures: m.textures, meshes: m.meshes, bodies: m.bodies, entities: m.entities }; },
     // Babylon's zoom buttons: the delta feeds an inertial offset that decays by 0.9 a frame, so the
     // radius moves ten times it (positive pulls closer), as the Unity renderer steps it
-    changeZoom: async (delta) => { command({ op: 'zoomBy', radius: -10 * (Number(delta) || 0) }); },
-    panCamera: async ({ x = 0, y = 0, z = 0 } = {}) => { const t = state.camera.target; state.camera.target = [t[0] + x, t[1] + y, t[2] + z]; sendCamera(); },
+    changeZoom: async (delta) => { cameraCall({ op: 'zoomBy', radius: -10 * (Number(delta) || 0) }); },
+    // an absolute offset, in metres across and up the screen and back from the subject, in every
+    // view and on top of the page's own offsets; each call replaces the last and any right-drag pan
+    panCamera: async ({ x = 0, y = 0, z = 0 } = {}) => {
+      cameraCall({ op: 'camera', offset: [Number(x) || 0, Number(y) || 0, Number(z) || 0] });
+    },
     changeCameraPosition: async ({ alpha = 0, beta = 0, radius = 0 } = {}) => {
       const c = state.camera;
       c.alpha += Number(alpha) || 0;
       c.beta += Number(beta) || 0;
-      sendCamera();
+      cameraCall({ op: 'camera', alpha: c.alpha, beta: c.beta, radius: c.radius, target: c.target });
       // the radius in Babylon's metres, within the zoom range
-      if (radius) command({ op: 'zoomBy', radius: Number(radius) || 0 });
+      if (radius) cameraCall({ op: 'zoomBy', radius: Number(radius) || 0 });
     },
     setUsername: async () => {},
     cleanup: async () => { command({ op: 'stopEmote' }); },
@@ -816,9 +928,33 @@ const controller = {
     getPlayingSocialEmoteAnimation: async () => null,
   },
   physics: {
-    setSpringBonesParams: () => unsupported('physics.setSpringBonesParams'),
+    // `itemHash` is the item as the host names it: its urn, or the id of a definition it sent,
+    // which a definition carrying an unsaved model file extends as `<id>:<content hashes>`. So the
+    // params go to the item's urn and to that of every definition sent under the id or an
+    // extension of it, the id's case aside, including definitions sent after the call. `params` are
+    // `@dcl/schemas` SpringBoneParams by bone name. The engine puts them in place of the ones the
+    // item declares, on every subject that wears it, now and after a reload, and answers once it
+    // holds them
+    setSpringBonesParams: async (itemHash, params) => {
+      if (typeof itemHash !== 'string' || !itemHash) throw new Error('setSpringBonesParams: no item');
+      if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('setSpringBonesParams: params by bone name');
+      const hostId = itemHash.toLowerCase();
+      // the latest call last, so a replay ends on it
+      if (state.engineReady) { springParams.delete(hostId); springParams.set(hostId, params); }
+      const urns = new Set([inlineUrn(itemHash, false)]);
+      for (const [id, urn] of definitionUrns) {
+        if (extendsId(id, hostId)) urns.add(urn);
+      }
+      await Promise.all([...urns].map((urn) => request('springBones', { urn, params })));
+    },
   },
 };
+
+// `?debug=1`: where each spring chain of the subject in view ends, against the bone it hangs off
+// (metres, one point a chain), for checking that the bones swing
+if (new URL(location.href).searchParams.get('debug') === '1') {
+  window.__preview = { springBonePoses: async () => (await request('springBonePoses')).tips };
+}
 
 // --- the Unity renderer's controls (index.html lays them out) ---
 state.bridgeSound = true;
@@ -924,8 +1060,14 @@ window.addEventListener('message', async (event) => {
   if (data.type === 'update' && data.payload && typeof data.payload.options === 'object') {
     // each update is the host's whole set: a key it leaves out falls back to the URL's value, and a
     // key sent as undefined clears it
-    state.overrides = data.payload.options;
-    apply();
+    // during a sized capture it waits for the capture to end (only the latest one is applied)
+    if (state.captures > 0) {
+      state.heldUpdate = true;
+      state.heldOverrides = data.payload.options;
+    } else {
+      state.overrides = data.payload.options;
+      apply();
+    }
   } else if (data.type === 'bevy_effect' && data.payload && typeof data.payload === 'object') {
     // not part of the preview protocol: web/compare.html tunes the jesus particles with it
     command({ op: 'effect', ...data.payload });
@@ -954,16 +1096,42 @@ function baseDomainFor(o) {
   } catch { return null; }
 }
 
-// a page-level failure (a panic unwinding out of the module, a script error) reaches the host as
-// `error`, once, so an embedding page can show its error state instead of waiting for `load`
+// an engine failure (a panic unwinding out of the module, an error thrown from its glue) reaches
+// the host as `error` with `fatal: true`, once, so an embedding page can show its error state instead of
+// waiting for `load`. Before `started` it is a start failure (the module did not load, `start()`
+// threw, the render device could not be created): the content errors held until then are dropped
+// with it. After `started` the renderer is gone all the same: `fatal` tells it from a content error
 let reportedFatal = false;
 function reportFatal(message) {
   if (reportedFatal) return;
   reportedFatal = true;
-  send('error', { message });
+  state.heldErrors.length = 0;
+  send('error', { message, fatal: true });
 }
-window.addEventListener('error', (e) => reportFatal(`${e.message} (${e.filename}:${e.lineno})`));
-window.addEventListener('unhandledrejection', (e) => reportFatal(String(e.reason?.message ?? e.reason)));
+
+// a content error (a model that fails, a failed profile lookup, a failed apply) reaches the host
+// after `started`, without `fatal`: until then it waits, so an `error` before `started` is always
+// a start failure
+function contentError(message) {
+  // after a fatal error the renderer has stopped: nothing it shows can fail any more
+  if (reportedFatal) return;
+  if (state.started) send('error', { message });
+  else state.heldErrors.push(message);
+}
+
+// the engine's own failures: a trap (a panic ends in one), or an error thrown from the module's
+// glue. Other scripts' errors (Chrome's ResizeObserver notice about the canvas, an extension's
+// "Script error.", a slip in this page's handlers) leave the engine running: they are logged only
+const isRuntimeError = (error) => error?.name === 'RuntimeError';
+const fromModule = (filename) => /(^|\/)dcl_avatar_preview\.js$/.test(String(filename ?? '').split(/[?#]/)[0]);
+window.addEventListener('error', (e) => {
+  if (isRuntimeError(e.error) || fromModule(e.filename)) reportFatal(`${e.message} (${e.filename}:${e.lineno})`);
+  else console.warn('script error, not the engine\'s:', e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  if (isRuntimeError(e.reason)) reportFatal(String(e.reason?.message ?? e.reason));
+  else console.warn('unhandled rejection, not the engine\'s:', e.reason);
+});
 
 export async function boot({ canvas, baseDomain = null, log = () => {} } = {}) {
   state.log = log;
@@ -975,6 +1143,8 @@ export async function boot({ canvas, baseDomain = null, log = () => {} } = {}) {
     reportFatal(`renderer failed to start: ${e?.message ?? e}`);
     throw e;
   }
+  // the content is resolved and its commands queued while the engine creates its render device:
+  // the engine runs them from its first frame, after it has reported `started`
   state.engineReady = true;
   await apply();
 }

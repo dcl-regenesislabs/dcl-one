@@ -195,18 +195,73 @@
   box-shadow: inset 0 0 0 2px var(--red);
 }
 
-.tabs {
+.tabsRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
   margin-top: 33px;
+}
+.tabs {
+  flex: 1;
+  min-width: 0;
   gap: 57px;
   --tab-ink: var(--text);
+  --tab-bar-height: 3px;
+}
+.placesSlot {
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  margin-inline-start: 10px;
+}
+/* laid over the PLACES tab's empty slot: a tab is a button and cannot hold another */
+.tabsRow .placesPlus {
+  position: absolute;
+  left: var(--plus-x);
+  top: var(--plus-y);
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: var(--r-xs);
+  background: var(--white-5);
+  box-shadow: inset 0 0 0 1px var(--white-15);
+  color: var(--brand);
+}
+.tabsRow .placesPlus:not([data-placed]) {
+  visibility: hidden;
+}
+.tabsRow .placesPlus[data-variant]:hover {
+  background: var(--white-10);
+}
+.loadingMore {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
 }
 
+.tabScroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  /* the scroll thumb sits in the column's right padding, beside the 1100px content */
+  margin-right: -36px;
+}
 .tabBody {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 0;
-  scrollbar-width: thin;
+  padding: 18px 36px 18px 0;
+  scrollbar-width: none;
+}
+.tabBody::-webkit-scrollbar {
+  display: none;
+}
+.tabThumb {
+  --scroll-thumb-w: 12px;
+  top: 5px;
+  right: 6px;
+  bottom: 5px;
 }
 .empty {
   margin: 40px auto;
@@ -216,227 +271,75 @@
 }
 
 /* Members — two columns. */
-.memberGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 14px;
-}
-.member {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-}
-.memberInfo {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.memberName {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 14px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.memberRole {
-  font-size: 12px;
-  color: var(--ink-45);
-}
-.addFriend {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border: none;
-  border-radius: var(--r-pill);
-  background: var(--brand);
-  color: #fff;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition:
-    background-color var(--dur-fast) ease,
-    transform 0.16s var(--ease-spring, ease);
-}
-.addFriend:hover {
-  background: var(--brand-hover);
-  transform: scale(1.05);
-}
-.requested {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--r-pill);
-  background: var(--white-10);
-  color: var(--ink-6);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
 
-/* Places. */
 .placeGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, 358px);
+  gap: 10px 13px;
+  --dcl-place-cover-ratio: 250 / 358;
 }
-.place {
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-}
-.placeCover {
+.placeTile {
   position: relative;
-  aspect-ratio: 16 / 10;
-  border-radius: 10px;
-  overflow: hidden;
 }
-/* A card with the places service's row: as unity-explorer's, hovering or focusing it shows its
-   actions, and the cover gives up the room they take so the card keeps its height. */
-.placeActionable {
-  /* the actions' height: 10px above, two 36px rows 8px apart */
-  --place-actions-h: 90px;
-  position: relative;
-  container-type: inline-size;
-  cursor: pointer;
-}
-.placeActionable .placeCover {
-  aspect-ratio: auto;
-  height: calc(100cqw * 10 / 16);
-  transition: height var(--dur-hover) var(--ease-outquad);
-}
-.placeActionable:hover .placeCover,
-.placeActionable:focus-within .placeCover {
-  height: calc(100cqw * 10 / 16 - var(--place-actions-h));
-}
-.placeOpen {
-  position: absolute;
-  inset: 0;
-}
-.placeActions {
-  display: none;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  cursor: default;
-}
-.placeActionable:hover .placeActions,
-.placeActionable:focus-within .placeActions {
-  display: flex;
-}
-.placeButtons {
-  display: flex;
-  gap: 8px;
-}
-.placeToggle {
-  flex: 1;
-  height: 36px;
-}
-.placeJump {
-  width: 100%;
-  height: 36px;
-  gap: 8px;
-  font-size: var(--type-14);
-  font-weight: 600;
-}
-/* Delete on a place the user owns (owners and moderators): over the cover's top-right corner. */
-.placeDelete {
+.placeTile .placeDelete {
   position: absolute;
   z-index: 1;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  cursor: pointer;
+  top: 10px;
+  right: 10px;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--r-sm);
   color: var(--text);
-  background: var(--panel);
+  background: var(--black-60);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-outquad);
 }
-.placeDelete:disabled {
-  cursor: default;
+.placeTile:is(:hover, :focus-within) .placeDelete {
+  opacity: 1;
+}
+.placeTile .placeDelete[data-variant]:hover {
+  background: var(--white-10);
+}
+.placeTile .placeDelete[data-variant]:active {
+  background: var(--black-80);
+}
+.placeTile .placeDelete:disabled {
   opacity: 0.5;
 }
 /* ADD PLACE: the grid's first tile for owners and moderators, opening the Edit Community form. */
-.addPlace {
+.placeGrid .addPlace {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 160px;
-  padding: 12px;
-  border: 2px dashed var(--white-10);
-  border-radius: 14px;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  gap: 6px;
+  min-block-size: 350px;
+  border-radius: var(--r-md);
+  font-size: var(--type-18);
+  font-weight: 600;
   color: var(--text);
-  background: transparent;
+  background: var(--white-5);
+  box-shadow: inset 0 0 0 3px var(--white-5);
 }
-.placeCover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.placeGrid .addPlace[data-variant]:hover {
+  background: var(--white-10);
 }
-.placeName {
-  margin-top: 10px;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--text);
-}
-.placeMeta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--ink-6);
-}
-.placeLike {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.placePos {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.addPlaceIcon {
+  inline-size: 50px;
+  block-size: 50px;
 }
 
-/* Photos — square thumbnail grid. */
 .photoGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, 272px);
+  gap: 4px;
 }
-.photo {
-  aspect-ratio: 1;
-  border-radius: 12px;
+.photoGrid .photo {
+  position: relative;
+  block-size: 201px;
   overflow: hidden;
-  cursor: pointer;
+  border-radius: 0;
 }
 .photo img {
   width: 100%;
@@ -446,6 +349,17 @@
 }
 .photo:hover img {
   transform: scale(1.06);
+}
+.photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.photo:is(:hover, :focus-visible)::after {
+  opacity: 1;
 }
 
 /* Upcoming Events sidebar. */
@@ -555,7 +469,7 @@
   transform: scale(1.08);
 }
 
-/* The community's picture in the delete confirmation, as unity-explorer's. */
+/* The community's picture in the delete confirmation. */
 .confirmThumb {
   display: block;
   width: 72px;
@@ -565,62 +479,6 @@
   object-fit: cover;
 }
 
-/* A member row (unity-explorer's member card): the row opens the passport; the menu button shows on
-   hover, on keyboard focus, and while its menu is open. */
-.member:hover,
-.memberActive {
-  background: var(--white-10);
-}
-.memberMain {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.memberTag {
-  font-weight: 600;
-  color: var(--text-dim);
-}
-.memberMenu {
-  flex: none;
-  opacity: 0;
-}
-.member:hover .memberMenu,
-.memberActive .memberMenu,
-.memberMenu:focus-visible {
-  opacity: 1;
-}
-/* an action on this member is running: the button stays, dimmed, until the members come back */
-.memberMenu:disabled {
-  cursor: default;
-  opacity: 0.4;
-}
-/* Request Sent / Blocked: the button names the way back (Cancel Request / Unblock) on hover */
-.swap {
-  border: none;
-  font-family: inherit;
-  cursor: pointer;
-}
-.swapHover {
-  display: none;
-}
-.swap:hover .swapIdle,
-.swap:focus-visible .swapIdle {
-  display: none;
-}
-.swap:hover .swapHover,
-.swap:focus-visible .swapHover {
-  display: inline;
-}
-/* the transfer confirmation: the owner handing over to the member, then unity-explorer's warning */
 .confirmTransfer {
   display: flex;
   flex-direction: column;
@@ -633,19 +491,259 @@
   gap: 16px;
 }
 
-/* A request's, an invite's or a ban's own buttons, where Members rows show the friendship button. */
+.loadingMore {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+}
+
+.memberGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 80px;
+  padding: 0 16px 0 10px;
+  border-radius: 12px;
+  background: var(--scrim-40);
+}
+.member:hover,
+.memberActive {
+  background: var(--fill-1);
+}
+.memberMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.memberAvatar {
+  --avatar-ring: var(--lobby-white-40);
+  --avatar-ring-width: 3px;
+  --avatar-inset-x: 3.3px;
+  --avatar-inset-y: 3.3px;
+  flex: none;
+}
+.memberInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.memberName {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memberName > svg {
+  flex: none;
+  margin-left: 2px;
+}
+.memberTag {
+  font-weight: 400;
+  color: var(--white-50);
+}
+.memberRole {
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--white-10);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.member .friendBtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 140px;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  transition: background-color 0.1s ease;
+}
+.member .friendAdd {
+  background: var(--brand);
+}
+.member .friendAdd:hover:not(:disabled),
+.member .friendAdd:focus-visible {
+  background: color-mix(in srgb, var(--brand) 96%, black);
+}
+.member .friendAdd:active:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 78%, black);
+}
+.member .friendSent {
+  background: var(--black-40);
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.member .friendSent:hover:not(:disabled),
+.member .friendSent:focus-visible {
+  background: var(--black-60);
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+.member .friendSent:active:not(:disabled) {
+  background: var(--black-80);
+}
+.member .friendBlocked {
+  background: var(--blocked-plate);
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+.member .friendBlocked:hover:not(:disabled),
+.member .friendBlocked:focus-visible {
+  background: var(--dcl-neutrals-shadow);
+}
+.friendIdle,
+.friendHover {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.friendHover,
+.member .friendBtn:hover .friendIdle,
+.member .friendBtn:focus-visible .friendIdle {
+  display: none;
+}
+.member .friendBtn:hover .friendHover,
+.member .friendBtn:focus-visible .friendHover {
+  display: inline-flex;
+}
+.friendSmall {
+  font-size: 11px;
+}
 .rowActions {
   flex: none;
   display: inline-flex;
-  gap: 6px;
+  gap: 10px;
+}
+.member .rowBtn {
+  width: 80px;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  transition: none;
+}
+.member .rowQuiet {
+  background: var(--white-10);
+}
+.member .rowQuiet:hover:not(:disabled),
+.member .rowQuiet:focus-visible {
+  background: var(--white-15);
+}
+.member .rowAccept {
+  background: var(--brand);
+}
+.member .rowAccept:hover:not(:disabled),
+.member .rowAccept:focus-visible {
+  background: var(--brand-hover);
+}
+.member .rowAccept:active:not(:disabled) {
+  background: var(--brand-pressed);
+}
+.member .memberMenu {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 40px;
+  border-radius: 6px;
+  color: var(--text);
+  opacity: 0;
+  transition: background-color 0.1s ease;
+}
+/* hidden by opacity rather than visibility, so it stays in the tab order */
+.member:hover .memberMenu,
+.memberActive .memberMenu,
+.member .memberMenu:focus-visible {
+  opacity: 1;
+}
+.member .memberMenu:hover:not(:disabled) {
+  background: var(--lobby-white-5);
+}
+.member .memberMenu[hidden] {
+  display: inline-flex;
+  visibility: hidden;
 }
 
-/* The Members tab's sections for owners and moderators (Members, Banned, Join Requests, Invited). */
 .memberTabs {
-  margin-bottom: 12px;
+  gap: 10px;
+  margin: 10px 0 0;
 }
-
-/* A section's rows carry two buttons each: one row per line, so the names keep their room. */
-.sectionGrid {
-  grid-template-columns: 1fr;
+.sectionEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 300px;
+}
+.sectionEmptyImage {
+  width: 100px;
+  height: 100px;
+}
+.photosEmpty p {
+  max-width: 550px;
+  color: var(--text);
+}
+.photosEmpty p button[data-variant] {
+  color: var(--brand);
+  text-decoration: underline;
+}
+.memberSkeleton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 80px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--black-15);
+}
+.skeletonFace {
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+}
+.skeletonLines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.skeletonName {
+  width: 200px;
+  height: 14px;
+  border-radius: 7px;
+}
+.skeletonLine {
+  width: 140px;
+  height: 12px;
+  border-radius: 6px;
 }

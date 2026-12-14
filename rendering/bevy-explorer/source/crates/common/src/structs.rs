@@ -520,14 +520,17 @@ pub enum CameraShoulder {
     Left,
 }
 
+/// Radians the player camera turns per pointer unit after the pointer sensitivity setting, and
+/// per unit of camera stick or key input.
+pub const LOOK_RADIANS_PER_UNIT: f32 = 0.005;
+
 // main camera entity
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PrimaryCamera {
     // settings
     /// The player's own zoom level; a scene's override wins while it is set.
     pub level: CameraZoomLevel,
     pub shoulder: CameraShoulder,
-    pub sensitivity: f32,
     // impl details (todo: move to separate private struct)
     pub initialized: bool,
     pub yaw: f32,
@@ -590,6 +593,8 @@ pub struct CinematicSettings {
     pub pitch_range: Option<f32>,
     pub roll_range: Option<f32>,
     pub look_at_entity: Option<Entity>,
+    /// How the camera moves to this view: none is the player camera's own move, and a
+    /// transition with no mode is a cut.
     pub transition: Option<CameraTransition>,
     /// vertical fov, in radians
     pub fov: f32,
@@ -616,23 +621,6 @@ impl CameraOverride {
                 c0.origin == c1.origin
             }
             _ => false,
-        }
-    }
-}
-
-impl Default for PrimaryCamera {
-    fn default() -> Self {
-        Self {
-            sensitivity: 5.0,
-            initialized: Default::default(),
-            yaw: Default::default(),
-            pitch: Default::default(),
-            roll: Default::default(),
-            level: Default::default(),
-            shoulder: Default::default(),
-            scene_override: None,
-            scene_override_owner: None,
-            last_move: None,
         }
     }
 }
@@ -923,6 +911,10 @@ pub enum ConfigValue {
     SysinfoVisible(bool),
     SceneLogToConsole(bool),
     SpringBones(bool),
+    /// From Auto Graphics.
+    Shadows(ShadowSetting),
+    /// From Auto Graphics.
+    Bloom(BloomSetting),
 }
 
 impl ConfigValue {
@@ -949,6 +941,8 @@ impl ConfigValue {
             Self::SysinfoVisible(on) => config.sysinfo_visible = *on,
             Self::SceneLogToConsole(on) => config.scene_log_to_console = *on,
             Self::SpringBones(on) => config.graphics.spring_bones = *on,
+            Self::Shadows(shadows) => config.graphics.shadow_settings = *shadows,
+            Self::Bloom(bloom) => config.graphics.bloom = *bloom,
         }
     }
 
@@ -976,6 +970,8 @@ impl ConfigValue {
             Self::SysinfoVisible(_) => Self::SysinfoVisible(config.sysinfo_visible),
             Self::SceneLogToConsole(_) => Self::SceneLogToConsole(config.scene_log_to_console),
             Self::SpringBones(_) => Self::SpringBones(config.graphics.spring_bones),
+            Self::Shadows(_) => Self::Shadows(config.graphics.shadow_settings),
+            Self::Bloom(_) => Self::Bloom(config.graphics.bloom),
         }
     }
 
@@ -995,6 +991,8 @@ impl ConfigValue {
             Self::SysinfoVisible(_) => ConfigField::SysinfoVisible,
             Self::SceneLogToConsole(_) => ConfigField::SceneLogToConsole,
             Self::SpringBones(_) => ConfigField::SpringBones,
+            Self::Shadows(_) => ConfigField::Shadows,
+            Self::Bloom(_) => ConfigField::Bloom,
         }
     }
 }
@@ -1018,6 +1016,8 @@ pub enum ConfigField {
     SysinfoVisible,
     SceneLogToConsole,
     SpringBones,
+    Shadows,
+    Bloom,
 }
 
 impl ConfigField {
@@ -1038,11 +1038,22 @@ fn serialize_avatar_cap<S: serde::Serializer>(count: &usize, s: S) -> Result<S::
 #[derive(Clone, Default)]
 pub struct RunOverrides(Vec<ConfigOverride>);
 
-/// A value for this run, and the player's value it stands in for.
+/// Who set a run override: Auto Graphics ends only the overrides it owns.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum OverrideOwner {
+    /// Launch flags, the console and hosts.
+    #[default]
+    Run,
+    /// The Auto Graphics controller.
+    AutoGraphics,
+}
+
+/// A value for this run, who set it, and the player's value it stands in for.
 #[derive(Clone, PartialEq)]
 struct ConfigOverride {
     value: ConfigValue,
     player: ConfigValue,
+    owner: OverrideOwner,
 }
 
 impl ConfigOverride {
@@ -1317,8 +1328,14 @@ impl AppConfig {
 
     /// Use `value` for this run only: its setting is disabled while it holds, and
     /// [`Self::save`] writes the player's value instead. A field has one override: a second
-    /// value replaces the first, and ending it gives the player's value back, not the first's.
+    /// value replaces the first, owner included, and ending it gives the player's value back, not
+    /// the first's. The owner is [`OverrideOwner::Run`].
     pub fn override_for_run(&mut self, value: ConfigValue) {
+        self.override_for_run_as(OverrideOwner::Run, value);
+    }
+
+    /// [`Self::override_for_run`], recorded as set by `owner`.
+    pub fn override_for_run_as(&mut self, owner: OverrideOwner, value: ConfigValue) {
         self.forget_ended_overrides();
         let earlier = self
             .overrides
@@ -1332,7 +1349,11 @@ impl AppConfig {
             None => value.read(self),
         };
         value.write(self);
-        self.overrides.0.push(ConfigOverride { value, player });
+        self.overrides.0.push(ConfigOverride {
+            value,
+            player,
+            owner,
+        });
     }
 
     /// End the override of `field`: it takes the player's value again.
@@ -1354,6 +1375,14 @@ impl AppConfig {
             .0
             .iter()
             .any(|o| o.value.field() == field && o.holds(self))
+    }
+
+    /// `owner` set the override of `field` that still holds.
+    pub fn is_overridden_by(&self, field: ConfigField, owner: OverrideOwner) -> bool {
+        self.overrides
+            .0
+            .iter()
+            .any(|o| o.value.field() == field && o.owner == owner && o.holds(self))
     }
 
     /// Drop the overrides something else has since written over, so none can hold again later.
@@ -1834,6 +1863,9 @@ pub struct GraphicsSettings {
     /// share of the window's device pixels the world renders at, upscaled to the window with FSR
     /// (`visuals::upscale`); the UI stays at full resolution
     pub render_scale: f32,
+    /// let the explorer lower shadows, the render scale and bloom for the session while that
+    /// shortens a frame over its target (`visuals::auto_graphics`); never saved into the others
+    pub auto_graphics: bool,
     /// draw the lens flare of the sun by day and of the moon at night (`visuals::lens_flare`)
     pub lens_flare: bool,
 }
@@ -1895,6 +1927,7 @@ impl Default for GraphicsSettings {
             spring_bones: false,
             gpu_bytes_per_frame: 10_000_000,
             render_scale: 1.0,
+            auto_graphics: false,
             lens_flare: true,
         }
     }
@@ -2700,13 +2733,19 @@ pub struct EngineMovementControl {
     pub suppress_avatar_physics: HashSet<&'static str>,
     /// Scene-driven `AvatarMovement` is ignored (physics suppressed) until a tick
     /// initiated strictly after this time (engine dispatch clock, `last_sent` secs)
-    /// is received. Set by `movePlayerTo` when it imposes a facing, so the imposed
-    /// orientation survives until the controller scene reads the new transform and
-    /// echoes it back, rather than being clobbered by an in-flight stale tick.
+    /// is received. Set by `movePlayerTo` when it places the player (at once, or at the
+    /// end of a timed move), so no in-flight stale tick moves it from there, the
+    /// controller scene sees the placement as a move without a requested velocity, and
+    /// an imposed orientation survives until the scene reads the new transform and
+    /// echoes it back.
     pub accept_movement_after: f64,
 }
 
 impl EngineMovementControl {
+    /// The [`Self::suppress_avatar_physics`] entry a reload hold ([`Landing::Stay`]) keeps until
+    /// the player lands, so nothing moves the avatar from where it is held.
+    pub const RELOAD_HOLD: &'static str = "reload_hold";
+
     /// Whether anything holds `suppress_avatar_physics`: the engine is moving the avatar itself.
     pub fn avatar_physics_suppressed(&self) -> bool {
         !self.suppress_avatar_physics.is_empty()
@@ -2817,10 +2856,46 @@ pub struct PlayerParcelChanged {
 /// than `scene_runner`) so lower-level crates like `comms` can read it; `scene_runner` re-exports it.
 #[derive(Component, Default, Debug)]
 pub struct OutOfWorld {
-    /// The name of the spawn point of the destination scene to be placed on, compared in
-    /// lowercase. Without one, or when the scene has none of that name, the scene's default spawn
-    /// points are used.
-    pub spawn_point: Option<String>,
+    pub landing: Landing,
+}
+
+impl OutOfWorld {
+    /// A landing on the destination scene's spawn point of this name.
+    pub fn at_spawn_point(spawn_point: Option<String>) -> Self {
+        Self {
+            landing: Landing::SpawnPoint(spawn_point),
+        }
+    }
+
+    /// The name of the spawn point this landing looks for.
+    pub fn spawn_point(&self) -> Option<&String> {
+        match &self.landing {
+            Landing::SpawnPoint(name) => name.as_ref(),
+            Landing::Stay(_) => None,
+        }
+    }
+
+    /// Whether the loading screen covers the wait: an arrival does, a hold in place does not.
+    pub fn shows_loading_screen(&self) -> bool {
+        !matches!(self.landing, Landing::Stay(_))
+    }
+}
+
+/// Where the player is placed once their scene can hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landing {
+    /// On a spawn point of the destination scene: the one of this name, compared in lowercase.
+    /// Without one, or when the scene has none of that name, the scene's default spawn points.
+    SpawnPoint(Option<String>),
+    /// Where a reload of the parcel scene under the player holds them: where they stood when it
+    /// started, or where a move during the hold took them.
+    Stay(Vec3),
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Self::SpawnPoint(None)
+    }
 }
 
 /// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
@@ -2852,6 +2927,145 @@ pub enum ReturnedToWorld {
 /// by the first successful realm change request.
 #[derive(Resource)]
 pub struct WorldHold;
+
+/// The parcels the player is kept on (`--bounds` / `?bounds=`). Invisible walls stand outside the
+/// set's outline, each one's inner face the avatar's radius out of its edge (visuals::bounds), so a
+/// body whose centre is on a parcel of the set never touches one, and every check is a parcel
+/// lookup (restricted_actions): a landing outside the set moves to its first parcel, a scene's
+/// spawn point off the set is not used, and a teleport, a scene's move or a scene's walk to a
+/// parcel off the set is refused. While the set stands, no realm change goes through (ipfs).
+/// Absent = no walls.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct PlayerBounds {
+    parcels: Vec<IVec2>,
+    set: HashSet<IVec2>,
+    walls: Vec<(Vec3, Vec3)>,
+}
+
+impl PlayerBounds {
+    /// From under the ground, so no slope runs beneath a wall, to far above anything a scene can
+    /// build: a scene's height limit is 20 × log2(parcels + 1) m, 240 m over 4096 parcels, and
+    /// the bounded parcels may sit in a larger scene than the LAND, so the top leaves room for any.
+    pub const WALL_BOTTOM: f32 = -20.0;
+    pub const WALL_TOP: f32 = 10_000.0;
+    pub const WALL_HALF_THICKNESS: f32 = 0.25;
+    /// The highest a move may put the player, so a move never sets the body down above the walls.
+    /// Anything that lifts it over them afterwards (a jump, a scene's push) is caught by the
+    /// restricted actions' per-frame backstop, which puts a player off the set back on it.
+    pub const MOVE_CEILING: f32 = Self::WALL_TOP - crate::dynamics::PLAYER_COLLIDER_HEIGHT;
+    /// How far out of the set's edge each wall's inner face stands: the avatar's radius, so a body
+    /// whose centre is on a parcel of the set never reaches a wall.
+    pub const WALL_OFFSET: f32 = crate::dynamics::PLAYER_COLLIDER_RADIUS;
+    /// The answer to a request that would take the player off the set, or out of its realm.
+    pub const HELD: &'static str = "the player is held to its parcels";
+
+    pub fn new(parcels: Vec<IVec2>) -> Self {
+        let set: HashSet<IVec2> = parcels.iter().copied().collect();
+        let walls = Self::walls_of(&parcels, &set);
+        Self {
+            parcels,
+            set,
+            walls,
+        }
+    }
+
+    /// The parcels, in the order given.
+    pub fn parcels(&self) -> &[IVec2] {
+        &self.parcels
+    }
+
+    /// Whether the parcel is one of the set.
+    pub fn holds(&self, parcel: IVec2) -> bool {
+        self.set.contains(&parcel)
+    }
+
+    /// Whether the world point is over a parcel of the set.
+    pub fn holds_point(&self, point: Vec3) -> bool {
+        // a position that is not a number reads as parcel 0,0: never held
+        point.is_finite() && self.holds(crate::partition::vec3_to_parcel(point))
+    }
+
+    /// The centre and half extents (bevy: x east, y up, z south) of one wall per parcel edge that
+    /// no other parcel of the set shares, each standing `WALL_OFFSET` out of its edge. Parcel
+    /// (x, y) spans x from 16x to 16(x + 1) and z from -16(y + 1) to -16y.
+    pub fn walls(&self) -> &[(Vec3, Vec3)] {
+        &self.walls
+    }
+
+    /// Each wall runs along its edge, out by `WALL_OFFSET` plus its half thickness. At an outer
+    /// corner (the edge's next parcel along it is off the set) it runs on by `WALL_OFFSET` plus its
+    /// thickness, so it meets the pushed-out wall of the other edge there. Along a straight run (the
+    /// next parcel is on the set, the one beyond it off) it stops where the next parcel's wall
+    /// starts. Where the parcel beyond is on the set (an inner corner, or two parcels of the set
+    /// meeting only at that corner) it stops `WALL_OFFSET` short, out of reach of a body on the
+    /// parcel beyond, and still crosses that parcel's wall, which stops as short: a centre may reach
+    /// a few centimetres past the corner, never further.
+    fn walls_of(parcels: &[IVec2], set: &HashSet<IVec2>) -> Vec<(Vec3, Vec3)> {
+        let has = |p: IVec2| set.contains(&p);
+        let mid_y = (Self::WALL_BOTTOM + Self::WALL_TOP) / 2.0;
+        let half_y = (Self::WALL_TOP - Self::WALL_BOTTOM) / 2.0;
+        let size = crate::partition::PARCEL_SIZE;
+        let thick = Self::WALL_HALF_THICKNESS;
+        let out_by = Self::WALL_OFFSET + thick;
+        let run_on = Self::WALL_OFFSET + 2.0 * thick;
+        // a wall along x from `from` to `to` at z, or along z from `from` to `to` at x
+        let along_x = |from: f32, to: f32, z: f32| {
+            (
+                Vec3::new((from + to) / 2.0, mid_y, z),
+                Vec3::new((to - from) / 2.0, half_y, thick),
+            )
+        };
+        let along_z = |from: f32, to: f32, x: f32| {
+            (
+                Vec3::new(x, mid_y, (from + to) / 2.0),
+                Vec3::new(thick, half_y, (to - from) / 2.0),
+            )
+        };
+        // how far a wall runs past its edge's end: `next`, the parcel on along the edge, and
+        // `outward`, the side the wall stands on, tell an outer corner, a straight run, or a parcel
+        // of the set beyond the corner
+        let end = |next: IVec2, outward: IVec2| match (has(next), has(next + outward)) {
+            (false, false) => run_on,
+            (true, false) => 0.0,
+            (_, true) => -Self::WALL_OFFSET,
+        };
+        let (x, y) = (IVec2::X, IVec2::Y);
+        let mut out = Vec::new();
+        for &p in parcels {
+            let (west, east) = (p.x as f32 * size, (p.x + 1) as f32 * size);
+            let (north, south) = (-(p.y + 1) as f32 * size, -p.y as f32 * size);
+            if !has(p + y) {
+                out.push(along_x(
+                    west - end(p - x, y),
+                    east + end(p + x, y),
+                    north - out_by,
+                ));
+            }
+            if !has(p - y) {
+                out.push(along_x(
+                    west - end(p - x, -y),
+                    east + end(p + x, -y),
+                    south + out_by,
+                ));
+            }
+            if !has(p - x) {
+                out.push(along_z(
+                    north - end(p + y, -x),
+                    south + end(p - y, -x),
+                    west - out_by,
+                ));
+            }
+            if !has(p + x) {
+                out.push(along_z(
+                    north - end(p + y, x),
+                    south + end(p - y, x),
+                    east + out_by,
+                ));
+            }
+        }
+        out
+    }
+}
 
 pub struct StartupScene {
     pub source: String,
@@ -2976,13 +3190,45 @@ impl AudioEmitter {
 /// How a positioned sound's gain falls with its distance (metres) to the listener.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rolloff {
-    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds, voices and streams.
+    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds and streams.
     #[default]
     Quadratic,
     /// An avatar's movement sounds: full volume within 1 m, `1 / d` beyond it to 32 m, then a
     /// smooth fade to silence at 50 m.
     InverseDistance,
+    /// A nearby player's voice: full volume within 3 m, half at 8 m, 3% at 14 m, silent from
+    /// 16 m, along a cubic curve through those points (see [`NEARBY_VOICE_CURVE`]).
+    NearbyVoice,
 }
+
+/// One point of [`NEARBY_VOICE_CURVE`]: a distance in metres, the gain there, and the slope (gain
+/// per metre) arriving at it and leaving it.
+struct CurvePoint {
+    distance: f32,
+    gain: f32,
+    slope_in: f32,
+    slope_out: f32,
+}
+
+const fn point(distance: f32, gain: f32, slope_in: f32, slope_out: f32) -> CurvePoint {
+    CurvePoint {
+        distance,
+        gain,
+        slope_in,
+        slope_out,
+    }
+}
+
+/// The gain of a nearby voice by distance. Between two points the gain is the cubic Hermite
+/// curve through their gains, leaving the first at its `slope_out` and arriving at the second at
+/// its `slope_in`; past the last point it stays at the last gain, which is zero.
+const NEARBY_VOICE_CURVE: [CurvePoint; 5] = [
+    point(0.0, 1.0, 0.0, 0.0),
+    point(3.0, 1.0, 0.0, 0.0),
+    point(8.0, 0.5, -0.15, -0.15),
+    point(14.0, 0.03, -0.04, -0.02),
+    point(16.0, 0.0, -0.01, 0.0),
+];
 
 impl Rolloff {
     /// Metres within which [`Rolloff::InverseDistance`] plays at full volume.
@@ -2998,7 +3244,33 @@ impl Rolloff {
             Rolloff::InverseDistance if distance >= Self::MAX_DISTANCE => 0.0,
             Rolloff::InverseDistance if distance > Self::FADE_DISTANCE => Self::fade(distance),
             Rolloff::InverseDistance => Self::MIN_DISTANCE / distance.max(Self::MIN_DISTANCE),
+            Rolloff::NearbyVoice => Self::nearby_voice(distance),
         }
+    }
+
+    fn nearby_voice(distance: f32) -> f32 {
+        let last = &NEARBY_VOICE_CURVE[NEARBY_VOICE_CURVE.len() - 1];
+        // a distance that is not a number is silent, not loud
+        if distance.is_nan() || distance >= last.distance {
+            return last.gain;
+        }
+        let distance = distance.max(0.0);
+        for pair in NEARBY_VOICE_CURVE.windows(2) {
+            let (from, to) = (&pair[0], &pair[1]);
+            if distance <= to.distance {
+                let span = to.distance - from.distance;
+                let s = (distance - from.distance) / span;
+                let gain = Self::hermite(
+                    from.gain,
+                    span * from.slope_out,
+                    to.gain,
+                    span * to.slope_in,
+                    s,
+                );
+                return gain.clamp(0.0, 1.0);
+            }
+        }
+        last.gain
     }
 
     /// The fade from `1 / d` to silence: a cubic Hermite from `1 / 32` at 32 m to 0 at 50 m, its
@@ -3013,10 +3285,23 @@ impl Rolloff {
         let span = Self::MAX_DISTANCE - Self::FADE_DISTANCE;
         let tangent_scale = span / Self::MAX_DISTANCE;
         let s = (distance - Self::FADE_DISTANCE) / span;
+        Self::hermite(
+            Self::MIN_DISTANCE / Self::FADE_DISTANCE,
+            tangent_scale * START_SLOPE,
+            0.0,
+            tangent_scale * END_SLOPE,
+            s,
+        )
+    }
+
+    /// The cubic Hermite curve at `s`, 0 to 1 along it, from `start` leaving at `start_tangent` to
+    /// `end` arriving at `end_tangent`; the tangents are per unit of `s`.
+    fn hermite(start: f32, start_tangent: f32, end: f32, end_tangent: f32, s: f32) -> f32 {
         let (s2, s3) = (s * s, s * s * s);
-        (2. * s3 - 3. * s2 + 1.) * (Self::MIN_DISTANCE / Self::FADE_DISTANCE)
-            + (s3 - 2. * s2 + s) * tangent_scale * START_SLOPE
-            + (s3 - s2) * tangent_scale * END_SLOPE
+        (2. * s3 - 3. * s2 + 1.) * start
+            + (s3 - 2. * s2 + s) * start_tangent
+            + (-2. * s3 + 3. * s2) * end
+            + (s3 - s2) * end_tangent
     }
 }
 
@@ -3345,6 +3630,13 @@ pub struct Clips {
 #[derive(Component, Default, Debug, Clone, Copy)]
 pub struct ForeignAvatar;
 
+/// On a remote player hidden for being farther than the Max Avatars nearest. The avatar crate keeps
+/// it current; the player's visibility reads it as one more reason to hide, and the player's
+/// whole avatar (body, props, nametag, reactions) goes with it. Scene avatars never carry it: the
+/// setting limits the crowd of other players, not a scene's own content.
+#[derive(Component, Default, Debug, Clone, Copy)]
+pub struct BeyondMaxAvatars;
+
 // used for responses to scenes which require strict monotonic timestamps
 // by convention we use T = the protobuf struct containing the timestamp (e.g. PbPointerEventsResult, PbTriggerAreaResult)
 #[derive(Resource)]
@@ -3447,6 +3739,15 @@ impl ServerConfiguration {
         self.scenes_urn
             .as_ref()
             .is_some_and(|urns| !urns.is_empty())
+    }
+
+    /// The parcels of a project being developed (see [`CurrentRealm::is_local`]).
+    pub fn local_parcels(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.local_scene_parcels
+            .iter()
+            .flatten()
+            .filter_map(|parcel| IVec2Arg::from_str(parcel).ok())
+            .map(|IVec2Arg(parcel)| parcel)
     }
 }
 
@@ -3640,6 +3941,38 @@ mod tests {
                 (gain - expected).abs() < 1e-5,
                 "{distance} m: {gain}, expected {expected}"
             );
+        }
+    }
+
+    /// A nearby voice holds full volume to 3 m, is half at 8 m, 3% at 14 m and silent from 16 m,
+    /// falling smoothly between those points and never rising with distance.
+    #[test]
+    fn a_nearby_voice_fades_to_silence_at_16_m() {
+        for (distance, expected) in [
+            (0.0, 1.0),
+            (3.0, 1.0),
+            (8.0, 0.5),
+            (14.0, 0.03),
+            (16.0, 0.0),
+            (30.0, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NAN, 0.0),
+            (-1.0, 1.0),
+        ] {
+            let gain = Rolloff::NearbyVoice.gain(distance);
+            assert!(
+                (gain - expected).abs() < 1e-6,
+                "{distance} m: {gain}, expected {expected}"
+            );
+        }
+        let mut previous = 1.0;
+        for step in 0..=1700 {
+            let gain = Rolloff::NearbyVoice.gain(step as f32 * 0.01);
+            assert!(
+                (0.0..=1.0).contains(&gain) && gain <= previous + 1e-6,
+                "step {step}: {gain}"
+            );
+            previous = gain;
         }
     }
 
@@ -4257,6 +4590,25 @@ mod tests {
     }
 
     #[test]
+    fn a_second_override_replaces_the_owner_and_is_overridden_by_names_it() {
+        let mut config = AppConfig::default();
+        config.graphics.fps_target = 60;
+        assert!(!config.is_overridden_by(ConfigField::Fps, OverrideOwner::Run));
+        config.override_for_run_as(OverrideOwner::AutoGraphics, ConfigValue::FpsTarget(30));
+        assert!(config.is_overridden_by(ConfigField::Fps, OverrideOwner::AutoGraphics));
+        assert!(!config.is_overridden_by(ConfigField::Fps, OverrideOwner::Run));
+
+        // the same value from a host is the host's override, over the same player value
+        config.override_for_run(ConfigValue::FpsTarget(30));
+        assert!(config.is_overridden(ConfigField::Fps));
+        assert!(config.is_overridden_by(ConfigField::Fps, OverrideOwner::Run));
+        assert!(!config.is_overridden_by(ConfigField::Fps, OverrideOwner::AutoGraphics));
+        assert_eq!(config.saved().graphics.fps_target, 60);
+        config.change_players(|players| players.graphics.vsync = !players.graphics.vsync);
+        assert!(config.is_overridden_by(ConfigField::Fps, OverrideOwner::Run));
+    }
+
+    #[test]
     fn one_override_per_field_ending_a_second_value_gives_the_players_back_not_the_first() {
         let mut config = AppConfig::default();
         config.graphics.fps_target = 60;
@@ -4298,6 +4650,30 @@ mod tests {
 
         assert!(!config.is_overridden(ConfigField::SpringBones));
         assert!(!config.saved().graphics.spring_bones);
+    }
+
+    #[test]
+    fn a_shadows_or_bloom_override_is_used_for_the_run_and_the_players_value_is_saved() {
+        let mut config = AppConfig::default();
+        config.graphics.shadow_settings = ShadowSetting::High;
+        config.graphics.bloom = BloomSetting::On;
+        config.override_for_run(ConfigValue::Shadows(ShadowSetting::Off));
+        config.override_for_run(ConfigValue::Bloom(BloomSetting::Off));
+
+        assert_eq!(config.graphics.shadow_settings, ShadowSetting::Off);
+        assert_eq!(config.graphics.bloom, BloomSetting::Off);
+        assert!(config.is_overridden(ConfigField::Shadows));
+        assert!(config.is_overridden(ConfigField::Bloom));
+        let saved = config.saved();
+        assert_eq!(saved.graphics.shadow_settings, ShadowSetting::High);
+        assert_eq!(saved.graphics.bloom, BloomSetting::On);
+
+        config.end_override(ConfigField::Shadows);
+        config.end_override(ConfigField::Bloom);
+        assert_eq!(config.graphics.shadow_settings, ShadowSetting::High);
+        assert_eq!(config.graphics.bloom, BloomSetting::On);
+        assert!(!config.is_overridden(ConfigField::Shadows));
+        assert!(!config.is_overridden(ConfigField::Bloom));
     }
 
     #[test]

@@ -16,6 +16,8 @@ export type DropdownOption<T extends string = string> = {
   /** `white` only: a note after the label, in smaller regular type, in the trigger and the list. */
   detail?: string
   disabled?: boolean
+  /** A decorative 16px picture before the label, in the option and in the trigger once chosen, such as a flag. */
+  icon?: string
 }
 
 type DropdownCommon<T extends string> = Omit<
@@ -45,12 +47,14 @@ type DropdownCommon<T extends string> = Omit<
    * `secondary` is Figma's dropdown-secondary, a secondary filter such as the Shop's "Sort by Newest": the label
    * inside the trigger before the value, no container until hovered or open, and its dropdown-panel (a blurred dark
    * panel whose chosen option has a check) under it.
+   * `language` is the Sites footer's language selector (use `LanguageDropdown`): the chosen option's flag and label
+   * on the page with no field, and a list that opens above it.
    * `white` is Figma's dropdown-field (Top layout) over a White dropdown-trigger: the title above, a 48px white
    * trigger with its chevron, and the White dropdown-panel 8px under it.
    * `semiTransparent` is Figma's dropdown-trigger in its Semi-transparent theme (a 48px White 5 field in a White 40
    * border), over a dark or blurred surface; its list is the dark variant's.
    */
-  variant?: 'light' | 'dark' | 'secondary' | 'white' | 'semiTransparent'
+  variant?: 'light' | 'dark' | 'secondary' | 'white' | 'semiTransparent' | 'language'
   /** `white` only: the description under the title, as Figma's Show description shows it. */
   description?: ReactNode
   /**
@@ -233,6 +237,7 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
 
   const chosen: readonly T[] = multiple ? value : value === null ? [] : [value]
   const chosenOptions = options.filter((option) => chosen.includes(option.value))
+  const icon = multiple ? undefined : chosenOptions[0]?.icon
   const text = multiple
     ? (valueText?.(chosenOptions) ?? chosenOptions.map((option) => option.label).join(', '))
     : (chosenOptions[0]?.label ?? '')
@@ -245,6 +250,13 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
   const seek = (index: number, step: 1 | -1) => {
     for (let at = index; at >= 0 && at < options.length; at += step) if (enabled(at)) return at
     return -1
+  }
+  // The language list wraps from its last option to its first and back, as the Sites footers always did.
+  const wraps = variant === 'language'
+  const step = (at: number, by: 1 | -1) => {
+    const next = seek(at + by, by)
+    if (next >= 0) return next
+    return wraps ? seek(by === 1 ? 0 : options.length - 1, by) : at
   }
   const show = (at?: number) => {
     const first = options.findIndex((option, index) => chosen.includes(option.value) && enabled(index))
@@ -312,8 +324,8 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
     }
     typed.current = { text: '', at: 0 }
     const moves: Record<string, () => void> = {
-      ArrowDown: () => (open ? setActive((at) => (seek(at + 1, 1) >= 0 ? seek(at + 1, 1) : at)) : show()),
-      ArrowUp: () => (open ? setActive((at) => (seek(at - 1, -1) >= 0 ? seek(at - 1, -1) : at)) : show()),
+      ArrowDown: () => (open ? setActive((at) => step(at, 1)) : show()),
+      ArrowUp: () => (open ? setActive((at) => step(at, -1)) : show()),
       Home: () => (open ? setActive(seek(0, 1)) : show(seek(0, 1))),
       End: () => (open ? setActive(seek(options.length - 1, -1)) : show(seek(options.length - 1, -1))),
       Enter: () => (open ? choose(active) : show()),
@@ -377,10 +389,15 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
           </span>
         )}
         <span className={styles.value} data-placeholder={text === '' || undefined}>
+          {icon && <img className={styles.icon} src={icon} alt="" width={16} height={16} />}
           {text === '' ? placeholder : text}
           {detail && <span className={styles.detail}>{` ${detail}`}</span>}
         </span>
-        {white ? (
+        {variant === 'language' ? (
+          <svg className={styles.languageChevron} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41Z" />
+          </svg>
+        ) : white ? (
           <svg className={styles.chevron} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M6.16393 9.97507L7.03825 9.15396C7.25683 8.94868 7.60656 8.94868 7.82514 9.15396L11.6066 12.7053C11.8251 12.9106 12.1749 12.9106 12.3934 12.7053L16.1749 9.17449C16.3934 8.96921 16.7432 8.96921 16.9617 9.17449L17.8361 9.9956C18.0546 10.2009 18.0546 10.5293 17.8361 10.7346L12.3934 15.846C12.1749 16.0513 11.8251 16.0513 11.6066 15.846L6.16393 10.7346C5.94536 10.5293 5.94536 10.2009 6.16393 9.97507Z" />
           </svg>
@@ -427,6 +444,7 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
             onPointerMove={() => enabled(index) && index !== active && setActive(index)}
             onClick={() => choose(index)}
           >
+            {option.icon && <img className={styles.icon} src={option.icon} alt="" width={16} height={16} />}
             <span className={styles.optionLabel}>
               {option.label}
               {white && option.detail && <span className={styles.detail}>{` ${option.detail}`}</span>}

@@ -861,6 +861,8 @@ echo '@bevy-ctl {{"type":"scene-live","scene":"{HASH}"}}'
 read -r rest || exit 0
 exit 3"#
     );
+    // The engine container waits for the startup probe before opening either FIFO.
+    eventually("supervisor startup", || pod.readiness.started()).await;
     let mut child = tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)

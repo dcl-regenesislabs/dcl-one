@@ -376,7 +376,8 @@ describe("ProfilePlacesScreen", () => {
           expect(chip("Favourites").getAttribute("aria-selected")).toBe("true");
           expect(chip("My Places").getAttribute("aria-selected")).toBe("false");
           expect(screen.getByRole("tabpanel", { name: /Favourites/ }).getAttribute("aria-labelledby")).toBe(chip("Favourites").id);
-          expect(await screen.findByText("Nothing saved yet", { selector: "p" })).toBeTruthy();
+          expect((await screen.findByText("Nothing saved yet", { selector: "p" })).getAttribute("aria-hidden")).toBe("true");
+          expect(screen.getAllByRole("status").filter((node) => node.textContent === "Nothing saved yet")).toHaveLength(1);
           expect(net.fetchFavoritePlaces).toHaveBeenCalledWith(identity, expect.anything(), expect.anything());
           expect(screen.getByRole("link", { name: "Explore places" }).getAttribute("href")).toBe("/places");
         });

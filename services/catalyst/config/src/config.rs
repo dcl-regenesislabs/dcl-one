@@ -675,6 +675,15 @@ impl Config {
         }
     }
 
+    /// The gateway forwards `/social-api` to Catalyst. The community route
+    /// appends `/social/communities/<id>/raw-thumbnail.png`.
+    pub fn community_thumbnail_base_url(&self) -> String {
+        match Self::non_empty(&self.social.communities_cdn_url) {
+            Some(base) => base.trim_end_matches('/').to_string(),
+            None => format!("{}/social-api", self.node.own_url()),
+        }
+    }
+
     /// Upstream's production `CDN_HOST`: the badge asset base of a node that
     /// holds no badge art of its own.
     pub const BADGES_UPSTREAM_ASSET_BASE_URL: &str = "https://assets-cdn.decentraland.org";

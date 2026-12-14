@@ -149,6 +149,14 @@ process runs all its configured projections and still checks cursor ownership.
   can run concurrently. By default the next regular attempt starts five
   seconds after completion. A failed attempt increases that projection's
   retry delay. An endpoint cooldown can defer several users of that endpoint.
+- A projection can require a prerequisite check (gate) before a walk.
+  For example, NFT checks catalogue readiness. Both solo and shared walks
+  bound each asynchronous gate by the supervisor's member deadline
+  (60 seconds in production). On timeout the supervisor drops the pending
+  check and retries that projection after its error backoff. Other workers
+  keep their own schedules. A gate admits one attempt. Closing it later
+  does not revoke a pass already admitted. Ownership checks still fence
+  every commit.
 - Even at the tip, a pass can check freshness or perform time-dependent
   work. Only independent Committee passes can slow their polling when
   idle backoff is enabled. See the [cadence and reset rules](2026-12-12-catalyst-chain-indexers.md#scheduling-and-publication).

@@ -123,6 +123,15 @@ a decision when the publication is unavailable.
 
 ### Scheduling and publication
 
+If a Shop projection needs a gate, keep the check asynchronous and safe
+to cancel. The same member deadline applies on a solo attempt, a shared
+walk and a solo retry after a shared read fails. The gate can perform its
+own work, such as saving collection hints. Preserve any committed progress
+and make a fresh invocation safe after cancellation. A timed-out gate
+cannot start the walk. A solo walk that already passed its gate has no
+additional time limit from this check. Revalidate mutable prerequisites
+at the write boundary when correctness depends on them.
+
 A Shop pass may start one paid window before enforcing its remaining budget.
 A fallback carries that budget with it. LAND includes earlier work in its
 strict cap. Neither policy changes the configured scan width. Shared Shop

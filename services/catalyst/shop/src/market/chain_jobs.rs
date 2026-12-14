@@ -181,8 +181,8 @@ pub struct Supervisor {
     pub cooldowns: crate::chain_index::rpc::Cooldowns,
     pub settings: IndexSettings,
     pub projections: Vec<Projection>,
-    /// How long a projection's own step in a shared walk (its gate, its
-    /// opening, its filters, its commit) may take before it leaves the walk.
+    /// Maximum wait for a solo gate or each projection-specific step in
+    /// a shared walk (gate, opening, filters, commit).
     pub member_deadline: Duration,
     /// Maximum wait across all idle closes of a shared walk.
     pub post_fold_wait: Duration,
@@ -1315,7 +1315,13 @@ async fn attempt(
     let walk = async {
         let projection = &supervisor.projections[i];
         if let Some(gate) = &projection.gate {
-            match gate().await {
+            // Bound admission only. A stuck gate must leave its slot free
+            // to retry, including when a shared walk falls back to solo.
+            let Ok(verdict) = tokio::time::timeout(supervisor.member_deadline, gate()).await else {
+                let error = anyhow::anyhow!("solo gate overran the member deadline");
+                return (Attempt::Ran(Err(error)), None, false);
+            };
+            match verdict {
                 Ok(Some(why)) => return (Attempt::Waiting(why), None, false),
                 Ok(None) => {}
                 Err(err) => return (Attempt::Ran(Err(err)), None, false),

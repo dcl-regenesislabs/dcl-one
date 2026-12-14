@@ -936,11 +936,11 @@ fn lookup_local_realm(
     let content_dir = realm_dir.parent().ok_or("realm dir has no parent")?;
     // registered roots bound what file:// urls may read (IpfsIo rejects the rest)
     ipfs.add_allowed_file_root(content_dir.to_path_buf());
-    let content_root = content_dir.to_string_lossy().replace('\\', "/");
-    // windows canonicalize returns a verbatim path (`\\?\C:\...`); the prefix is
-    // meaningless inside the url and the recombined read path is rejected (os error 123)
-    let content_root = content_root.trim_start_matches("//?/");
-    let file_urn = format!("urn:decentraland:entity:{hash}?=&baseUrl=file://{content_root}/");
+    // percent-encoded, so the reader's `to_file_path` gives back a folder whose name holds `%`,
+    // `?` or `#`
+    let base_url = url::Url::from_directory_path(content_dir)
+        .map_err(|()| format!("{}: not a local directory", content_dir.display()))?;
+    let file_urn = format!("urn:decentraland:entity:{hash}?=&baseUrl={base_url}");
 
     Ok((
         hash,
@@ -3456,6 +3456,16 @@ mod portable_urn_tests {
 
         let (_, unnamed) = lookup("unnamed", serde_json::json!({ "scenesUrn": scenes }));
         assert_eq!(unnamed.realm_name, None);
+
+        let (_, escaped) = lookup(
+            "export 100%41 #2/Realm",
+            serde_json::json!({ "scenesUrn": scenes }),
+        );
+        let base_url = escaped.pid.split_once("baseUrl=").unwrap().1;
+        assert_eq!(
+            url::Url::parse(base_url).unwrap().to_file_path().unwrap(),
+            export.join("export 100%41 #2").canonicalize().unwrap()
+        );
 
         std::fs::remove_dir_all(&export).unwrap();
     }

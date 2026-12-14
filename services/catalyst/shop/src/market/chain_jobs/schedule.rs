@@ -86,14 +86,13 @@ impl<A, C, B> Slot<A, C, B> {
     }
 
     pub fn begin_attempt(&mut self, fresh: impl FnOnce() -> B) -> B {
-        if matches!(self.next, Next::Fallback(_)) {
-            let Next::Fallback(budget) = std::mem::replace(&mut self.next, Next::SpendingRemainder)
-            else {
-                unreachable!()
-            };
-            return budget;
+        match std::mem::replace(&mut self.next, Next::SpendingRemainder) {
+            Next::Fallback(budget) => budget,
+            next => {
+                self.next = next;
+                fresh()
+            }
         }
-        fresh()
     }
 
     pub fn after_alone(&mut self, alone: bool) {

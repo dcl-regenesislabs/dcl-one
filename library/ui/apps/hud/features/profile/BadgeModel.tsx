@@ -8,7 +8,7 @@
 // holds its place while the textures load; the flat picture is only the fallback, where WebGL2
 // is missing or a texture fails (including one served without CORS).
 import { Spinner } from '@dcl/one-ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BadgeTextures3d } from '@explorer-core/engine/protocol'
 
 /** The idle loop's length in seconds. */
@@ -211,7 +211,9 @@ function createRenderer(canvas: HTMLCanvasElement, images: [HTMLImageElement, HT
 
   return {
     draw(seconds) {
-      const size = Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2))
+      // The drawn box, with the HUD's scale transform in it, in device pixels (at most 2 per CSS pixel).
+      const box = canvas.getBoundingClientRect()
+      const size = Math.round(Math.max(box.width, box.height) * Math.min(window.devicePixelRatio || 1, 2))
       if (size > 0 && canvas.width !== size) {
         canvas.width = size
         canvas.height = size
@@ -243,8 +245,17 @@ function createRenderer(canvas: HTMLCanvasElement, images: [HTMLImageElement, HT
 
 const reducedMotion = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** Whether this page can draw the badge at all (jsdom and old engines cannot). */
-const canDraw = (): boolean => typeof WebGL2RenderingContext !== 'undefined'
+let webgl2: boolean | undefined
+/** Whether this page can draw the badge at all, asked once, before any texture is fetched. jsdom has no
+ *  WebGL, and a browser with the GPU and software rendering turned off (the desktop app's) creates no context. */
+function canDraw(): boolean {
+  if (webgl2 === undefined) {
+    const gl = typeof WebGL2RenderingContext === 'undefined' ? null : document.createElement('canvas').getContext('webgl2')
+    webgl2 = gl != null
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+  return webgl2
+}
 
 /** `children` is the flat picture, shown only where the model cannot be drawn. */
 export function BadgeModel({ textures, still, alt, children }: { textures: BadgeTextures3d; still: boolean; alt: string; children: React.ReactNode }): React.JSX.Element {
@@ -259,40 +270,62 @@ export function BadgeModel({ textures, still, alt, children }: { textures: Badge
 
 function ModelCanvas({ textures, still, alt, children }: { textures: BadgeTextures3d; still: boolean; alt: string; children: React.ReactNode }): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const rendererRef = useRef<Renderer | undefined>(undefined)
   const [state, setState] = useState<'loading' | 'drawn' | 'failed'>(() => (canDraw() ? 'loading' : 'failed'))
 
+  // Load the textures and build the renderer; drawing waits until the canvas is shown.
   useEffect(() => {
     const canvas = canvasRef.current
     if (canvas == null || !canDraw()) return
-    let renderer: Renderer | undefined
-    let frame = 0
     let cancelled = false
-    const moving = !still && !reducedMotion()
     Promise.all([loadImage(textures.baseColor), loadImage(textures.normal), loadImage(textures.hrm)])
       .then((images) => {
         if (cancelled) return
-        renderer = createRenderer(canvas, images)
-        const start = performance.now()
-        const tick = (now: number): void => {
-          renderer?.draw(moving ? (now - start) / 1000 : 0)
-          if (moving) frame = requestAnimationFrame(tick)
-        }
-        tick(start)
+        rendererRef.current = createRenderer(canvas, images)
         setState('drawn')
       })
       .catch(() => {
-        // A texture that would not load, or no WebGL2 here: the flat picture stands in.
-        renderer?.dispose()
-        renderer = undefined
+        // A texture that would not load, or a context that would not build: the flat picture stands in.
         canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
         if (!cancelled) setState('failed')
       })
     return () => {
       cancelled = true
-      cancelAnimationFrame(frame)
-      renderer?.dispose()
+      rendererRef.current?.dispose()
+      rendererRef.current = undefined
     }
-  }, [textures.baseColor, textures.normal, textures.hrm, still])
+  }, [textures.baseColor, textures.normal, textures.hrm])
+
+  // Draw once the canvas is shown, before it paints, so it is sized from its real box; draw again
+  // whenever that box changes (resizing the canvas clears it), and every frame while it floats.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current
+    const renderer = rendererRef.current
+    if (state !== 'drawn' || canvas == null || renderer == null) return
+    const moving = !still && !reducedMotion()
+    let seconds = 0
+    let frame = 0
+    const draw = (): void => renderer.draw(seconds)
+    draw()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(draw)
+    observer?.observe(canvas)
+    // The HUD's scale follows the window and is a transform, which a ResizeObserver does not see.
+    window.addEventListener('resize', draw)
+    if (moving) {
+      const start = performance.now()
+      const tick = (now: number): void => {
+        seconds = (now - start) / 1000
+        draw()
+        frame = requestAnimationFrame(tick)
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', draw)
+    }
+  }, [state, still])
 
   return (
     <>

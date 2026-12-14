@@ -1,13 +1,64 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { BadgeModel, badgePose, IDLE_LOOP_S } from '../features/profile/BadgeModel'
+import { badgePose, IDLE_LOOP_S } from '../features/profile/BadgeModel'
 import { ProfilePassport } from '../features/profile/ProfilePassport'
 import type { Profile } from '@explorer-core/engine/protocol'
 
 const textures = { baseColor: 'https://x/basecolor.png', normal: 'https://x/normal.png', hrm: 'https://x/hrm.png' }
 
-afterEach(() => vi.unstubAllGlobals())
+type FakeImage = { onload: (() => void) | null; onerror: (() => void) | null }
+let images: FakeImage[] = []
+
+// A WebGL2 context whose calls do nothing, recording each draw with the canvas's state at the time.
+type FakeGl = { draws: Array<{ hidden: boolean; width: number }> }
+function fakeGl(): FakeGl {
+  const draws: FakeGl['draws'] = []
+  let canvas: HTMLCanvasElement | undefined
+  const gl = new Proxy(
+    { draws },
+    {
+      get(target, key) {
+        if (key === 'draws') return target.draws
+        if (key === 'bind') return (c: HTMLCanvasElement) => (canvas = c)
+        if (key === 'getShaderParameter' || key === 'getProgramParameter') return () => true
+        if (key === 'getExtension') return () => null
+        if (key === 'drawArrays') return () => draws.push({ hidden: canvas?.hasAttribute('hidden') ?? true, width: canvas?.width ?? 0 })
+        if (typeof key === 'string' && /^[A-Z0-9_]+$/.test(key)) return 0
+        return () => ({})
+      }
+    }
+  )
+  return gl as FakeGl
+}
+
+// BadgeModel asks once per module whether WebGL2 works, so each test loads a fresh copy.
+async function freshModel(gl: FakeGl | null): Promise<typeof import('../features/profile/BadgeModel')> {
+  vi.resetModules()
+  images = []
+  vi.stubGlobal('WebGL2RenderingContext', class {})
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    ;(gl as unknown as { bind: (c: HTMLCanvasElement) => void } | null)?.bind(this)
+    return gl as unknown as RenderingContext
+  } as HTMLCanvasElement['getContext'])
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      crossOrigin = ''
+      set src(_url: string) {
+        images.push(this)
+      }
+    }
+  )
+  return await import('../features/profile/BadgeModel')
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('badge model', () => {
   it("follows the idle loop: rests turned -10°, peaks 0.5 up at 2 s, faces front at 2.5 s, and repeats", () => {
@@ -42,20 +93,20 @@ describe('badge model', () => {
     expect(hero?.parentElement?.querySelector('img')).toHaveAttribute('src', 'https://x/citizen.png')
   })
 
-  it('waits with a spinner, not the picture, and falls back to the picture when a texture fails', async () => {
-    const pending: Array<{ onerror: (() => void) | null }> = []
-    vi.stubGlobal('WebGL2RenderingContext', class {})
-    vi.stubGlobal(
-      'Image',
-      class {
-        onload: (() => void) | null = null
-        onerror: (() => void) | null = null
-        crossOrigin = ''
-        set src(_url: string) {
-          pending.push(this)
-        }
-      }
+  it('shows the picture at once, fetching nothing, where no WebGL2 context can be made', async () => {
+    const { BadgeModel } = await freshModel(null)
+    render(
+      <BadgeModel textures={textures} still={false} alt="Citizen">
+        <img src="https://x/citizen.png" alt="Citizen" />
+      </BadgeModel>
     )
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('img', { name: 'Citizen' })).toHaveAttribute('src', 'https://x/citizen.png')
+    expect(images).toHaveLength(0)
+  })
+
+  it('waits with a spinner, not the picture, and falls back to the picture when a texture fails', async () => {
+    const { BadgeModel } = await freshModel(fakeGl())
     render(
       <BadgeModel textures={textures} still={false} alt="Citizen">
         <img src="https://x/citizen.png" alt="Citizen" />
@@ -63,9 +114,26 @@ describe('badge model', () => {
     )
     expect(screen.getByRole('status')).toBeInTheDocument()
     expect(screen.queryByRole('img', { name: 'Citizen' })).toBeNull()
-    expect(pending).toHaveLength(3)
-    await act(async () => pending[1].onerror?.())
+    expect(images).toHaveLength(3)
+    await act(async () => images[1].onerror?.())
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByRole('img', { name: 'Citizen' })).toHaveAttribute('src', 'https://x/citizen.png')
+  })
+
+  it('draws a still badge first once its canvas is shown, sized from its drawn box', async () => {
+    const gl = fakeGl()
+    const { BadgeModel } = await freshModel(gl)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 400, height: 400 }))
+    const { container } = render(
+      <BadgeModel textures={textures} still alt="Citizen">
+        <img src="https://x/citizen.png" alt="Citizen" />
+      </BadgeModel>
+    )
+    await act(async () => images.forEach((img) => img.onload?.()))
+    const canvas = container.querySelector('canvas')!
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(gl.draws).toEqual([{ hidden: false, width: 400 * Math.min(window.devicePixelRatio || 1, 2) }])
+    expect(canvas).not.toHaveAttribute('hidden')
+    expect(screen.queryByRole('img', { name: 'Citizen' })).toBe(canvas)
   })
 })

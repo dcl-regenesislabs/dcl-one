@@ -10,6 +10,7 @@ import {
   type AppNotification,
   type Badge,
   type BadgeTier,
+  type BadgeTextures3d,
   type BindingEntry,
   type Community,
   type CommunityChannel,
@@ -82,18 +83,24 @@ function referenceEvents(msg: Parameters<typeof mockEventList>[0]): ReturnType<t
 }
 
 const badgeImg = (seed: string): string => `https://picsum.photos/seed/${seed}/96/96`
-const tier = (badge: string, name: string, steps: string, unlockedAt?: number): BadgeTier => ({
+// The badges service's own 3D textures, for the hero's model; its CDN answers any origin.
+const badge3d = (path: string): BadgeTextures3d => {
+  const at = (map: string): string => `https://assets-cdn.decentraland.org/${path}/3d/${map}.png`
+  return { baseColor: at('basecolor'), normal: at('normal'), hrm: at('hrm') }
+}
+const tier = (badge: string, name: string, steps: string, unlockedAt?: number, assets?: string): BadgeTier => ({
   id: `${badge}-${name.toLowerCase()}`,
   name,
   description: `${steps} Genesis City scenes explored (for at least 1 min)`,
   image: badgeImg(`${badge}-${name}`),
+  textures3d: assets != null ? badge3d(`${assets}/${name.toLowerCase()}`) : undefined,
   unlockedAt
 })
 // The reference client's badge list, in its order: grouped by category, the unlocked ones first.
 const lockedBadge = (category: string, id: string, name: string, description: string): Badge => ({ id, name, description, image: badgeImg(id), locked: true, category })
 function mockBadges(): Badge[] {
   return [
-    { id: 'dclcitizen', name: 'Decentraland Citizen', description: 'Landed in Decentraland', image: badgeImg('citizen'), unlockedAt: Date.UTC(2026, 9, 4, 14, 16), category: 'Explorer' },
+    { id: 'dclcitizen', name: 'Decentraland Citizen', description: 'Landed in Decentraland', image: badgeImg('citizen'), textures3d: badge3d('dclcitizen'), unlockedAt: Date.UTC(2026, 9, 4, 14, 16), category: 'Explorer' },
     {
       id: 'traveler',
       name: 'Traveler',
@@ -103,11 +110,18 @@ function mockBadges(): Badge[] {
       tier: 'Bronze',
       unlockedAt: Date.UTC(2026, 10, 2, 9, 30),
       progress: { done: 96, target: 250 },
-      tiers: [tier('traveler', 'Starter', '1', Date.UTC(2026, 9, 5, 18, 0)), tier('traveler', 'Bronze', '50', Date.UTC(2026, 10, 2, 9, 30)), tier('traveler', 'Silver', '250'), tier('traveler', 'Gold', '1,000'), tier('traveler', 'Platinum', '2,500'), tier('traveler', 'Diamond', '10,000')],
+      tiers: [
+        tier('traveler', 'Starter', '1', Date.UTC(2026, 9, 5, 18, 0), 'traveler'),
+        tier('traveler', 'Bronze', '50', Date.UTC(2026, 10, 2, 9, 30), 'traveler'),
+        tier('traveler', 'Silver', '250', undefined, 'traveler'),
+        tier('traveler', 'Gold', '1,000', undefined, 'traveler'),
+        tier('traveler', 'Platinum', '2,500', undefined, 'traveler'),
+        tier('traveler', 'Diamond', '10,000', undefined, 'traveler')
+      ],
       category: 'Explorer'
     },
-    { id: 'moves_master', name: 'Moves Master', description: 'Emotes played', image: badgeImg('moves-Starter'), locked: true, progress: { done: 0, target: 100 }, tiers: [tier('moves', 'Starter', '100'), tier('moves', 'Bronze', '500'), tier('moves', 'Silver', '1,000')], category: 'Explorer' },
-    lockedBadge('Explorer', 'vertical_voyager', 'Vertical Voyager', 'Reached 500m above ground'),
+    { id: 'moves_master', name: 'Moves Master', description: 'Emotes played', image: badgeImg('moves-Starter'), locked: true, progress: { done: 0, target: 100 }, tiers: [tier('moves', 'Starter', '100', undefined, 'moves_master'), tier('moves', 'Bronze', '500', undefined, 'moves_master'), tier('moves', 'Silver', '1,000', undefined, 'moves_master')], category: 'Explorer' },
+    { ...lockedBadge('Explorer', 'vertical_voyager', 'Vertical Voyager', 'Reached 500m above ground'), textures3d: badge3d('vertical_voyager') },
     { ...lockedBadge('Explorer', 'walkabout_wanderer', 'Walkabout Wanderer', 'Steps walked in Decentraland'), progress: { done: 0, target: 10000 } },
     lockedBadge('Collector', 'epic_ensemble', 'Epic Ensemble', 'Equipped at least 3 Epic Wearables at the same time'),
     lockedBadge('Collector', 'regally_rare', 'Regally Rare', 'Equipped at least 3 Rare Wearables at the same time'),

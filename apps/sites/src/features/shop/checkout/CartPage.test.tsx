@@ -14,7 +14,7 @@ import { marketplaceOn } from "../market/testing-flags";
 import CartPage from "./CartPage";
 import { lineRule, useCheckout } from "./useCheckout";
 import { loadReceipt } from "../history/receipt";
-import { batchAuthorization, creatorTrade, resaleTrade } from "@dcl/one-ui/apps/shop/checkout/fakes";
+import { batchAuthorization, createFakeLocks, creatorTrade, resaleTrade } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "./demo";
 import { cartPicturesScript } from "@web-core/cartPictures";
 import { CART_PICTURES, PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";
@@ -171,6 +171,9 @@ describe("the cart page", () => {
     // A Polygon resale on an Amoy deployment: the relay runs Amoy only, so the buyer's wallet approves and buys.
     (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: 80002 };
     onTestFinished(() => void delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__);
+    // The direct approval runs under the browser's Web Locks, which jsdom has none of.
+    Object.defineProperty(navigator, "locks", { value: createFakeLocks(), configurable: true });
+    onTestFinished(() => void Reflect.deleteProperty(navigator, "locks"));
     const { demo } = renderCart({ session: "web3", lines: [MIXED![1]!] }, (demo) => {
       // What the wallet sends mines: an approve sets the allowance it names.
       const request = demo.wallet.request.bind(demo.wallet);

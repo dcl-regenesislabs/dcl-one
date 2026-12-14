@@ -151,7 +151,7 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
   it("after its step's approval, at Ethereum MANA for the marketplace and exactly its cap, the accept leaves from the wallet", async () => {
     const r = rail({ chainId: CHAIN.ETHEREUM });
     const auth = { kind: AuthorizationKind.Allowance, contractAddress: ETH_MANA, spenderAddress: ETH_MARKET.address.toLowerCase(), chainId: CHAIN.ETHEREUM } as const;
-    await grantDirect({ auth, cap: PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, review: reviewAttempt(), wait: r.ctx.wait });
+    await grantDirect({ auth, cap: PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, review: reviewAttempt(), wait: r.ctx.wait, locks: createFakeLocks() });
     await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
     expect(r.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([ETH_MANA, ETH_MARKET.address.toLowerCase()]);
     const approve = decodeFunctionData({ abi: ERC20_ABI, data: r.wallet.sent[0]!.data });

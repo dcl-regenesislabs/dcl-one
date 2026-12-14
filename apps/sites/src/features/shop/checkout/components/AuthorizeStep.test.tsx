@@ -11,9 +11,11 @@ import {
   AllowanceUnreadError,
   AuthorizationKind,
   DirectGrantInFlightError,
+  DirectGrantRecordError,
+  DirectGrantUnsettledError,
   type ShopAuthorization,
 } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
-import { TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import { TxRevertedError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 
 const auth: ShopAuthorization = {
   kind: AuthorizationKind.Allowance,
@@ -75,11 +77,31 @@ describe("an Ethereum sale's own approval step", () => {
     expect(copy()).not.toContain("up to");
   });
 
+  it("tells the first failure whose outcome isn't known, then what the next check found", async () => {
+    const errors = [new DirectGrantUnsettledError(false), new DirectGrantInFlightError("prompt")];
+    const grant = vi.fn(() => Promise.reject(errors.shift()));
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Your wallet didn't say whether it sent the MANA approval, so nothing was bought. It may still go through: check your wallet before trying again.",
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Your wallet may still be handling an earlier MANA approval. Answer it there, then try again: no second approval goes out until then.",
+    );
+    expect(grant).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
-    { name: "an approval still in the wallet", error: new DirectGrantInFlightError(false), text: "no second approval goes out until then" },
-    { name: "a sent one still confirming", error: new DirectGrantInFlightError(true), text: "still confirming. Try again once it lands" },
+    { name: "an approval still in the wallet", error: new DirectGrantInFlightError("prompt"), text: "no second approval goes out until then" },
+    { name: "a sent one still confirming", error: new DirectGrantInFlightError("sent"), text: "still confirming. Try again once it lands" },
+    { name: "one nothing here can place", error: new DirectGrantInFlightError("unknown"), text: "We can't tell whether your earlier MANA approval left your wallet" },
     { name: "an allowance it couldn't read", error: new AllowanceUnreadError(), text: "We couldn't read your MANA approval, so nothing was sent." },
-    { name: "its own approval still confirming", error: new TxPendingError("0x01"), text: "Your approval was sent and is still confirming. Try again once it lands." },
+    { name: "a record it couldn't read", error: new DirectGrantRecordError(), text: "record of an earlier MANA approval, so nothing was sent." },
+    { name: "a send whose answer was lost", error: new DirectGrantUnsettledError(false), text: "Your wallet didn't say whether it sent the MANA approval, so nothing was bought. It may still go through" },
+    { name: "a sent one with no receipt yet", error: new DirectGrantUnsettledError(true), text: "Your MANA approval was sent but hasn't confirmed yet, so nothing was bought. It may still go through" },
+    { name: "a turn-down in the wallet", error: Object.assign(new Error("User rejected the request."), { code: 4001 }), text: "You declined the approval in your wallet." },
+    { name: "a confirmed revert", error: new TxRevertedError({ transactionHash: "0x01", status: "reverted", blockNumber: 1n }), text: "The approval didn't go through. Try again." },
   ])("tells $name as it is", async ({ error, text }) => {
     render(
       <AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={() => Promise.reject(error)} onAuthorized={() => {}} onCancel={() => {}} />,

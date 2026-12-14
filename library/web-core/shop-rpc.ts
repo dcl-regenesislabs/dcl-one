@@ -26,6 +26,18 @@ export type ChainReader<Chain extends number = number> = {
    */
   transaction?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string | null; to: string | null; input: Hex } | null>;
   /**
+   * Who sent a transaction and at which nonce, while the chain still knows it (null once it doesn't, or when its answer
+   * is for another hash): kept by a caller as soon as it is seen, since nodes usually forget a replaced transaction.
+   * `chainId` is the one the transaction signed (null for a legacy one that signed none). Optional: a reader without it
+   * proves no replacement.
+   */
+  transactionSender?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string; nonce: bigint; chainId: number | null } | null>;
+  /**
+   * How many transactions `address` has had mined (`eth_getTransactionCount` at "latest", never "pending"): one whose
+   * nonce is below it can never run any more. Optional: a reader without it proves no replacement.
+   */
+  minedTransactionCount?(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
+  /**
    * The chain's finalized block time (unix seconds): what proves a credit can't be spent any more (the CreditsManager
    * refuses one once `block.timestamp >= expiresAt`). Optional: a reader without it proves no expiry, and a split held on
    * one stays held.
@@ -88,6 +100,12 @@ export function createRpcReader<Chain extends number>({ url, fetchImpl: transpor
       if (!raw || typeof raw.input !== "string") return null;
       return { from: raw.from ?? null, to: raw.to ?? null, input: raw.input };
     },
+    async transactionSender(chainId, txHash, signal) {
+      const raw = await rpc<{ hash?: string; from?: string; nonce?: Hex; chainId?: Hex | null } | null>(chainId, "eth_getTransactionByHash", [txHash], signal);
+      if (!raw || raw.hash?.toLowerCase() !== txHash.toLowerCase() || typeof raw.from !== "string" || typeof raw.nonce !== "string") return null;
+      return { from: raw.from.toLowerCase(), nonce: BigInt(raw.nonce), chainId: typeof raw.chainId === "string" ? Number(BigInt(raw.chainId)) : null };
+    },
+    minedTransactionCount: async (chainId, address, signal) => BigInt(await rpc<Hex>(chainId, "eth_getTransactionCount", [address, "latest"], signal)),
     async finalizedTime(chainId, signal) {
       const block = await rpc<{ timestamp?: Hex } | null>(chainId, "eth_getBlockByNumber", ["finalized", false], signal);
       if (!block || typeof block.timestamp !== "string") throw new RpcError("The finalized block has no time");

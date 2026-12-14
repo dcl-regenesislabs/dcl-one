@@ -14,6 +14,8 @@ import { TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 import {
   AllowanceUnreadError,
   DirectGrantInFlightError,
+  DirectGrantRecordError,
+  DirectGrantUnsettledError,
   ExactGrantUnavailableError,
   GrantCancelledError,
   GrantInProgressElsewhereError,
@@ -70,19 +72,21 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
       setError(
         isRejection(e)
           ? "You declined the approval in your wallet."
-          : e instanceof GrantInProgressElsewhereError || e instanceof DirectGrantInFlightError || e instanceof AllowanceUnreadError
+          : e instanceof GrantInProgressElsewhereError ||
+              e instanceof DirectGrantInFlightError ||
+              e instanceof DirectGrantUnsettledError ||
+              e instanceof DirectGrantRecordError ||
+              e instanceof AllowanceUnreadError
             ? e.message
-            : direct && e instanceof TxPendingError
-              ? "Your approval was sent and is still confirming. Try again once it lands."
-              : isAuthorizationPending(e) || e instanceof TxPendingError
-                ? "Your approval was sent and is still confirming. Try again in a moment: no second approval goes out until it lands."
-                : e instanceof GrantNotRecordedError ||
-                    e instanceof ExactGrantUnavailableError ||
-                    e instanceof GrantCancelledError ||
-                    e instanceof GrantNotInEffectError ||
-                    e instanceof GrantUncheckedError
-                  ? e.message
-                  : friendlyError(e, "The approval didn't go through. Try again."),
+            : isAuthorizationPending(e) || e instanceof TxPendingError
+              ? "Your approval was sent and is still confirming. Try again in a moment: no second approval goes out until it lands."
+              : e instanceof GrantNotRecordedError ||
+                  e instanceof ExactGrantUnavailableError ||
+                  e instanceof GrantCancelledError ||
+                  e instanceof GrantNotInEffectError ||
+                  e instanceof GrantUncheckedError
+                ? e.message
+                : friendlyError(e, "The approval didn't go through. Try again."),
       );
       setBusy(false);
     }

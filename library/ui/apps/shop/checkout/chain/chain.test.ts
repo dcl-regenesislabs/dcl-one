@@ -558,6 +558,30 @@ describe("the RPC reader", () => {
     expect(await reader.transaction!(137, "0x02")).toBeNull();
   });
 
+  it("reads who sent a transaction and at which nonce, only for the hash asked about; and how many an account has had mined", async () => {
+    const answers: Record<string, unknown> = {
+      "0x01": { hash: "0x01", from: "0xAB", to: "0xcd", input: "0x", nonce: "0x2a", chainId: "0x1" },
+      "0x02": null,
+      "0x03": { hash: "0x04", from: "0xab", nonce: "0x2a", chainId: "0x1" },
+      "0x05": { hash: "0x05", from: "0xab", nonce: "0x7" },
+    };
+    const asked: unknown[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: string[] };
+      asked.push([method, ...params]);
+      if (method === "eth_getTransactionCount") return new Response(JSON.stringify({ result: "0x2b" }));
+      return new Response(JSON.stringify({ result: answers[params[0]!] }));
+    }) as unknown as typeof fetch;
+    const reader = createRpcReader({ url: () => "https://rpc.example", fetchImpl });
+    expect(await reader.transactionSender!(1, "0x01")).toEqual({ from: "0xab", nonce: 42n, chainId: 1 });
+    expect(await reader.transactionSender!(1, "0x02")).toBeNull();
+    // An answer for another hash binds nothing.
+    expect(await reader.transactionSender!(1, "0x03")).toBeNull();
+    expect(await reader.transactionSender!(1, "0x05")).toEqual({ from: "0xab", nonce: 7n, chainId: null });
+    expect(await reader.minedTransactionCount!(1, "0xab")).toBe(43n);
+    expect(asked.at(-1)).toEqual(["eth_getTransactionCount", "0xab", "latest"]);
+  });
+
   it("reads the finalized block's time, in seconds; a finalized block it can't read is an error, never a time", async () => {
     const answers: unknown[] = [{ number: "0x10", timestamp: "0x6553f100" }, null, { number: "0x11" }];
     const fetchImpl = (async (_url: string, init?: RequestInit) => {

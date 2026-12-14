@@ -231,36 +231,88 @@ export class AllowanceShortError extends Error {
 /**
  * A direct approval this account handed its wallet, in any tab of this browser, whose outcome isn't known: the wallet
  * hasn't answered, it answered with an error that doesn't prove nothing was sent, or it sent one that hasn't mined. It may
- * still land, so no other one goes out beside it: a late one could restore an allowance a sale has spent since.
+ * still land, so no other one goes out beside it: a late one could restore an allowance a sale has spent since, or one the
+ * buyer revoked. `sent`: it has a hash. `prompt`: none, and the wallet may still hold its prompt. `unknown`: none, past the
+ * longest a wallet keeps a prompt (`DIRECT_GRANT_HOLD_MS`), so nothing here can tell whether it left the wallet.
  */
 export class DirectGrantInFlightError extends AuthorizationPendingError {
-  constructor(sent: boolean) {
+  constructor(readonly state: "sent" | "prompt" | "unknown") {
     super(
-      sent
+      state === "sent"
         ? "Your earlier MANA approval was sent and is still confirming. Try again once it lands: no second approval goes out until then."
-        : "Your wallet may still be handling an earlier MANA approval. Answer it there, then try again: no second approval goes out until then.",
+        : state === "prompt"
+          ? "Your wallet may still be handling an earlier MANA approval. Answer it there, then try again: no second approval goes out until then."
+          : "We can't tell whether your earlier MANA approval left your wallet, so no second one goes out. If your wallet shows it, try again once it lands.",
     );
     this.name = "DirectGrantInFlightError";
   }
 }
 
 /**
- * How long a direct approval handed to the wallet with no hash back (unanswered, the page closed meanwhile, or an error
- * that doesn't prove it wasn't sent) holds the next one: past the 15 minutes a WalletConnect request lives
- * (`wc_sessionRequest`), after which no wallet still holds its prompt. One with a hash holds until its receipt.
+ * The wallet was handed a direct approval and its outcome isn't known yet: it answered with an error that doesn't prove
+ * nothing was sent (`sent` false), or it sent it and no receipt was read (`sent` true). It may still land; the sale was not
+ * submitted. Until its outcome is known the next attempt is refused (`DirectGrantInFlightError`).
+ */
+export class DirectGrantUnsettledError extends AuthorizationPendingError {
+  constructor(readonly sent: boolean) {
+    super(
+      sent
+        ? "Your MANA approval was sent but hasn't confirmed yet, so nothing was bought. It may still go through: try again once it lands."
+        : "Your wallet didn't say whether it sent the MANA approval, so nothing was bought. It may still go through: check your wallet before trying again.",
+    );
+    this.name = "DirectGrantUnsettledError";
+  }
+}
+
+/**
+ * This browser's record of an earlier direct approval can't be read, or isn't one it wrote: it may hold an approval that
+ * can still land, so nothing is sent and the record is left as it is.
+ */
+export class DirectGrantRecordError extends Error {
+  constructor() {
+    super("We couldn't read this browser's record of an earlier MANA approval, so nothing was sent.");
+    this.name = "DirectGrantRecordError";
+  }
+}
+
+/**
+ * How long a wallet may still hold the prompt of a direct approval handed over with no hash back (unanswered, the page
+ * closed meanwhile, or an error that doesn't prove it wasn't sent): past the 15 minutes a WalletConnect request lives
+ * (`wc_sessionRequest`). It changes only what the buyer is told (`DirectGrantInFlightError`): elapsed time proves nothing
+ * about whether the approval left the wallet, so it never lets another one go out.
  */
 export const DIRECT_GRANT_HOLD_MS = 20 * 60_000;
 
-type DirectGrant = { at: number; attempt: string; hash?: string };
+/**
+ * A direct approval handed to the wallet: `hash` once the wallet answered with one, and `nonce`, the sender's, once the
+ * chain showed that transaction from this account (nodes forget a replaced one, so it is kept when first seen).
+ */
+type DirectGrant = { at: number; attempt: string; hash?: string; nonce?: string };
 
-function readDirectGrant(key: string): DirectGrant | null {
+type DirectGrantRead = { state: "none" } | { state: "held"; grant: DirectGrant } | { state: "unreadable" };
+
+const TX_HASH = /^0x[0-9a-f]{64}$/i;
+const NONCE = /^(0|[1-9][0-9]*)$/;
+
+/** None stored, one held, or one that can't be read or isn't a record this code wrote (never taken for none). */
+function readDirectGrant(key: string): DirectGrantRead {
+  let raw: string | null;
   try {
-    const raw = pageLocalStorage()?.getItem(key) ?? null;
-    const g = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
-    if (!g || typeof g.at !== "number" || typeof g.attempt !== "string") return null;
-    return { at: g.at, attempt: g.attempt, ...(typeof g.hash === "string" ? { hash: g.hash } : {}) };
+    const storage = pageLocalStorage();
+    if (!storage) return { state: "unreadable" };
+    raw = storage.getItem(key);
   } catch {
-    return null;
+    return { state: "unreadable" };
+  }
+  if (raw === null) return { state: "none" };
+  try {
+    const g = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!g || typeof g !== "object" || typeof g.at !== "number" || typeof g.attempt !== "string") return { state: "unreadable" };
+    if (g.hash !== undefined && (typeof g.hash !== "string" || !TX_HASH.test(g.hash))) return { state: "unreadable" };
+    if (g.nonce !== undefined && (typeof g.nonce !== "string" || !NONCE.test(g.nonce) || g.hash === undefined)) return { state: "unreadable" };
+    return { state: "held", grant: { at: g.at, attempt: g.attempt, ...(g.hash ? { hash: g.hash as string } : {}), ...(g.nonce ? { nonce: g.nonce as string } : {}) } };
+  } catch {
+    return { state: "unreadable" };
   }
 }
 
@@ -277,34 +329,69 @@ function writeDirectGrant(key: string, grant: DirectGrant): boolean {
   }
 }
 
+/** Clears `attempt`'s record, and nothing else: another attempt's, or one that can't be read, stays. */
 function clearDirectGrant(key: string, attempt: string): void {
   try {
-    if (readDirectGrant(key)?.attempt === attempt) pageLocalStorage()?.removeItem(key);
+    const read = readDirectGrant(key);
+    if (read.state === "held" && read.grant.attempt === attempt) pageLocalStorage()?.removeItem(key);
   } catch {
-    // Nothing was stored.
+    // It stays: a record left behind holds the next approval, and is never lost.
   }
+}
+
+/**
+ * The nonce `held`'s transaction was sent at: the one recorded, or, while the chain still knows it, the one it shows,
+ * bound to that hash, this account and this chain (and recorded). Null when nothing shows it.
+ */
+async function sentNonce(key: string, held: DirectGrant & { hash: string }, auth: ShopAuthorization, account: string, reader: ChainReader): Promise<bigint | null> {
+  if (held.nonce !== undefined) return BigInt(held.nonce);
+  const tx = await reader.transactionSender?.(auth.chainId, held.hash).catch(() => null);
+  if (!tx || tx.from !== account.toLowerCase() || (tx.chainId !== null && tx.chainId !== auth.chainId)) return null;
+  const read = readDirectGrant(key);
+  if (read.state === "held" && read.grant.attempt === held.attempt && read.grant.hash === held.hash) writeDirectGrant(key, { ...read.grant, nonce: tx.nonce.toString() });
+  return tx.nonce;
+}
+
+/**
+ * Whether `held`'s transaction can no longer land: its receipt (mined or reverted), or this account's mined nonce past the
+ * one it was sent at (a wallet's cancel or speed-up used it). A failed read, a transaction the chain doesn't show, or a
+ * nonce it never showed prove nothing: it may still land.
+ */
+async function directGrantSettled(key: string, held: DirectGrant & { hash: string }, auth: ShopAuthorization, account: string, reader: ChainReader): Promise<boolean> {
+  if (await reader.receipt(auth.chainId, held.hash).catch(() => null)) return true;
+  const nonce = await sentNonce(key, held, auth, account, reader);
+  if (nonce === null || !reader.minedTransactionCount) return false;
+  const mined = await reader.minedTransactionCount(auth.chainId, account).catch(() => null);
+  return mined !== null && mined > nonce;
 }
 
 /**
  * A sale's own approval off the relay's chain (an Ethereum sale's), from the buyer's wallet: exactly `cap`, the most the
  * sale can pull (`@shop/checkout/lib/allowance`), never in full and never relayed. An allowance that already covers `cap`
  * is used as it is, with nothing sent. The wallet sends it (`sendAndConfirm` checks its chain and never switches it), the
- * review read right before it is handed over: ended by then, nothing is sent (`GrantCancelledError`). Once the wallet holds
- * the prompt it may send it whatever happens here, so it is recorded first, and until its outcome is known (the wallet
- * turned it down, or it mined or reverted) no other direct approval to the same spender goes out from this browser
- * (`DirectGrantInFlightError`). Never retried here.
+ * review read right before it is handed over: ended by then, nothing is sent (`GrantCancelledError`).
+ *
+ * All of it runs under the exact grant's Web Lock (`exactGrantLock`, as `grantExactly`), from the first read to the
+ * outcome's record, so two windows never both find no record and both send; without Web Locks nothing is sent. Once the
+ * wallet holds the prompt it may send it whatever happens here, so it is recorded first, and until its outcome is known no
+ * other direct approval to the same spender goes out from this browser (`DirectGrantInFlightError`): only the wallet
+ * turning it down, its receipt, or its sender's nonce mined past it (`directGrantSettled`) releases it, never time. A
+ * first failure whose outcome isn't known says so (`DirectGrantUnsettledError`). Never retried here.
  */
 export async function grantDirect(opts: DirectGrantOptions): Promise<void> {
-  return asGrantCancelled(() => grantDirectNow(opts));
+  return asGrantCancelled(async () => {
+    const { auth, cap } = opts;
+    if (auth.kind !== AuthorizationKind.Allowance || cap <= 0n) throw new Error("A direct grant is a positive MANA allowance");
+    assertSender({ chainId: auth.chainId, walletKind: opts.walletKind });
+    return underGrantLock(opts, () => grantDirectHeld(opts));
+  });
 }
 
 /** `wait`: how long it waits for the receipt (`sendAndConfirm`'s default unless set). */
 type DirectGrantOptions = AuthorizationContext & { auth: ShopAuthorization; cap: bigint; wait?: SendOptions["wait"] };
 
-async function grantDirectNow(opts: DirectGrantOptions): Promise<void> {
+async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   const { auth, cap, provider, account } = opts;
-  if (auth.kind !== AuthorizationKind.Allowance || cap <= 0n) throw new Error("A direct grant is a positive MANA allowance");
-  assertSender({ chainId: auth.chainId, walletKind: opts.walletKind });
   const reader = opts.reader ?? readProvider();
   const covered = () =>
     getAuthorizationStatus(auth, account, cap, reader).catch(() => {
@@ -312,17 +399,17 @@ async function grantDirectNow(opts: DirectGrantOptions): Promise<void> {
     });
   if (await covered()) return;
   const key = directGrantKey(auth, account);
-  const held = readDirectGrant(key);
-  if (held?.hash) {
-    // Sent: only its receipt, mined or reverted, says it can't land any more.
-    const receipt = await reader.receipt(auth.chainId, held.hash).catch(() => null);
-    if (!receipt) throw new DirectGrantInFlightError(true);
+  const read = readDirectGrant(key);
+  if (read.state === "unreadable") throw new DirectGrantRecordError();
+  if (read.state === "held") {
+    const held = read.grant;
+    if (!held.hash) throw new DirectGrantInFlightError(Date.now() - held.at < DIRECT_GRANT_HOLD_MS ? "prompt" : "unknown");
+    if (!(await directGrantSettled(key, { ...held, hash: held.hash }, auth, account, reader))) throw new DirectGrantInFlightError("sent");
     clearDirectGrant(key, held.attempt);
     if (await covered()) return;
-  } else if (held && Date.now() - held.at < DIRECT_GRANT_HOLD_MS) {
-    throw new DirectGrantInFlightError(false);
   }
   const attempt = newAttemptId();
+  let handedOver = false;
   let hash: Hex | null = null;
   try {
     await sendAndConfirm({
@@ -338,7 +425,9 @@ async function grantDirectNow(opts: DirectGrantOptions): Promise<void> {
       // Kept before the wallet is asked: should this page close with the prompt open, the next approval waits for it.
       onHandoff: () => {
         if (!writeDirectGrant(key, { at: Date.now(), attempt })) throw new GrantNotRecordedError();
+        handedOver = true;
       },
+      // A hash this browser fails to keep leaves the record as it was: held, with no hash.
       onBroadcast: (txHash) => {
         hash = txHash;
         writeDirectGrant(key, { at: Date.now(), attempt, hash: txHash });
@@ -346,10 +435,17 @@ async function grantDirectNow(opts: DirectGrantOptions): Promise<void> {
     });
     clearDirectGrant(key, attempt);
   } catch (e) {
-    // Turned down in the wallet: nothing went out. Anything else may still land and stays held; one with a hash until its
-    // receipt (a revert's included) is read on the next attempt.
-    if (hash === null && isWalletRefusal(e)) clearDirectGrant(key, attempt);
-    throw e;
+    if (!handedOver) throw e;
+    // Turned down in the wallet: nothing went out.
+    if (hash === null && isWalletRefusal(e)) {
+      clearDirectGrant(key, attempt);
+      throw e;
+    }
+    // Anything else may still land and stays held: one with a hash until its receipt (a revert's included) or its nonce
+    // passed is read on the next attempt. Its nonce is read now, while the chain still shows it.
+    if (e instanceof TxRevertedError) throw e;
+    if (hash !== null) await sentNonce(key, { at: 0, attempt, hash }, auth, account, reader);
+    throw new DirectGrantUnsettledError(hash !== null);
   }
 }
 

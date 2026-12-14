@@ -1,6 +1,6 @@
 name: Website preview
 
-# A pull request that changes the website or the services gets its own website on Vercel,
+# A pull request that changes the website or the services gets its own website on Cloudflare Pages,
 # connected to dcl.dev; a change to the Explorer alone gets only the Explorer preview.
 on:
   pull_request:
@@ -26,7 +26,8 @@ defaults:
     shell: bash
 
 env:
-  VERCEL_CLI: vercel@68.0.0
+  WRANGLER: wrangler@4.173.1
+  WRANGLER_SEND_METRICS: 'false'
   # Every preview deployment of every pull request, so one pull request's link never hides another's.
   DEPLOYMENT_ENVIRONMENT: website-preview
   # The first line of the one comment the workflow keeps up to date on each pull request.
@@ -34,7 +35,7 @@ env:
 
 jobs:
   build:
-    # Fork branches have no Vercel token; a draft waits until it is ready for review.
+    # Fork branches have no Cloudflare token; a draft waits until it is ready for review.
     if: >-
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -74,20 +75,28 @@ jobs:
         with:
           path: ${{ runner.temp }}/pnpm-store
           key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
-      - name: Build the website and its preview function
+      - name: Build the website and its preview worker
         working-directory: apps/sites
         env:
           NODE_OPTIONS: --max-old-space-size=4096
           SITES_PREVIEW_BACKEND: ${{ vars.SITES_PREVIEW_BACKEND }}
+          SITES_PREVIEW_PAGES_PROJECT: ${{ vars.SITES_PREVIEW_PAGES_PROJECT }}
         run: |
           pnpm run build
           pnpm exec vite build --config scripts/preview/vite.config.mts
-          node scripts/preview/assemble.mts "$RUNNER_TEMP/preview/output"
+          node scripts/preview/assemble.mts "$RUNNER_TEMP/preview"
+      # Cloudflare's own runtime, so a module or a call it lacks fails here and not after the upload.
+      - name: Run the preview in Cloudflare's runtime
+        working-directory: ${{ runner.temp }}/preview
+        run: |
+          corepack pnpm@12.21.0 dlx "$WRANGLER" pages dev --ip 127.0.0.1 --port 8788 > "$RUNNER_TEMP/wrangler.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/apps/sites/scripts/preview/smoke.mts" http://127.0.0.1:8788 || { cat "$RUNNER_TEMP/wrangler.log"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sites-preview
-          path: ${{ runner.temp }}/preview/
-          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/preview/wrangler.toml
+            ${{ runner.temp }}/preview/dist/
           if-no-files-found: error
           retention-days: 1
 
@@ -101,9 +110,11 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.SITES_PREVIEW_VERCEL_PROJECT_ID || secrets.SITES_PREVIEW_VERCEL_PROJECT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PROJECT: ${{ vars.SITES_PREVIEW_PAGES_PROJECT || 'dcl-one-sites-preview' }}
+      # Cloudflare Pages names a preview after its branch: every upload of a pull request answers at one address.
+      BRANCH: pr-${{ github.event.pull_request.number }}
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -111,7 +122,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sites-preview
-          path: ${{ runner.temp }}/deploy/.vercel
+          path: ${{ runner.temp }}/deploy
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -123,37 +134,49 @@ jobs:
               production_environment: false, payload: {pr: $pr}, description: "Website preview"}' \
             | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Upload to Vercel
-        id: vercel
+      - name: Upload to Cloudflare Pages
+        id: pages
+        working-directory: ${{ runner.temp }}/deploy
         run: |
-          url=$(corepack pnpm@12.21.0 dlx "$VERCEL_CLI" deploy --prebuilt --yes --cwd "$RUNNER_TEMP/deploy" \
-            --meta "githubPr=$PR" --meta "githubCommitSha=$SHA")
+          corepack pnpm@12.21.0 dlx "$WRANGLER" pages deploy --project-name "$PROJECT" --branch "$BRANCH" \
+            --commit-hash "$SHA" --commit-message "Pull request #$PR" --commit-dirty=true
+          pages() { curl -fsS --retry 2 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@"; }
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          newest=$(pages "$api/deployments?env=preview" \
+            | jq -c --arg branch "$BRANCH" '[.result[] | select(.deployment_trigger.metadata.branch == $branch)] | sort_by(.created_on) | last')
+          url=$(jq -r '.aliases[0] // .url' <<< "$newest")
+          echo "id=$(jq -r .id <<< "$newest")" >> "$GITHUB_OUTPUT"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Website preview: $url" >> "$GITHUB_STEP_SUMMARY"
       - name: Link the preview on the pull request
         if: always() && steps.open.outputs.id != ''
         env:
           ID: ${{ steps.open.outputs.id }}
-          URL: ${{ steps.vercel.outputs.url }}
-          STATE: ${{ steps.vercel.outcome == 'success' && 'success' || 'failure' }}
+          URL: ${{ steps.pages.outputs.url }}
+          STATE: ${{ steps.pages.outcome == 'success' && 'success' || 'failure' }}
           LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           jq -n --arg state "$STATE" --arg url "$URL" --arg log "$LOG" \
             '{state: $state, log_url: $log, auto_inactive: false} + (if $url == "" then {} else {environment_url: $url} end)' \
             | gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" --input - > /dev/null
-      # Vercel finds the pull request's previews by the metadata the upload set, including one a cancelled run left.
+      # The pull request's address now answers with the new upload; the earlier ones still answer at their own.
       - name: Retire the pull request's earlier previews
-        if: steps.vercel.outcome == 'success'
+        if: steps.pages.outcome == 'success'
         env:
           ID: ${{ steps.open.outputs.id }}
-          URL: ${{ steps.vercel.outputs.url }}
+          NEWEST: ${{ steps.pages.outputs.id }}
         run: |
-          vercel() { curl -fsS --retry 2 -H "Authorization: Bearer $VERCEL_TOKEN" "$@"; }
-          vercel "https://api.vercel.com/v7/deployments?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_ORG_ID&meta-githubPr=$PR&limit=100" \
-            | jq -r --arg url "${URL#https://}" '.deployments[] | select(.url != $url) | .uid' |
-          while read -r uid; do
-            vercel -X DELETE "https://api.vercel.com/v13/deployments/$uid?teamId=$VERCEL_ORG_ID" > /dev/null
-          done
+          pages() { curl -fsS --retry 2 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@"; }
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          for page in $(seq 1 40); do
+            found=$(pages "$api/deployments?env=preview&page=$page")
+            [ "$(jq '.result | length' <<< "$found")" -gt 0 ] || break
+            jq -r --arg branch "$BRANCH" --arg newest "$NEWEST" \
+              '.result[] | select(.deployment_trigger.metadata.branch == $branch and .id != $newest) | .id' <<< "$found"
+          done > "$RUNNER_TEMP/earlier"
+          while read -r id; do
+            pages -X DELETE "$api/deployments/$id?force=true" > /dev/null
+          done < "$RUNNER_TEMP/earlier"
           gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
             --jq ".[] | select(.payload.pr == $PR and .id != $ID) | .id" |
           while read -r id; do
@@ -162,7 +185,7 @@ jobs:
       - name: Show the preview in the pull request's comment
         if: always() && steps.open.outputs.id != ''
         env:
-          URL: ${{ steps.vercel.outputs.url }}
+          URL: ${{ steps.pages.outputs.url }}
           LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -n "$URL" ]; then
@@ -178,4 +201,3 @@ jobs:
           else
             gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
           fi
-

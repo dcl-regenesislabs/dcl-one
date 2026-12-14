@@ -1,77 +1,47 @@
-// Writes a website preview in Vercel's prebuilt layout: the client files, one function and the routes.
-// Usage: node scripts/preview/assemble.mts <output dir>, after `pnpm run build` and the preview function build.
+// Writes a website preview as a Cloudflare Pages project: the client files, the worker and its Wrangler configuration.
+// Usage: node scripts/preview/assemble.mts <output dir>, after `pnpm run build` and the preview worker build.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NODE_PREFIXES, PLAY_WEB_ENTRIES, sitesApiRoutes } from "../node-routes.ts";
 
-// The node a preview talks to: every path this site does not serve goes there.
-export const DEFAULT_BACKEND = "https://dcl.dev";
+export const DEFAULT_PROJECT = "dcl-one-sites-preview";
+// Node's modules in the worker need a date from 2026-08-04, the first with nodejs_compat on by default.
+export const COMPATIBILITY_DATE = "2026-09-01";
 
-export type Route = {
-  src?: string;
-  dest?: string;
-  headers?: Record<string, string>;
-  continue?: boolean;
-  handle?: "filesystem";
-};
+// Cloudflare's limits, checked here so a build over one fails before the upload.
+const MAX_WORKER_BYTES = 64 * 1024 * 1024;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_FILES = 20_000;
 
-const FUNCTION = "/index";
-
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function files(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(dir, entry.name);
+    return entry.isDirectory() ? files(file) : [file];
+  });
 }
 
-function toBackend(lookahead: string, backend: string): Route {
-  return { src: `^(?=${lookahead})(/.*)$`, dest: `${backend}$1` };
-}
-
-export function previewRoutes(backend = DEFAULT_BACKEND, apiRoutes = sitesApiRoutes()): Route[] {
-  const playWeb = PLAY_WEB_ENTRIES.map(escape).join("|");
+export function wranglerConfig(project: string): string {
   return [
-    { src: "^/assets/(?!avatar-preview/).+$", headers: { "cache-control": "public, max-age=31536000, immutable" }, continue: true },
-    { handle: "filesystem" },
-    // The web Explorer build and the docs media, which a preview does not carry.
-    toBackend(`/play/(?:${playWeb})(?:/|$)`, backend),
-    toBackend("/(?:avatar-preview|ui-gallery)(?:/|$)", backend),
-    toBackend("/assets/avatar-preview/", backend),
-    toBackend("/docs/.+\\.(?!md$|json$|data$)[A-Za-z0-9]+$", backend),
-    ...apiRoutes.map((route): Route => ({ src: `^${escape(route)}.*$`, dest: FUNCTION })),
-    ...NODE_PREFIXES.map((key) => toBackend(key.startsWith("^") ? key.slice(1) : escape(key), backend)),
-    { src: "^/.*$", dest: FUNCTION },
-  ];
+    `name = ${JSON.stringify(project)}`,
+    'pages_build_output_dir = "dist"',
+    `compatibility_date = "${COMPATIBILITY_DATE}"`,
+    'compatibility_flags = ["nodejs_compat"]',
+    "",
+  ].join("\n");
 }
 
-function copyDocsText(from: string, to: string): void {
-  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-    const source = path.join(from, entry.name);
-    if (entry.isDirectory()) copyDocsText(source, path.join(to, entry.name));
-    else if (/\.(md|json)$/.test(entry.name)) {
-      fs.mkdirSync(to, { recursive: true });
-      fs.copyFileSync(source, path.join(to, entry.name));
-    }
-  }
-}
-
-export function assemble(app: string, out: string, backend = DEFAULT_BACKEND): void {
+export function assemble(app: string, out: string, project = DEFAULT_PROJECT): void {
   fs.rmSync(out, { recursive: true, force: true });
-  const fn = path.join(out, "functions", `${FUNCTION.slice(1)}.func`);
-  fs.cpSync(path.join(app, "build/client"), path.join(out, "static"), { recursive: true });
-  fs.mkdirSync(fn, { recursive: true });
-  fs.copyFileSync(path.join(app, "build/preview-function/index.mjs"), path.join(fn, "index.mjs"));
-  copyDocsText(path.join(app, "content/docs"), path.join(fn, "content/docs"));
-  const config = {
-    runtime: "nodejs24.x",
-    handler: "index.mjs",
-    launcherType: "Nodejs",
-    shouldAddHelpers: false,
-    supportsResponseStreaming: true,
-    maxDuration: 60,
-    environment: { CATALYST_URL: backend, NODE_ENV: "production" },
-  };
-  fs.writeFileSync(path.join(fn, ".vc-config.json"), `${JSON.stringify(config, null, 2)}\n`);
-  const routes = previewRoutes(backend, sitesApiRoutes(path.join(app, "src/routes/routes")));
-  fs.writeFileSync(path.join(out, "config.json"), `${JSON.stringify({ version: 3, routes }, null, 2)}\n`);
+  const dist = path.join(out, "dist");
+  fs.cpSync(path.join(app, "build/client"), dist, { recursive: true });
+  const client = files(dist);
+  const large = client.find((file) => fs.statSync(file).size > MAX_FILE_BYTES);
+  if (large) throw new Error(`${path.relative(dist, large)} is over Cloudflare Pages' 25 MiB file limit`);
+  if (client.length > MAX_FILES) throw new Error(`${client.length} client files are over Cloudflare Pages' ${MAX_FILES} file limit`);
+  const worker = path.join(app, "build/preview-worker/_worker.js");
+  if (fs.statSync(worker).size > MAX_WORKER_BYTES) throw new Error("The preview worker is over Cloudflare's 64 MiB limit");
+  fs.copyFileSync(worker, path.join(dist, "_worker.js"));
+  fs.writeFileSync(path.join(out, "wrangler.toml"), wranglerConfig(project));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -80,7 +50,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("Usage: node scripts/preview/assemble.mts <output dir>");
     process.exit(1);
   }
-  const backend = (process.env.SITES_PREVIEW_BACKEND || DEFAULT_BACKEND).replace(/\/$/, "");
-  assemble(fileURLToPath(new URL("../..", import.meta.url)), path.resolve(out), backend);
-  console.log(`[preview] ${out}: talks to ${backend}`);
+  assemble(fileURLToPath(new URL("../..", import.meta.url)), path.resolve(out), process.env.SITES_PREVIEW_PAGES_PROJECT || DEFAULT_PROJECT);
+  console.log(`[preview] ${out}`);
 }

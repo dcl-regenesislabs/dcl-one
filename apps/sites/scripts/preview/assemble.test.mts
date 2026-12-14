@@ -2,80 +2,54 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { NODE_PREFIXES } from "../node-routes.ts";
-import { assemble, previewRoutes, type Route } from "./assemble.mts";
+import { assemble, COMPATIBILITY_DATE } from "./assemble.mts";
+import { previewData } from "./data.mts";
 
-const BACKEND = "https://backend.example";
-const API_ROUTES = ["/api/site-thing"];
-
-// Where Vercel sends a path that matched no static file: the first route after the filesystem check.
-function target(routes: Route[], pathname: string): string {
-  const after = routes.slice(routes.findIndex((r) => r.handle === "filesystem") + 1);
-  for (const route of after) {
-    const match = new RegExp(route.src ?? "").exec(pathname);
-    if (match && route.dest) return route.dest.replace("$1", match[1] ?? "");
-  }
-  throw new Error(`no route for ${pathname}`);
+function app(): { dir: string; write: (rel: string, body?: string | Buffer) => void } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-preview-app-"));
+  const write = (rel: string, body: string | Buffer = "x") => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), body);
+  };
+  write("build/client/assets/app.js");
+  write("build/client/favicon.ico");
+  write("build/preview-worker/_worker.js", "export default {};");
+  return { dir, write };
 }
 
-describe("previewRoutes", () => {
-  const routes = previewRoutes(BACKEND, API_ROUTES);
-  const site = (p: string) => expect(target(routes, p), p).toBe("/index");
-  const node = (p: string) => expect(target(routes, p), p).toBe(`${BACKEND}${p}`);
-
-  it("serves the site's pages, data requests and docs text", () => {
-    for (const p of ["/", "/shop", "/shop/item.data", "/events", "/create", "/docs/", "/docs/index.md", "/docs/creator/page.data", "/credits-terms"]) site(p);
-  });
-
-  it("serves the site's own /api routes and sends the rest of /api to the node", () => {
-    site("/api/site-thing");
-    node("/api/places");
-  });
-
-  it("sends every node prefix to the node", () => {
-    for (const key of NODE_PREFIXES) {
-      if (!key.startsWith("^")) node(`${key}${key.endsWith("/") ? "" : "/"}x`);
-    }
-    for (const p of ["/credits", "/credits/balance", "/worlds/a.dcl.eth/comms", "/cast/watcher-token"]) node(p);
-  });
-
-  it("keeps the Cast stream and watch pages on the site", () => {
-    site("/cast/s/abc");
-    site("/cast/w/abc");
-  });
-
-  it("takes the Explorer build and docs media from the node", () => {
-    for (const p of ["/play/engine/engine.wasm", "/play/service_worker.js", "/avatar-preview/", "/assets/avatar-preview/a.js", "/ui-gallery/", "/docs/creator/images/a.png"]) node(p);
-    site("/play");
-    site("/play/");
+describe("previewData", () => {
+  it("lists the client files, the site's /api routes and the docs text without its media", () => {
+    const { dir, write } = app();
+    write("src/routes/routes/api.site-thing.ts");
+    write("content/docs/manifest.json", "{}");
+    write("content/docs/creator/page.md", "# Page");
+    write("content/docs/creator/image.png");
+    const data = previewData(dir, "https://backend.example");
+    expect(data.backend).toBe("https://backend.example");
+    expect(data.files).toEqual(["/assets/app.js", "/favicon.ico"]);
+    expect(data.apiRoutes).toEqual(["/api/site-thing"]);
+    expect(data.docs).toEqual({ "creator/page.md": "# Page", "manifest.json": "{}" });
+    expect(data.nodePrefixes).toContain("/api/");
   });
 });
 
 describe("assemble", () => {
-  it("writes the client, the function with the docs text and the routes", () => {
-    const app = fs.mkdtempSync(path.join(os.tmpdir(), "sites-preview-app-"));
+  it("writes the client files, the worker beside them and the Wrangler configuration", () => {
+    const { dir } = app();
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sites-preview-out-")), "output");
-    const write = (rel: string, body = "x") => {
-      fs.mkdirSync(path.dirname(path.join(app, rel)), { recursive: true });
-      fs.writeFileSync(path.join(app, rel), body);
-    };
-    write("build/client/assets/a.js");
-    write("build/preview-function/index.mjs");
-    write("content/docs/manifest.json", "{}");
-    write("content/docs/creator/page.md");
-    write("content/docs/creator/image.png");
-    write("src/routes/routes/api.site-thing.ts");
-    assemble(app, out, BACKEND);
+    assemble(dir, out, "a-project");
+    expect(fs.readFileSync(path.join(out, "dist/assets/app.js"), "utf8")).toBe("x");
+    expect(fs.readFileSync(path.join(out, "dist/_worker.js"), "utf8")).toBe("export default {};");
+    const config = fs.readFileSync(path.join(out, "wrangler.toml"), "utf8");
+    expect(config).toContain('name = "a-project"');
+    expect(config).toContain('pages_build_output_dir = "dist"');
+    expect(config).toContain(`compatibility_date = "${COMPATIBILITY_DATE}"`);
+    expect(config).toContain('compatibility_flags = ["nodejs_compat"]');
+  });
 
-    expect(fs.existsSync(path.join(out, "static/assets/a.js"))).toBe(true);
-    const fn = path.join(out, "functions/index.func");
-    expect(fs.existsSync(path.join(fn, "index.mjs"))).toBe(true);
-    expect(fs.existsSync(path.join(fn, "content/docs/manifest.json"))).toBe(true);
-    expect(fs.existsSync(path.join(fn, "content/docs/creator/page.md"))).toBe(true);
-    expect(fs.existsSync(path.join(fn, "content/docs/creator/image.png"))).toBe(false);
-    const vc = JSON.parse(fs.readFileSync(path.join(fn, ".vc-config.json"), "utf8"));
-    expect(vc.environment.CATALYST_URL).toBe(BACKEND);
-    const config = JSON.parse(fs.readFileSync(path.join(out, "config.json"), "utf8"));
-    expect(target(config.routes, "/api/site-thing")).toBe("/index");
+  it("refuses a client file over Cloudflare Pages' size limit", () => {
+    const { dir, write } = app();
+    write("build/client/assets/video.mp4", Buffer.alloc(25 * 1024 * 1024 + 1));
+    expect(() => assemble(dir, path.join(os.tmpdir(), `sites-preview-large-${process.pid}`))).toThrow("assets/video.mp4 is over");
   });
 });

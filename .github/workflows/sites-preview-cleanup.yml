@@ -33,20 +33,25 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.SITES_PREVIEW_VERCEL_PROJECT_ID || secrets.SITES_PREVIEW_VERCEL_PROJECT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PROJECT: ${{ vars.SITES_PREVIEW_PAGES_PROJECT || 'dcl-one-sites-preview' }}
+      BRANCH: pr-${{ github.event.pull_request.number }}
       PR: ${{ github.event.pull_request.number }}
     steps:
-      # Vercel finds the previews by the metadata the upload set, including one a cancelled run left.
-      - name: Remove the pull request's previews from Vercel
+      # Cloudflare Pages keeps the pull request's uploads under its branch, including one a cancelled run left.
+      - name: Remove the pull request's previews from Cloudflare Pages
         run: |
-          vercel() { curl -fsS --retry 2 -H "Authorization: Bearer $VERCEL_TOKEN" "$@"; }
-          uids=$(vercel "https://api.vercel.com/v7/deployments?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_ORG_ID&meta-githubPr=$PR&limit=100" \
-            | jq -r '.deployments[].uid')
-          for uid in $uids; do
-            vercel -X DELETE "https://api.vercel.com/v13/deployments/$uid?teamId=$VERCEL_ORG_ID" > /dev/null
-          done
+          pages() { curl -fsS --retry 2 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@"; }
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          for page in $(seq 1 40); do
+            found=$(pages "$api/deployments?env=preview&page=$page")
+            [ "$(jq '.result | length' <<< "$found")" -gt 0 ] || break
+            jq -r --arg branch "$BRANCH" '.result[] | select(.deployment_trigger.metadata.branch == $branch) | .id' <<< "$found"
+          done > "$RUNNER_TEMP/previews"
+          while read -r id; do
+            pages -X DELETE "$api/deployments/$id?force=true" > /dev/null
+          done < "$RUNNER_TEMP/previews"
       # Only after every preview is gone, so a failed removal stays visible on the pull request.
       - name: Retire the pull request's GitHub deployments
         run: |

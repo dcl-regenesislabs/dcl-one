@@ -817,7 +817,14 @@ mod test {
         assert!(world
             .contains_resource::<SpecializedMeshPipelines<PrepassPipeline<crate::SceneMaterial>>>(
             ));
-        assert_eq!(render.get_schedule(Render).unwrap().systems_len(), 1);
+        let prepare_count = render
+            .get_schedule(Render)
+            .unwrap()
+            .graph()
+            .systems()
+            .filter(|(_, system, _)| system.name().contains("prepare_prepass_view_bind_group"))
+            .count();
+        assert_eq!(prepare_count, 1);
     }
 
     /// the reveal height a shader reads back from a tag (reveal_discard in

@@ -12,7 +12,7 @@ index 3a32023938a2aa5ffe0246ffe250ae473a236249..919e22d60713894671fa2de412c4b4dc
          };
  
 -        let mut image = Image::new_fill(
-+        // The compute shader writes all six faces. Keep the image GPU-only on resize too.
++        // The compute shader writes all six faces. Image::resize warns without CPU pixels.
 +        let mut image = Image::new_uninit(
              Extent3d {
                  width: settings.resolution,

@@ -11,7 +11,9 @@ than once. Check here before correcting something surprising.
   whole sky refreshes progressively over 64 frames. The sky changes slowly and this keeps the
   pass cheap. The repeated mistake is to assume the pass renders the full cubemap each frame
   and "optimise" by running it less often, which only starves the progressive update and
-  makes the sky lag. The pass must run every frame.
+  makes the sky lag. The pass must run every frame. The main world keeps the
+  `Rgba16Float` image descriptor without CPU pixels, even after a resolution change.
+  At 1024 pixels per side this avoids retaining 48 MiB of zeroes per client.
 - **Our bevy is not stock bevy.** The fork page has the detail; the differences a reader will
   trip over are: the engine runs on web workers with a multi-threaded task pool on web; the
   transparent pass has a second attachment (the focus target) when depth of field is on, and

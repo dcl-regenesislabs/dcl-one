@@ -28,6 +28,7 @@ import { ShopCredits } from '../../foundations/icons/shop'
 import { breakpoints } from '../../foundations/layout/layout'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { CopyFeedback } from '../CopyFeedback/CopyFeedback'
+import { CurrencyTip, type TipCurrency } from '../CurrencyTip/CurrencyTip'
 import styles from './NavBar.module.css'
 import profileStyles from './NavBar.profile.module.css'
 
@@ -472,26 +473,30 @@ function Balances({
   profile?: boolean
 }) {
   const entries = [
-    { key: 'credits', value: balances.credits, label: labels.credits, Icon: ShopCredits },
+    { key: 'credits', value: balances.credits, label: labels.credits, Icon: ShopCredits, tip: 'credits' as TipCurrency },
     {
       key: 'mana',
       value: balances.mana,
       label: labels.mana,
-      Icon: profile ? GeneralMana : GeneralManaColour
+      Icon: profile ? GeneralMana : GeneralManaColour,
+      tip: { network: 'ethereum' } as TipCurrency
     },
     {
       key: 'polygonMana',
       value: balances.polygonMana,
       label: labels.polygonMana,
-      Icon: GeneralPolygonMana
+      Icon: GeneralPolygonMana,
+      tip: { network: 'polygon' } as TipCurrency
     }
   ].filter((entry): entry is typeof entry & { value: number } => hasValue(entry.value))
   if (entries.length === 0) return null
   return (
     <ul className={styles.balances}>
-      {entries.map(({ key, value, label, Icon }) => (
+      {entries.map(({ key, value, label, Icon, tip }) => (
         <li key={key} className={styles.balance} data-balance={key}>
-          <Icon className={styles.balanceIcon} size={20} aria-hidden="true" />
+          <CurrencyTip currency={tip}>
+            {(ref) => <Icon ref={ref} className={styles.balanceIcon} size={20} aria-hidden="true" />}
+          </CurrencyTip>
           <span className={styles.visuallyHidden}>{label}: </span>
           {format.format(value)}
         </li>

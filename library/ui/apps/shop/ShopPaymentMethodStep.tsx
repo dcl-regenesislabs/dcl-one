@@ -13,10 +13,12 @@
 // Ticking the second row when the two cannot pay together (the Credits cover it alone, so there is no split) moves the
 // pick to that row instead of leaving both ticked over a disabled Buy.
 import { ShopManaMark } from './ShopManaMark'
+import { CurrencyTip } from '../../components/CurrencyTip/CurrencyTip'
 import { GeneralCheck, GeneralClose } from '../../foundations/icons/general'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { formatCredits, formatCreditsFull } from '../../../shop/checkout/lib/currency'
+import { t } from '../../../shop/discovery/intl'
 import { rarityCardPalette } from '../../../shop/discovery/lib/rarity'
 import { formatMana, formatManaPrice, type ManaWei } from '../../../shop/model/money'
 import type { MixedPayment } from '../../../shop/payment/presentation'
@@ -209,11 +211,15 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
             </p>
             {props.creator ? <div className={styles.creator}>{props.creator}</div> : null}
           </div>
-          <div className={styles.assetPrice}>
-            <img src={creditsMark} alt="" aria-hidden="true" className={styles.assetPriceIco} />
-            <span title={formatCreditsFull(props.priceCredits)}>
+          <div className={styles.assetPrice} data-testid="asset-price">
+            <CurrencyTip currency="credits">
+              {(ref) => <img ref={ref} src={creditsMark} alt="" aria-hidden="true" className={styles.assetPriceIco} />}
+            </CurrencyTip>
+            <span title={formatCreditsFull(props.priceCredits)} aria-hidden="true">
               {formatCredits(props.priceCredits)}
             </span>
+            {/* The exact price with its unit, for assistive technology: the coin beside it is decorative. */}
+            <span className={styles.srOnly}>{t('assetCard.credits', { count: props.priceCredits })}</span>
           </div>
         </div>
       </div>
@@ -239,13 +245,17 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
           <span className={styles.content}>
             <span className={styles.infoGroup}>
               <span className={styles.logo}>
-                <img className={styles.creditsArt} src={creditsCoin} alt="" aria-hidden="true" />
+                <CurrencyTip currency="credits">
+                  {(ref) => <img ref={ref} className={styles.creditsArt} src={creditsCoin} alt="" aria-hidden="true" />}
+                </CurrencyTip>
               </span>
               <span className={styles.text}>
                 <span className={styles.label}>{TEXT.credits}</span>
                 <span className={styles.balance}>
                   {TEXT.creditsBalance}
-                  <img src={creditsMark} alt="" aria-hidden="true" className={styles.balanceIco} />
+                  <CurrencyTip currency="credits">
+                    {(ref) => <img ref={ref} src={creditsMark} alt="" aria-hidden="true" className={styles.balanceIco} />}
+                  </CurrencyTip>
                   <span
                     className={styles.balanceValue}
                     title={
@@ -261,7 +271,9 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
             </span>
             <span className={styles.priceCol}>
               <span className={styles.price}>
-                <img src={creditsMark} alt="" aria-hidden="true" className={styles.priceIco} />
+                <CurrencyTip currency="credits">
+                  {(ref) => <img ref={ref} src={creditsMark} alt="" aria-hidden="true" className={styles.priceIco} />}
+                </CurrencyTip>
                 <span data-testid="pay-with-credits-amount" title={formatCreditsFull(creditsLeg)}>
                   {formatCredits(creditsLeg)}
                 </span>

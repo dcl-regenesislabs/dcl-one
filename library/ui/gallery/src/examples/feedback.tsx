@@ -7,6 +7,8 @@ import {
   Button,
   ConnectionStatus,
   CountBadge,
+  CurrencyTip,
+  CurrencyTips,
   EventEntry,
   eventEntryBadge,
   FriendEntry,
@@ -43,6 +45,7 @@ import {
   MaskIcon,
   ScrollThumb,
   type ScrollThumbProps,
+  ShopCredits,
   StarWalletIcon,
   textClasses
 } from '@dcl/one-ui'
@@ -1297,6 +1300,47 @@ export const feedbackEntries: GalleryEntry[] = [
               <ManaAmount amount="12.00" network="polygon" unit="visible" iconSize={24} />
             </div>
           </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'CurrencyTip',
+    group: 'Feedback',
+    summary:
+      "A currency mark's name on hover, drawn only under a host's CurrencyTips; the pointer opens it, never focus.",
+    components: ['CurrencyTip', 'CurrencyTips'],
+    examples: [
+      {
+        id: 'hover',
+        title: 'Credits and MANA on each network, named on hover under CurrencyTips',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+              <span className={layout.row}>
+                <CurrencyTip currency="credits">
+                  {(ref) => <ShopCredits ref={ref} size={20} aria-hidden="true" />}
+                </CurrencyTip>
+                <span>1,250 Credits</span>
+              </span>
+            </div>
+          </CurrencyTips>
+        )
+      },
+      {
+        id: 'off',
+        title: 'Off below CurrencyTips on={false}, as inside a card: the marks draw no tip',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <CurrencyTips on={false}>
+              <div className={layout.row}>
+                <ManaAmount amount="12.00" />
+                <ManaAmount amount="12.00" network="polygon" />
+              </div>
+            </CurrencyTips>
+          </CurrencyTips>
         )
       }
     ]

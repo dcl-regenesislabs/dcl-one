@@ -575,7 +575,7 @@ export const EN_MESSAGES: Readonly<Record<string, string>> = {
   "myStore.rangePrevMonth": "Previous month",
   "myStore.rangeNextMonth": "Next month",
   "myStore.currency": "Currency",
-  "myStore.currencyPaid": "What you were paid",
+  "myStore.currencyPaid": "MANA (what you were paid)",
   "myStore.currencyUsd": "In dollars, at each sale’s day",
   "myStore.noUsd": "No dollar rate for this day yet",
   "myStore.usdUnpriced": "{count, plural, one {# sale falls} other {# sales fall}} on a day with no dollar rate yet, so the dollar figures leave {count, plural, one {it} other {them}} out.",

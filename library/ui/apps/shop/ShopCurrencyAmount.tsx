@@ -47,6 +47,7 @@ export function ShopManaAmount({
         </span>
       }
       network={chainId !== undefined && isPolygon(chainId) ? 'polygon' : 'ethereum'}
+      chainId={chainId}
       iconSize={size}
       unit="visible"
       unitClassName={styles.unit}

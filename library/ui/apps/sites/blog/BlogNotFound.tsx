@@ -54,8 +54,8 @@ export type BlogPreviewRefusal = 'invalid-link' | 'denied'
 
 const REFUSALS: Record<BlogPreviewRefusal, { title: string; text: string }> = {
   'invalid-link': {
-    title: 'This preview link is incomplete',
-    text: 'Missing preview parameters. Required: contentful_id, contentful_env, token'
+    title: 'Check your preview link',
+    text: 'One or more parameters are missing or invalid. Check contentful_id, contentful_env, token.'
   },
   denied: {
     title: 'This preview link is not valid',

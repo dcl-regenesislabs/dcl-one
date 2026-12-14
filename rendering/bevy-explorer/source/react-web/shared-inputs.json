@@ -10199,6 +10199,10 @@
           "kind": "directory"
         },
         {
+          "name": "CurrencyTip",
+          "kind": "directory"
+        },
+        {
           "name": "DateField",
           "kind": "directory"
         },
@@ -11235,6 +11239,19 @@
       "entries": [
         {
           "name": "CtaButton.module.css",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/components/CurrencyTip",
+      "entries": [
+        {
+          "name": "CurrencyTip.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "CurrencyTip.tsx",
           "kind": "regular"
         }
       ]
@@ -15153,7 +15170,7 @@
     },
     {
       "path": "library/shop/discovery/intl.ts",
-      "sha256": "5ea9efc03933d292460894afaaf86dd8384d3fcd96aa632c843d4e75fc3a8b8d"
+      "sha256": "8f361199e8a221c8be311450cacb0f1ed943eb3b8da66cf4455db67f12bcba71"
     },
     {
       "path": "library/shop/discovery/lib/categories.ts",
@@ -19413,7 +19430,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCartDrawer.tsx",
-      "sha256": "741c2b9250277d150b7efa84f042ab169711764c4cfce611a466fce323e717da"
+      "sha256": "6e68c3ac55d7eb32341499215a315d66e08921333a756146d421f66aaa831ec9"
     },
     {
       "path": "library/ui/apps/shop/ShopCartSummary.module.css",
@@ -19437,7 +19454,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCataloguePrice.tsx",
-      "sha256": "a357ed74ae6efcf982a8833c51caeec59ec2e8fb1b90dc53ad5fa9e738c5c4ac"
+      "sha256": "70d99f82b9536f184f27d0b5a52c1d0619d1c1a81f10e2eb0b8c0493bd0f3cd9"
     },
     {
       "path": "library/ui/apps/shop/ShopCategoryFilter.tsx",
@@ -19465,7 +19482,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCreditMark.tsx",
-      "sha256": "5d95bf73a31d29bef4ab7df9aebc410cf4913529f801018ab19008e1ca870ce5"
+      "sha256": "ef189f2c7aa1ff0cc46f993c6c03badc78c8b8f3e0cdbedda055d5e155c001bf"
     },
     {
       "path": "library/ui/apps/shop/ShopCurrencyAmount.module.css",
@@ -19473,7 +19490,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
-      "sha256": "c18b1041886e350d0292e8e968ffbaae07ef42d7d56c14c3412d7aaaa0b623cd"
+      "sha256": "43ba2142117015958d1b67c7ec3c76a53af7e36aebff803274a841181a2d0a13"
     },
     {
       "path": "library/ui/apps/shop/ShopDetailBadges.module.css",
@@ -19481,7 +19498,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopEthereumChecks.tsx",
-      "sha256": "9bc4bf025018cc09d21ecc07310e6ef72fee85110084edbcea8c128f947c2d3f"
+      "sha256": "e44625d6492ba8a7fa8ced42669887b1ca023b9a899bab65817e0bb00f6589ca"
     },
     {
       "path": "library/ui/apps/shop/ShopEthereumPay.module.css",
@@ -19569,7 +19586,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopItemActivity.tsx",
-      "sha256": "79bb79dd52e054992278e692a2d268cba0c29c0a38dcae3cd07e9c565cdcdcd1"
+      "sha256": "9ebb9e48dcc9dace93d779c34a221692552b69811e0b8fa1da1b6e7f21e50d7f"
     },
     {
       "path": "library/ui/apps/shop/ShopLandAerial.module.css",
@@ -19585,7 +19602,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopLandFilters.tsx",
-      "sha256": "8dfadfd077e1d0d8dc3fe8ed38a1b702b3a8309cddbe055096c368167982a1d3"
+      "sha256": "518acfffe554e769b51a46dd72ac9c3b4042791ae75bb6eb405086db3205ab58"
     },
     {
       "path": "library/ui/apps/shop/ShopLoadMore.module.css",
@@ -19613,7 +19630,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopManaMark.tsx",
-      "sha256": "b7f1268a938d48c50a01ed56439f9868a49e0f2a64fca988a7e4a1ce44db3ef9"
+      "sha256": "f709be989593af432beb80783e917edcd9ea99dd242da77621b42a5e335bf07d"
     },
     {
       "path": "library/ui/apps/shop/ShopManaNotice.module.css",
@@ -19685,7 +19702,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentCtas.tsx",
-      "sha256": "4b497bf115ffede646611fc04093b1e78190b4567171380a7253af9cb34fa487"
+      "sha256": "7f00e8aac72217f7971bef47127da29f2a33733f3095c814466df26a8e4ec1dc"
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
@@ -19693,7 +19710,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
-      "sha256": "de29dd3a007bcaff9cb8c18e572110f058a3acb78c2945cdf9e5cf6e4de059c4"
+      "sha256": "eb2c17c38c4baf918176acc5e48ee100082edf2373f2193270a7f210c62df3d4"
     },
     {
       "path": "library/ui/apps/shop/ShopPropertyCards.module.css",
@@ -20069,7 +20086,7 @@
     },
     {
       "path": "library/ui/apps/sites/account/WalletsPanel.tsx",
-      "sha256": "44616ae6705280a800856e00036b5d3af7713240075c25d5b631da480f375f11"
+      "sha256": "ab62e696f773198a18c66457e37d65196ead4d135529e875e37f92aa0b718f4d"
     },
     {
       "path": "library/ui/apps/sites/assets/avatar_face.webp",
@@ -20749,7 +20766,7 @@
     },
     {
       "path": "library/ui/apps/sites/blog/BlogNotFound.tsx",
-      "sha256": "f26e99b79595f2e609a7ebaad4c0124789f1699174e0c49fa97a7d04a9e8d85b"
+      "sha256": "bbf219c4826c2f405467dc401b631b167d1a202aab5e1875fd1ea94a6bdb8008"
     },
     {
       "path": "library/ui/apps/sites/blog/BlogPostCard.tsx",
@@ -21932,6 +21949,10 @@
       "sha256": "82befe7ccc042bfed382a5ab8f601d83244eb9c6f9fe138531ff2a26f9cb61da"
     },
     {
+      "path": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "sha256": "ac6167d164f010b31cbfc63ae1a28d96639b6dcaf4db4217ff26e07c7fc7c4fc"
+    },
+    {
       "path": "library/ui/components/DateField/DateField.module.css",
       "sha256": "a29ae9079a132c16a2392d5fb475c9079622e71ea757d850bc3f2ee422585773"
     },
@@ -21945,7 +21966,7 @@
     },
     {
       "path": "library/ui/components/DateRangePicker/DateRangePicker.tsx",
-      "sha256": "a9919ea02f238ec22586a8e7538f1332c168565dc6853279ff7eac0ace42b23c"
+      "sha256": "84c6e5397c2ca95ff92f426a3362390d4fb4106ee344bd4166741bb513b31766"
     },
     {
       "path": "library/ui/components/DclLogo/DclLogo.tsx",
@@ -22109,7 +22130,7 @@
     },
     {
       "path": "library/ui/components/ManaAmount/ManaAmount.tsx",
-      "sha256": "9923d67a6cc372f5cb80d9951d427ce2f678ba04c0dad44e8ad7290b2d4d5d4d"
+      "sha256": "97959fa622111fa59064880f18c64739be650081df49e1ff4b3c1cce7a8603ae"
     },
     {
       "path": "library/ui/components/MarkAsFavorite/MarkAsFavorite.module.css",
@@ -22141,7 +22162,7 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "a57cd35d3862a24d1506c7933840ff6f08ffd59094a7abe4c085d4a9e8cbc257"
+      "sha256": "7320c196b2214502334f3f156abdad6a68ace35a6424e7d98cf0ed1b05931eb7"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -22173,7 +22194,7 @@
     },
     {
       "path": "library/ui/components/NavBar/NavBar.tsx",
-      "sha256": "c4149ff4245fafe4ba746cb54f9483bec09310bba4555246230fc4a038d7df59"
+      "sha256": "7ef81aef5029e38b2ee9cdf6bf5700974fd325211e9cd4846e1a25944668141b"
     },
     {
       "path": "library/ui/components/NavCreditsBalance/NavCreditsBalance.module.css",
@@ -22297,7 +22318,7 @@
     },
     {
       "path": "library/ui/components/PaymentOption/PaymentOption.tsx",
-      "sha256": "7034088649aa7b60dd09d73de9ff0e5b63ce4edeb0cba48a51b7599aea98c749"
+      "sha256": "fac8ce58b02eb36d232e60a2acc8f65783504955afce238d9e0dbe69f47f2695"
     },
     {
       "path": "library/ui/components/Photo/Photo.module.css",
@@ -22457,7 +22478,7 @@
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.tsx",
-      "sha256": "5781d04301a1c6fe9c9389bf81df4cfb54106785e5d8d21480ac4bd296d35bad"
+      "sha256": "1422cba41f3e479cc088e1b93130b537b247c1487dd771f83d11a119b1dcea02"
     },
     {
       "path": "library/ui/components/ShopFilters/ShopFilters.module.css",
@@ -22617,7 +22638,7 @@
     },
     {
       "path": "library/ui/components/Tooltip/ModalPortalContext.ts",
-      "sha256": "ee49561d9fa6d892f4375e334e96b01cc9d15f6bcf4eae2dc7f4f3f7143c6a5a"
+      "sha256": "c206fac889600cf88e625736b76e1b1bdf1467a22445f1aa65e1044aeb375967"
     },
     {
       "path": "library/ui/components/Tooltip/Tooltip.module.css",
@@ -22797,7 +22818,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "d53da35fe407e6f8322efe99c1096464f9578a628bad87cef7d4845b2eea677a"
+      "sha256": "2f54975a9f51d699617afdd6042be09052d55eeb1510ebf77deea0b273d50ffd"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -66357,6 +66378,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopCartDrawer.tsx",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCartDrawer.tsx",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCartDrawer.tsx",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopCartSummary.tsx",
       "to": "library/shop/model/chain.ts",
       "kind": "native:runtime"
@@ -66684,6 +66720,21 @@
     {
       "from": "library/ui/apps/shop/ShopCataloguePrice.tsx",
       "to": "library/ui/assets/credits-coin.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -67134,6 +67185,21 @@
     {
       "from": "library/ui/apps/shop/ShopCollection.tsx",
       "to": "library/ui/link.helpers.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -68503,6 +68569,21 @@
     },
     {
       "from": "library/ui/apps/shop/ShopItemActivity.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopItemActivity.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopItemActivity.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopItemActivity.tsx",
       "to": "library/ui/components/Dropdown/Dropdown.tsx",
       "kind": "native:runtime"
     },
@@ -68758,6 +68839,21 @@
     },
     {
       "from": "library/ui/apps/shop/ShopLandFilters.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopLandFilters.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopLandFilters.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopLandFilters.tsx",
       "to": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
       "kind": "native:runtime"
     },
@@ -69024,6 +69120,21 @@
     {
       "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
       "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaMark.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -69658,6 +69769,21 @@
     },
     {
       "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
       "to": "library/shop/discovery/lib/rarity.ts",
       "kind": "native:runtime"
     },
@@ -69744,6 +69870,21 @@
     {
       "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
       "to": "library/ui/assets/credits-coin.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -72339,6 +72480,21 @@
     {
       "from": "library/ui/apps/sites/account/WalletsPanel.tsx",
       "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/account/WalletsPanel.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/account/WalletsPanel.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/account/WalletsPanel.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -83547,6 +83703,21 @@
       "kind": "test:composes"
     },
     {
+      "from": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/components/DateField/DateField.tsx",
       "to": "library/ui/components/DateField/DateField.module.css",
       "kind": "native:runtime"
@@ -84478,6 +84649,21 @@
     },
     {
       "from": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ManaAmount/ManaAmount.tsx",
       "to": "library/ui/components/ManaAmount/ManaAmount.module.css",
       "kind": "native:runtime"
     },
@@ -84789,6 +84975,21 @@
     {
       "from": "library/ui/components/NavBar/NavBar.tsx",
       "to": "library/ui/components/CopyFeedback/CopyFeedback.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -85419,6 +85620,21 @@
     {
       "from": "library/ui/components/PaymentOption/PaymentOption.tsx",
       "to": "library/ui/assets/credits-coin.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/PaymentOption/PaymentOption.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/PaymentOption/PaymentOption.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/PaymentOption/PaymentOption.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -86184,6 +86400,21 @@
     {
       "from": "library/ui/components/ShopCard/ShopCard.tsx",
       "to": "library/ui/assets/thumb-shadow.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ShopCard/ShopCard.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ShopCard/ShopCard.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ShopCard/ShopCard.tsx",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "test:runtime"
     },
     {
@@ -88048,6 +88279,21 @@
     },
     {
       "from": "library/ui/index.ts",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
       "to": "library/ui/components/DateField/DateField.tsx",
       "kind": "native:runtime"
     },
@@ -89274,6 +89520,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/ToggleIconTextButton/ToggleIconTextButton.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Tooltip/ModalPortalContext.ts",
       "kind": "test:runtime"
     },
     {
@@ -95339,6 +95600,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/CreditsPack/CreditsPack.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/CurrencyTip/CurrencyTip.tsx",
       "kind": "type"
     },
     {

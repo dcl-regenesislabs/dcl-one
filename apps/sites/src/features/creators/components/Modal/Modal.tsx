@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { OverlayLayer, useOverlayLayer } from '@dcl/one-ui'
 import { portalRoot } from '../../portalRoot'
 import { CloseIcon } from '../Icons'
 import { useTranslation } from '@/data/lib/creators/intl'
@@ -82,6 +83,9 @@ export function Modal({
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const depth = useContext(ModalDepthContext)
+  // The tips inside draw into the scrim, above the page; Escape closes an open one before the dialog.
+  const [scrim, setScrim] = useState<HTMLDivElement | null>(null)
+  const { layer, dismissTop } = useOverlayLayer(scrim)
 
   // Latest-value refs so the document-level listeners never rebind mid-interaction.
   const closeRef = useRef(onClose)
@@ -99,7 +103,11 @@ export function Modal({
 
     function onKeyDown(event: KeyboardEvent) {
       if (topmostDialog() !== dialog) return
-      if (event.key === 'Escape' && !closeDisabledRef.current) closeRef.current()
+      if (event.key === 'Escape') {
+        if (dismissTop()) event.preventDefault()
+        else if (!closeDisabledRef.current) closeRef.current()
+        return
+      }
 
       // aria-modal alone doesn't stop Tab from reaching the page behind the scrim.
       if (event.key !== 'Tab' || !dialogRef.current) return
@@ -154,31 +162,38 @@ export function Modal({
   )
 
   return createPortal(
-    <div className={styles.scrim} data-testid={`${testId}-scrim`} onClick={() => !closeDisabled && onClose()}>
-      <div
-        className={styles.dialog}
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        data-testid={testId}
-        data-size={size}
-        data-compact={compact || undefined}
-        data-flush={flush || undefined}
-        onClick={event => event.stopPropagation()}
-      >
-        {!hideTitle && (
-          <div className={styles.titleBar}>
-            <h2 className={styles.title}>{title}</h2>
-            {!hideClose && closeButton}
+    <div
+      className={styles.scrim}
+      ref={setScrim}
+      data-testid={`${testId}-scrim`}
+      onClick={() => !closeDisabled && onClose()}
+    >
+      <OverlayLayer layer={layer}>
+        <div
+          className={styles.dialog}
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          tabIndex={-1}
+          data-testid={testId}
+          data-size={size}
+          data-compact={compact || undefined}
+          data-flush={flush || undefined}
+          onClick={event => event.stopPropagation()}
+        >
+          {!hideTitle && (
+            <div className={styles.titleBar}>
+              <h2 className={styles.title}>{title}</h2>
+              {!hideClose && closeButton}
+            </div>
+          )}
+          {hideTitle && showClose && <div className={styles.floatingClose}>{closeButton}</div>}
+          <div className={styles.body} data-titleless={hideTitle || undefined}>
+            <ModalDepthContext.Provider value={depth + 1}>{children}</ModalDepthContext.Provider>
           </div>
-        )}
-        {hideTitle && showClose && <div className={styles.floatingClose}>{closeButton}</div>}
-        <div className={styles.body} data-titleless={hideTitle || undefined}>
-          <ModalDepthContext.Provider value={depth + 1}>{children}</ModalDepthContext.Provider>
         </div>
-      </div>
+      </OverlayLayer>
     </div>,
     portalRoot()
   )

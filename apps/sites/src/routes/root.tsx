@@ -39,6 +39,9 @@ import { sessionChangePending, useSessionChangeRevalidation } from "@/data/lib/a
 import NotFoundPage from "@/features/not-found/NotFoundPage";
 import { EMBED_BOOT_SCRIPT } from "@/core/lib/embed";
 import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
+import { CurrencyTips } from "@dcl/one-ui";
+import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
+import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { isShopPath } from "./shop/native-contract";
 import { readDappsFlags } from "@/data/lib/feature-flags.browser";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
@@ -397,6 +400,12 @@ export default function App() {
   // The Shop and /play components read profiles and the like through react-query hooks; one client per
   // request on the server, one per page in the browser, so SSR never shares a cache between visitors.
   const [queryClient] = useState(() => new QueryClient(QUERY_CLIENT_CONFIG));
+  // Every currency mark on these pages names its currency on hover ("MANA on Polygon", "Credits"), on this build's chains
+  // (Sepolia and Polygon Amoy on a test build); item cards turn it off. /play's HUD is another document and draws none.
+  const [tipChains] = useState(() => {
+    const chains = shopChainEnvironment();
+    return { ethereum: selectEthereumChain(chains), polygon: selectSettlementChain(chains) };
+  });
   useRoutePageView();
   useSessionChangeRevalidation();
   const rootSid = (useRouteLoaderData("root") as { sid?: string | null } | undefined)?.sid;
@@ -417,13 +426,15 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <RemoteFlagsProvider reader={readDappsFlags}>
-        <ChromeAuthBridge>
-          <ChromeNavBridge>
-            <RoutePending />
-            <Outlet />
-            <EmbedBridge />
-          </ChromeNavBridge>
-        </ChromeAuthBridge>
+        <CurrencyTips chains={tipChains}>
+          <ChromeAuthBridge>
+            <ChromeNavBridge>
+              <RoutePending />
+              <Outlet />
+              <EmbedBridge />
+            </ChromeNavBridge>
+          </ChromeAuthBridge>
+        </CurrencyTips>
       </RemoteFlagsProvider>
     </QueryClientProvider>
   );

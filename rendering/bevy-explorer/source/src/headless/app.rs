@@ -401,11 +401,11 @@ fn show_out_of_bounds(launch: &LaunchOptions, realm: &str, multi_tenant: bool) -
 
 #[cfg(test)]
 mod tests {
-    use comms::{
-        global_crdt::{CrdtContexts, ForeignPlayer, GlobalCrdtState, PlayerMessage, PlayerUpdate},
-        Transport, TransportType,
+    use comms::global_crdt::CrdtContexts;
+    use dcl_component::SceneEntityId;
+    use scene_runner::{
+        update_scene::pointer_results::AvatarColliderSet, update_world::mesh_collider::ColliderId,
     };
-    use scene_runner::update_scene::pointer_results::AvatarColliderSet;
 
     use super::*;
 
@@ -451,50 +451,29 @@ mod tests {
         assert!(!shows(false, "https://realm.example.test/main"));
     }
 
-    /// Server or synthetic client alike: server mode only drops the primary user's collider.
+    /// The assembled app keeps its crdt context's player colliders for trigger areas. Which players
+    /// they hold (remote Pulse players, a server's primary user left out) is `avatar`'s tests'.
     #[test]
-    fn the_headless_app_gives_remote_players_colliders_for_trigger_areas() {
+    fn the_headless_app_keeps_player_colliders_for_trigger_areas() {
         let mut app = assembled(false, "https://realm.example.test/main");
         app.finish();
         app.cleanup();
-        let context = app.world().resource::<CrdtContexts>().shared();
-        let (sender, _) = tokio::sync::mpsc::channel(1);
-        let pulse = app
-            .world_mut()
-            .spawn(Transport {
-                transport_type: TransportType::Pulse,
-                sender,
-                control: None,
-                context,
-            })
-            .id();
-        app.world()
-            .get::<GlobalCrdtState>(context)
-            .unwrap()
-            .get_sender()
-            .try_send(
-                PlayerUpdate {
-                    transport_id: pulse,
-                    address: "0x2222222222222222222222222222222222222222"
-                        .parse()
-                        .unwrap(),
-                    message: PlayerMessage::Joined,
-                }
-                .into(),
-            )
-            .unwrap();
         app.update();
         app.update();
 
-        let player = app
+        let context = app.world().resource::<CrdtContexts>().shared();
+        // not latched as a server, so its primary user is one of the players
+        let primary = app
             .world_mut()
-            .query_filtered::<Entity, With<ForeignPlayer>>()
+            .query_filtered::<Entity, With<PrimaryUser>>()
             .single(app.world())
             .unwrap();
-        assert!(
+        let player = ColliderId::new(SceneEntityId::PLAYER, None, 0);
+        assert_eq!(
             app.world()
                 .get::<AvatarColliderSet>(context)
-                .is_some_and(|avatars| avatars.lookup.values().any(|e| *e == player)),
+                .and_then(|avatars| avatars.lookup.get(&player)),
+            Some(&primary),
             "trigger areas would see no players"
         );
     }

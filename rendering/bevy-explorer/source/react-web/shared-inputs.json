@@ -14484,7 +14484,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "3fd59bfb52c07d1058e57346dbcbee1ee3ea92ade479aa7baddfc0e7e3232bdd"
+      "sha256": "2a78f3eda7a2285cf9ba4f5145434eb31e5c5bb0e4c1c84f747ddb5c090f5bd4"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -18172,7 +18172,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
-      "sha256": "7b1c3d9a9b62c6db7f728d92dd68b0271a2cefb427eaa740be90f471d069b58e"
+      "sha256": "9ba4c417cdea6ca92a11a6c2068e540e0e6b176fd31d034cff5bd5cea59d8cd9"
     },
     {
       "path": "library/ui/apps/hud/features/profile/NameEditModal.module.css",
@@ -18612,7 +18612,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/badgeModel.test.tsx",
-      "sha256": "b758542122a87203f6557f9c8c030fd38a4c17cd427597c24c232e0ec1b00077"
+      "sha256": "d029c1df94bbb828fa3dc5fe855b2362630c8b66d67a72cb7a2dc815ae3fdabe"
     },
     {
       "path": "library/ui/apps/hud/test/bindingLabels.bench.ts",
@@ -54983,12 +54983,27 @@
     {
       "from": "library/ui/apps/hud/test/badgeModel.test.tsx",
       "to": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
+      "kind": "native:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/badgeModel.test.tsx",
+      "to": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/apps/hud/test/badgeModel.test.tsx",
       "to": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
+      "kind": "production:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/badgeModel.test.tsx",
+      "to": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
       "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/badgeModel.test.tsx",
+      "to": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
+      "kind": "test:dynamic"
     },
     {
       "from": "library/ui/apps/hud/test/badgeModel.test.tsx",

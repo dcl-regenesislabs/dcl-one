@@ -102,13 +102,14 @@ export function WearablePreview({
   // Whether the renderer has come up (Bevy: `started` or its first `load`; Unity: its first `load` or `error`), whether
   // it has drawn (its first `load`), and whether its start was reported as failed. An `error` before it came up is a
   // start failure; after, an error of this mount, except a Bevy one marked `fatal` before the first `load`.
-  const start = useRef({ answered: false, loaded: false, failed: false })
+  const start = useRef({ answered: false, started: false, loaded: false, failed: false })
   const failRenderer = useRef((_fatal?: Error) => undefined as void)
   failRenderer.current = (fatal?: Error) => {
     if (start.current.failed) return
     start.current.failed = true
     stopClock.current()
-    callbacks.current.onRendererFailed?.(fatal)
+    if (fatal) callbacks.current.onRendererFailed?.(fatal, { started: start.current.started })
+    else callbacks.current.onRendererFailed?.()
   }
   const failStart = useRef(() => undefined as void)
   failStart.current = () => {
@@ -141,6 +142,7 @@ export function WearablePreview({
         callbacks.current.onModuleLoaded?.()
       } else if (type === STARTED && renderer === 'bevy') {
         start.current.answered = true
+        start.current.started = true
         stopClock.current()
       } else if (type === PreviewMessageType.LOAD) {
         // A preview that drew has come up, whether or not its page says `started`.

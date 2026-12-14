@@ -13,7 +13,7 @@ type PreviewProps = {
   onLoad?: () => void
   onUpdate?: () => void
   onError?: (error: Error) => void
-  onRendererFailed?: (fatal?: Error) => void
+  onRendererFailed?: (fatal?: Error, detail?: { started: boolean }) => void
   onModuleLoaded?: () => void
 }
 const previewProps: PreviewProps[] = []
@@ -517,11 +517,14 @@ describe('DraftProcessor', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
-  /** WearablePreview's answer to a `fatal` error before the frame's first LOAD: a failed start, then the error. */
-  async function bevyPanicsBeforeLoad(message = 'Uncaught RuntimeError: unreachable') {
+  /**
+   * WearablePreview's answer to a `fatal` error before the frame's first LOAD: a failed start, then the error. `started`:
+   * whether the frame's engine had said it was up.
+   */
+  async function bevyPanicsBeforeLoad(started: boolean, message = 'Uncaught RuntimeError: unreachable') {
     await act(async () => {
       const props = previewProps[previewProps.length - 1]
-      props.onRendererFailed?.(new Error(message))
+      props.onRendererFailed?.(new Error(message), { started })
       props.onError?.(new Error(message))
     })
   }
@@ -542,9 +545,9 @@ describe('DraftProcessor', () => {
     expect(mounts).toEqual(['bevy', 'bevy'])
     expect(onError).not.toHaveBeenCalled()
 
-    // The fresh frame dies on the same model before its first LOAD: the model, not the renderer.
+    // The fresh frame's engine is up and dies on the same model before its first LOAD: the model, not the renderer.
     await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
-    await bevyPanicsBeforeLoad()
+    await bevyPanicsBeforeLoad(true)
     expect(reportBevyFailed).not.toHaveBeenCalled()
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledWith('draft-2', 'error')
@@ -552,7 +555,7 @@ describe('DraftProcessor', () => {
     expect(mounts).toEqual(['bevy', 'bevy', 'bevy'])
   })
 
-  it('reports a failed start for a fatal error from the remounted frame before the draft was sent to it', async () => {
+  it('reports a failed start for a fatal error from the remounted frame before its engine started', async () => {
     getMetrics.mockResolvedValue(REAL_METRICS)
     const onError = vi.fn()
     render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={vi.fn()} onError={onError} />)
@@ -560,8 +563,10 @@ describe('DraftProcessor', () => {
     await act(async () => previewProps[previewProps.length - 1].onError?.(new Error('Uncaught RuntimeError: unreachable')))
     expect(mounts).toEqual(['bevy', 'bevy'])
 
-    // The fresh frame dies while it starts, before the draft went out to it: that cannot be the model.
-    await bevyPanicsBeforeLoad()
+    // The fresh frame was sent the draft on `ready`, as the page asks, and then died while its engine started (its
+    // module or its render device): the renderer, not the model.
+    await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
+    await bevyPanicsBeforeLoad(false)
     expect(reportBevyFailed).toHaveBeenCalledTimes(1)
     expect(onError).not.toHaveBeenCalled()
   })
@@ -570,7 +575,7 @@ describe('DraftProcessor', () => {
     const onError = vi.fn()
     render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={vi.fn()} onError={onError} />)
     await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
-    await bevyPanicsBeforeLoad()
+    await bevyPanicsBeforeLoad(true)
     expect(reportBevyFailed).toHaveBeenCalledTimes(1)
     expect(onError).not.toHaveBeenCalled()
     expect(mounts).toEqual(['bevy', 'unity'])

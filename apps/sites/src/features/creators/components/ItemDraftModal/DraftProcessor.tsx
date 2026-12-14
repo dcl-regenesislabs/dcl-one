@@ -342,13 +342,14 @@ export function DraftProcessor({ draft, flow, batchSize = 1, onResult, onError }
           }}
           onRendererFailed={
             renderer === 'bevy'
-              ? fatal => {
+              ? (fatal, detail) => {
                   const run = runRef.current
-                  // A frame mounted again for this same draft that dies on it, once the draft went out to it and
-                  // before drawing, points at the draft's model, not at the renderer: the draft fails, the page
-                  // stays on Bevy, and a fresh frame takes the next draft. The error that follows finds the run
-                  // done. Before the draft went out (the mount URL never carries it) the model cannot be the cause.
-                  if (fatal && run.mounts > 1 && !run.done && loadRef.current.phase !== 'idle') {
+                  // A frame mounted again for this same draft whose engine came up (`started`) and then died before
+                  // drawing points at the draft's model, not at the renderer: the draft fails, the page stays on
+                  // Bevy, and a fresh frame takes the next draft. The error that follows finds the run done. One that
+                  // died before its engine was up (its module, its render device) is the renderer's, although the
+                  // draft already went out to it on `ready`.
+                  if (fatal && detail?.started && run.mounts > 1 && !run.done) {
                     fail(run, 'error')
                     setMountCount(count => count + 1)
                     return

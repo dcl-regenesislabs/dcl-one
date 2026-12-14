@@ -53,9 +53,10 @@ export type WearablePreviewProps = {
    * The renderer could not start: an `error` before it came up, or 45 seconds of visible time without coming up (for
    * Bevy, counted from its `module_loaded`, with up to 240 seconds for that download before it), or a Bevy `error`
    * marked `fatal` before the first `load`, also after `started`. Called once per mount, before that error's `onError`;
-   * any other error after the preview has come up reaches `onError` only. `fatal` is that fatal error, when it was one.
+   * any other error after the preview has come up reaches `onError` only. `fatal` is that fatal error, when it was one,
+   * and `detail.started` whether the Bevy page had said its engine was up (`started`) before it.
    */
-  onRendererFailed?: (fatal?: Error) => void
+  onRendererFailed?: (fatal?: Error, detail?: { started: boolean }) => void
   /** The Bevy page has downloaded its engine module (`module_loaded`): its start is timed from here. */
   onModuleLoaded?: () => void
   /** Fired when the iframe is sent new options. */

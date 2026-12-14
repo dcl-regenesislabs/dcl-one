@@ -232,7 +232,7 @@ describe('WearablePreview', () => {
     act(() => vi.advanceTimersByTime(DOWNLOAD_TIMEOUT_MS + START_TIMEOUT_MS))
 
     expect(onRendererFailed).toHaveBeenCalledTimes(1)
-    expect(onRendererFailed).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'))
+    expect(onRendererFailed).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'), { started: true })
     expect(onError).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'))
   })
 
@@ -248,6 +248,8 @@ describe('WearablePreview', () => {
     fromFrame(PreviewMessageType.ERROR, { message: 'panicked', fatal: true })
 
     expect(onRendererFailed).toHaveBeenCalledTimes(1)
+    // the engine had not said it was up
+    expect(onRendererFailed).toHaveBeenCalledWith(new Error('panicked'), { started: false })
     expect(vi.getTimerCount()).toBe(before - 1)
   })
 
@@ -294,7 +296,7 @@ describe('WearablePreview', () => {
     render(<WearablePreview id="preview" renderer="unity" onRendererFailed={onRendererFailed} />)
     fromFrame(PreviewMessageType.ERROR, { message: 'boom', fatal: true }, frame().contentWindow, UNITY_ORIGIN)
     expect(onRendererFailed).toHaveBeenCalledTimes(1)
-    expect(onRendererFailed).toHaveBeenCalledWith(undefined)
+    expect(onRendererFailed).toHaveBeenCalledWith()
   })
 
   it('does not fail a Unity renderer for a fatal error after its first load', () => {

@@ -1699,3 +1699,61 @@ describe("a first allowance read that hangs, with no floor yet", () => {
     expect(record()).toBeNull();
   });
 });
+
+describe("a clearing held with no hash, before any read", () => {
+  const HASH = `0x${"9".repeat(64)}`;
+  /** Held records of the scope, written as an earlier attempt left them, with a floor kept beside them. */
+  const holding = (grant: { at: number; leg: "reset" | "cap"; hash?: string }) => {
+    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ attempt: "earlier", ...grant, floor: "12" }));
+    return record();
+  };
+  /** A rail that counts every read it is asked for, each of which fails: the read Jarvis saw wasted under the lock. */
+  function counted() {
+    let rpc = 0;
+    const locks = createFakeLocks();
+    const fail = () => {
+      rpc++;
+      return true;
+    };
+    const s = setup({ locks, unreadable: fail, receiptsUnreadable: fail, countUnreadable: fail });
+    s.state.head = () => {
+      rpc++;
+      return 20n;
+    };
+    return { s, locks, rpc: () => rpc + s.reads.senders.length };
+  }
+
+  it.each([
+    ["before", 0, "prompt"],
+    ["after", DIRECT_GRANT_HOLD_MS, "unknown"],
+  ] as const)("%s the longest a wallet keeps its prompt, is told held at once: no read, nothing asked, its record kept and the lock let go", async (_when, elapsed, state) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { s, locks, rpc } = counted();
+    const kept = holding({ at: Date.now() - elapsed, leg: "reset" });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state, leg: "reset" });
+    expect(rpc()).toBe(0);
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBe(kept);
+    expect(locks.held.size).toBe(0);
+  });
+
+  it("a clearing held with its hash is still read: what the chain shows of it decides", async () => {
+    const { s, rpc } = counted();
+    const kept = holding({ at: Date.now(), leg: "reset", hash: HASH });
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(rpc()).toBeGreaterThan(0);
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBe(kept);
+  });
+
+  it("a cap held with no hash still reads, and an allowance that covers the purchase is used as it is", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, CAP);
+    s.state.block = 20n;
+    const kept = holding({ at: Date.now(), leg: "cap" });
+    await s.grant();
+    expect(s.chain.calls.filter((c) => c.data.startsWith("0xdd62ed3e")).length).toBeGreaterThan(0);
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBe(kept);
+  });
+});

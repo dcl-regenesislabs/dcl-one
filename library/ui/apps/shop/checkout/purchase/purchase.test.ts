@@ -1640,6 +1640,50 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(h.relay.posts).toHaveLength(0);
   });
 
+  describe("a sale of no MANA off the relay's chain", () => {
+    /**
+     * A store mint on Polygon, off the relay's chain on an Amoy deployment, resolved at a price of zero. The cart takes a
+     * listing of no MANA for unavailable, so the line is set to zero once resolved: what planning and the sale then agree on.
+     */
+    async function free() {
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      for (const [id, r] of h.resolved) h.resolved.set(id, { ...r, priceWei: "0", quote: { ...r.quote, amount: 0n } } as typeof r);
+      return h;
+    }
+    const storeKey = () =>
+      directGrantKey({ chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase() }, BOOK.buyer);
+    const sales = (h: Harness) => h.wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+
+    it("asks for no approval and, with no allowance at all, reaches the wallet once", async () => {
+      const h = await free();
+      expect(h.group.key).toMatchObject({ method: "mana", chainId: CHAIN.POLYGON, call: { kind: "storeBuy" } });
+      h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(sales(h)).toHaveLength(1);
+    });
+
+    it("beside a clearing this browser holds, offers no approval of nothing to reconcile it: refused, nothing asked or sent", async () => {
+      const h = await free();
+      localStorage.setItem(storeKey(), JSON.stringify({ at: Date.now(), attempt: "earlier", leg: "reset", hash: `0x${"9".repeat(64)}` }));
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "failed", failure: { kind: "refused" } });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(h.wallet.requests).toHaveLength(0);
+    });
+
+    it("still asks for its approval when the price is above zero and the allowance short", async () => {
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      const requestApproval = vi.fn(async () => false);
+      await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval).toHaveBeenCalledOnce();
+      expect(sales(h)).toHaveLength(0);
+    });
+  });
+
   describe("beside a clearing this browser holds, which Ethereum's MANA would mine before the sale", () => {
     const KEY = () => directGrantKey({ chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: BOOK.marketplace.contract }, BOOK.buyer);
     const hold = (leg: "reset" | "cap") => localStorage.setItem(KEY(), JSON.stringify({ at: Date.now(), attempt: "earlier", leg, hash: `0x${"9".repeat(64)}` }));

@@ -91,12 +91,14 @@ const DIRECT_ALLOWANCE_GAP_MS = 1_000;
  * approval's receipt may not show it yet, so it is read up to `DIRECT_ALLOWANCE_READS` times about a second apart, and
  * only read, each as of a block no older than the scope's floor (`directAllowanceOnce`): a node behind an approval or a
  * sale this browser saw confirmed answers no read. A record of the scope that can't be read stops it before any
- * (`DirectSaleHeldError`). Covered on any read, it goes on. Otherwise nothing is bought: short on a read that answered, the approval
+ * (`DirectSaleHeldError`). Covered on any read (any read covers a sale of no MANA, as planning asks no approval for one), it
+ * goes on. Otherwise nothing is bought: short on a read that answered, the approval
  * isn't in effect yet (`AllowanceShortError`); no read answered, nothing says it isn't (`SaleAllowanceUnreadError`). The
  * review is read before each read: ended, nothing more is read (`SaleCancelledError`).
  */
 async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, requiredWei: bigint | undefined): Promise<void> {
-  if (requiredWei === undefined) throw new AllowanceShortError();
+  // Only an explicit zero needs nothing; a requirement that is missing or negative is no requirement at all.
+  if (requiredWei === undefined || requiredWei < 0n) throw new AllowanceShortError();
   const hold = directGrantHold(auth, ctx.buyer);
   if (hold.state === "unreadable") throw new DirectSaleHeldError(hold.reason);
   const sleep = ctx.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
@@ -105,7 +107,7 @@ async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, r
     if (read > 0) await sleep(DIRECT_ALLOWANCE_GAP_MS);
     if (!ctx.review.live()) throw new SaleCancelledError();
     const allowance = await directAllowanceOnce(auth, ctx.buyer, ctx.reader, hold.floor);
-    if (allowance !== null && (requiredWei <= 0n ? allowance > 0n : allowance >= requiredWei)) return;
+    if (allowance !== null && allowance >= requiredWei) return;
     if (allowance !== null) answered = true;
   }
   throw answered ? new AllowanceShortError() : new SaleAllowanceUnreadError();

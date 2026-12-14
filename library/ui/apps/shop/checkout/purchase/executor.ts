@@ -679,6 +679,8 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
         // for it (`directAllowance`), is not taken for enough: nothing is asked for or sent.
         const allowance = await directAllowance(auth, ctx.buyer, ctx.reader, hold.floor, ctx.wait?.sleep);
         if (allowance === null) throw new AllowanceUnreadError();
+        // A sale of no MANA has no approval to reconcile a held clearing with: it is refused as the held clearing refuses it.
+        if (hold.state === "held" && hold.leg === "reset" && requiredWei <= 0n) throw new DirectSaleHeldError("reset");
         if (hold.state === "held" && hold.leg === "reset") pending.push({ auth, requiredWei, direct: { usdPegged, heldClearing: allowance < requiredWei ? "short" : "covered" } });
         else if (allowance < requiredWei) pending.push({ auth, requiredWei, direct: { usdPegged, ...(allowance > 0n ? { replaces: allowance } : {}) } });
         continue;

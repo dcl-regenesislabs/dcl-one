@@ -582,6 +582,11 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   const read = readDirectGrant(key);
   // A record that can't be read may hold a clearing, which no allowance proves absent or settled.
   if (read.state === "unreadable") throw new DirectGrantRecordError(read.reason);
+  // A clearing held with no hash can't be released here (nothing names its transaction), and no allowance is used beside
+  // a held clearing: it is told as it is, before any read. A held cap still reads, since a covering allowance is used.
+  if (read.state === "held" && read.grant.leg === "reset" && !read.grant.hash) {
+    throw new DirectGrantInFlightError(Date.now() - read.grant.at < DIRECT_GRANT_HOLD_MS ? "prompt" : "unknown", "reset");
+  }
   let current = await freshAllowance(auth, account, reader, read.floor, lookup.readMs, sleep);
   if (current === null) throw new AllowanceUnreadError();
   /** The newest block this attempt proved an approval confirmed or released at. */

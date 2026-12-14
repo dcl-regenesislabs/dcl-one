@@ -500,6 +500,39 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       expect(onSigned).not.toHaveBeenCalled();
     });
 
+    describe("a sale of no MANA", () => {
+      it("needs no allowance: with none at all, the accept reaches the wallet once", async () => {
+        const r = covered();
+        r.chain.allowances.set(ALLOWANCE, 0n);
+        await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: 0n });
+        expect(r.reads()).toBe(1);
+        expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
+      });
+
+      it("still reads no node behind the floor: such a read is no allowance of zero", async () => {
+        const r = covered();
+        r.chain.allowances.set(ALLOWANCE, 0n);
+        localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ floor: "12" }));
+        r.ctx.reader = { ...r.ctx.reader, blockNumber: async () => 11n };
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: 0n })).rejects.toBeInstanceOf(SaleAllowanceUnreadError);
+        expect(r.sends()).toHaveLength(0);
+      });
+
+      it("is stopped by a clearing this browser holds, before the wallet is asked", async () => {
+        const r = covered();
+        hold("reset");
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: 0n })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "reset" });
+        expect(r.sends()).toHaveLength(0);
+      });
+
+      it("takes a negative requirement for none: short, with nothing read or sent", async () => {
+        const r = covered();
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: -1n })).rejects.toBeInstanceOf(AllowanceShortError);
+        expect(r.reads()).toBe(0);
+        expect(r.sends()).toHaveLength(0);
+      });
+    });
+
     it("passes on an error from under its lock as it is: never asks again, nor reads or runs the sale twice", async () => {
       const r = covered();
       const seen = watched(r);

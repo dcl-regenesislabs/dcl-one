@@ -2535,8 +2535,8 @@ mod tests {
         let frames = play(&mut app, player, twin, 2.0, east);
         assert_eq!(ghost(&mut app), ghost_before);
         for (ghost, twin) in &frames {
-            assert_eq!(ghost.probe.target_delay, Some(0.3));
-            assert_eq!(twin.probe.target_delay, Some(0.3));
+            assert_eq!(ghost.probe.target_delay, 0.3);
+            assert_eq!(twin.probe.target_delay, 0.3);
             assert_eq!(ghost.pos, twin.pos);
             // the longer delay is reached by slowing down, not by a jump back
             assert!(
@@ -2572,14 +2572,13 @@ mod tests {
         };
         let frames = play(&mut app, player, twin, 1.5, east);
         let shipped = frames.last().unwrap().1.probe.target_delay;
-        let shipped = shipped.expect("the walk measured a delay");
         let shipped_lag = lag(&app, &frames);
         set_playback(&mut app, "delay-ms", "300");
         set_playback(&mut app, "measured-delay", "off");
         let frames = play(&mut app, player, twin, 3.0, east);
         let (ghost, twin_drawn) = frames.last().unwrap();
-        assert_eq!(ghost.probe.target_delay, Some(0.3));
-        assert_eq!(twin_drawn.probe.target_delay, Some(0.3));
+        assert_eq!(ghost.probe.target_delay, 0.3);
+        assert_eq!(twin_drawn.probe.target_delay, 0.3);
         assert_eq!(ghost.pos, twin_drawn.pos);
         // the playhead, ahead of its goal, slowed down to it: 3 s on it plays the delay set
         let later = lag(&app, &frames) - shipped_lag;
@@ -2589,10 +2588,7 @@ mod tests {
         let frames = play(&mut app, player, twin, 0.5, east);
         let (ghost, twin) = frames.last().unwrap();
         assert_eq!(ghost.probe.target_delay, twin.probe.target_delay);
-        assert!(
-            ghost.probe.target_delay.is_some_and(|delay| delay < 0.3),
-            "{ghost:?}"
-        );
+        assert!(ghost.probe.target_delay < 0.3, "{ghost:?}");
     }
 
     /// without dilation every remote avatar's playhead plays at rate 1 every frame, where with it
@@ -2648,7 +2644,6 @@ mod tests {
         start_run(&mut app, Net::N4, 0.0);
         set_playback(&mut app, "extrapolation", "off");
         let frames = play(&mut app, player, twin, 3.5, east);
-        // past it, not on it: an avatar without a delay yet is drawn on its newest state
         let past_newest = |drawn: &Drawn| {
             drawn.probe.extrapolating == Some(true)
                 && drawn.probe.t_play > drawn.probe.newest_server_secs

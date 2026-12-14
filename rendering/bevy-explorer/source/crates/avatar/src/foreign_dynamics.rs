@@ -355,7 +355,7 @@ fn movement_report(
     report["velocity"] = json!(newest.velocity.to_array());
     report["yaw"] = json!(sample.pose.yaw.to_degrees());
     report["timeline"] = json!({
-        "delay_target_ms": timeline.target_delay().map(|delay| delay * 1000.0),
+        "delay_target_ms": timeline.target_delay() * 1000.0,
         "lead_ms": timeline.step.map(|step| (sample.server_secs - step.t_play) * 1000.0),
         "rate": timeline.step.map(|step| step.rate),
         "buffered": timeline.buffer.points().len(),
@@ -452,9 +452,9 @@ impl RemoteTimeline {
     }
 
     /// The delay the playhead plays behind the server's clock, seconds: measured from this
-    /// avatar's states, or the one the remote playback settings set. `None` while none is
-    /// measured yet: the avatar is drawn at its newest state.
-    pub(crate) fn target_delay(&self) -> Option<f64> {
+    /// avatar's states, or the one the remote playback settings set, which it also is until
+    /// there is a state to measure it from.
+    pub(crate) fn target_delay(&self) -> f64 {
         self.delay.target_delay()
     }
 
@@ -558,13 +558,10 @@ impl RemoteTimeline {
         let theta = clock
             .theta_for(&newest.sample)
             .unwrap_or(newest.sample.received_secs - newest.sample.server_secs);
-        self.step = Some(self.delay.advance_to(
-            now_real,
-            theta,
-            dt_real,
-            newest.sample.server_secs,
-            &playback.pace,
-        ));
+        self.step = Some(
+            self.delay
+                .advance_to(now_real, theta, dt_real, &playback.pace),
+        );
     }
 
     /// Reads the path and the movement state at this frame's playhead, `now` being the frame's
@@ -1020,10 +1017,9 @@ fn write_remote_poses(
 
         // Backstop: the movement trigger fires the pending anim in sync with the motion, but a
         // static sender stops sending packets — so once the playback delay elapses from receipt
-        // with no trigger, apply it anyway rather than strand it. An avatar without a delay yet
-        // is drawn at its newest state, so its anim applies at once.
+        // with no trigger, apply it anyway rather than strand it.
         if let Some(mut pending) = maybe_pending {
-            let delay = timeline.target_delay().unwrap_or_default();
+            let delay = timeline.target_delay();
             if pending.pending.is_some() && now >= pending.received_at + delay {
                 let anim = pending.pending.take().unwrap();
                 commands
@@ -1336,11 +1332,9 @@ mod tests {
                 );
             }
         }
-        let before = before_silence
-            .expect("the silence was not reached")
-            .expect("the walk measured a delay");
+        let before = before_silence.expect("the silence was not reached");
         assert!(standing_at.is_some());
-        let delay = timeline(&app, avatar).delay.target_delay().unwrap();
+        let delay = timeline(&app, avatar).delay.target_delay();
         assert!(
             (delay - before).abs() < 0.010,
             "the walk after the silence moved the delay from {before} to {delay}"
@@ -1502,7 +1496,7 @@ mod tests {
         let timeline = timeline(&app, newcomer);
         let step = timeline.step.unwrap();
         assert!(step.hard_reset);
-        let theta = real_now(&app) - step.t_play - timeline.delay.target_delay().unwrap();
+        let theta = real_now(&app) - step.t_play - timeline.delay.target_delay();
         assert!(
             (theta - settled).abs() < 1e-6,
             "the newcomer plays on the offset {theta}, the session's is {settled}"

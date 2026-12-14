@@ -146,7 +146,7 @@ pub struct Playhead {
     /// Stretches of it played off rate 1 one way, slower or faster, and the longest, seconds.
     pub stretches: usize,
     pub longest_stretch_secs: f64,
-    /// Jumps of a playhead with no delay yet, or on its first frame.
+    /// Jumps of a playhead on its first frame.
     pub jumps_starting: usize,
     /// Jumps forward by more than the pace's jump-ahead.
     pub jumps_far: usize,
@@ -196,8 +196,7 @@ fn playhead(source: &[Sample], observer: &[Sample]) -> Playhead {
         if playback.hard_reset {
             (stretch, last_rate) = (None, None);
             let jump = playback
-                .target_delay
-                .and(playback.t_play)
+                .t_play
                 .zip(before.and_then(|before| before.playback?.t_play))
                 .map(|(now, then)| now - then - dt);
             match jump {
@@ -207,7 +206,7 @@ fn playhead(source: &[Sample], observer: &[Sample]) -> Playhead {
             }
             continue;
         }
-        let (Some(rate), Some(_)) = (playback.rate, playback.target_delay) else {
+        let Some(rate) = playback.rate else {
             (stretch, last_rate) = (None, None);
             continue;
         };
@@ -740,7 +739,7 @@ mod tests {
     }
 
     /// The playhead's time off rate 1 is counted where the source moves, and its jumps by kind:
-    /// with no delay yet, forward past the pace's jump-ahead, or neither.
+    /// on its first frame, forward past the pace's jump-ahead, or neither.
     #[test]
     fn the_playhead_is_counted_by_rate_and_by_kind_of_jump() {
         use crate::foreign_dynamics::PlaybackProbe;
@@ -763,7 +762,7 @@ mod tests {
                 t,
                 t_play: Some(t - lag),
                 playback: Some(PlaybackProbe {
-                    target_delay: (!frame(0.295)).then_some(lag),
+                    target_delay: lag,
                     t_play: Some(100.0 + t - lag + jumped),
                     rate: Some(rate),
                     hard_reset,

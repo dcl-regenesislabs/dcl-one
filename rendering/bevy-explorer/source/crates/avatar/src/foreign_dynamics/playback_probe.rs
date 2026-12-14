@@ -9,8 +9,8 @@ use crate::remote_timeline::{buffer::Point, curve::evaluate, delay::Tier};
 /// playback systems ran.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlaybackProbe {
-    /// The target delay behind the server's clock, seconds; `None` while none is measured yet.
-    pub(crate) target_delay: Option<f64>,
+    /// The target delay behind the server's clock, seconds.
+    pub(crate) target_delay: f64,
     /// This frame's playhead, server seconds; `None` before the first state.
     pub(crate) t_play: Option<f64>,
     /// Server seconds played per real second this frame.

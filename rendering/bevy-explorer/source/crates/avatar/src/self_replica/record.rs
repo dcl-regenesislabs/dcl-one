@@ -201,7 +201,7 @@ fn yaw_degrees(radians: f32) -> f32 {
 pub(super) fn playback_json(probe: &PlaybackProbe, t_sent: Option<f64>) -> Value {
     let server_zero = CLOCK_START_MS / 1000.0;
     json!({
-        "d": probe.target_delay.map(|delay| round(delay, 4)),
+        "d": round(probe.target_delay, 4),
         "tPlay": probe.t_play.map(|t| round(t, 4)),
         "tSrc": probe.t_play.map(|t| round(t - server_zero, 4)),
         "tSent": t_sent.map(|t| round(t, 4)),
@@ -343,7 +343,7 @@ mod tests {
             clips: Some(vec![clip("Walk", 1.0, 0.3, 1.2)]),
         };
         let probe = PlaybackProbe {
-            target_delay: Some(0.145),
+            target_delay: 0.145,
             t_play: Some(CLOCK_START_MS / 1000.0 + 2.5),
             rate: Some(1.0),
             hard_reset: false,

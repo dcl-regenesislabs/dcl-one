@@ -8,7 +8,7 @@
 //! - [`DelayController`](delay::DelayController) (one per avatar) measures how long after a
 //!   state's position was due to change the next delta arrived, keeps the target delay above a
 //!   weighted mean of that, and moves the avatar's playhead toward `now − offset − delay` by time
-//!   dilation. An avatar with nothing measured yet is drawn at its newest state.
+//!   dilation. An avatar with nothing measured yet plays the set delay behind.
 //! - [`SampleBuffer`](buffer::SampleBuffer) (one per avatar) keeps its received states in
 //!   server-time order and resolves them into the points of its path.
 //! - [`PoseSampler`](curve::PoseSampler) (one per avatar) reads that path at the playhead and

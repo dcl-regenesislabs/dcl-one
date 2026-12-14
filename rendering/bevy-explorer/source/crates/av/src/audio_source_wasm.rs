@@ -7,7 +7,7 @@ use ipfs::IpfsAssetServer;
 use scene_runner::{ContainingScene, SceneEntity};
 
 use crate::{
-    audio_buffer_changes::{buffer_changes, BufferChange},
+    audio_buffer_changes::{buffer_changes, BufferChange, PendingUpload},
     audio_host_wasm::{send, AudioCommand, InstanceId},
 };
 
@@ -24,7 +24,7 @@ impl Plugin for AudioSourcePluginImpl {
                 play_system_audio,
                 |mut ctx: ResMut<WebAudio>,
                  asset_events: EventReader<AssetEvent<bevy_kira_audio::AudioSource>>,
-                 assets: Res<Assets<bevy_kira_audio::AudioSource>>| {
+                 assets: ResMut<Assets<bevy_kira_audio::AudioSource>>| {
                     ctx.tick(asset_events, assets);
                 },
             )
@@ -39,6 +39,7 @@ impl Plugin for AudioSourcePluginImpl {
 pub struct WebAudio {
     /// Sounds the page has been given, with their durations.
     buffers: HashMap<AssetId<bevy_kira_audio::AudioSource>, f64>,
+    pending: HashMap<AssetId<bevy_kira_audio::AudioSource>, PendingUpload>,
     graphs: HashMap<Entity, (AssetId<bevy_kira_audio::AudioSource>, AudioGraph)>,
     next_instance: InstanceId,
 }
@@ -47,7 +48,7 @@ impl WebAudio {
     fn tick(
         &mut self,
         mut asset_events: EventReader<AssetEvent<bevy_kira_audio::AudioSource>>,
-        assets: Res<Assets<bevy_kira_audio::AudioSource>>,
+        mut assets: ResMut<Assets<bevy_kira_audio::AudioSource>>,
     ) {
         for (id, change) in buffer_changes(asset_events.read()) {
             match change {
@@ -55,6 +56,9 @@ impl WebAudio {
                     let Some(asset) = assets.get(id) else {
                         continue;
                     };
+                    if asset.sound.frames.is_empty() {
+                        continue;
+                    }
                     let frames = asset
                         .sound
                         .frames
@@ -62,20 +66,26 @@ impl WebAudio {
                         .map(|f| (f.left + f.right) / 2.0)
                         .collect::<Vec<_>>();
                     let sample_rate = asset.sound.sample_rate as f32;
-                    self.buffers
-                        .insert(id, frames.len() as f64 / sample_rate as f64);
+                    let (pending, uploaded) = PendingUpload::new(asset);
+                    self.buffers.remove(&id);
+                    self.pending.insert(id, pending);
                     send(AudioCommand::LoadBuffer {
                         id,
                         sample_rate,
                         frames,
+                        uploaded,
                     });
                 }
                 BufferChange::Drop => {
+                    self.pending.remove(&id);
                     self.buffers.remove(&id);
                     send(AudioCommand::DropBuffer { id });
                 }
             }
         }
+        self.pending.retain(|id, upload| {
+            upload.waiting(*id, assets.bypass_change_detection(), &mut self.buffers)
+        });
     }
 
     /// Starts the sound already at this frame's `volume` and `panning`.

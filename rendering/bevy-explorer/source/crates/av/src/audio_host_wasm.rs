@@ -23,6 +23,7 @@ pub enum AudioCommand {
         id: AssetId<bevy_kira_audio::AudioSource>,
         sample_rate: f32,
         frames: Vec<f32>,
+        uploaded: futures_channel::oneshot::Sender<()>,
     },
     DropBuffer {
         id: AssetId<bevy_kira_audio::AudioSource>,
@@ -84,14 +85,21 @@ pub fn audio_host_main() {
                     id,
                     sample_rate,
                     frames,
+                    uploaded,
                 } => {
-                    let buffer = context
-                        .create_buffer(1, frames.len() as u32, sample_rate)
-                        .unwrap();
+                    let Ok(buffer) = context.create_buffer(1, frames.len() as u32, sample_rate)
+                    else {
+                        debug!("audio {id:?}: failed to create buffer");
+                        continue;
+                    };
                     let js_array = Float32Array::new_with_length(frames.len() as u32);
                     js_array.copy_from(&frames);
-                    buffer.copy_to_channel_with_f32_array(&js_array, 0).unwrap();
+                    if buffer.copy_to_channel_with_f32_array(&js_array, 0).is_err() {
+                        debug!("audio {id:?}: failed to copy samples");
+                        continue;
+                    }
                     buffers.insert(id, buffer);
+                    let _ = uploaded.send(());
                 }
                 AudioCommand::DropBuffer { id } => {
                     buffers.remove(&id);

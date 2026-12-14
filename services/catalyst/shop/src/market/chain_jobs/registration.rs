@@ -3,27 +3,27 @@
 
 use std::sync::Arc;
 
-use super::Gate;
+use super::{ChainIndex, Gate};
 use crate::jobs::PeriodicCfg;
 
-pub type Factory<I> = Arc<dyn Fn() -> Arc<I> + Send + Sync>;
+pub type Factory = Arc<dyn Fn() -> Arc<dyn ChainIndex> + Send + Sync>;
 
-pub(super) struct Registration<I: ?Sized> {
+pub(super) struct Registration {
     pub job: &'static str,
     pub url: Option<String>,
-    pub make: Factory<I>,
+    pub make: Factory,
     pub gate: Option<Gate>,
     pub cfg: PeriodicCfg,
 }
 
-impl<I: ?Sized> Registration<I> {
-    pub fn expected(self) -> (Arc<I>, Option<String>) {
+impl Registration {
+    pub fn expected(self) -> (Arc<dyn ChainIndex>, Option<String>) {
         ((self.make)(), self.url)
     }
 
     /// Resolve the lease name only when the job can run. Keep the factory
     /// dormant until the supervisor acquires that lease.
-    pub fn bind(self, lease_name: impl FnOnce(&str) -> String) -> Option<Runnable<I>> {
+    pub fn bind(self, lease_name: impl FnOnce(&str) -> String) -> Option<Runnable> {
         Some(Runnable {
             url: self.url?,
             lease: lease_name(self.job),
@@ -35,11 +35,11 @@ impl<I: ?Sized> Registration<I> {
 }
 
 /// An enabled job bound to a source and a lease.
-pub struct Runnable<I: ?Sized> {
+pub struct Runnable {
     pub lease: String,
     pub url: String,
     pub cfg: PeriodicCfg,
-    pub make: Factory<I>,
+    pub make: Factory,
     /// Checked at the start of every attempt.
     pub gate: Option<Gate>,
 }
@@ -59,7 +59,10 @@ mod tests {
             Registration {
                 job: "example",
                 url,
-                make: Arc::new(move || Arc::new(count.fetch_add(1, Ordering::SeqCst))),
+                make: Arc::new(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Arc::new(crate::market::committee_index::POLYGON)
+                }),
                 gate: None,
                 cfg: PeriodicCfg::every(Duration::from_secs(20)),
             }
@@ -76,9 +79,12 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 0);
         assert_eq!(job.lease, "example-lease");
         assert_eq!(job.cfg.interval, Duration::from_secs(20));
-        assert_eq!(*(job.make)(), 0);
-        assert_eq!(*(job.make)(), 1);
-        assert_eq!(register(None).expected(), (Arc::new(2), None));
+        let a = (job.make)();
+        let b = (job.make)();
+        assert!(!Arc::ptr_eq(&a, &b));
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert!(register(None).expected().1.is_none());
+        assert_eq!(count.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

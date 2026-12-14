@@ -14,6 +14,7 @@ vi.mock('/@/hooks/useSnackbar', () => ({
     notifications,
     close: (id: string) => () => closed(id),
     dismiss: (id: string) => (reason: string) => dismissed(id, reason),
+    hold: () => () => {},
   }),
 }));
 

@@ -116,7 +116,6 @@
   white-space: nowrap;
 }
 
-.ui-designer-roots-error.Alert {
-  width: auto;
-  margin: var(--uid-space-1) var(--uid-space-2);
+.ui-designer-roots-error {
+  padding: var(--uid-space-1) var(--uid-space-2);
 }

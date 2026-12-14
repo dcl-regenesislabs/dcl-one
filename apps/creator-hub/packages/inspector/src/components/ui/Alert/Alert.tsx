@@ -1,7 +1,7 @@
 import React from 'react';
 import { cx } from '../../../lib/utils/cx';
 
-import './Alert.css';
+import styles from './Alert.module.css';
 
 export type AlertSeverity = 'info' | 'success' | 'warning' | 'error';
 
@@ -53,11 +53,11 @@ const Alert: React.FC<Props> = ({
   <div
     {...rest}
     role={role ?? (severity === 'error' || severity === 'warning' ? 'alert' : 'status')}
-    className={cx('Alert', className)}
+    className={cx(styles.root, className)}
     data-severity={severity}
   >
     <svg
-      className="Alert-icon"
+      className={styles.icon}
       viewBox="0 0 16 16"
       width="16"
       height="16"
@@ -74,8 +74,8 @@ const Alert: React.FC<Props> = ({
         />
       ))}
     </svg>
-    <div className="Alert-message">
-      {title !== undefined ? <div className="Alert-title">{title}</div> : null}
+    <div className={styles.message}>
+      {title !== undefined ? <div className={styles.title}>{title}</div> : null}
       {children}
     </div>
   </div>

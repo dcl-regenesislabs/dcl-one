@@ -1,5 +1,6 @@
 import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { InfoOutlinedIcon } from '/@/atoms/icons-material';
 
@@ -35,13 +36,12 @@ export function ChartLegend({ entries }: Props) {
           <Text variant="body2">{entry.label}</Text>
           {entry.tooltip && (
             <Tooltip
-              surface="dark-bold"
+              {...LIGHT_REGULAR_TOOLTIP}
               label={entry.tooltip}
               side="top"
               portal
               keepInViewport
               maxWidth={300}
-              tipClassName="tooltip-light-regular"
             >
               <InfoOutlinedIcon
                 fontSize="small"

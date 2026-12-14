@@ -4,6 +4,7 @@ import IconButton from '/@/atoms/IconButton';
 import Popover from '/@/atoms/Popover';
 import Toggle from '/@/atoms/Toggle';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 import {
   ChevronRightIcon,
   CloseIcon,
@@ -46,7 +47,7 @@ export function SharingConsentCard({ sharing, onShareDecision, onShareNotNow }: 
       <div className={styles.cardHeader}>
         <span className={chatStyles.billingTitle}>{t('editor.ai.sharing.card_title')}</span>
         <Tooltip
-          surface="dark-bold"
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('editor.ai.sharing.not_now')}
         >
           <IconButton
@@ -302,7 +303,7 @@ export function TurnRating({
         const pressed = rating === value;
         return (
           <Tooltip
-            surface="dark-bold"
+            {...LIGHT_REGULAR_TOOLTIP}
             key={value}
             label={label}
           >

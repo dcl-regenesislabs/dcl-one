@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type MouseEvent } from 'react';
 import { Menu, MenuItem } from '/@/atoms/Menu';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 import { ArrowRightIcon } from '/@/atoms/icons-material';
 
 import { misc } from '#preload';
@@ -60,7 +61,7 @@ export function LogoMenu({ onClickAbout, onClickSettings, onClickCheckForUpdates
   return (
     <>
       <Tooltip
-        surface="dark-bold"
+        {...LIGHT_REGULAR_TOOLTIP}
         label={t('navbar.logo_menu.main_menu_tooltip')}
         side="bottom"
         portal

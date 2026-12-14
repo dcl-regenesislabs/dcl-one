@@ -1,5 +1,5 @@
 /* The design system's inline alert: the tone at 10% behind Snow text, a glyph in the tone, 12px text. */
-.Alert {
+.root {
   --alert-tone: var(--dcl-system-blue);
   --alert-fill: var(--dcl-system-blue);
 
@@ -19,28 +19,28 @@
   text-align: start;
 }
 
-.Alert[data-severity="success"] {
+.root[data-severity="success"] {
   --alert-tone: var(--dcl-system-green);
   --alert-fill: var(--dcl-system-green);
 }
 
 /* The warning glyph is orange on a yellow wash. */
-.Alert[data-severity="warning"] {
+.root[data-severity="warning"] {
   --alert-tone: var(--dcl-system-orange);
   --alert-fill: var(--dcl-brand-yellow);
 }
 
-.Alert[data-severity="error"] {
+.root[data-severity="error"] {
   --alert-tone: var(--dcl-system-red);
   --alert-fill: var(--dcl-system-red);
 }
 
-.Alert-icon {
+.icon {
   flex: none;
   color: var(--alert-tone);
 }
 
-.Alert-message {
+.message {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -49,7 +49,7 @@
   overflow-wrap: anywhere;
 }
 
-.Alert-title {
+.title {
   font-weight: 600;
   line-height: 1.25;
 }

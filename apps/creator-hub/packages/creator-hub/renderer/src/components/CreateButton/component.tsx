@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import Button from '/@/atoms/Button';
 import { Menu, MenuItem } from '/@/atoms/Menu';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 import { AddIcon, FileDownloadOutlinedIcon } from '/@/atoms/icons-material';
 
 import arrowDown from '/assets/images/arrow-down.svg';
@@ -56,7 +57,7 @@ export function CreateButton() {
         ref={anchorRef}
       >
         <Tooltip
-          surface="dark-bold"
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('navbar.create.label')}
           side="bottom"
           portal

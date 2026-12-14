@@ -109,7 +109,7 @@
   --z-toast: 1400;
 }
 
-/* The DCL-ONE Design System values that the shared tooltip's dark-bold surface, the notices and the alerts read
+/* The DCL-ONE Design System values that the shared tooltip's surface, the notices and the alerts read
    (library/ui/foundations, colors.css and spacing.css). The renderer loads no foundations stylesheet. */
 :root {
   --dcl-neutrals-shadow: #161518;
@@ -131,8 +131,8 @@
   --dcl-radius-md: 12px;
 }
 
-/* The Figma tooltip light-regular, for a tip that explains in a sentence or more: the Onix surface and
-   regular text. It goes with surface="dark-bold", which draws the shape and the peak. */
+/* The Figma tooltip light-regular, every Creator Hub tooltip (LIGHT_REGULAR_TOOLTIP in tooltip.ts): the Onix
+   surface and regular text. It goes with surface="dark-bold", which draws the shape and the peak. */
 .tt__tip.tooltip-light-regular {
   background: var(--dcl-neutrals-onix);
   font-weight: 400;

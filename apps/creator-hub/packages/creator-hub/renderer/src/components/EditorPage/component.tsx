@@ -11,6 +11,7 @@ import {
 import IconButton from '/@/atoms/IconButton';
 import Spinner from '/@/atoms/Spinner';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { isClientNotInstalledError } from '/shared/types/client';
 import { isProjectError } from '/shared/types/projects';
@@ -931,7 +932,7 @@ export function EditorPage() {
               <div className="title">{project.title}</div>
               <SaveStatus status={saveStatus} />
               <Tooltip
-                surface="dark-bold"
+                {...LIGHT_REGULAR_TOOLTIP}
                 label={t('editor.header.actions.refresh')}
                 side="bottom"
                 portal
@@ -960,7 +961,7 @@ export function EditorPage() {
               )}
               {aiChatEnabled && (
                 <Tooltip
-                  surface="dark-bold"
+                  {...LIGHT_REGULAR_TOOLTIP}
                   label={aiOpen ? t('editor.ai.close') : t('editor.ai.open')}
                   side="bottom"
                   portal
@@ -975,7 +976,7 @@ export function EditorPage() {
                 </Tooltip>
               )}
               <Tooltip
-                surface="dark-bold"
+                {...LIGHT_REGULAR_TOOLTIP}
                 label={t('editor.header.actions.optimize')}
                 side="bottom"
                 portal
@@ -990,7 +991,7 @@ export function EditorPage() {
                 </Button>
               </Tooltip>
               <Tooltip
-                surface="dark-bold"
+                {...LIGHT_REGULAR_TOOLTIP}
                 label={t('editor.header.actions.code')}
                 side="bottom"
                 portal

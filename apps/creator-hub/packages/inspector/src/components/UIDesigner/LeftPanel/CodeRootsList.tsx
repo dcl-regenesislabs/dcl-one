@@ -222,12 +222,9 @@ export const CodeRootsList: React.FC<{ filter?: string }> = ({ filter = '' }) =>
   return (
     <div className="ui-designer-roots-list">
       {error ? (
-        <Alert
-          severity="error"
-          className="ui-designer-roots-error"
-        >
-          {error}
-        </Alert>
+        <div className="ui-designer-roots-error">
+          <Alert severity="error">{error}</Alert>
+        </div>
       ) : null}
       <div className="ui-designer-roots-tree">
         {roots.length > 0 ? <MobileHudRow /> : null}

@@ -4,6 +4,7 @@ import IconButton from '/@/atoms/IconButton';
 import Spinner from '/@/atoms/Spinner';
 import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 import { ChevronRightIcon, DeleteOutlineIcon } from '/@/atoms/icons-material';
 
 import { hasSharingConsent } from '/shared/types/ai-sharing';
@@ -231,7 +232,7 @@ export function AiSharingSection() {
                       {when(turn.startedAt)} · {turn.prompt.text}
                     </p>
                     <Tooltip
-                      surface="dark-bold"
+                      {...LIGHT_REGULAR_TOOLTIP}
                       label={label('viewer_delete')}
                     >
                       <span>

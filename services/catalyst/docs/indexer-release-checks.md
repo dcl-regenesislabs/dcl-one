@@ -42,6 +42,25 @@ branch changes, lost leases, stale writers, failed publication and delayed
 coverage. The two supervisors in the handoff test run the same build.
 A pass here leaves compatibility between versions unproven.
 
+## Run the shared recovery cases
+
+From `services/catalyst`, run the following against the disposable cluster.
+
+```sh
+cargo test --locked -p catalyst-shop --lib market::index_tests::conformance:: -- --nocapture --test-threads=1
+```
+
+Expect four passing tests and twelve seed reports. Committee runs on
+Polygon and Amoy. MANA runs on Ethereum and Polygon. Each case generates
+a reproducible history and compares recovery with a fresh single-window
+replay. Use the printed chain and seed to reproduce failures. Keep any
+new failing seed as a regression case. When adding an event projection,
+implement `Fixture` in [conformance.rs](../shop/src/market/index_tests/conformance.rs)
+with a log generator, stable rows and a consumer answer. Register a test
+for each network and update the expected coverage. Include domain tests
+for dependencies such as ownership or backfill that the shared cases
+cannot represent.
+
 ## Compare results against a clean replay
 
 Run the released and candidate builds on **separate disposable databases**
@@ -67,6 +86,25 @@ owner generations as invariants because timestamps and lease acquisitions
 can differ across runs.
 
 ## Rehearse a handoff on one database
+
+For Committee on Polygon and Amoy, run the automated rehearsal from
+the repository root. Set `BASELINE` to a trusted previous commit and
+`CATALYST_TEST_DATABASE_URL` to a disposable PostgreSQL cluster. Use a
+clean checkout and a new output directory outside the checkout.
+
+```sh
+python3 tooling/index-runtime-versions.py --baseline-ref "$BASELINE" --bin-dir "$PAIR"
+```
+
+The runner adds the same test fixture to a temporary baseline checkout
+and builds both Shop test executables. Use `--debug` for a local smoke
+test. Omit `--baseline-ref` to reuse that pair. Separate processes run the
+baseline alone, candidate alone and baseline → candidate → baseline. The
+mixed run preserves the database through both handoffs. It checks a
+paused prefix, publication, fork withdrawal and recovery on the replacement
+branch. The runner requires a compatible replay fixture and rejects changes
+under `schemas/`. It does not exercise schema upgrades, live providers or
+the deployed service entrypoint.
 
 Use a separate staging exercise with two actual builds and **one disposable
 database**. Stop the active writer before starting its successor. Follow

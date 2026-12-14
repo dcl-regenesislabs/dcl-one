@@ -6,18 +6,18 @@ use super::*;
 use crate::chain_index::{committee_index::members, rpc::RpcLog};
 use crate::market::committee_index::{AMOY, CommitteeIndex, MEMBER_SET, POLYGON};
 
-struct Replay<'a> {
+pub(super) struct Replay<'a> {
     index: &'a dyn ChainIndex,
     pool: &'a PgPool,
-    chain: Arc<FakeChain>,
-    url: String,
+    pub(super) chain: Arc<FakeChain>,
+    pub(super) url: String,
     http: crate::http::Outbound,
-    settings: IndexSettings,
-    holdings: chain_walk::Holdings,
+    pub(super) settings: IndexSettings,
+    pub(super) holdings: chain_walk::Holdings,
 }
 
 impl<'a> Replay<'a> {
-    async fn new(
+    pub(super) async fn new(
         pool: &'a PgPool,
         index: &'a dyn ChainIndex,
         through: u64,
@@ -42,7 +42,7 @@ impl<'a> Replay<'a> {
         }
     }
 
-    async fn run(&self) -> anyhow::Result<PassOutcome> {
+    pub(super) async fn run(&self) -> anyhow::Result<PassOutcome> {
         let source = chain_walk::RpcSource::new(Rpc::at(&self.http, &self.url));
         chain_walk::job_pass(
             self.pool,
@@ -57,14 +57,14 @@ impl<'a> Replay<'a> {
         .await
     }
 
-    async fn cursor(&self) -> chain_walk::Cursor {
+    pub(super) async fn cursor(&self) -> chain_walk::Cursor {
         chain_walk::cursor(self.pool, self.index.indexer(), self.index.net())
             .await
             .unwrap()
             .unwrap()
     }
 
-    async fn assert_published(&self, block: u64) {
+    pub(super) async fn assert_published(&self, block: u64) {
         let c = self.cursor().await;
         assert_eq!(c.chain_id, Some(self.index.chain_id()));
         assert_eq!(c.last_block, block as i64);
@@ -611,3 +611,6 @@ async fn measure_committee(history: History) {
     }
     db.drop().await;
 }
+
+#[path = "version_checks.rs"]
+mod versions;

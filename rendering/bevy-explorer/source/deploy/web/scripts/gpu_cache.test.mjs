@@ -64,6 +64,19 @@ test('a burst persists one complete GPU index and the original descriptors', asy
   assert.deepEqual(shaders.map(w => JSON.parse(w.value)[0].code), ['first', 'second']);
   assert.deepEqual(index.get('shader'), new Set([...initialShaders, ...shaders.map(w => w.key)]));
 
+  // IndexedDB completes in setImmediate. Start a second burst after the
+  // first index has been cloned but before that transaction can finish.
+  const first = device.createShaderModule({ code: 'third' });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(writes.filter(w => w.name === 'requiredItems').length, 2);
+  const second = device.createShaderModule({ code: 'fourth' });
+  await setImmediate();
+  const snapshots = writes.filter(w => w.name === 'requiredItems').map(w => w.value.get('shader'));
+  assert.equal(snapshots.length, 3);
+  assert.deepEqual(snapshots[1], new Set([...snapshots[0], first.__gpu_hash]));
+  assert.deepEqual(snapshots[2], new Set([...snapshots[1], second.__gpu_hash]));
+
   globalThis.allowADummyPipeline();
   const asyncDescriptor = { label: 'async' };
   device.createRenderPipeline(asyncDescriptor);

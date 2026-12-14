@@ -119,6 +119,17 @@ function scheduleIndexWrite() {
   });
 }
 
+function persistItem(itemType, hash, jsonArgs) {
+  if (!requiredItemTypes.has(itemType)) {
+    requiredItemTypes.set(itemType, new Set());
+  }
+  const requiredItems = requiredItemTypes.get(itemType);
+  if (requiredItems.has(hash)) return;
+  requiredItems.add(hash);
+  // Persist the exact snapshot we hashed, even if the caller reuses the descriptor.
+  return Promise.all([scheduleIndexWrite(), storeInstance(itemType, hash, jsonArgs)]);
+}
+
 async function storeRequiredItems() {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -280,16 +291,7 @@ function patchWebgpuAdapter(fakeAsync) {
 
       if (!precaching) {
         console.log(`[GPU Cache] no cached ${itemType} for ${hash}`);
-        if (!requiredItemTypes.has(itemType)) {
-          requiredItemTypes.set(itemType, new Set());
-        }
-        const requiredItems = requiredItemTypes.get(itemType);
-        if (!requiredItems.has(hash)) {
-          requiredItems.add(hash);
-          scheduleIndexWrite();
-          // Persist the exact snapshot we hashed, even if the caller reuses the descriptor.
-          storeInstance(itemType, hash, jsonArgs);
-        }
+        persistItem(itemType, hash, jsonArgs);
       }
       return item;
     }
@@ -355,15 +357,7 @@ function patchWebgpuAdapter(fakeAsync) {
           gpuSessionState[itemType].set(hash, item);
           globalThis.pendingAsyncPipelineCount--;
 
-          if (!requiredItemTypes.has(itemType)) {
-            requiredItemTypes.set(itemType, new Set());
-          }
-          const requiredItems = requiredItemTypes.get(itemType);
-          if (!requiredItems.has(hash)) {
-            requiredItems.add(hash);
-            await scheduleIndexWrite();
-            await storeInstance(itemType, hash, jsonArgs);
-          }
+          await persistItem(itemType, hash, jsonArgs);
 
           if (globalThis.pendingAsyncPipelineCount === 0) {
             while (globalThis.wgpuResolveIdle.length > 0) {

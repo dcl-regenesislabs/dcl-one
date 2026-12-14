@@ -6,6 +6,7 @@ import { useId, type ComponentType, type MouseEvent, type ReactNode } from 'reac
 import { Button } from '../../components/Button/Button'
 import { Dropdown } from '../../components/Dropdown/Dropdown'
 import { EmptyState } from '../../components/EmptyState/EmptyState'
+import { Skeleton } from '../../components/Skeleton/Skeleton'
 import { Pager } from '../../components/Pager/Pager'
 import { ProfilePic } from '../../components/ProfilePic/ProfilePic'
 import type { ShopCardLinkProps } from '../../components/ShopCard/ShopCard'
@@ -20,6 +21,7 @@ import { shortAddress } from '../../../shop/model/address'
 import type { ManaWei } from '../../../shop/model/money'
 import { ShopCatalogueManaAmount } from './ShopCataloguePrice'
 import { ShopManaMark } from './ShopManaMark'
+import { useCurrencyTipsOn } from '../../components/CurrencyTip/CurrencyTip'
 import styles from './ShopItemActivity.module.css'
 
 /** Rows a page, in every tab and in the latest sales. */
@@ -84,18 +86,20 @@ export function ShopActivityFooter({
   onPage,
   label,
   previousLabel = pdpText('activity.previous'),
-  nextLabel = pdpText('activity.next')
-}: Paging & { label: string; previousLabel?: string; nextLabel?: string }) {
-  const count = Math.max(1, Math.ceil(total / SHOP_ACTIVITY_PAGE))
+  nextLabel = pdpText('activity.next'),
+  pageSize = SHOP_ACTIVITY_PAGE
+}: Paging & { label: string; previousLabel?: string; nextLabel?: string; pageSize?: number }) {
+  const count = Math.max(1, Math.ceil(total / pageSize))
   const phone = useMediaQuery(PHONE)
-  const from = total === 0 ? 0 : page * SHOP_ACTIVITY_PAGE + 1
-  const to = Math.min(total, (page + 1) * SHOP_ACTIVITY_PAGE)
+  const from = total === 0 ? 0 : page * pageSize + 1
+  const to = Math.min(total, (page + 1) * pageSize)
   return (
     <div className={styles.footer}>
       <p className={styles.summary}>{pdpText('activity.showing', { from, to, total })}</p>
       {count > 1 ? (
         <Pager
           variant="catalogue"
+          placement="footer"
           layout={phone ? 'counter' : undefined}
           previousLabel={previousLabel}
           nextLabel={nextLabel}
@@ -121,21 +125,29 @@ function UserCell({ address, profiles, Link, accountHref }: Routing & { address:
   )
 }
 
-/** A MANA figure, or "MANA only" for a listing the feed has no figure for (it is priced when it is bought). */
+/**
+ * A MANA figure, or "MANA only" for a listing the feed has no figure for (it is priced when it is bought). `cell` is
+ * Figma's table-cell price: the 20px mark beside the `sm` figure.
+ */
 function ManaPrice({
   mana,
   network,
-  size
+  size,
+  cell = false
 }: {
   mana: ManaWei | null
   network: ShopActivityNetwork
   size: 'sm' | 'md'
+  cell?: boolean
 }) {
-  if (mana) return <ShopCatalogueManaAmount wei={mana} network={network} size={size} />
+  // Under the tips the mark names its MANA on hover, and the note moves to the text (as ShopCataloguePrice's).
+  const tips = useCurrencyTipsOn()
+  if (mana) return <ShopCatalogueManaAmount wei={mana} network={network} size={size} markSize={cell ? 'lg' : undefined} />
+  const note = t('assetCard.manaPriceOnPage')
   return (
-    <span className="shop-price" data-kind="mana-at-checkout" title={t('assetCard.manaPriceOnPage')}>
-      <ShopManaMark size={14} network={network} />
-      <span>{t('assetCard.manaOnly')}</span>
+    <span className="shop-price" data-kind="mana-at-checkout" title={tips ? undefined : note}>
+      <ShopManaMark size={cell ? 20 : 14} network={network} />
+      <span title={tips ? note : undefined}>{t('assetCard.manaOnly')}</span>
     </span>
   )
 }
@@ -166,19 +178,25 @@ function SortDropdown<T extends string>({
 
 /** One tab's content: the sort over it (the bar's on desktop), the column titles, the rows and the footer. */
 function Panel({
+  label,
   sort,
   header,
   action = false,
   chevron = false,
+  loading = false,
   empty,
   notice,
   footer,
   children
 }: {
+  /** The table's name for assistive technology: the tab's. */
+  label: string
   sort: ReactNode
   header: string[] | null
   action?: boolean
   chevron?: boolean
+  /** Its reads haven't answered: placeholder rows, no summary (never "Showing 0-0 of 0"). */
+  loading?: boolean
   empty: ReactNode
   /** Above the rows: a read that failed while others answered. */
   notice?: ReactNode
@@ -190,22 +208,35 @@ function Panel({
       <div className={styles.sortSlot}>{sort}</div>
       {empty ?? (
         <>
-          {header ? (
-            <div
-              className={styles.header}
-              aria-hidden="true"
-              data-action={action || undefined}
-              data-chevron={chevron || undefined}
-            >
-              {header.map((h) => (
-                <span key={h}>{h}</span>
-              ))}
-              {action || chevron ? <span /> : null}
-            </div>
-          ) : null}
           {notice}
-          <ul className={styles.rows}>{children}</ul>
-          {footer}
+          {/* A table to assistive technology (each value read with its column), laid out as the grid. */}
+          <div className={styles.table} role="table" aria-label={label} aria-busy={loading || undefined}>
+            {header ? (
+              <div
+                className={styles.header}
+                role="row"
+                data-action={action || undefined}
+                data-chevron={chevron || undefined}
+              >
+                {header.map((h) => (
+                  <span key={h} role="columnheader">
+                    {h}
+                  </span>
+                ))}
+                {action || chevron ? <span aria-hidden="true" /> : null}
+              </div>
+            ) : null}
+            <ul className={styles.rows} role="rowgroup">
+              {loading
+                ? Array.from({ length: SHOP_ACTIVITY_PAGE }, (_, i) => (
+                    <li key={i} className={styles.row} aria-hidden="true" data-testid="activity-placeholder">
+                      <Skeleton tone="neutral" className={styles.placeholder} />
+                    </li>
+                  ))
+                : children}
+            </ul>
+          </div>
+          {loading ? null : footer}
         </>
       )}
     </>
@@ -223,9 +254,17 @@ function follow(href: string, onNavigate?: (href: string) => void) {
 }
 
 /** A panel's read failed and nothing is shown yet: say so, with a retry, where the empty state would be. */
-function ActivityFailed({ onRetry, message = t('history.loadError') }: { onRetry(): void; message?: string }) {
+function ActivityFailed({
+  onRetry,
+  message = t('history.loadError'),
+  testId = 'activity-error'
+}: {
+  onRetry(): void
+  message?: string
+  testId?: string
+}) {
   return (
-    <p className={styles.failed} role="alert" data-testid="activity-error">
+    <p className={styles.failed} role="alert" data-testid={testId}>
       {message}{' '}
       <button type="button" className={styles.retry} onClick={onRetry}>
         {t('loadMore.retry')}
@@ -235,7 +274,8 @@ function ActivityFailed({ onRetry, message = t('history.loadError') }: { onRetry
 }
 
 /** A panel's failed read: its retry, or null while the read stands. */
-type ActivityFailure = { failed?: { onRetry(): void } | null }
+/** A read that failed, its retry, and (Listings) what the notice over the rows says when some still show. */
+type ActivityFailure = { failed?: { onRetry(): void; message?: string } | null }
 
 /**
  * Listings: seller, issue number, price and expiry; BUY on another's listing, a link to the visitor's own. `loaded`
@@ -269,6 +309,8 @@ export function ShopActivityListings({
   const phone = useMediaQuery(PHONE)
   return (
     <Panel
+      label={pdpText('activity.listings')}
+      loading={!loaded && !failed && rows.length === 0}
       sort={
         <SortDropdown
           label={pdpText('activity.sortListings')}
@@ -295,7 +337,10 @@ export function ShopActivityListings({
       // may hold the cheapest copy).
       notice={
         failed && rows.length > 0 ? (
-          <ActivityFailed onRetry={failed.onRetry} message={pdpText('activity.someListingsMissing')} />
+          <ActivityFailed
+            onRetry={failed.onRetry}
+            message={failed.message ?? pdpText('activity.someListingsMissing')}
+          />
         ) : null
       }
       footer={
@@ -303,20 +348,20 @@ export function ShopActivityListings({
       }
     >
       {rows.map((r) => (
-        <li key={r.key} className={styles.row} data-testid="activity-listing">
-          <span className={styles.cell}>
+        <li key={r.key} className={styles.row} data-testid="activity-listing" role="row">
+          <span role="cell" className={styles.cell}>
             {r.seller ? (
               <UserCell address={r.seller} profiles={profiles} Link={Link} accountHref={accountHref} />
             ) : (
               '—'
             )}
           </span>
-          <span className={`${styles.cell} ${styles.desktopOnly}`}>{issueText(r.issuedId)}</span>
-          <span className={`${styles.cell} ${styles.desktopOnly} ${styles.priceCell}`}>
-            <ManaPrice mana={r.mana} network={network} size="sm" />
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>{issueText(r.issuedId)}</span>
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>
+            <ManaPrice mana={r.mana} network={network} size="sm" cell />
           </span>
-          <span className={`${styles.cell} ${styles.desktopOnly}`}>{r.expires}</span>
-          <span className={styles.action}>
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>{r.expires}</span>
+          <span role="cell" className={styles.action}>
             <span className={`${styles.price} ${styles.mobileOnly}`}>
               <ManaPrice mana={r.mana} network={network} size="md" />
             </span>
@@ -342,7 +387,7 @@ export function ShopActivityListings({
               </Button>
             )}
           </span>
-          <span className={`${styles.meta} ${styles.mobileOnly}`}>
+          <span role="cell" className={`${styles.meta} ${styles.mobileOnly}`}>
             {issueText(r.issuedId)} · {r.expires}
           </span>
         </li>
@@ -374,6 +419,8 @@ export function ShopActivityOwners({
   }) {
   return (
     <Panel
+      label={pdpText('activity.owners')}
+      loading={!loaded && !failed && rows.length === 0}
       sort={
         <SortDropdown
           label={pdpText('activity.sortOwners')}
@@ -398,12 +445,12 @@ export function ShopActivityOwners({
       }
     >
       {rows.map((o) => (
-        <li key={o.key} className={styles.row} data-kind="owner" data-testid="activity-owner">
-          <span className={styles.cell}>
+        <li key={o.key} className={styles.row} data-kind="owner" data-testid="activity-owner" role="row">
+          <span role="cell" className={styles.cell}>
             <UserCell address={o.owner} profiles={profiles} Link={Link} accountHref={accountHref} />
           </span>
-          <span className={`${styles.cell} ${styles.desktopOnly}`}>{issueText(o.issuedId)}</span>
-          <span className={styles.action}>
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>{issueText(o.issuedId)}</span>
+          <span role="cell" className={styles.action}>
             <span className={styles.issue}>{issueText(o.issuedId)}</span>
             <Link
               className={styles.chevron}
@@ -446,8 +493,11 @@ export function ShopActivityOffers({
     bidHref: string
     onNavigate?(href: string): void
   }) {
+  const offersLoading = !loaded && !failed && rows.length === 0
   return (
     <Panel
+      label={pdpText('activity.offers')}
+      loading={offersLoading}
       sort={
         <SortDropdown
           label={pdpText('activity.sortOffers')}
@@ -457,7 +507,7 @@ export function ShopActivityOffers({
         />
       }
       header={
-        total
+        total || offersLoading
           ? [pdpText('activity.bidder'), pdpText('activity.price'), pdpText('activity.expires')]
           : null
       }
@@ -495,18 +545,18 @@ export function ShopActivityOffers({
       }
     >
       {rows.map((b) => (
-        <li key={b.key} className={styles.row} data-kind="offer" data-testid="activity-offer">
-          <span className={styles.cell}>
+        <li key={b.key} className={styles.row} data-kind="offer" data-testid="activity-offer" role="row">
+          <span role="cell" className={styles.cell}>
             <UserCell address={b.bidder} profiles={profiles} Link={Link} accountHref={accountHref} />
           </span>
-          <span className={`${styles.cell} ${styles.desktopOnly} ${styles.priceCell}`}>
-            {b.mana ? <ShopCatalogueManaAmount wei={b.mana} network={network} size="sm" /> : '—'}
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>
+            {b.mana ? <ShopCatalogueManaAmount wei={b.mana} network={network} size="sm" markSize="lg" /> : '—'}
           </span>
-          <span className={`${styles.cell} ${styles.desktopOnly}`}>{b.expires}</span>
-          <span className={`${styles.action} ${styles.mobileOnly}`}>
+          <span role="cell" className={`${styles.cell} ${styles.desktopOnly}`}>{b.expires}</span>
+          <span role="cell" className={`${styles.action} ${styles.mobileOnly}`}>
             {b.mana ? <ShopCatalogueManaAmount wei={b.mana} network={network} size="md" /> : '—'}
           </span>
-          <span className={`${styles.meta} ${styles.mobileOnly}`}>{b.expires}</span>
+          <span role="cell" className={`${styles.meta} ${styles.mobileOnly}`}>{b.expires}</span>
         </li>
       ))}
     </Panel>
@@ -517,17 +567,20 @@ const TABS: ShopActivityTab[] = ['listings', 'owners', 'offers']
 
 /**
  * Figma pdp-activity: the Listings, Owners and Offers tabs over the open tab's panel (`children`). `id` names the block
- * for a page that scrolls to it; the tabs and the panel take ids of their own, unique to each block.
+ * for a page that scrolls to it; the tabs and the panel take ids of their own, unique to each block. `tabs` narrows the
+ * tabs drawn (a visitor who can't trade sees Owners alone).
  */
 export function ShopItemActivity({
   id,
   tab,
   onTab,
+  tabs = TABS,
   children
 }: {
   id?: string
   tab: ShopActivityTab
   onTab(tab: ShopActivityTab): void
+  tabs?: readonly ShopActivityTab[]
   children: ReactNode
 }) {
   const base = useId()
@@ -542,11 +595,11 @@ export function ShopItemActivity({
       aria-label={pdpText('activity.label')}
     >
       <div className={styles.topBar}>
-        <TabsBar label={pdpText('activity.label')} variant="compact" className={styles.tabs}>
-          {TABS.map((each) => (
+        <TabsBar label={pdpText('activity.label')} variant="plain">
+          {tabs.map((each) => (
             <Tabs
               key={each}
-              variant="underline"
+              variant="plain"
               label={pdpText(`activity.${each}`)}
               id={tabId(each)}
               aria-controls={panelId}
@@ -623,8 +676,8 @@ export function ShopLatestSales({
               <span className={`${styles.cell} ${styles.desktopOnly}`} role="cell">
                 {s.when}
               </span>
-              <span className={`${styles.cell} ${styles.desktopOnly} ${styles.priceCell}`} role="cell">
-                <ShopCatalogueManaAmount wei={s.mana} network={s.network} size="sm" />
+              <span className={`${styles.cell} ${styles.desktopOnly}`} role="cell">
+                <ShopCatalogueManaAmount wei={s.mana} network={s.network} size="sm" markSize="lg" />
               </span>
               <span className={`${styles.action} ${styles.mobileOnly}`} role="cell">
                 <ShopCatalogueManaAmount wei={s.mana} network={s.network} size="md" />
@@ -636,14 +689,7 @@ export function ShopLatestSales({
           ))}
         </ul>
       </div>
-      {failed && rows.length === 0 ? (
-        <p className={styles.failed} role="alert" data-testid="history-error">
-          {t('history.loadError')}{' '}
-          <button type="button" className={styles.retry} onClick={failed.onRetry}>
-            {t('loadMore.retry')}
-          </button>
-        </p>
-      ) : null}
+      {failed && rows.length === 0 ? <ActivityFailed onRetry={failed.onRetry} testId="history-error" /> : null}
       <ShopActivityFooter
         page={page}
         total={total}

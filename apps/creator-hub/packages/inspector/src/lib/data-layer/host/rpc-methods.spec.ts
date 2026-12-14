@@ -214,4 +214,93 @@ describe('Init RPC Methods', () => {
       expect(await mocked.fs.existFile('assets/Batch/sub/b.glb')).toBe(true);
     });
   });
+
+  describe('createCustomAsset', () => {
+    const composite = Buffer.from(JSON.stringify({ version: 1, components: [] }));
+    const request = (resources: string[]) => ({ name: 'Tree', composite, resources });
+
+    const customItemWrites = (writeFile: { mock: { calls: [string, ...unknown[]][] } }) =>
+      writeFile.mock.calls.map(([path]) => path).filter(path => path.startsWith('custom/'));
+
+    async function setup() {
+      const mocked = await mockedRpcInit();
+      await mocked.fs.writeFile('assets/models/tree.glb', Buffer.from([1]));
+      await mocked.fs.writeFile('assets/models/textures/bark.png', Buffer.from([2]));
+      const methods = await initRpcMethods(mocked.fs, mocked.engine, mocked.addEngineListener);
+      return { ...mocked, methods };
+    }
+
+    describe('when every resource path is relative', () => {
+      it('should copy each resource into the item folder and write its data and composite', async () => {
+        const { fs, methods } = await setup();
+
+        await methods.createCustomAsset(
+          request(['assets/models/tree.glb', 'assets/models/textures/bark.png']),
+        );
+
+        expect(await fs.existFile('custom/tree/tree.glb')).toBe(true);
+        expect(await fs.existFile('custom/tree/textures/bark.png')).toBe(true);
+        expect(await fs.existFile('custom/tree/composite.json')).toBe(true);
+        expect(await fs.existFile('custom/tree/data.json')).toBe(true);
+      });
+    });
+
+    describe('when a resource path is unsafe', () => {
+      it.each([
+        ['an encoded-backslash traversal, decoded', 'custom/foo/..\\other_item\\tex.png'],
+        ['a backslash path', 'assets\\models\\textures\\bark.png'],
+        ['an absolute path', '/assets/models/textures/bark.png'],
+        ['a drive-letter path', 'C:/assets/models/textures/bark.png'],
+        ['a ".." segment', 'assets/models/../../custom/other_item/bark.png'],
+      ])('should refuse %s and write nothing', async (_case, unsafePath) => {
+        const { fs, methods } = await setup();
+        const writeFile = vi.spyOn(fs, 'writeFile');
+        const readFile = vi.spyOn(fs, 'readFile');
+
+        await expect(
+          methods.createCustomAsset(request(['assets/models/tree.glb', unsafePath])),
+        ).rejects.toThrow(`Invalid custom item resource path "${unsafePath}"`);
+
+        expect(readFile).not.toHaveBeenCalledWith('assets/models/tree.glb');
+        expect(customItemWrites(writeFile)).toEqual([]);
+      });
+    });
+
+    describe('when a resource cannot be read', () => {
+      it('should write nothing', async () => {
+        const { fs, methods } = await setup();
+        const writeFile = vi.spyOn(fs, 'writeFile');
+
+        await expect(
+          methods.createCustomAsset(
+            request(['assets/models/tree.glb', 'assets/models/textures/missing.png']),
+          ),
+        ).rejects.toThrow();
+
+        expect(customItemWrites(writeFile)).toEqual([]);
+      });
+    });
+
+    describe('when copying a resource fails', () => {
+      it('should remove the files it wrote and leave no item in the library', async () => {
+        const { fs, methods } = await setup();
+        const writeFile = fs.writeFile;
+        fs.writeFile = async (path, content) =>
+          path.endsWith('custom/tree/textures/bark.png')
+            ? Promise.reject(new Error('ENOSPC'))
+            : writeFile(path, content);
+
+        await expect(
+          methods.createCustomAsset(
+            request(['assets/models/tree.glb', 'assets/models/textures/bark.png']),
+          ),
+        ).rejects.toThrow('ENOSPC');
+
+        expect(await fs.existFile('custom/tree/tree.glb')).toBe(false);
+        expect(await fs.existFile('custom/tree/composite.json')).toBe(false);
+        expect(await fs.existFile('custom/tree/data.json')).toBe(false);
+        expect((await methods.getCustomAssets({})).assets).toEqual([]);
+      });
+    });
+  });
 });

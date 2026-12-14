@@ -43,7 +43,7 @@ function renderCard({ events, role = 'member', session = sessionWith(events?.eve
   const card = (
     <CommunityModal
       community={community({ role })}
-      detail={{ kind: 'communityDetail', id: 'c1', members: [], places: [], photos: [] }}
+      detail={{ kind: 'communityDetail', id: 'c1', places: [] }}
       events={events}
       onJoin={vi.fn()}
       onRequestToJoin={vi.fn()}

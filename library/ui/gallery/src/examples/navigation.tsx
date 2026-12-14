@@ -1,6 +1,8 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Button,
+  Footer,
+  FooterChevron,
   GeneralAudio,
   GeneralExit,
   GeneralControls,
@@ -231,7 +233,7 @@ function stay(event: MouseEvent) {
   if ((event.target as Element).closest('a')) event.preventDefault()
 }
 
-function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'pill' }) {
+function TabsVariantDemo({ variant }: { variant: 'underline' | 'compact' | 'plain' | 'pill' }) {
   const [selected, setSelected] = useState('wearables')
   return (
     <TabsBar label={`${variant} tabs`} variant={variant}>
@@ -357,6 +359,55 @@ const routeItems = [
 ]
 
 export const navigationEntries: GalleryEntry[] = [
+  {
+    name: 'Footer',
+    group: 'Navigation',
+    summary:
+      'The web footer. Below 991px the link columns become an accordion with one section open at a time, so compare widths.',
+    components: ['Footer', 'FooterChevron'],
+    examples: [
+      {
+        id: 'default',
+        title: 'Columns, social links, legal links and the slots',
+        render: () => (
+          <Footer
+            logo={<strong style={{ color: 'white', fontSize: 32 }}>Decentraland</strong>}
+            newsletter={<p style={{ color: 'white' }}>Newsletter slot</p>}
+            columns={[
+              {
+                id: 'start',
+                title: 'Getting started',
+                links: [
+                  { label: 'Download', href: '#download' },
+                  { label: 'Contact support', href: '#help' }
+                ]
+              },
+              {
+                id: 'resources',
+                title: 'Resources',
+                links: [
+                  { label: 'Blog', href: '#blog' },
+                  { label: 'Docs', href: 'https://docs.decentraland.org' }
+                ]
+              }
+            ]}
+            menuLabel="Menu"
+            connectLabel="Connect"
+            legal={[
+              { label: 'Privacy Policy', href: '#privacy' },
+              { label: 'Terms of Use', href: '#terms' }
+            ]}
+            language={
+              <span style={{ color: 'white' }}>
+                English <FooterChevron />
+              </span>
+            }
+            copyright="© 2026 Decentraland"
+          />
+        )
+      }
+    ]
+  },
   {
     name: 'NavBar',
     group: 'Navigation',
@@ -499,11 +550,11 @@ export const navigationEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'variants',
-        title: 'Underline, compact and pill',
+        title: 'Underline, compact, plain and pill',
         note: 'Click or use the arrow keys to select a tab.',
         render: () => (
           <div className={layout.stack}>
-            {(['underline', 'compact', 'pill'] as const).map((variant) => (
+            {(['underline', 'compact', 'plain', 'pill'] as const).map((variant) => (
               <TabsVariantDemo key={variant} variant={variant} />
             ))}
           </div>
@@ -684,6 +735,10 @@ export const navigationEntries: GalleryEntry[] = [
               { kind: 'header', name: 'Aria', tag: '#a3f1', address: '0x1234567890abcdef1234' },
               { kind: 'separator' },
               { label: 'View profile' },
+              {
+                label: 'Make owner',
+                disabledReason: 'Ownership can only be transferred to users who own a NAME.'
+              },
               { kind: 'toggle', label: 'Mute', checked: true },
               { kind: 'title', label: 'Sort by' },
               { kind: 'option', label: 'Newest', checked: true },
@@ -872,14 +927,17 @@ export const navigationEntries: GalleryEntry[] = [
       },
       {
         id: 'carrousel',
-        title: "Figma's pagination-carrousel: dots, then controls",
-        note: 'With dots, a NavArrow sits over each edge of the cards from 768px up and hides at its end. With controls, the NavArrows sit beside the dots in one pill and turn disabled at their ends. Both page as many cards as fit.',
+        title: "Figma's pagination-carrousel: dots, controls, then reveal",
+        note: 'With dots, a NavArrow sits over each edge of the cards from 768px up and hides at its end. With controls, the NavArrows sit beside the dots in one pill and turn disabled at their ends. Reveal, the in-world Shop’s, draws the dots alone and turns them into the controls while the row is hovered or holds focus, and always on a screen with no hover. All page as many cards as fit.',
         render: () => (
           <div className={`${layout.railRoom} ${layout.rows}`}>
             <PagedRail pagination="dots" perPage="fit" gap={8}>
               {railCards(8)}
             </PagedRail>
             <PagedRail pagination="controls" perPage="fit" gap={8}>
+              {railCards(8)}
+            </PagedRail>
+            <PagedRail pagination="reveal" perPage="fit" gap={8}>
               {railCards(8)}
             </PagedRail>
           </div>

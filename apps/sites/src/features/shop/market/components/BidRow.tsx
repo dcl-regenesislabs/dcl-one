@@ -8,16 +8,23 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 
 import { Button } from "@dcl/one-ui";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
+import { marketplaceSession, relayedBid } from "@shop/market/access-rule";
 import { sameAddress } from "@shop/model/address";
 import { shopPath } from "@shop/route-pages";
 import type { Bid } from "@shop/market/lib/api";
-import { bidPrice, cancelBid, isBidExpired } from "../purchase/bids";
+import { bidPrice, cancelBid, isBidExpired, isBidTrade } from "../purchase/bids";
 import { archiveBid, unarchiveBid } from "../store/archivedBids";
 import { formatDate, ManaAmount, manaNetworkOf, shortAddr, useShopProvider, useWrite, WriteStatus } from "./kit";
 
 export default function BidRow({ bid, viewer, archived = false }: { bid: Bid; viewer: string; archived?: boolean }) {
   const qc = useQueryClient();
-  const provider = useShopProvider();
+  const wallet = useShopWallet();
+  // The session itself (marketplaceSession), not the rollout's answer: a web3 bidder still resolving keeps its wallet.
+  const web3 = marketplaceSession(wallet.session, wallet.host?.web3Usable !== false).kind === "web3";
+  // A web2 bidder placed an off-chain Polygon bid with the in-app signer, and cancels it with it, through the relay only.
+  const relayed = !web3 && relayedBid(bid) && isBidTrade(bid);
+  const provider = useShopProvider({ managed: relayed });
   const write = useWrite();
   const mine = sameAddress(bid.bidder, viewer);
   const price = bidPrice(bid);
@@ -45,7 +52,7 @@ export default function BidRow({ bid, viewer, archived = false }: { bid: Bid; vi
             disabled={!provider || write.busy || write.state.kind === "done"}
             onClick={() =>
               void write.run("Cancelling your bid…", "Bid cancelled.", async (_progress, review) => {
-                const hash = await cancelBid({ provider: provider!, review, bid });
+                const hash = await cancelBid({ provider: provider!, review, bid, mode: relayed ? "gasless-only" : undefined });
                 await qc.invalidateQueries({ queryKey: ["bids-by-address"] });
                 return hash;
               })
@@ -55,7 +62,8 @@ export default function BidRow({ bid, viewer, archived = false }: { bid: Bid; vi
           </Button>
         ) : (
           <>
-            {bid.tokenId && !expired ? (
+            {/* Reviewing (and accepting) a bid received is the owner's, a web3 wallet's, until selling opens to web2. */}
+            {bid.tokenId && !expired && web3 ? (
               <Link className="mk-link" to={shopPath("tokenBids", { contractAddress: bid.contractAddress, tokenId: bid.tokenId })}>
                 Review
               </Link>

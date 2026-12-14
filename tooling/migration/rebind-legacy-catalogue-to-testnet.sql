@@ -10,7 +10,10 @@ BEGIN
         RAISE EXCEPTION 'missing Sepolia LAND cursor for the testnet rebind';
     END IF;
     LOCK TABLE shop.worker_progress, shop.chain_cursor, shop.mirror_state,
-               shop.collections, shop.items IN SHARE ROW EXCLUSIVE MODE;
+               shop.collection_projection, shop.collections, shop.items IN SHARE ROW EXCLUSIVE MODE;
+    IF EXISTS (SELECT 1 FROM shop.collection_projection WHERE owned_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'the collections index owns catalogue rows, hand back ownership before rebinding legacy mirrors';
+    END IF;
     IF EXISTS (SELECT 1 FROM shop.worker_progress WHERE worker='nft_catalogue_pair' AND scope=0)
        OR EXISTS (SELECT 1 FROM shop.chain_cursor WHERE indexer IN ('nft','sales'))
        OR EXISTS (SELECT 1 FROM shop.sale_event LIMIT 1)

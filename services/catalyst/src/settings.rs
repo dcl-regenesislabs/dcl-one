@@ -144,17 +144,23 @@ pub(crate) async fn warn_over_pg_budget(config: &Config, pool: &sqlx::PgPool, ow
 
 /// The job runner `serve` and `index` both build: leased in
 /// `JOB_LEASE_NAMESPACE` unless `JOB_LEASES_ENABLED=false`, standing fleet
-/// jobs down on an API replica (`FLEET_JOBS_ENABLED=false`). One builder
-/// keeps the two processes, which contend for the same leases, on the same
-/// lease settings.
-pub(crate) fn jobs_from_config(config: &Config, pool: &sqlx::PgPool) -> anyhow::Result<jobs::Jobs> {
+/// jobs down unless `fleet_jobs`. `serve` passes
+/// [`catalyst_config::NodeConfig::runs_fleet_jobs`]; `index`, which has no
+/// standby role and makes none of `serve`'s standby checks, passes
+/// `FLEET_JOBS_ENABLED` alone. One builder keeps the two processes, which
+/// contend for the same leases, on the same lease settings.
+pub(crate) fn jobs_from_config(
+    config: &Config,
+    pool: &sqlx::PgPool,
+    fleet_jobs: bool,
+) -> anyhow::Result<jobs::Jobs> {
     let jobs = if config.node.job_leases_enabled {
         jobs::Jobs::with_leases(pool.clone(), lease_settings(config)?)
     } else {
         jobs::Jobs::new()
     };
     Ok(jobs
-        .with_fleet_jobs(config.node.fleet_jobs_enabled)
+        .with_fleet_jobs(fleet_jobs)
         .with_first_pass_now(config.node.jobs_first_pass_now))
 }
 

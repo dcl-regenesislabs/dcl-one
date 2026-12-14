@@ -1041,6 +1041,42 @@ mod tests {
         assert_eq!(counts().await.unwrap(), (1, 1));
     }
 
+    /// A rebuild over rows it wrote before, unchanged, keeps the v1 royalty
+    /// catalogue: every row it writes is stamped inside the window the
+    /// publication keeps, so no royalty row of an unchanged item goes.
+    #[tokio::test]
+    async fn a_second_rebuild_keeps_the_v1_royalty_rows() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let upto = 26_499_473;
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Ethereum, &walked())
+            .await
+            .unwrap();
+        drop(conn);
+        let royalty = || async {
+            sqlx::query_as::<_, (String, String, String)>(
+                "SELECT urn, contract_address, creator FROM shop.v1_royalty_item \
+                 UNION ALL SELECT urn, contract_address, creator FROM shop.v1_royalty_collection \
+                 ORDER BY 1",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        assert!(project(&pool, upto).await.rebuilt);
+        let first = royalty().await;
+        assert_eq!(first.len(), 11);
+        let mut conn = pool.acquire().await.unwrap();
+        super::super::collections_projection::invalidate(&mut conn, ChainNet::Ethereum)
+            .await
+            .unwrap();
+        drop(conn);
+        assert!(project(&pool, upto).await.rebuilt);
+        assert_eq!(royalty().await, first);
+    }
+
     /// A walk rebuilds the rows at each publication until one that rebuilt
     /// them has committed (`published`, after the commit), whatever was
     /// walked: a change to the fold or to the vendored data reaches them

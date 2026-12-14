@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { CarrouselControls } from '../../../components/PagedRail/PagedRail'
+import { PaginationDots } from '../../../components/PaginationDots/PaginationDots'
 import { GeneralLeftArrow, GeneralRightArrow } from '../../../foundations/icons'
 import styles from './Carousel.module.css'
 
@@ -28,6 +29,7 @@ type CarouselProps<T> = {
   labels: CarouselLabels
   className?: string
   slideClassName?: string
+  pagination?: 'pill' | 'dots'
   /** Source's weekly carousel uses 4000ms; video clips stay manual. */
   autoplayDelay?: number
 }
@@ -44,6 +46,7 @@ function Carousel<T>({
   labels,
   className,
   slideClassName,
+  pagination = 'pill',
   autoplayDelay = 0
 }: CarouselProps<T>) {
   const total = items.length
@@ -170,14 +173,13 @@ function Carousel<T>({
     setDragOffset(0)
   }
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (
-      event.button !== 0 ||
-      (event.target instanceof Element &&
-        event.target.closest(
-          'button, input, select, textarea, [role="button"], [contenteditable="true"]'
-        ))
-    )
-      return
+    if (event.button !== 0) return
+    const control =
+      event.target instanceof Element &&
+      event.target.closest(
+        'button, input, select, textarea, [role="button"], [contenteditable="true"]'
+      )
+    if (control && !control.hasAttribute('data-carousel-swipe')) return
     drag.current = { x: event.clientX, y: event.clientY }
     dragged.current = false
     if (animated) settle()
@@ -244,7 +246,9 @@ function Carousel<T>({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={cancelDrag}
-      onLostPointerCapture={() => {
+      onLostPointerCapture={(event) => {
+        // Losing capture while the primary mouse button is down can precede another move or up.
+        if (event.pointerType === 'mouse' && (event.buttons & 1) !== 0) return
         if (drag.current) cancelDrag()
       }}
       onDragStart={(event) => event.preventDefault()}
@@ -308,8 +312,7 @@ function Carousel<T>({
       </div>
       {total > 1 ? (
         <>
-          {/* Source's hover arrows, from 991px up, for the pointer alone: the pill below holds the same actions for
-              the keyboard and assistive technology. */}
+          {/* The desktop hover arrows are pointer shortcuts. The controls below provide keyboard navigation. */}
           <div className={`${styles.arrow} ${styles.arrowStart}`} aria-hidden="true">
             <Button
               size="lg"
@@ -334,19 +337,27 @@ function Carousel<T>({
               <GeneralRightArrow size={24} aria-hidden="true" />
             </Button>
           </div>
-          {/* Figma's pagination-carrousel pill pages the slides at every width. Its arrows stay on: the carousel
-              wraps around. */}
           <div className={styles.dots}>
-            <CarrouselControls
-              count={total}
-              current={current}
-              onSelect={go}
-              pageLabel={labels.goTo}
-              previousLabel={labels.previous}
-              nextLabel={labels.next}
-              onPrevious={() => move(-1)}
-              onNext={() => move(1)}
-            />
+            {pagination === 'dots' ? (
+              <PaginationDots
+                count={total}
+                current={current}
+                onSelect={go}
+                pageLabel={labels.goTo}
+                spacing="minimum-target"
+              />
+            ) : (
+              <CarrouselControls
+                count={total}
+                current={current}
+                onSelect={go}
+                pageLabel={labels.goTo}
+                previousLabel={labels.previous}
+                nextLabel={labels.next}
+                onPrevious={() => move(-1)}
+                onNext={() => move(1)}
+              />
+            )}
           </div>
         </>
       ) : null}

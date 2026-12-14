@@ -35,6 +35,8 @@ const en = {
     pause: "Pause",
     mute: "Mute",
     unmute: "Unmute",
+    seek: "Seek video",
+    loading: "Loading video",
   },
   slides: {
     previous: "Previous slide",
@@ -87,6 +89,8 @@ export const homeCopy = {
       pause: "Pausar",
       mute: "Silenciar",
       unmute: "Activar sonido",
+      seek: "Buscar en el video",
+      loading: "Cargando video",
     },
     slides: {
       previous: "Diapositiva anterior",
@@ -96,7 +100,7 @@ export const homeCopy = {
     },
     download: {
       forPlatform: "DOWNLOAD FOR",
-      onStore: "DOWNLOAD ON",
+      onStore: "DESCARGÁ EN",
       total: "Descargas totales: {downloads}",
     },
   },
@@ -134,6 +138,8 @@ export const homeCopy = {
       pause: "Mettre en pause",
       mute: "Couper le son",
       unmute: "Activer le son",
+      seek: "Parcourir la vidéo",
+      loading: "Chargement de la vidéo",
     },
     slides: {
       previous: "Diapositive précédente",
@@ -143,7 +149,7 @@ export const homeCopy = {
     },
     download: {
       forPlatform: "DOWNLOAD FOR",
-      onStore: "DOWNLOAD ON",
+      onStore: "TÉLÉCHARGER SUR",
       total: "Téléchargements totaux : {downloads}",
     },
   },
@@ -181,6 +187,8 @@ export const homeCopy = {
       pause: "暂停",
       mute: "静音",
       unmute: "取消静音",
+      seek: "调整视频进度",
+      loading: "正在加载视频",
     },
     slides: {
       previous: "上一张",
@@ -190,7 +198,7 @@ export const homeCopy = {
     },
     download: {
       forPlatform: "DOWNLOAD FOR",
-      onStore: "DOWNLOAD ON",
+      onStore: "下载平台：",
       total: "总下载量：{downloads}",
     },
   },
@@ -228,6 +236,8 @@ export const homeCopy = {
       pause: "일시정지",
       mute: "음소거",
       unmute: "음소거 해제",
+      seek: "동영상 탐색",
+      loading: "동영상 로딩 중",
     },
     slides: {
       previous: "이전 슬라이드",
@@ -237,7 +247,7 @@ export const homeCopy = {
     },
     download: {
       forPlatform: "DOWNLOAD FOR",
-      onStore: "DOWNLOAD ON",
+      onStore: "다운로드 스토어:",
       total: "총 다운로드: {downloads}",
     },
   },
@@ -275,6 +285,8 @@ export const homeCopy = {
       pause: "一時停止",
       mute: "ミュート",
       unmute: "ミュート解除",
+      seek: "動画の再生位置",
+      loading: "動画を読み込み中",
     },
     slides: {
       previous: "前のスライド",
@@ -284,7 +296,7 @@ export const homeCopy = {
     },
     download: {
       forPlatform: "DOWNLOAD FOR",
-      onStore: "DOWNLOAD ON",
+      onStore: "ダウンロード先：",
       total: "総ダウンロード数：{downloads}",
     },
   },

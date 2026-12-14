@@ -17,8 +17,22 @@ are external. Explorer images: pipeline.
 - Set the same `NATS_URL` on every API replica. A deployment running one brokerless `catalyst serve` must explicitly set `SERVE_STANDALONE=true` before starting the image. This setting accepts lowercase `true` or `false` and defaults to `false` when omitted.
 
 - Stop the old primary before starting its replacement. Once the new primary is running, an API replica can take over four cleanup jobs with `COMMS_CLEANUP_STANDBY=true`. All serving replicas are eligible for the separate SQL-only `comms-webhook-compaction` lease. It requires a session-affine PostgreSQL connection even on a plain API replica. With leases disabled, compaction runs locally on each replica. Disable the standby before rolling back the primary. See [standby requirements and rollout](../../docs/adr/2026-12-02-comms-cleanup-standby.md).
+- An API replica with `FLEET_JOBS_STANDBY=true` contends for every fleet job lease, so the jobs keep running while the primary is down. It serves no `/ws` and is not a second primary. Give it the primary's settings, key files and storage mounts, and run both on one build: stop the standby, replace the primary, start the standby. See [fleet-jobs standby](../../docs/adr/2026-12-11-fleet-jobs-standby.md).
+- `CONNECTOR_ROLE_LEASED=true` (default false) puts the primary's connector role under a job lease: a lost lease session closes every `/ws` socket until the primary has the lease again. It does not allow a second primary. See [the connector role under a lease](../../docs/adr/2026-12-11-connector-role-lease.md).
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
+- Translation has no built-in upstream under any posture. An operator sets
+  `TRANSLATE_BACKEND_URL` to a standalone translation engine's base address,
+  without `/translate`; an empty `TRANSLATE_BACKEND` selects HTTP when that URL is set.
+  `/autotranslate-server/translate` keeps its local cache and forwards uncached
+  text to that service's `/translate` endpoint. Translation stays disabled unless
+  an operator configures an engine. Isolated postures still restrict the engine
+  to a local service or this node's own host.
+  The upstream must be the standalone translation service or a LibreTranslate instance,
+  never this node's own hostname. Change the upstream before any DNS cutover that
+  points `autotranslate-server.decentraland.org` at this node, to avoid forwarding loops.
+  The service must be reachable over HTTPS. Explicit environment values override
+  posture defaults; set `TRANSLATE_BACKEND=disabled` to turn translation off (HTTP 503).
 - PostgreSQL connections from the `apis` image (the message router included) use TLS whenever the
   server offers it, without checking its certificate, and fail if that handshake fails. This
   default (`prefer`) only stops passive eavesdropping: an on-path attacker can refuse TLS.
@@ -272,6 +286,7 @@ holds at once:
 | --- | --- |
 | `catalyst serve`, primary (`FLEET_JOBS_ENABLED=true`) | `PG_POOL_SIZE` (60) + 4, plus the sync pool with `SYNC_ENABLED=true`: `SYNC_PG_POOL_SIZE`, or a third of `PG_POOL_SIZE` between 2 and 16 |
 | `catalyst serve`, API replica (`FLEET_JOBS_ENABLED=false`) | `PG_POOL_SIZE` + 4; it never holds the `sync` lease, so it opens no sync pool |
+| `catalyst serve`, fleet-jobs standby (`FLEET_JOBS_STANDBY=true`) | As the primary: it can hold the `sync` lease |
 | `catalyst index` | `PG_POOL_SIZE` + 4 |
 | `catalyst pulse` with a deployment audience | 2 |
 | `catalyst-message-router`, each replica | `MESSAGE_ROUTER_DB_MAX_CONNECTIONS` (4) |
@@ -784,6 +799,23 @@ Lease-loss detection cancels local source work; it does not synchronously retrac
 already delivered or fence statistics publication through SQL on every message.
 
 ### Notification email settings
+
+Set `PUBLIC_URL` to the externally reachable gateway origin before issuing notifications
+or sending mail. Without it, the node uses its bind address. Each API replica serves
+the [bundled PNGs](../../services/catalyst/social/src/notifications/assets/) even when social writes are disabled.
+
+| Images | Default base | Override |
+| --- | --- | --- |
+| Credits, referral and streaming icons | `PUBLIC_URL/notifications/assets` | `NOTIFICATIONS_CDN_URL` |
+| Credits grants and purchase receipts | `PUBLIC_URL/notifications/assets/email` | `SHOP_EMAIL_ASSETS_URL` |
+
+A blank override uses the default. A custom base must serve the corresponding files
+at the same relative paths, including `seasonal-banner.png` and `seasonal-icon.png`
+for seasonal grants. Keep previous bases reachable for already delivered mail.
+By default, notices store relative icon paths. Inbox reads and pending delivery
+resolve those paths and the three known legacy CDN icons against the current
+base without changing stored metadata. Explicit custom icon URLs and navigation
+links stay intact.
 
 - `NOTIFICATIONS_BROADCAST_HORIZON_DAYS` now defaults to 0: producer broadcasts are kept and listed forever, as upstream. Set it to 90 to keep the previous hide-and-prune behaviour.
 - Without `SENDGRID_API_KEY`, a sender, a template or `SENDGRID_API_URL`, notification emails stay pending (expiring after `NOTIFICATION_DELIVERY_MAX_AGE_SECS`) instead of ending skipped. `SENDGRID_EMAIL_FROM` and `SENDGRID_EMAIL_TEMPLATE_ID` are accepted as fallbacks.

@@ -6,7 +6,7 @@
 // features import them: that test watches the entry. Sections use local data only: no network,
 // wallet or engine call.
 
-import { BrowseControl, BrowseLoading, BrowsePanel, BrowseToolbar, Button, CharCounter, CodeInput, CountBadge, DateField, DclLogo, EmptyState, EquippedItemCard, FieldLabel, KeyCap, MaskIcon, MenuDivider, MenuList, MenuPanel, MenuRow, MenusCommunity, MenusDelete, MenusNotifications, MenusTranslate, Panel, Slider, Spinner, SubmitField, Switch } from '@dcl/one-ui'
+import { BrowseControl, BrowseLoading, BrowsePanel, BrowseToolbar, Button, CharCounter, CodeInput, CountBadge, DateField, DclLogo, EmptyState, EquippedItemCard, FieldLabel, GeneralExternalLink, KeyCap, MaskIcon, MenuDivider, MenuList, MenuPanel, MenuRow, MenusCommunity, MenusDelete, MenusNotifications, MenusTranslate, Panel, ShopCard, ShopCardPrice, Slider, Spinner, SubmitField, Switch } from '@dcl/one-ui'
 import { useId, useState, useSyncExternalStore } from 'react'
 import { getHudScale, subscribeHudScale } from '@explorer-core/lib/hudScale'
 import {
@@ -424,6 +424,7 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
         { kind: 'option', label: 'Mentions Only', checked: false },
         { kind: 'option', label: 'None', checked: false },
         { kind: 'separator' },
+        { label: 'Make Community Owner', disabledReason: 'Community ownership can only be transferred to users who own a NAME.' },
         { label: 'Delete Chat History', icon: <MenusDelete size={20} />, danger: true }
       ]}
     />
@@ -562,6 +563,44 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
         ))}
       </div>
     </>
+  ),
+
+  ShopCardTile: () => (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 150px)', gap: '28px 24px', paddingBottom: 115 }}>
+      <ShopCard
+        variant="tile"
+        name="On sale emote"
+        rarity="epic"
+        categoryIcon={<Icon name="emotes" size={15} />}
+        ribbon="On sale"
+        price={<ShopCardPrice kind="credits" coin amount="13" />}
+        headingLevel={3}
+        actions={
+          <>
+            <Button appearance="hud" size="card">
+              Buy
+            </Button>
+            <Button appearance="hud" variant="secondary" size="cardIcon" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener" aria-label="Open On sale emote on the web">
+              <GeneralExternalLink size={20} aria-hidden="true" />
+            </Button>
+          </>
+        }
+      />
+      <ShopCard
+        variant="tile"
+        name="Listed item"
+        rarity="legendary"
+        categoryIcon={<Icon name="emotes" size={15} />}
+        headingLevel={3}
+        actions={
+          <Button appearance="hud" variant="secondary" size="card" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener">
+            View
+            <GeneralExternalLink size={20} aria-hidden="true" />
+          </Button>
+        }
+      />
+      <ShopCard variant="tile" name="Base item" rarity="base" categoryIcon={<Icon name="emotes" size={15} />} headingLevel={3} />
+    </div>
   ),
 
   Toast: () => (

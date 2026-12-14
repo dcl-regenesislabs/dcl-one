@@ -12,7 +12,7 @@ use bevy::{
     ui::{CameraCursorPosition, RelativeCursorPosition, UiSystem},
 };
 use bevy_console::ConsoleCommand;
-use comms::global_crdt::ForeignPlayer;
+use comms::{global_crdt::ForeignPlayer, BlockedOrBanned};
 use console::{reply, DoAddConsoleCommand};
 use serde::Serialize;
 use system_bridge::{HoverAction, HoverEvent, ProximityEvent, SystemApi};
@@ -382,6 +382,9 @@ fn update_pointer_target(
     containing_scenes: ContainingScene,
     mut scenes: Query<(Entity, &mut RendererSceneContext, &mut SceneColliderData)>,
     mut avatar_colliders: ResMut<AvatarColliders>,
+    // Hidden by moderation (blocked either way, or banned from the scene): the pointer passes
+    // through them, while trigger areas still see their collider.
+    moderated: Query<(), With<BlockedOrBanned>>,
     mut world_target: ResMut<WorldPointerTarget>,
     mut pointer_ray: ResMut<PointerRay>,
     mut from_screen_center: ResMut<PointerRayFromScreenCenter>,
@@ -484,7 +487,8 @@ fn update_pointer_target(
 
     // the player's own avatar is no pointer target: it must not hide what is behind it
     let own_avatar = ColliderId::new(SceneEntityId::PLAYER, None, 0);
-    let maybe_nearest_avatar = avatar_colliders.collider_data.cast_ray_nearest(
+    let avatars = &mut *avatar_colliders;
+    let maybe_nearest_avatar = avatars.collider_data.cast_ray_nearest(
         ray.origin,
         ray.direction.into(),
         maybe_nearest_hit
@@ -494,7 +498,13 @@ fn update_pointer_target(
         u32::MAX,
         true,
         false,
-        Some(&own_avatar),
+        std::iter::once(&own_avatar).chain(
+            avatars
+                .lookup
+                .iter()
+                .filter(|(_, entity)| moderated.contains(**entity))
+                .map(|(id, _)| id),
+        ),
     );
 
     world_target.0 = None;
@@ -2802,6 +2812,42 @@ mod pointer_target_tests {
         let hit = world.resource::<WorldPointerTarget>().0.clone().unwrap();
         assert_eq!(hit.container, behind_the_notch);
         assert!((hit.camera_distance.0 - 21.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_pointer_passes_through_a_player_hidden_by_moderation() {
+        let (mut world, behind_the_notch) = notch_world();
+        // a remote player standing between the camera and the post
+        let player = world.spawn(BlockedOrBanned).id();
+        let id = ColliderId::new(
+            SceneEntityId {
+                id: 600,
+                generation: 0,
+            },
+            None,
+            0,
+        );
+        let mut avatars = world.resource_mut::<AvatarColliders>();
+        avatars.collider_data.set_collider(
+            &id,
+            ColliderBuilder::capsule_y(0.5, 0.4).build(),
+            Some(player),
+        );
+        avatars
+            .collider_data
+            .update_collider_transform(&id, &GlobalTransform::from_xyz(24.0, 2.0, -12.0));
+        avatars.lookup.insert(id, player);
+
+        world.run_system_once(update_pointer_target).unwrap();
+        let hit = world.resource::<WorldPointerTarget>().0.clone().unwrap();
+        assert_eq!(hit.container, behind_the_notch);
+        assert_eq!(hit.ty, PointerTargetType::World);
+
+        world.entity_mut(player).remove::<BlockedOrBanned>();
+        world.run_system_once(update_pointer_target).unwrap();
+        let hit = world.resource::<WorldPointerTarget>().0.clone().unwrap();
+        assert_eq!(hit.container, player);
+        assert_eq!(hit.ty, PointerTargetType::Avatar);
     }
 
     #[test]

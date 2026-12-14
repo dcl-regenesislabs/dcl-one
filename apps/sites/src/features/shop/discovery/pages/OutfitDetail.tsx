@@ -97,7 +97,7 @@ export default function OutfitDetail() {
   if (serviceMissing || unavailable) {
     return (
       <div className="shop-page shop-outfit" data-testid="outfit-unavailable">
-        <IndexNotice freshness={unavailable ?? { kind: "unavailable", source: "outfits", message: t("outfit.unavailableService"), configure: null }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
+        <IndexNotice freshness={unavailable ?? { kind: "unavailable", displayMessage: t("outfit.unavailableService") }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
       </div>
     );
   }
@@ -238,7 +238,7 @@ function OutfitRow({ row, loading }: { row: ItemRow; loading: boolean }) {
 function OutfitContent({ outfit }: { outfit: Outfit }) {
   const { session, account } = useShopWallet();
   // A resale is the Marketplace's (market/access.tsx): without it the outfit adds creators' primary sales only.
-  const marketplace = useMarketplace();
+  const marketplace = useMarketplace("mana");
   const lines = useCart((s) => s.lines);
   const keys = useMemo(() => [...new Set(outfit.items.map(outfitItemKey))].sort(), [outfit]);
   // Every network's row: a reference names its own, or, saved without a network, the only one (lib resolveOutfitItem).

@@ -7,8 +7,8 @@
 // the `More` menu (the Notifications switch for a member, Copy Link, Leave Community for a
 // moderator, Delete Community for the owner) and the
 // `Community sections` tabs (ANNOUNCEMENTS, MEMBERS, PLACES, PHOTOS). A member row is `View <name>'s
-// profile` with `More options for <name>`, which opens the member's profile card (`Profile` dialog:
-// View Profile, Chat, Call, Block, Report). `+ CREATE A COMMUNITY` opens the `Create a Community`
+// profile` with `More options for <name>`, which opens the member's menu (`Options for <name>`:
+// View Profile, Chat and Call in the world, Block, Report). `+ CREATE A COMMUNITY` opens the `Create a Community`
 // form when the account owns a NAME, and the `Get a NAME` gate otherwise.
 //
 // | QA case                    | Here                                                             | Class   |
@@ -65,7 +65,6 @@ const OPEN_CHAT: Selector = { name: 'Open chat', role: 'button' }
 const JOINED: Selector = { name: 'Joined, Leave', role: 'button' }
 /** The leave question's confirm (`Are you sure you want to leave '<name>'?`: NO, YES). */
 const LEAVE_YES: Selector = { name: 'YES', role: 'button' }
-const PROFILE_CARD: Selector = { name: 'Profile', role: 'dialog' }
 const PASSPORT: Selector = { name: 'Passport sections', role: 'tablist' }
 const CONVERSATIONS: Selector = { name: 'Conversations', role: 'navigation' }
 const RAIL_CHAT: Selector = { name: 'Chat', role: 'button' }
@@ -298,13 +297,14 @@ scenario("a community member's menu offers View Profile, Chat and Call, and thei
   }
   assert.ok(member !== undefined, 'one of the first public communities should list another member')
   const name = member.replace(/^More options for /, '')
+  const menu: Selector = { name: `Options for ${name}`, role: 'menu' }
   await explorer.hud.click({ name: member, role: 'button' })
-  await explorer.hud.wait(PROFILE_CARD, { timeoutMs: TEXT_TIMEOUT_MS })
+  await explorer.hud.wait(menu, { timeoutMs: TEXT_TIMEOUT_MS })
   for (const action of ['View Profile', 'Chat', 'Call']) {
-    assert.ok(await explorer.hud.isVisible({ name: action, role: 'button' }), `the member menu should offer ${action}`)
+    assert.ok(await explorer.hud.isVisible({ name: action, role: 'menuitem' }), `the member menu should offer ${action}`)
   }
   await explorer.escape()
-  await explorer.hud.waitHidden(PROFILE_CARD, TEXT_TIMEOUT_MS)
+  await explorer.hud.waitHidden(menu, TEXT_TIMEOUT_MS)
 
   await explorer.hud.click({ name: `View ${name}'s profile`, role: 'button' })
   await explorer.hud.wait(PASSPORT, { timeoutMs: CONTROL_TIMEOUT_MS })

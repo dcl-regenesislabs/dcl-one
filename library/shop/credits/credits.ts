@@ -77,6 +77,13 @@ export function cardRefusal(e: unknown): Exclude<CardPurchases, "open"> | null {
   return (e as { code?: unknown } | null)?.code === "CARD_PURCHASES_PAUSED" ? "paused" : null;
 }
 
+/**
+ * How long a surface waits for the card switch's read before it lets a pack be bought anyway (/play's question to the
+ * app, the Shop's Buy): a read that is slow answers `open`, as a failed one does, and the node refuses a payment itself
+ * while the switch is off. Well under the app's 10 s for a shell request.
+ */
+export const CARD_READ_BOUND_MS = 5_000;
+
 /** Whether a pack may be offered for this balance's wallet: unknown until its read lands, then `open` only. */
 export function cardPurchasesOf(balance: UsdBalance | undefined): CardPurchases | undefined {
   return balance?.cardPurchases;

@@ -7,16 +7,29 @@ import styles from './ContextMenu.module.css'
 const OFFSET_X = 11
 const OFFSET_Y = 18
 
-/** Where a menu of `size` opens from `anchor` inside `bounds`, all in the same unscaled px. */
+type MenuAnchor = { x: number; y: number } | { buttonRect: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>; gap: number }
+
+/** All dimensions are in viewport pixels. The pointer offset scales with the menu. */
 export function anchoredMenuPosition(
-  anchor: { x: number; y: number },
+  anchor: MenuAnchor,
   size: { width: number; height: number },
-  bounds: { width: number; height: number }
+  bounds: { width: number; height: number },
+  scale = 1
 ): { left: number; top: number } {
-  let left = anchor.x + OFFSET_X
-  let top = anchor.y - OFFSET_Y
-  if (left + size.width > bounds.width) left = anchor.x - OFFSET_X - size.width
-  if (top + size.height > bounds.height) top = anchor.y + OFFSET_Y - size.height
+  let left: number
+  let top: number
+  if ('buttonRect' in anchor) {
+    const { buttonRect: button, gap } = anchor
+    left = button.left + size.width > bounds.width ? button.right - size.width : button.left
+    const above = button.top - gap - size.height
+    const below = button.bottom + gap
+    top = below + size.height > bounds.height && above >= 0 ? above : below
+  } else {
+    left = anchor.x + OFFSET_X * scale
+    top = anchor.y - OFFSET_Y * scale
+    if (left + size.width > bounds.width) left = anchor.x - OFFSET_X * scale - size.width
+    if (top + size.height > bounds.height) top = anchor.y + OFFSET_Y * scale - size.height
+  }
   left = Math.min(Math.max(0, left), Math.max(0, bounds.width - size.width))
   top = Math.min(Math.max(0, top), Math.max(0, bounds.height - size.height))
   return { left, top }
@@ -29,8 +42,8 @@ function closesMenu(item: ContextMenuItem): item is Extract<ContextMenuItem, { o
 export interface AnchoredMenuProps {
   /** Closed, it draws nothing and listens to nothing. Open by default: most callers mount it only while open. */
   open?: boolean
-  /** The point the menu opens from, in viewport px. */
-  anchor: { x: number; y: number }
+  /** A pointer position or the bounds of the button to align with, in viewport px. */
+  anchor: MenuAnchor
   items: ContextMenuItem[]
   onClose: () => void
   /** An element whose presses do not count as outside (the button that toggles the menu). */
@@ -50,7 +63,7 @@ export interface AnchoredMenuProps {
 }
 
 /**
- * A ContextMenu opened from a point on screen and kept on screen. It closes on a press outside, on an entry's click,
+ * A ContextMenu opened from a point or button and kept on screen. It closes on a press outside, on an entry's click,
  * on Tab and on the host's cancel (Escape without one).
  */
 export function AnchoredMenu({ open = true, ...props }: AnchoredMenuProps) {
@@ -121,10 +134,12 @@ function OpenAnchoredMenu({
   }, [])
 
   const scale = given != null && given > 0 ? given : 1
-  const { left, top } = anchoredMenuPosition({ x: anchor.x / scale, y: anchor.y / scale }, size, {
-    width: window.innerWidth / scale,
-    height: window.innerHeight / scale
-  })
+  const { left, top } = anchoredMenuPosition(
+    anchor,
+    { width: size.width * scale, height: size.height * scale },
+    { width: window.innerWidth, height: window.innerHeight },
+    scale
+  )
 
   const rows = items.map((item): ContextMenuItem => {
     if (!closesMenu(item)) return item
@@ -142,7 +157,7 @@ function OpenAnchoredMenu({
     <div
       ref={root}
       className={styles.anchored}
-      style={{ left: left * scale, top: top * scale }}
+      style={{ left, top }}
       onKeyDown={(event) => {
         if (event.key === 'Tab') {
           // From the opener, so the browser's Tab moves on from it: the menu sits at the end of the page.

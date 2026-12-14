@@ -26,7 +26,7 @@
   scroll-margin-top: 96px;
 }
 
-/* The title or the views, with the host's filters at the end of the row; stacked and centred on phones. */
+/* The title or the views, with the host's filters at the end of the row. */
 .header {
   display: flex;
   flex-wrap: wrap;
@@ -50,20 +50,20 @@
     scroll-margin-top: 72px;
   }
 
-  .tabs {
-    justify-content: center;
+  .header {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--dcl-space-8);
     margin-bottom: var(--dcl-space-16);
   }
 
-  .header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
+  .header .tabs,
+  .header .title {
+    margin-bottom: 0;
   }
 
-  .controls {
-    justify-content: center;
-    margin: 0 0 var(--dcl-space-16);
+  .header .tabs {
+    gap: var(--dcl-space-8);
   }
 }
 
@@ -119,6 +119,23 @@
 .dayColumn {
   position: relative;
   min-width: 0;
+}
+
+/* Before hydration the server only knows the user agent. The viewport selects the real list
+   or columns until Sites measures the section and renders just the matching presentation. */
+.narrowList {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .narrowList {
+    display: block;
+  }
+
+  .narrowList + .columns,
+  [data-layout='responsive'] .dateLabel ~ .dateLabel {
+    display: none;
+  }
 }
 
 /* The thumb runs between the column's 24px corners, so it never crosses the rounded edge. A column too short for

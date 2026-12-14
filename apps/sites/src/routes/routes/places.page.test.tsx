@@ -16,6 +16,7 @@ import { openSignIn } from "@/features/components/auth/signin-store";
 
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
+import WorldDetailRoute from "./places_.world.$name";
 import Places, { clientLoader, resetPlacesFlagsRead } from "./places";
 import { page, track } from "@/core/lib/telemetry/track";
 
@@ -40,13 +41,13 @@ vi.mock("@/data/lib/catalyst/places/destinations", async (original) => ({
 const DESKTOP = { kind: "desktop", os: "macos", arch: "unknown" } as const;
 const MEMBER = "0x00000000000000000000000000000000000000cc";
 
-type Feeds = { browse?: Destination[] | Error; live?: Destination[]; member?: Destination[] | Error; total?: number };
+type Feeds = { browse?: Destination[] | Error; live?: Destination[] | Promise<Destination[]>; member?: Destination[] | Error; total?: number };
 
 function serve(feeds: Feeds) {
   vi.mocked(fetchDestinations).mockImplementation(async (params: DestinationParams = {}) => {
     const pick = params.only_favorites || params.owner ? feeds.member : params.limit === 40 ? feeds.live : feeds.browse;
     if (pick instanceof Error) throw pick;
-    const data = pick ?? [];
+    const data = await (pick ?? []);
     return { data, total: feeds.total ?? data.length, received: data.length, copy: null };
   });
 }
@@ -61,6 +62,8 @@ function SessionFrame() {
   usePrivateQueryLifecycle(auth.current.isConnected ? (auth.current.identity?.signer ?? null) : null);
   return <Outlet />;
 }
+
+const studio = destination({ id: "not-the-world-name", title: "Studio", contact_name: "Artist", world: true, world_name: "studio.dcl.eth" });
 
 function DestinationPage() {
   const navigate = useNavigate();
@@ -90,7 +93,19 @@ function renderPage(url = "/places", platform: object = DESKTOP, unavailable = f
       ],
     },
     { path: "/places/:id", Component: DestinationPage },
-    { path: "/places/world/:name", Component: DestinationPage },
+    {
+      path: "/places/world/:name",
+      Component: (props: ComponentProps<typeof WorldDetailRoute>) => (
+        <>
+          <WorldDetailRoute {...props} />
+          <Location />
+        </>
+      ),
+      loader: () => ({
+        place: studio, scenes: [], sid: "sid", livePlayers: 0, mobile: true, unavailable: false,
+        travel: { playBase: "/play/", jumpHref: "/play/?realm=studio.dcl.eth" },
+      }),
+    },
   ]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -443,6 +458,37 @@ describe("Places page", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(writeText).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("while the initial Live Now read is pending", () => {
+    let resolveLive: (rows: Destination[]) => void;
+    let rejectLive: (reason: Error) => void;
+
+    beforeEach(() => {
+      serve({ live: new Promise<Destination[]>((resolve, reject) => {
+        resolveLive = resolve;
+        rejectLive = reject;
+      }) });
+      renderPage();
+    });
+
+    it("replaces the four noninteractive skeletons with the matching live cards", async () => {
+      const section = await screen.findByRole("region", { name: "Live Now", busy: true });
+      expect(section.querySelectorAll('[role="progressbar"]')).toHaveLength(4);
+      expect(within(section).queryByRole("button")).toBeNull();
+      await act(async () => resolveLive([destination({ id: "live", title: "Live place", user_count: 8 })]));
+      expect(await within(section).findByRole("link", { name: "Live place" })).toBeTruthy();
+      expect(section.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
+    it.each(["empty", "failed"])("hides Live Now after a %s response", async (outcome) => {
+      await screen.findByRole("region", { name: "Live Now", busy: true });
+      await act(async () => {
+        if (outcome === "empty") resolveLive([]);
+        else rejectLive(new Error("Live places unavailable"));
+      });
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Live Now" })).toBeNull());
     });
   });
 
@@ -865,17 +911,43 @@ describe("Places page", () => {
       });
     });
 
+    it("should return to the same category after closing a World opened from a mobile card", async () => {
+      serve({ browse: [studio] });
+      const { user } = renderPage("/places?category=music", { kind: "mobile" });
+      await user.click(await screen.findByRole("link", { name: "Studio" }));
+      await user.click(await screen.findByRole("button", { name: "Close" }));
+      await screen.findByRole("button", { name: "Remove filter: Music" });
+      expect(location()).toBe("/places?category=music");
+    });
+
+    it("should close a direct World link to Places without relying on a previous entry", async () => {
+      serve({ browse: [studio] });
+      const { user } = renderPage("/places/world/studio.dcl.eth");
+      await user.click(await screen.findByRole("button", { name: "Close" }));
+      await screen.findByRole("combobox", { name: "Search places" });
+      expect(location()).toBe("/places");
+    });
+
     describe("and a matching World is selected", () => {
       beforeEach(async () => {
-        serve({ browse: [destination({ id: "not-the-world-name", title: "Studio", world: true, world_name: "studio.dcl.eth" })] });
+        serve({ browse: [studio] });
         ({ user } = renderPage("/places?search=studio", { kind: "mobile" }));
         await user.click(await screen.findByRole("combobox", { name: "Search places" }));
       });
 
       it("should open the canonical World detail from the suggestion", async () => {
         await user.click(await screen.findByRole("option", { name: /Studio/ }));
-        await screen.findByText("Place page");
+        await screen.findByRole("button", { name: "Close" });
         expect(location()).toBe("/places/world/studio.dcl.eth");
+      });
+
+      it("should restore the search and filtered grid when the visitor closes the detail", async () => {
+        await user.click(await screen.findByRole("option", { name: /Studio/ }));
+        await user.click(await screen.findByRole("button", { name: "Close" }));
+        expect(await screen.findByRole("combobox", { name: "Search places" })).toHaveProperty("value", "studio");
+        expect(location()).toBe("/places?search=studio");
+        const grid = await screen.findByRole("list", { name: "Explore all" });
+        expect(within(grid).getByRole("link", { name: "Studio" })).toBeTruthy();
       });
     });
 

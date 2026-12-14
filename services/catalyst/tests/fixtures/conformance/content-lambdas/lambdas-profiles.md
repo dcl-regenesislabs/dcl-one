@@ -72,7 +72,7 @@ dcl-one: `ids` must deserialize as `Option<Vec<String>>`. Every id is lowercased
 | `links` | each url kept if `LinkUrl.validate` passes, else `decodeURIComponent` and revalidate, else dropped; `undefined`/`[]` returned as is `profiles.ts:84-106` | the regex `(?i)^(?:https?)://[^\s/$.?#].[^\s]*$`, then the decoded retry; no host check `services/catalyst/shop/src/market/profiles.rs` (`sanitize_links`) | MATCH as far as read: the regex is `LinkUrl`'s in a local `@dcl/schemas` 23.1.0 (`dist/platform/profile/avatar.js`); lamb2 pins `^26.5.0`, not read (LP-18) |
 | `hasClaimedName` | always set: `ownedNames.has(avatar.name)`; `false` for default profiles `profiles.ts:197,261` | always set from the owned names (none without `MARKETPLACE_SUBGRAPH_URL`); `false` for default profiles `profiles.rs:215-229,460-467` | MATCH |
 | `bodyShape` | legacy `dcl://` ids translated to URN; `?? ''` `profiles.ts:55-62,265` | Legacy IDs are translated during profile assembly and invalid values become empty. | MATCH |
-| snapshots | `face256` and `body` overwritten with `<PROFILE_CDN_BASE_URL>/entities/<entityId>/{face,body}.png`; default base `https://profile-images.decentraland.org`; other snapshot keys kept; a missing object becomes `{face256:'',body:''}` and is then overwritten `profiles.ts:73-82,142,266-270` | the same, with the base `PROFILE_CDN_BASE_URL` (the mirror posture sets `https://profile-images.decentraland.org`, `services/catalyst/config/src/posture.rs:401-407`) or, unset (island and journey), this node's `profile-images` `profiles.rs:230-277` | MATCH (mirror) |
+| snapshots | `face256` and `body` overwritten with `<PROFILE_CDN_BASE_URL>/entities/<entityId>/{face,body}.png`; default base `https://profile-images.decentraland.org`; other snapshot keys kept; a missing object becomes `{face256:'',body:''}` and is then overwritten `profiles.ts:73-82,142,266-270` | Same keys. `PROFILE_CDN_BASE_URL` defaults to `<PUBLIC_URL>/profile-images` in every posture. | Different default host |
 | wearables, base | `includes('base-avatars')` → kept as is `profiles.ts:47-49,207-210` | same `profiles.rs:45-47` | MATCH |
 | wearables, on-chain | `splitUrnAndTokenId` (7 segments and not `collections-thirdparty` → urn + tokenId) `decentraland/lamb2:src/logic/utils.ts:51-61`. The URN must equal an owned inventory URN **exactly**. If a tokenId is given it must be one of the owned tokens. Output (`ENSURE_ERC_721` default on, `profiles.ts:141`) is `<ownedUrn>:<tokenId or first owned tokenId>` `profiles.ts:212-229` | same split. Ownership = the token ids held of `(owner, urn)` in the nft index (`shop.nft`; a v2 URN by contract and item id, a v1 URN by its collection's URN and the Issue log's wearable id), newest transfer first; the URN must equal the index's spelling exactly, so a `:mainnet:` spelling is not owned (LP-16). A named tokenId must be held; the output is `<ownedUrn>:<tokenId or first held tokenId>` `services/catalyst/shop/src/market/profiles.rs` (`owned_item`), `services/catalyst/shop/src/market/owned_items.rs` (`owned_tokens`) | MATCH: the first held token is the newest transfer, as the marketplace API's `transferredAt` descending order (`captures/lambdas-items/LI-18-marketplace-api-wearables-grouped.json`) |
 | wearables, third-party | Not in the owned inventory, so dropped from the validated list. Then appended at the **end**: v1 `collections-thirdparty` URNs of an L2 collection unchecked; linked (v2) items checked through the content-server mapping + on-chain `ownerOf`/`balanceOf`; order v1, then the NFTs on L1, then those on L2 `profiles.ts:178,199-201,271`, `decentraland/lamb2:src/ports/ownership-checker/tpw-ownership-checker.ts:65-95`, `decentraland/lamb2:src/ports/ownership-checker/contract-helpers.ts:57-91`, `decentraland/lamb2:src/ports/ownership-checker/third-party-item-checker.ts:33-100` | the same split, checks and order: `third_party::sanitize_third_party_urns` over every avatar's non-base wearables, appended after the validated wearables of each avatar `profiles.rs:146-180,379-447`, `services/catalyst/shop/src/market/third_party.rs:1446-1643`. Runs only on a node that walks the nft index (`owned_items::walks_here`). A linked item on a network with no RPC endpoint reads as not owned | MATCH |
@@ -146,7 +146,7 @@ Success example (upstream shape, `ENSURE_ERC_721` on, default CDN):
 ]
 ```
 
-dcl-one returns the same object under the mirror posture; without `PROFILE_CDN_BASE_URL` (island, journey) the snapshot URLs are on this node's `profile-images` host.
+dcl-one returns this shape with snapshot URLs under the node's `/profile-images` unless the operator sets `PROFILE_CDN_BASE_URL`.
 
 **Data dependency**
 - Profile entities: upstream reads its content server. dcl-one reads `content.deployments`/`active_pointers` (peer sync), or the read-through when one is configured `profiles.rs:471-480`. Present.
@@ -268,7 +268,7 @@ Captured on the production peer: `GET /about` answers lamb2's body below; `GET /
 | `configurations.realmName` | `REALM_NAME`, omitted when unset | same | MATCH |
 | `configurations.map.minimapEnabled`, `sizes` | `true`; `[{-150,150,150,-150},{62,158,162,151},{151,150,163,59}]` | same `about.rs:125-146` | MATCH |
 | `configurations.map.satelliteView` | always `{version:"v1",baseUrl:"https://genesis.city/map/latest",suffixUrl:".jpg",topLeftOffset:{x:-2,y:-6}}` `:103-108` | present with `MAP_SATELLITE_BASE_URL`, using that value `about.rs:159-167`; the mirror posture sets it to `https://genesis.city/map/latest` (`services/catalyst/config/src/posture.rs:456-460`); island and journey omit the view | MATCH (mirror) |
-| `configurations.map.parcelView` | always `{version:"v1",imageUrl:"https://api.decentraland.org/v1/minimap.png"}` `:109-112` | `MAP_PARCEL_VIEW_URL` `about.rs:168-171`; the mirror posture sets `https://api.decentraland.org/v1/minimap.png` (`services/catalyst/config/src/posture.rs:462-468`); island and journey advertise their own minimap | MATCH (mirror) |
+| `configurations.map.parcelView` | always `{version:"v1",imageUrl:"https://api.decentraland.org/v1/minimap.png"}` `:109-112` | `MAP_PARCEL_VIEW_URL` defaults to `<PUBLIC_URL>/api/v1/minimap.png` in every posture. | Different default host |
 | `comms` | present only with `ARCHIPELAGO_URL`: `{healthy, protocol:"v3", version, commitHash, usersCount, adapter:"archipelago:archipelago:wss://<host>/archipelago/ws"}`. `version`/`commitHash` come from archipelago `/status` `:77-93`. The production peer sends **no** `comms` key (`captures/lambdas-profiles/LP-14-about.json`) | present only with `COMMS_FIXED_ADAPTER`: `{healthy, protocol (COMMS_PROTOCOL, default "v3"), version?, commitHash?, usersCount, adapter}`. An `archipelago:<ws url>` adapter is advertised as `adapter:"archipelago:archipelago:<ws url>"`, lamb2's form; any other adapter, and `offline:offline` while the SFU probe fails, as `adapter:"fixed-adapter:<x>"` plus `fixedAdapter:"<x>"` (`services/catalyst/content/src/about_comms.rs`, `build_comms_config`) | MATCH with production when `COMMS_FIXED_ADAPTER` is unset (no key); MATCH with pinned lamb2 for an archipelago adapter (LP-14); a non-archipelago adapter has no lamb2 form |
 | `bff` | `{healthy:true,protocolVersion:"1.0_0",userCount:0,publicUrl:"/bff"}` | same `about.rs:213-218` | MATCH |
 
@@ -396,9 +396,9 @@ LP-07. **Profiles: serving without ownership readers.**
 - Severity: none (closed).
 
 LP-08. **Profiles: snapshot URLs.**
-- Status: MATCH, no work.
+- Status: different default host.
 - Upstream: `face256 = <PROFILE_CDN_BASE_URL or https://profile-images.decentraland.org>/entities/<entityId>/face.png`, `body = …/body.png`, every other snapshot key untouched, a missing object created. `decentraland/lamb2:src/adapters/profiles.ts:73-82,142,266-270`.
-- dcl-one: the same `services/catalyst/shop/src/market/profiles.rs:230-277`; the mirror posture sets `PROFILE_CDN_BASE_URL=https://profile-images.decentraland.org` `services/catalyst/config/src/posture.rs:401-407`. Island and journey leave it unset and point at this node's `/profile-images` (sync never copies snapshot files).
+- dcl-one: `rewrite_snapshot_urls` uses `<PUBLIC_URL>/profile-images` by default. `PROFILE_CDN_BASE_URL` overrides the public base. `PROFILE_IMAGES_ORIGIN_URL` supplies missing bytes separately.
 - Severity: none (closed).
 
 LP-09. **POST /profiles: `If-Modified-Since`.**
@@ -426,9 +426,9 @@ LP-12. **/lambdas/about not routed.**
 - Severity: none (closed).
 
 LP-13. **/about: map views.**
-- Status: MATCH, no work.
+- Status: different default minimap host.
 - Upstream: always `satelliteView {version:"v1",baseUrl:"https://genesis.city/map/latest",suffixUrl:".jpg",topLeftOffset:{x:-2,y:-6}}` and `parcelView {version:"v1",imageUrl:"https://api.decentraland.org/v1/minimap.png"}`. `decentraland/lamb2:src/controllers/handlers/about-handler.ts:96-113`.
-- dcl-one: the mirror posture sets `MAP_SATELLITE_BASE_URL=https://genesis.city/map/latest` and `MAP_PARCEL_VIEW_URL=https://api.decentraland.org/v1/minimap.png` `services/catalyst/config/src/posture.rs:456-468`. Island and journey omit the satellite view and advertise their own minimap, by design (no third-party host).
+- dcl-one: all postures advertise this node's minimap. Mirror sets `MAP_SATELLITE_BASE_URL=https://genesis.city/map/latest`. Island and journey omit the satellite view unless configured.
 - Severity: none (closed).
 
 LP-14. **/about: comms block.**
@@ -496,7 +496,7 @@ LP-23. **Outfits: shape details.**
 - Severity: none (closed).
 
 LP-24. **/about: health and capacity inputs.**
-- dcl-one exposes the process check at `GET /lamb2/status` with `version`, `commitHash` and `currentTime` (Unix milliseconds). `/about` and `/lambdas/about` share the node's realm configuration. They advertise comms when the node has an about comms adapter configured and derive its health and capacity from that adapter. The mirror posture defaults to the upstream parcel and satellite views. Island and journey advertise their own minimap and use a satellite view when configured. Operators can set `MAP_PARCEL_VIEW_URL` and `MAP_SATELLITE_BASE_URL`.
+- dcl-one exposes the process check at `GET /lamb2/status` with `version`, `commitHash` and `currentTime` (Unix milliseconds). `/about` and `/lambdas/about` share the node's realm configuration. They advertise comms when the node has an about comms adapter configured and derive its health and capacity from that adapter. Every posture advertises the local minimap. Only mirror enables the satellite view by default. Operators can set `MAP_PARCEL_VIEW_URL` and `MAP_SATELLITE_BASE_URL`.
 - Upstream: `acceptingUsers = healthy && !(cpu>90% || mem>90%) && userCount < MAX_USERS`, where cpu is `os.loadavg()[0]` per CPU and mem is `totalmem - freemem` over `totalmem`, each strictly above 90 and logged at info; `healthy` and the 200/503 status do not read it. `networkId` from `l1Contracts`, and 500 for an unknown network. `decentraland/lamb2:src/controllers/handlers/about-handler.ts:31-37,70-82`, `decentraland/lamb2:src/adapters/resource-status.ts:8-43`.
 - dcl-one: with `ABOUT_RESOURCE_CHECK=true` /about reads the same host figures (`getloadavg` over the online CPUs; `MemTotal` and `MemAvailable` from `/proc/meminfo`, which Node's `freemem` reads on Linux) and answers `acceptingUsers: false` above 90%; a figure it cannot read counts as not overloaded, and off Linux there is no memory figure `services/catalyst/content/src/about.rs`. Pinned by `overload_is_above_ninety_percent_of_cpu_or_memory` and `about_resource_check_is_off_unless_set`.
 - Kept by decision: the check is off by default under every posture. The figures are host-wide, and a dcl-one node runs content, lambdas, comms and often Postgres on one host, so sync, a build or the database's load would take it out of the realm pickers. An operator whose node has its own host turns it on.

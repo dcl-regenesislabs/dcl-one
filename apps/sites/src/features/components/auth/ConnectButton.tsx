@@ -21,6 +21,7 @@ export default function ConnectButton({ label, className }: ConnectButtonProps) 
       <Button
         variant="secondary"
         size="md"
+        viewport="responsive"
         className={[styles.address, className].filter(Boolean).join(" ")}
         leadingIcon={<span className={styles.dot} />}
         onClick={auth.disconnect}
@@ -33,7 +34,7 @@ export default function ConnectButton({ label, className }: ConnectButtonProps) 
 
   const connecting = auth.status === "connecting";
   return (
-    <Button size="md" className={className} disabled={connecting} onClick={() => openSignIn()}>
+    <Button size="md" viewport="responsive" className={className} disabled={connecting} onClick={() => openSignIn()}>
       {connecting ? "Connecting\u{2026}" : auth.status === "expired" ? "Sign in again" : "Sign in"}
     </Button>
   );

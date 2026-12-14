@@ -4,12 +4,14 @@ import {
   CoverUploader,
   CheckboxLabel,
   Dropdown,
+  LanguageDropdown,
   GeneralSearch,
   InputExplorerNames,
   InputWebCreatorTools,
   DateCalendarDay,
   DatePresetItem,
   DateRangeDropdown,
+  formatDateRange,
   DateRangePicker,
   DateRangePickerMobile,
   DateRangeTrigger,
@@ -19,6 +21,7 @@ import {
   QuantityStepper,
   PaymentOption,
   type PaymentOptionProps,
+  CreditsPack,
   Radio,
   RadioLabel,
   ResultsBlogEntry,
@@ -51,6 +54,12 @@ import {
   Slider
 } from '@dcl/one-ui'
 import type { GalleryEntry } from '../registry'
+import flagEn from '../../../assets/flags/1f1ec-1f1e7.svg'
+import flagEs from '../../../assets/flags/1f1ea-1f1f8.svg'
+import flagFr from '../../../assets/flags/1f1eb-1f1f7.svg'
+import flagZh from '../../../assets/flags/1f1e8-1f1f3.svg'
+import flagKo from '../../../assets/flags/1f1f0-1f1f7.svg'
+import flagJa from '../../../assets/flags/1f1ef-1f1f5.svg'
 import { covers } from './data'
 import layout from './layout.module.css'
 
@@ -170,6 +179,29 @@ function SingleDropdownDemo({
         value={value}
         onChange={setValue}
         help="Where the purchase is paid."
+      />
+    </div>
+  )
+}
+
+const languages = [
+  { code: 'en', label: 'English', flag: flagEn },
+  { code: 'es', label: 'Español', flag: flagEs },
+  { code: 'fr', label: 'Français', flag: flagFr },
+  { code: 'zh', label: '中文', flag: flagZh },
+  { code: 'ko', label: '한국어', flag: flagKo },
+  { code: 'ja', label: '日本語', flag: flagJa }
+]
+
+function LanguageDropdownDemo() {
+  const [value, setValue] = useState('en')
+  return (
+    <div className={layout.languageRoom}>
+      <LanguageDropdown
+        languages={languages}
+        value={value}
+        onChange={setValue}
+        label={(current) => `Change language: ${current}`}
       />
     </div>
   )
@@ -300,6 +332,30 @@ function DateRangeDemo() {
   )
 }
 
+function StartingDayDemo() {
+  const [value, setValue] = useState('2026-10-26')
+  // As Sites' All Events names it: the trigger is an icon on phones, so its name carries the chosen day.
+  return (
+    <DateRangeDropdown
+      selection="day"
+      value={value}
+      today="2026-10-26"
+      todayLabel="Today"
+      min="2026-10-26"
+      max="2027-10-26"
+      locale="en-US"
+      triggerLabel={`Starting day, ${formatDateRange({ start: value, end: value }, 'en-US')}`}
+      labels={{
+        previousMonth: 'Previous month',
+        nextMonth: 'Next month',
+        keyboardHint:
+          'Arrow keys move between days, Home and End to the start and end of the week, Page Up and Page Down between months.'
+      }}
+      onSelect={setValue}
+    />
+  )
+}
+
 type SegmentedSize = 'lg' | 'md' | 'sm' | 'xs' | 'xxs'
 const segmentedSizes: SegmentedSize[] = ['lg', 'md', 'sm', 'xs', 'xxs']
 
@@ -416,7 +472,48 @@ function PaymentChoice() {
   )
 }
 
+const galleryPacks = [
+  { value: 'pack_5', credits: '40', usd: '$5.99' },
+  { value: 'pack_10', credits: '100', usd: '$11.99' },
+  { value: 'pack_25', credits: '260', usd: '$29.99' },
+  { value: 'pack_50', credits: '540', usd: '$59.99' }
+]
+
+// The packs are one choice: the arrow keys move it.
+function PackChoice() {
+  const [picked, setPicked] = useState('pack_10')
+  return (
+    <div className={layout.purchaseSurface}>
+      <fieldset aria-label="Choose a Credits pack" className={layout.packGrid}>
+        {galleryPacks.map((pack) => (
+          <CreditsPack
+            key={pack.value}
+            {...pack}
+            name="packs-gallery"
+            checked={picked === pack.value}
+            onSelect={setPicked}
+          />
+        ))}
+      </fieldset>
+    </div>
+  )
+}
+
 export const formEntries: GalleryEntry[] = [
+  {
+    name: 'CreditsPack',
+    group: 'Forms',
+    summary:
+      'A Credits pack to pick in a purchase dialog, as a radio; the packs are one choice. Desktop, and the mobile size below 600px.',
+    components: ['CreditsPack'],
+    examples: [
+      {
+        id: 'choice',
+        title: 'Four packs, 100 Credits picked',
+        render: () => <PackChoice />
+      }
+    ]
+  },
   {
     name: 'PaymentOption',
     group: 'Forms',
@@ -684,6 +781,7 @@ export const formEntries: GalleryEntry[] = [
     minHeight: 600,
     examples: [
       { id: 'choose', title: 'Pick an interval', render: () => <DateRangeDemo /> },
+      { id: 'starting-day', title: 'Pick a starting day', render: () => <StartingDayDemo /> },
       {
         id: 'parts',
         title: 'Trigger, preset, day and the open pickers',
@@ -1216,6 +1314,17 @@ export const formEntries: GalleryEntry[] = [
           </div>
         )
       }
+    ]
+  },
+  {
+    name: 'LanguageDropdown',
+    group: 'Forms',
+    summary:
+      'The Sites footer language selector: the current flag and name, opening the supported languages above it.',
+    components: ['LanguageDropdown'],
+    minHeight: 360,
+    examples: [
+      { id: 'footer', title: 'Footer language selector', render: () => <LanguageDropdownDemo /> }
     ]
   },
   {

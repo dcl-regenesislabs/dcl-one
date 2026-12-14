@@ -2314,6 +2314,12 @@ async fn standing_category_pages_match_the_ledger_across_networks_and_stop_the_c
     ));
     publish_category_emote_orders(pool, ChainNet::Ethereum, 2).await;
     publish_category_emote_orders(pool, ChainNet::Matic, 5001).await;
+    // Give both query paths statistics for the bulk-loaded fixture before
+    // the first request, independent of when autoanalyze runs.
+    sqlx::raw_sql("ANALYZE shop.sale_execution, shop.sale_asset, shop.sale_category")
+        .execute(pool)
+        .await
+        .unwrap();
     for (first, skip) in [(0, 0), (2, 0), (3, 4)] {
         let path = format!("/v1/sales?category=emote&first={first}&skip={skip}");
         let indexed = get_json(&app, &path).await;

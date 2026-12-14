@@ -14,7 +14,7 @@ export const headers = shopHeaders;
 export default function ShopTokenManageRoute() {
   return (
     <ShopPage>
-      <MarketplaceGate>
+      <MarketplaceGate audience="web3">
         <Page />
       </MarketplaceGate>
     </ShopPage>

@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000
+Subject: imposters sample the views of their own rotation, not its inverse
+Date: 2026-12-04T23:52:12+00:00
+
+---
+diff --git a/src/shaders/vertex.wgsl b/src/shaders/vertex.wgsl
+index cfe8b93fc1b59cd88f093aaf84ba2e6bcc309ac4..05e2a46d1bb8fb1f1a74e77ef2e37bec90763fde 100644
+--- a/src/shaders/vertex.wgsl
++++ b/src/shaders/vertex.wgsl
+@@ -24,12 +24,13 @@ fn vertex(vertex: Vertex) -> ImposterVertexOut {
+     let imposter_world_position = mesh_functions::mesh_position_local_to_world(model, vec4<f32>(center, 1.0)).xyz;
+     let camera_world_position = position_view_to_world(vec3<f32>(0.0));
+ 
+-    // extract inverse rotation
+-    let inv_rot = transpose(mat3x3<f32>(
++    // extract the rotation R (not its inverse, despite the name): the consumers go world -> local
++    // with `dir * inv_rot` (= transpose(R) * dir) and local -> world with `inv_rot * v` (= R * v)
++    let inv_rot = mat3x3<f32>(
+         normalize(model[0].xyz),
+         normalize(model[1].xyz),
+         normalize(model[2].xyz)
+-    ));
++    );
+     // todo: we could pass the instance index instead, and extract in frag shader
+     out.inverse_rotation_0c = inv_rot[0];
+     out.inverse_rotation_1c = inv_rot[1];

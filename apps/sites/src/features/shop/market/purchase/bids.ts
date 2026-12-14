@@ -14,7 +14,7 @@ import { parseManaWei } from "@shop/model/money";
 import { LEGACY_ACCEPT_BID_ABI, LEGACY_BID, LEGACY_BID_ABI, latestOffChainMarketplace } from "@shop/market/lib/contracts";
 import type { Bid } from "@shop/market/lib/api";
 import { ensureManaAllowance } from "../lib/mana";
-import { acceptTrade, cancelTrade, createBidTrade, ensureApproval, fetchTrade, postTrade, type Trade } from "../lib/trades";
+import { acceptTrade, cancelTrade, createBidTrade, ensureApproval, fetchTrade, postTrade, type CancelMode, type Trade } from "../lib/trades";
 import { sendCall, waitForReceipt, walletAccount, type WaitOptions } from "../lib/tx";
 
 export type BidTarget = { contractAddress: string; chainId: ChainId } & ({ tokenId: string } | { itemId: string });
@@ -94,11 +94,16 @@ export async function acceptBid(opts: {
 }
 
 /** CANCEL_BID: only the bidder cancels; an off-chain bid's signature is invalidated on the marketplace. */
-export async function cancelBid(opts: { provider: Eip1193Provider; review: ReviewToken; bid: Bid; wait?: WaitOptions }): Promise<string> {
+/**
+ * Cancel the bidder's own bid. `mode` "gasless-only" (an in-app signer, which sends no transaction) cancels an off-chain
+ * bid through the relay alone and never falls back to a transaction; it refuses a legacy on-chain bid outright.
+ */
+export async function cancelBid(opts: { provider: Eip1193Provider; review: ReviewToken; bid: Bid; mode?: CancelMode; wait?: WaitOptions }): Promise<string> {
   const { bid } = opts;
   const bidder = await walletAccount(opts.provider);
   if (bidder !== bid.bidder.toLowerCase()) throw new Error("Only the account that placed this bid can cancel it.");
-  if (isBidTrade(bid)) return cancelTrade({ provider: opts.provider, review: opts.review, trade: await fetchTrade(bid.tradeId!), wait: opts.wait });
+  if (isBidTrade(bid)) return cancelTrade({ provider: opts.provider, review: opts.review, trade: await fetchTrade(bid.tradeId!), mode: opts.mode, wait: opts.wait });
+  if (opts.mode === "gasless-only") throw new Error("This bid can only be cancelled from a web3 wallet.");
   const bidContract = bid.bidAddress ?? LEGACY_BID[bid.chainId]?.address;
   if (!bidContract || !bid.tokenId) throw new Error("This bid cannot be cancelled from the Shop: it names no Bid contract.");
   const hash = await sendCall(opts.provider, { review: opts.review,

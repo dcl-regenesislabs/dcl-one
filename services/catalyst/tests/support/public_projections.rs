@@ -166,6 +166,7 @@ impl Projection {
             discovery_interval_ms: 100,
             server_name: "projection-pulse".into(),
             commit_hash: "fixture-pin".into(),
+            statistics_only: false,
         });
         world.enable_control_positions("projection-test");
         eprintln!(

@@ -80,12 +80,13 @@ export function registerChat(ctx: Ctx, avatarModifiers: () => AvatarModifierSnap
   })
   let lastKey = ''
   ctx.push(throttleByDt(3, () => {
-    const { pulseAbsent } = avatarModifiers()
+    const { pulseAbsent, moderated } = avatarModifiers()
     const members: NearbyMember[] = []
     for (const [, data] of engine.getEntitiesWith(PlayerIdentityData)) {
       const address = data.address
       const key = profileKey(address)
-      if (pulseAbsent.has(key)) continue
+      // nor a player the engine hides from the local user (blocked either way, or banned here)
+      if (pulseAbsent.has(key) || moderated.has(key)) continue
       if (!faces.has(key) || stale.has(key)) {
         const refreshing = faces.has(key)
         stale.delete(key)

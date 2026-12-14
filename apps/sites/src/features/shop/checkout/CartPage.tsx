@@ -72,7 +72,7 @@ function CartUpsell({ exclude }: { exclude: string[] }) {
     rowCount: personal.result?.data?.length ?? 0,
   });
   // Without the Marketplace (market/access.tsx) the upsell is creators' primary sales only, never a resale.
-  const marketplace = useMarketplace();
+  const marketplace = useMarketplace("mana");
   const generic = useShopQuery(
     personalHidden !== null ? ["upsell-listings", marketplace ? "all" : "primary"] : null,
     (signal) => fetchListings({ first: 40, listingType: listingTypeFor(marketplace) }, shopReads(signal)),
@@ -441,7 +441,7 @@ function CartScreen() {
         <CartCheckoutModal
           phase={dialogPhase}
           lines={checkoutLines}
-          balance={co.balanceError ? "—" : (co.balance?.credits ?? 0).toLocaleString("en-US")}
+          balance={co.balanceError ? null : (co.balance?.credits ?? 0)}
           onClose={() => {
             if (dialogPhase.kind === "error") setFailure(null);
             else {

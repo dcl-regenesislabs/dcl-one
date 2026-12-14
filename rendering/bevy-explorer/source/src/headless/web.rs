@@ -19,7 +19,7 @@ use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::js_sys;
 use web_time::Instant;
 
-const TICK_HZ: u32 = 30;
+const TICK_HZ: u32 = 60;
 const SCENE_THREADS: usize = 1;
 const COMPUTE_THREADS: u32 = 0;
 

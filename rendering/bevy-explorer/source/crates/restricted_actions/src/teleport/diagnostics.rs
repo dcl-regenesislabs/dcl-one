@@ -44,7 +44,7 @@ fn teleport_state(
     let (out_of_world, last) = player.single().unwrap_or_default();
     // of the landing under way, else of the realm change that has yet to start one
     let pending = out_of_world
-        .and_then(|out_of_world| out_of_world.spawn_point.clone())
+        .and_then(|out_of_world| out_of_world.spawn_point().cloned())
         .or_else(|| match &*realm_target {
             RealmInitialLocation::Base { spawn_point }
             | RealmInitialLocation::Parcel { spawn_point, .. } => spawn_point.clone(),
@@ -96,9 +96,7 @@ mod tests {
     #[test]
     fn a_landing_under_way_shows_the_spawn_point_it_looks_for() {
         let report = state(
-            OutOfWorld {
-                spawn_point: Some("roof".to_owned()),
-            },
+            OutOfWorld::at_spawn_point(Some("roof".to_owned())),
             RealmInitialLocation::None,
         );
         assert_eq!(report["pending"], json!("roof"));

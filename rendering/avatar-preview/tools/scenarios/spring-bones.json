@@ -1,0 +1,244 @@
+{
+  "query": "disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '0'); window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; window.__swings = {}; /* turns the subject back and forth (yaw 0.8 sin(2 pi t / 2.5) rad) and reads where each spring chain ends against the bone it hangs off at two frames 1 s apart: the largest move, in metres */ window.__measure = async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const turn = (alpha) => window.postMessage({ type: 'controller_request', payload: { id: 'turn' + Math.random(), namespace: 'scene', method: 'changeCameraPosition', params: [{ alpha }] } }, '*'); const start = performance.now(); let sent = 0; let running = true; (async () => { while (running) { const want = 0.8 * Math.sin((2 * Math.PI * (performance.now() - start)) / 2500); turn(want - sent); sent = want; await sleep(50); } })(); await sleep(500); const a = await window.__preview.springBonePoses(); await sleep(1000); const b = await window.__preview.springBonePoses(); running = false; await sleep(60); turn(-sent); await sleep(1500); if (!a.length || a.length !== b.length) return -1; return Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1], p[2] - b[i][2]))); }; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hair-spring-bones.glb",
+      "category": "hair"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        {
+          "Hair_springBone_1": {
+            "stiffness": 2,
+            "gravityPower": 0,
+            "gravityDir": [
+              0,
+              -1,
+              0
+            ],
+            "drag": 0.5,
+            "isRoot": true
+          }
+        }
+      ]
+    },
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.item = d))"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        {
+          "Hair_springBone_1": {
+            "stiffness": 4,
+            "gravityPower": 0,
+            "gravityDir": [
+              0,
+              -1,
+              0
+            ],
+            "drag": 0.5,
+            "isRoot": true
+          }
+        }
+      ]
+    },
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.itemStiff = d))"
+    },
+    {
+      "probe": "window.__swings.item > 0.005"
+    },
+    {
+      "probe": "window.__swings.itemStiff >= 0 && window.__swings.itemStiff < window.__swings.item"
+    },
+    {
+      "probe": "(() => { document.getElementById('show-avatar').click(); return localStorage.getItem('PreviewAvatarShown'); })()"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        {
+          "Hair_springBone_1": {
+            "stiffness": 2,
+            "gravityPower": 0,
+            "gravityDir": [
+              0,
+              -1,
+              0
+            ],
+            "drag": 0.5,
+            "isRoot": true
+          }
+        }
+      ]
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.avatar = d))"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        {
+          "Hair_springBone_1": {
+            "stiffness": 4,
+            "gravityPower": 0,
+            "gravityDir": [
+              0,
+              -1,
+              0
+            ],
+            "drag": 0.5,
+            "isRoot": true
+          }
+        }
+      ]
+    },
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.avatarStiff = d))"
+    },
+    {
+      "probe": "window.__swings.avatar > 0.005"
+    },
+    {
+      "probe": "window.__swings.avatarStiff >= 0 && window.__swings.avatarStiff < window.__swings.avatar"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        []
+      ]
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hair-spring-bones.glb",
+      "category": "hair",
+      "id": "hair-spring-bones:bafkreihairspringbones"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.unsavedReplayed = d))"
+    },
+    {
+      "call": [
+        "physics",
+        "setSpringBonesParams",
+        "hair-spring-bones",
+        {
+          "Hair_springBone_1": {
+            "stiffness": 2,
+            "gravityPower": 0,
+            "gravityDir": [
+              0,
+              -1,
+              0
+            ],
+            "drag": 0.5,
+            "isRoot": true
+          }
+        }
+      ]
+    },
+    {
+      "waitMs": 1000
+    },
+    {
+      "probe": "window.__measure().then((d) => (window.__swings.unsavedFree = d))"
+    },
+    {
+      "probe": "window.__swings.unsavedFree > 0.005 && window.__swings.unsavedReplayed >= 0 && window.__swings.unsavedReplayed < 0.75 * window.__swings.unsavedFree"
+    }
+  ],
+  "expect": [
+    {
+      "step": 2,
+      "equals": true
+    },
+    {
+      "step": 3,
+      "resolves": true
+    },
+    {
+      "step": 6,
+      "resolves": true
+    },
+    {
+      "step": 9,
+      "equals": true
+    },
+    {
+      "step": 10,
+      "equals": true
+    },
+    {
+      "step": 11,
+      "equals": "1"
+    },
+    {
+      "step": 12,
+      "resolves": true
+    },
+    {
+      "step": 18,
+      "equals": true
+    },
+    {
+      "step": 19,
+      "equals": true
+    },
+    {
+      "step": 20,
+      "rejects": "params by bone name"
+    },
+    {
+      "step": 23,
+      "equals": true
+    },
+    {
+      "step": 26,
+      "resolves": true
+    },
+    {
+      "step": 29,
+      "equals": true
+    }
+  ]
+}

@@ -8,8 +8,8 @@ import { isShellError } from '@explorer-core/lib/shellReply'
 import { CREDITS_BUSY, CREDITS_EVENT, CREDITS_UNAVAILABLE } from '@dcl/one-ui/apps/shop/creditsProtocol'
 import type { CreditsTopUpHandlers, CreditsTopUpView } from '@hud/features/credits/topUpTypes'
 import type { OrderStatus } from '@dcl/one-ui/apps/shop/credits/payments'
-import { CARD_READ_BOUND_MS, createShellTopUp, payable, type ShellTopUpServices } from '../shell/credits/topUp'
-import { CARD_CLOSED, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
+import { createShellTopUp, payable, type ShellTopUpServices } from '../shell/credits/topUp'
+import { CARD_CLOSED, CARD_READ_BOUND_MS, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
 import type { UsdCents } from '@shop/model/money'
 
 const BUYER = '0x' + 'aa'.repeat(20)

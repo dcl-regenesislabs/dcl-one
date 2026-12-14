@@ -3,9 +3,6 @@ import {
   catchTheVibeAlanVideoUrl as alanVideo,
   catchTheVibeRoustanUrl as roustanImage,
   catchTheVibeRoustanVideoUrl as roustanVideo,
-  weeklyRitualsMobileMondayMobileUrl as mondayMobile,
-  weeklyRitualsMobileTuesdayMobileUrl as tuesdayMobile,
-  weeklyRitualsMobileWednesdayMobileUrl as wednesdayMobile,
   weeklyRitualsMondayUrl as monday,
   weeklyRitualsTuesdayUrl as tuesday,
   weeklyRitualsWednesdayUrl as wednesday,
@@ -42,25 +39,22 @@ export const TAKEOVER_TUESDAYS_EVENT_ID =
 export const WATCH_PARTY_WEDNESDAYS_EVENT_ID =
   "e22333e4-4277-4b59-b99b-ba3174e1dd29";
 
-/** The recurring events and their supplied desktop and phone artwork. */
+/** The recurring events and their artwork. */
 export const WEEKLY_RITUALS = [
   {
     id: "career-mondays",
     eventId: CAREER_MONDAYS_EVENT_ID,
     image: monday,
-    mobileImage: mondayMobile,
   },
   {
     id: "takeover-tuesdays",
     eventId: TAKEOVER_TUESDAYS_EVENT_ID,
     image: tuesday,
-    mobileImage: tuesdayMobile,
   },
   {
     id: "watch-party",
     eventId: WATCH_PARTY_WEDNESDAYS_EVENT_ID,
     image: wednesday,
-    mobileImage: wednesdayMobile,
   },
 ] as const;
 

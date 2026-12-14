@@ -19,6 +19,7 @@ import {
   GeneralDislikeFilled,
   GeneralFavorites,
   GeneralFavoritesFilled,
+  GeneralExternalLink,
   GeneralHome,
   GeneralHomeFilled,
   GeneralLike,
@@ -37,7 +38,8 @@ import {
   ShopDiscountBadge,
   WearableCard,
   type ShopCardRarity,
-  type WearableCardRarity
+  type WearableCardRarity,
+  VideoCard
 } from '@dcl/one-ui'
 import type { GalleryEntry } from '../registry'
 import { covers, people, placeholderFace } from './data'
@@ -91,13 +93,19 @@ function SelectableWearableCards() {
 }
 
 type EventExampleProps = {
-  variant: 'day' | 'small'
   title: string
   image: string
   time: string
   live?: boolean
   initiallyReminded?: boolean
-}
+} & (
+  | {
+      variant: 'small'
+      /** The cover first, as in the phone's day list. */
+      coverStart?: boolean
+    }
+  | { variant: 'day'; coverStart?: never }
+)
 
 function EventExample({
   variant,
@@ -105,14 +113,19 @@ function EventExample({
   image,
   time,
   live = false,
-  initiallyReminded = false
+  initiallyReminded = false,
+  coverStart = false
 }: EventExampleProps) {
   const [active, setActive] = useState(initiallyReminded)
-  const href = '?component=EventCard#' + (variant === 'day' ? 'day' : live ? 'small-live' : 'small')
+  const href =
+    '?component=EventCard#' +
+    (variant === 'day' ? 'day' : coverStart ? 'small-cover-start' : live ? 'small-live' : 'small')
   const Reminder = active ? GeneralReminderOn : GeneralReminderOff
   return (
     <EventCard
-      variant={variant}
+      {...(variant === 'small'
+        ? { variant, coverPosition: coverStart ? 'start' : 'end' }
+        : { variant })}
       title={title}
       image={image}
       href={href}
@@ -121,6 +134,7 @@ function EventExample({
       live={live}
       players={live ? 128 : undefined}
       playersLabel={live ? '128 online' : undefined}
+      attendees={live ? { label: 'Event attendees', people: attendees } : undefined}
       actions={
         <>
           {live ? (
@@ -162,6 +176,12 @@ function EventExample({
 }
 
 const eventWidth = { width: 340, maxWidth: '100%' }
+
+const attendees = Object.entries(people).map(([id, person]) => ({
+  id,
+  name: person.name,
+  avatarUrl: person.picture
+}))
 
 function PlaceCardPreview({
   product,
@@ -325,6 +345,15 @@ function FocusedBlogCard() {
   )
 }
 
+const videoLabels = {
+  play: 'Play',
+  pause: 'Pause',
+  mute: 'Mute',
+  unmute: 'Unmute',
+  seek: 'Seek video',
+  loading: 'Loading video'
+}
+
 export const cardEntries: GalleryEntry[] = [
   {
     name: 'CartItem',
@@ -372,7 +401,7 @@ export const cardEntries: GalleryEntry[] = [
     name: 'EventCard',
     group: 'Cards',
     summary:
-      'An event in a list (small) or a day column (day), with its host and actions. The cover uses the internal CardImage.',
+      'An event in a list (small), a day column (day) or a recurring event’s artwork alone (web), with its host, attendees and actions. The cover uses the internal CardImage.',
     components: ['EventCard', 'EventCardHost', 'EventCardAction', 'EventCardActionLink'],
     examples: [
       {
@@ -401,6 +430,33 @@ export const cardEntries: GalleryEntry[] = [
               time="Started 5 min ago"
               live
             />
+          </div>
+        )
+      },
+      {
+        id: 'small-cover-start',
+        title: 'Small, cover first (the phone day list): upcoming and live',
+        render: () => (
+          <div className={layout.row}>
+            <div style={eventWidth}>
+              <EventExample
+                variant="small"
+                title="Morning yoga"
+                image={covers.gallery}
+                time="9:00 AM"
+                coverStart
+              />
+            </div>
+            <div style={eventWidth}>
+              <EventExample
+                variant="small"
+                title="Music festival main stage"
+                image={covers.festival}
+                time="Started 5 min ago"
+                live
+                coverStart
+              />
+            </div>
           </div>
         )
       },
@@ -444,6 +500,20 @@ export const cardEntries: GalleryEntry[] = [
                 time={{ label: '20:00' }}
               />
             </div>
+          </div>
+        )
+      },
+      {
+        id: 'web',
+        title: "Web: a recurring event's artwork, Cerise ring on hover",
+        render: () => (
+          <div style={{ width: 750, maxWidth: '100%' }}>
+            <EventCard
+              variant="web"
+              title="Art gallery opening"
+              href="?component=EventCard#web"
+              image={covers.gallery}
+            />
           </div>
         )
       },
@@ -657,6 +727,7 @@ export const cardEntries: GalleryEntry[] = [
         render: () => (
           <div className={layout.cards}>
             <PlaceCard loading loadingLabel="Loading place" />
+            <PlaceCard loading="with-actions" loadingLabel="Loading place with actions" />
             <PlaceCard title="Details only" href="#place" image={covers.plaza} coords="10,10" />
             <PlaceCard title="No cover" coords="1,1" />
           </div>
@@ -816,6 +887,79 @@ export const cardEntries: GalleryEntry[] = [
           <div className={layout.row}>
             <ShopDiscountBadge label="-20%" />
             <ShopDiscountBadge label="-35%" size="lg" />
+          </div>
+        )
+      },
+      {
+        id: 'tile',
+        title: 'Tile: a profile grid, its ribbon, price and actions under the lifted card',
+        note: 'Point at a card, or tab to its actions: one with a price or actions lifts over its neighbours. The last has neither and stays put.',
+        render: () => (
+          <div className={layout.shopTiles}>
+            <ShopCard
+              variant="tile"
+              name="Swing this way"
+              image={covers.emote}
+              rarity="epic"
+              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
+              ribbon="On sale"
+              price={<ShopCardPrice kind="credits" coin amount="13" />}
+              headingLevel={3}
+              actions={
+                <>
+                  <Button appearance="hud" size="card">
+                    Buy
+                  </Button>
+                  <Button
+                    appearance="hud"
+                    variant="secondary"
+                    size="cardIcon"
+                    href="#item"
+                    aria-label="Open Swing this way on the web"
+                  >
+                    <GeneralExternalLink size={20} aria-hidden="true" />
+                  </Button>
+                </>
+              }
+            />
+            <ShopCard
+              variant="tile"
+              name="Golden gloves"
+              image={covers.wearable}
+              rarity="legendary"
+              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
+              headingLevel={3}
+              actions={
+                <Button appearance="hud" variant="secondary" size="card" href="#item">
+                  View
+                  <GeneralExternalLink size={20} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <ShopCard
+              variant="tile"
+              name="Plain gloves"
+              image={covers.wearable}
+              rarity="base"
+              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
+              headingLevel={3}
+            />
+          </div>
+        )
+      },
+      {
+        id: 'ribbon',
+        title: 'Ribbon on a Shop card',
+        render: () => (
+          <div className={layout.cards}>
+            <ShopCard
+              name="Ribbon gloves"
+              image={covers.wearable}
+              rarity="rare"
+              ribbon="On sale"
+              price={<ShopCardPrice kind="credits" amount="120" />}
+              href="#item"
+            />
           </div>
         )
       },
@@ -1003,6 +1147,53 @@ export const cardEntries: GalleryEntry[] = [
               actionLabel="Play Disco, on sale"
             />
           </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'VideoCard',
+    group: 'Cards',
+    summary: "Figma's video-card: a looping clip that plays inside the card.",
+    components: ['VideoCard'],
+    examples: [
+      {
+        id: 'default',
+        title: 'Clip at rest',
+        note: 'Poster, play button and duration. On a desktop mouse, hovering plays it muted; on touch a tap plays it. The gallery has no clip file, so playing returns to the poster.',
+        render: () => (
+          <VideoCard
+            as="div"
+            item={{
+              id: 'clip',
+              image: covers.plaza,
+              video: '',
+              creator: { name: people.ada.name, avatarUrl: people.ada.picture }
+            }}
+            labels={videoLabels}
+          />
+        )
+      },
+      {
+        id: 'creator-info',
+        title: 'With creator info',
+        note: "Figma's creator-info line at the end of the footer, and the creator's name as a profile link.",
+        render: () => (
+          <VideoCard
+            as="div"
+            item={{
+              id: 'clip-info',
+              image: covers.gallery,
+              video: '',
+              creator: {
+                name: people.grace.name,
+                href: '#profile',
+                avatarUrl: people.grace.picture
+              },
+              info: 'Creator info'
+            }}
+            labels={videoLabels}
+          />
         )
       }
     ]

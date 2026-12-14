@@ -33,10 +33,11 @@ export type ChainReader<Chain extends number = number> = {
    */
   transactionSender?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string; nonce: bigint; chainId: number | null } | null>;
   /**
-   * How many transactions `address` has had mined (`eth_getTransactionCount` at "latest", never "pending"): one whose
-   * nonce is below it can never run any more. Optional: a reader without it proves no replacement.
+   * How many transactions `address` had mined as of block `block` (`eth_getTransactionCount` pinned to that number, never
+   * "latest" or "pending"): one whose nonce is below it can never run any more. Optional: a reader without it proves no
+   * replacement.
    */
-  minedTransactionCount?(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
+  minedTransactionCount?(chainId: Chain, address: string, block: bigint, signal?: AbortSignal): Promise<bigint>;
   /**
    * The newest block number the answering node has (`eth_blockNumber`). Optional: a reader without it proves no read is as
    * recent as a given block.
@@ -138,8 +139,8 @@ export function createRpcReader<Chain extends number>({ url, fetchImpl: transpor
       if (nonce === null || (!unbound && chain === null)) return null;
       return { from: raw.from.toLowerCase(), nonce, chainId: chain === null ? null : Number(chain) };
     },
-    async minedTransactionCount(chainId, address, signal) {
-      const count = quantity(await rpc<unknown>(chainId, "eth_getTransactionCount", [address, "latest"], signal));
+    async minedTransactionCount(chainId, address, block, signal) {
+      const count = quantity(await rpc<unknown>(chainId, "eth_getTransactionCount", [address, `0x${block.toString(16)}`], signal));
       if (count === null) throw new RpcError("RPC eth_getTransactionCount answered no count");
       return count;
     },

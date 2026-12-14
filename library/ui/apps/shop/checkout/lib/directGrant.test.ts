@@ -53,7 +53,9 @@ type Sender = { from: string; nonce: bigint; chainId: number | null };
  * by every grant of this setup unless another is given. Receipts are in block `state.block`, and none is shown for a
  * hash in `state.hidden`; the node answering reads says its newest block is `state.head()` (that block unless set). While
  * `state.stale` is set, an allowance read at "latest" answers that (a node behind the receipt). One pinned to a block
- * answers `state.at(block)` when set, else the chain as it is. `pins: false` leaves the reader without either.
+ * answers `state.at(block)` when set, else the chain as it is, and the mined count as of a block is `state.countAt(block)`
+ * when set, else `state.mined`. `pins: false` leaves the reader without `blockNumber` and `callAt`, `counts: false` without
+ * `minedTransactionCount`.
  */
 function setup(
   opts: {
@@ -69,6 +71,7 @@ function setup(
     sender?: (hash: string, call: number) => Promise<Sender | null> | undefined;
     wait?: "real";
     pins?: false;
+    counts?: false;
   } = {},
 ) {
   const chain = createFakeChain();
@@ -82,9 +85,10 @@ function setup(
     head: null as (() => bigint) | null,
     stale: null as bigint | null,
     at: null as ((block: bigint) => bigint) | null,
+    countAt: null as ((block: bigint) => bigint) | null,
   };
-  /** The hashes each receipt and nonce read asked about, in order; the blocks each pinned read asked for. */
-  const reads = { receipts: [] as string[], senders: [] as string[], pinned: [] as bigint[] };
+  /** The hashes each receipt and nonce read asked about, in order; the blocks each pinned read and count asked for. */
+  const reads = { receipts: [] as string[], senders: [] as string[], pinned: [] as bigint[], counted: [] as bigint[] };
   let n = 0;
   const wallet = createFakeWallet({
     chainId: CHAIN.ETHEREUM,
@@ -128,16 +132,18 @@ function setup(
       reads.senders.push(hash);
       return opts.sender?.(hash, reads.senders.length) ?? Promise.resolve(shown.get(hash.toLowerCase()) ?? null);
     },
-    minedTransactionCount: async () => {
+    minedTransactionCount: async (_chainId, _address, block) => {
+      reads.counted.push(block);
       if (opts.countUnreadable?.()) throw new Error("the RPC is down");
-      return state.mined;
+      return state.countAt ? state.countAt(block) : state.mined;
     },
   };
-  // A host's reader that can't read as of a block (`pins: false`).
+  // A host's reader that can't read as of a block (`pins: false`), or has no mined count (`counts: false`).
   if (opts.pins === false) {
     delete fakeReader.blockNumber;
     delete fakeReader.callAt;
   }
+  if (opts.counts === false) delete fakeReader.minedTransactionCount;
   const reader = opts.rpc ? overRpc(fakeReader, opts.rpc) : fakeReader;
   const locks = opts.locks === undefined ? createFakeLocks() : opts.locks;
   let clock = 0;
@@ -225,7 +231,7 @@ async function nodeAnswer(chain: ChainReader, chainId: typeof CHAIN.ETHEREUM, me
       return tx && { hash: first, from: tx.from, nonce: hex(tx.nonce), ...(tx.chainId === null ? {} : { chainId: hex(tx.chainId) }) };
     }
     case "eth_getTransactionCount":
-      return hex(await chain.minedTransactionCount!(chainId, first as string));
+      return hex(await chain.minedTransactionCount!(chainId, first as string, BigInt(params[1] as string)));
     default:
       throw new Error(`unexpected ${method}`);
   }
@@ -1005,7 +1011,7 @@ describe("a send the page's own guard refuses before the wallet gets it", () => 
   });
 });
 
-describe("the allowance read once a held approval's receipt settles it", () => {
+describe("the allowance read once a held approval is released", () => {
   const SHORT = 1n;
   const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
 
@@ -1090,6 +1096,118 @@ describe("the allowance read once a held approval's receipt settles it", () => {
     await s.grant();
     expect(calls.map((params) => params[1])).toEqual(["0xa"]);
     expect(record()).toBe(null);
+  });
+
+  it("takes a receipt the next try can't find for no release: the count and the allowance as of one block, and a node behind them sends nothing", async () => {
+    const s = setup();
+    await heldAfterMinedCap(s);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(2), nonce: "1" });
+    // Behind block 10, the cap (nonce 1) isn't mined and the allowance is the short one.
+    s.state.stale = SHORT;
+    s.state.at = (block) => (block >= 10n ? CAP : SHORT);
+    s.state.countAt = (block) => (block >= 10n ? 2n : 1n);
+    s.state.head = () => 9n;
+    s.wallet.next = "reject";
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    // The next try reaches a node that doesn't show the receipt: only the count as of its newest block could release it.
+    s.state.hidden.add(HASH(2));
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent", leg: "cap" });
+    expect(s.reads.counted).toEqual([9n]);
+    expect(s.reads.pinned).toEqual([]);
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2), nonce: "1" });
+    // Once that node has caught up.
+    s.state.head = () => 10n;
+    await s.grant();
+    expect(s.reads.counted).toEqual([9n, 10n]);
+    expect(s.reads.pinned).toEqual([10n]);
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(record()).toBe(null);
+  });
+
+  it("releases one replaced at its nonce only by the count as of the node's newest block, and reads the allowance as of that block", async () => {
+    const s = setup({ mines: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(1), nonce: "0" });
+    // A speed-up mined at its nonce in block 10 and set the allowance; nodes forgot the original, which never gets a receipt.
+    s.forget();
+    s.chain.allowances.set(ALLOWANCE, CAP);
+    s.state.mined = 1n;
+    s.state.stale = 0n;
+    s.state.at = (block) => (block >= 10n ? CAP : 0n);
+    s.state.countAt = (block) => (block >= 10n ? 1n : 0n);
+    s.state.head = () => 9n;
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+    s.state.head = () => 10n;
+    await s.grant();
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(s.reads.counted).toEqual([9n, 10n]);
+    expect(s.reads.pinned).toEqual([10n]);
+    expect(record()).toBe(null);
+  });
+
+  it("keeps the record, and sends nothing, when the count released it but the allowance can't be read as of that block", async () => {
+    const s = setup({ mines: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    // A cancel used its nonce: the allowance is still zero.
+    s.forget();
+    s.state.mined = 1n;
+    s.state.at = () => {
+      throw new Error("the RPC is down");
+    };
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(s.reads.counted).toHaveLength(5);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+    s.state.at = null;
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(s.wallet.sent).toHaveLength(2);
+  });
+
+  it("holds one only its nonce could release when the reader can't read as of a block", async () => {
+    const s = setup({ mines: false, pins: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.forget();
+    s.state.mined = 1n;
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(s.reads.counted).toEqual([]);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+  });
+
+  it("holds one only its nonce could release when the reader has no mined count", async () => {
+    const s = setup({ mines: false, counts: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.forget();
+    s.state.mined = 1n;
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(s.reads.pinned).toEqual([]);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+  });
+
+  it("asks the count and the allowance as of the block the node named, in hex", async () => {
+    const asked: unknown[][] = [];
+    const s = setup({
+      mines: false,
+      rpc: (method, params) => {
+        if (method === "eth_getTransactionCount" || (method === "eth_call" && params[1] !== "latest")) asked.push([method, ...params]);
+        return undefined;
+      },
+    });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.forget();
+    s.state.mined = 1n;
+    s.state.block = 26n;
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(asked.map(([method, , block]) => [method, block])).toEqual([
+      ["eth_getTransactionCount", "0x1a"],
+      ["eth_call", "0x1a"],
+    ]);
+    expect(asked[0]![1]).toBe(BUYER);
   });
 
   it("holds it, with nothing sent, when the reader can't read as of a block", async () => {

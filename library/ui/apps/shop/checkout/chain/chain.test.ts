@@ -578,8 +578,26 @@ describe("the RPC reader", () => {
     // An answer for another hash binds nothing.
     expect(await reader.transactionSender!(1, "0x03")).toBeNull();
     expect(await reader.transactionSender!(1, "0x05")).toEqual({ from: "0xab", nonce: 7n, chainId: null });
-    expect(await reader.minedTransactionCount!(1, "0xab")).toBe(43n);
-    expect(asked.at(-1)).toEqual(["eth_getTransactionCount", "0xab", "latest"]);
+    expect(await reader.minedTransactionCount!(1, "0xab", 48n)).toBe(43n);
+    expect(asked.at(-1)).toEqual(["eth_getTransactionCount", "0xab", "0x30"]);
+  });
+
+  it("reads the newest block as a quantity, and a call pinned to a block as of that block", async () => {
+    const answers: Record<string, unknown> = { eth_blockNumber: "0x30", eth_call: "0x01" };
+    const asked: unknown[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      asked.push([method, ...params]);
+      return new Response(JSON.stringify({ result: answers[method] }));
+    }) as unknown as typeof fetch;
+    const reader = createRpcReader({ url: () => "https://rpc.example", fetchImpl });
+    expect(await reader.blockNumber!(1)).toBe(48n);
+    expect(await reader.callAt!(1, "0xcd", "0x12", 48n)).toBe("0x01");
+    expect(asked).toEqual([["eth_blockNumber"], ["eth_call", { to: "0xcd", data: "0x12" }, "0x30"]]);
+    for (const answer of [true, "", "0x", 48, null]) {
+      answers.eth_blockNumber = answer;
+      await expect(reader.blockNumber!(1)).rejects.toThrow("no block number");
+    }
   });
 
   it("reads the finalized block's time, in seconds; a finalized block it can't read is an error, never a time", async () => {

@@ -285,6 +285,7 @@ export function fakeSession(): EngineSession {
     logout: vi.fn(),
     menuOpen: false,
     hudHidden: false,
+    sceneUiHidden: false,
     closeAllPanels: vi.fn(),
     login: {
       status: 'sign-in-or-guest',

@@ -96,14 +96,18 @@ describe('system-action menu shortcuts', () => {
     const showUi = (): string[][] => h.driver.sentOf('consoleCommand').filter((m) => m.command === 'show_ui').map((m) => m.args ?? [])
     h.driver.emit(action('HideUi'))
     expect(h.session().hudHidden).toBe(true)
+    // Explorer HUD hidden, scene UI (and the pointer/hover prompt) still shown — only the second press hides it.
+    expect(h.session().sceneUiHidden).toBe(false)
     expect(showUi()).toEqual([])
     expect(screen.getByText(/to hide the scene UI/)).toBeInTheDocument()
     h.driver.emit(action('HideUi'))
     expect(h.session().hudHidden).toBe(true)
+    expect(h.session().sceneUiHidden).toBe(true)
     expect(showUi()).toEqual([['all', 'false']])
     expect(screen.getByText(/to show the UI again/)).toBeInTheDocument()
     h.driver.emit(action('HideUi'))
     expect(h.session().hudHidden).toBe(false)
+    expect(h.session().sceneUiHidden).toBe(false)
     expect(showUi()).toEqual([['all', 'false'], ['all', 'true']])
   })
 

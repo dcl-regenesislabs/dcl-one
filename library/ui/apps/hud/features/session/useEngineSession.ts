@@ -1513,6 +1513,8 @@ export interface EngineSession {
   menuOpen: boolean
   /** The HideUi key (U) hid the Explorer HUD (its first press; the second hides the scene UI too). */
   hudHidden: boolean
+  /** The HideUi key's second press: the scene UI (and the pointer/hover prompt) is hidden too. */
+  sceneUiHidden: boolean
   closeAllPanels: () => void
 }
 
@@ -6539,6 +6541,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     logout,
     menuOpen,
     hudHidden: uiHidden !== 'none',
+    sceneUiHidden: uiHidden === 'all',
     closeAllPanels,
     login: {
       status,

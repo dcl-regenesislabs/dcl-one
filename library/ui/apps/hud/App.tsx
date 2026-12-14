@@ -590,7 +590,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
           {chrome && <VoiceChatPanel />}
           {chrome && <SceneVoiceChatBanner />}
           {/* Reticle (when pointer-locked) + world-hover prompt — hidden under a full-screen page. */}
-          {!pageOpen && editorMode !== 'edit' && !session.hudHidden && (
+          {!pageOpen && editorMode !== 'edit' && !session.sceneUiHidden && (
             <Pointer
               hover={session.hover}
               locked={session.cursorLocked}

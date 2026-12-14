@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_REALM, isNativeHud } from '@hud-host'
 import { fetchPlaceAt, isEmptyPlace } from '@explorer-core/features/map/mapApi'
-import { Button, CheckboxLabel, Spinner } from '@dcl/one-ui'
+import { Button, CheckboxLabel, JumpInCTA, Skeleton } from '@dcl/one-ui'
 import { Modal, openPopup, showToast } from '../../design'
 import type { OpenExternalUrl } from '../gallery/reelActions'
 import defaultPlace from '../../assets/map/panel/default-place.png'
@@ -59,17 +59,17 @@ function useAutoSize<T extends HTMLElement>(text: string) {
   return ref
 }
 
-/** The two actions: the design system's dark secondary and primary buttons, 48px and of one width. A null
- *  `confirm` leaves Cancel alone in its column. */
-function Actions({ confirm, onCancel, onConfirm }: { confirm: string | null; onCancel: () => void; onConfirm: () => void }): React.JSX.Element {
+/** The two actions, 48px and of one width: the design system's dark secondary Cancel and, beside it, the
+ *  primary `Continue`, or the `confirm` button given in its place. */
+function Actions({ confirm, onCancel, onConfirm }: { confirm?: ReactNode; onCancel: () => void; onConfirm?: () => void }): React.JSX.Element {
   return (
     <div className={styles.actions}>
-      <Button variant="secondaryDark" size="lg" viewport="desktop" className={styles.cancel} onClick={onCancel}>
+      <Button variant="secondaryDark" size="lg" className={styles.cancel} onClick={onCancel}>
         Cancel
       </Button>
-      {confirm != null && (
-        <Button variant="primary" size="lg" viewport="desktop" className={styles.confirm} onClick={onConfirm}>
-          {confirm}
+      {confirm ?? (
+        <Button variant="primary" size="lg" className={styles.confirm} onClick={onConfirm}>
+          Continue
         </Button>
       )}
     </div>
@@ -78,7 +78,7 @@ function Actions({ confirm, onCancel, onConfirm }: { confirm: string | null; onC
 
 // ---- ChangeRealmPrompt ----
 
-const DEFAULT_REALM_MESSAGE = 'Are you sure you want to enter this World?'
+const REALM_TITLE = 'Are you sure you want to enter this World?'
 
 /** The destination shown: a URL realm's authority, past any userinfo and without its path; a world name or
  *  realm alias unchanged (unity-explorer's `DestinationHostFor`). */
@@ -94,25 +94,23 @@ export function destinationHostFor(realm: string): string {
   return end > start ? realm.slice(start, end) : realm
 }
 
-function ChangeRealmPrompt({ message, realm, answer }: { message: string; realm: string; answer: (ok: boolean) => void }): React.JSX.Element {
+function ChangeRealmPrompt({ realm, answer }: { realm: string; answer: (ok: boolean) => void }): React.JSX.Element {
   const destination = destinationHostFor(realm)
   const realmRef = useAutoSize<HTMLParagraphElement>(destination)
   return (
-    <Modal width={600} className={styles.card} ariaLabel={message}>
-      <h2 className={styles.title}>{message}</h2>
+    <Modal width={600} className={styles.card} ariaLabel={REALM_TITLE}>
+      <h2 className={styles.title}>{REALM_TITLE}</h2>
       <p ref={realmRef} className={styles.realm}>
         {destination}
       </p>
-      <Actions confirm="Continue" onCancel={() => answer(false)} onConfirm={() => answer(true)} />
+      <Actions onCancel={() => answer(false)} onConfirm={() => answer(true)} />
     </Modal>
   )
 }
 
-/** Asks before changing the realm to `realm` (a world name or a realm URL). `message` replaces the default
- *  question, as a scene's own message does in Unity. */
-export async function confirmChangeRealm(realm: string, onConfirm: () => void, message = ''): Promise<void> {
-  const text = message === '' ? DEFAULT_REALM_MESSAGE : message
-  if (await ask((answer) => <ChangeRealmPrompt message={text} realm={realm} answer={answer} />)) onConfirm()
+/** Asks before changing the realm to `realm` (a world name or a realm URL). */
+export async function confirmChangeRealm(realm: string, onConfirm: () => void): Promise<void> {
+  if (await ask((answer) => <ChangeRealmPrompt realm={realm} answer={answer} />)) onConfirm()
 }
 
 // ---- ExternalUrlPrompt ----
@@ -129,32 +127,40 @@ export function resetTrustedLinks(): void {
 
 const LINK_TITLE = 'Are you sure you want to follow this link?'
 
+/** The link as shown and opened: the parsed URL without any userinfo, so the host follows the scheme (a
+ *  `decentraland.org@evil.example` link shows and opens `evil.example`). The host is in punycode, and the path
+ *  and query percent-encode bidi controls. */
+const linkOrigin = (url: URL): string => `${url.protocol}//${url.host}`
+const linkTarget = (url: URL): string => `${linkOrigin(url)}${url.pathname}${url.search}${url.hash}`
+
+/** How much of the path, query and fragment the prompt shows before an ellipsis; the scheme and host are never cut. */
+const MAX_LINK_REST = 120
+
 function ExternalUrlPrompt({ url, answer }: { url: URL; answer: (ok: boolean, trust: boolean) => void }): React.JSX.Element {
   const [trust, setTrust] = useState(false)
-  const urlRef = useAutoSize<HTMLParagraphElement>(url.href)
+  const rest = linkTarget(url).slice(linkOrigin(url).length)
   return (
     <Modal width={600} className={styles.card} ariaLabel={LINK_TITLE}>
       <div className={styles.header}>
         <h2 className={styles.title}>{LINK_TITLE}</h2>
-        {/* The parsed host, past any userinfo and in punycode, named before the link and shown whole: a lookalike
-            host's registrable domain is at its end. */}
-        <p className={styles.host}>{url.host}</p>
+        {/* The link the player is sent to. It wraps, and only its end is cut: the scheme and host always show whole,
+            since a lookalike host's registrable domain is at its end. */}
+        <p className={styles.url} dir="ltr">
+          <span>{linkOrigin(url)}</span>
+          {rest.length > MAX_LINK_REST ? `${rest.slice(0, MAX_LINK_REST)}…` : rest}
+        </p>
       </div>
       <div className={styles.body}>
         <p className={styles.description}>Continuing will open the link in your browser. Make sure it&apos;s a website you trust before proceeding.</p>
         {url.protocol !== 'https:' && <p className={styles.insecure}>Not a secure (https) link</p>}
-        {/* The parsed URL: its path and query percent-encode bidi controls. */}
-        <p ref={urlRef} className={styles.url} dir="ltr">
-          {url.href}
-        </p>
       </div>
-      <Actions confirm="Continue" onCancel={() => answer(false, false)} onConfirm={() => answer(true, trust)} />
+      <Actions onCancel={() => answer(false, false)} onConfirm={() => answer(true, trust)} />
       <CheckboxLabel size="sm" variant="filled" label="Always allow links from this domain" checked={trust} onCheckedChange={setTrust} />
     </Modal>
   )
 }
 
-/** Asks before opening `url`, then opens the parsed URL that was shown. The native HUD has no tabs, so the
+/** Asks before opening `url`, then opens the link that was shown (`linkTarget`). The native HUD has no tabs, so the
  *  engine opens it there, and only `https:`; the web opens `http:` and `https:`. A host the player chose to
  *  always allow opens without asking again this session; the scheme checks still run first. */
 export async function confirmOpenLink(url: string, openExternal: OpenExternalUrl): Promise<void> {
@@ -185,11 +191,12 @@ export async function confirmOpenLink(url: string, openExternal: OpenExternalUrl
     if (!ok) return
     if (trust && key != null) trustedLinks.add(key)
   }
+  const target = linkTarget(parsed)
   if (!native) {
-    window.open(parsed.href, '_blank', 'noopener,noreferrer')
+    window.open(target, '_blank', 'noopener,noreferrer')
     return
   }
-  const opened = await openExternal(parsed.href).catch(() => false)
+  const opened = await openExternal(target).catch(() => false)
   if (!opened) showToast("Couldn't open this link", { tone: 'error' })
 }
 
@@ -243,24 +250,35 @@ function TeleportPrompt({ x, y, realm, answer }: { x: number; y: number; realm: 
   const image = info == null || info.image === '' || imageFailed ? defaultPlace : info.image
   return (
     <Modal width={410} className={`${styles.card} ${styles.teleportCard}`} ariaLabel="Jump to this location?">
-      <div className={styles.teleportImage}>
-        <img src={image} alt="" draggable={false} onError={() => setImageFailed(true)} />
-        <span className={styles.teleportShade} aria-hidden="true" />
-        {info == null && <Spinner className={styles.teleportSpinner} variant="chase" size={60} label="Loading place" />}
+      <div className={styles.teleportPlace} aria-busy={info == null || undefined}>
+        {/* While the place loads, the design system's skeletons stand in for its picture, name and creator. */}
+        {info == null ? (
+          <Skeleton className={styles.teleportImage} />
+        ) : (
+          <img className={styles.teleportImage} src={image} alt="" draggable={false} onError={() => setImageFailed(true)} />
+        )}
+        <div className={styles.teleportInfo}>
+          {info == null ? (
+            <>
+              <Skeleton className={styles.teleportNameSkeleton} />
+              <Skeleton className={styles.teleportCreatorSkeleton} />
+            </>
+          ) : (
+            <>
+              <h2 className={styles.teleportName}>{info.name}</h2>
+              <p className={styles.teleportCreator}>
+                created by <b>{info.creator}</b>
+              </p>
+            </>
+          )}
+        </div>
       </div>
       <div className={styles.teleportBody}>
-        {info == null ? (
-          <p className={styles.teleportLoading}>Loading...</p>
-        ) : (
-          <div className={styles.teleportPlace}>
-            <h2 className={styles.teleportName}>{info.name}</h2>
-            <p className={styles.teleportCreator}>
-              created by <b>{info.creator}</b>
-            </p>
-          </div>
-        )}
         {/* Cancel answers while the place loads too; Jump in waits for it. */}
-        <Actions confirm={info == null ? null : 'Jump in'} onCancel={() => answer(false)} onConfirm={() => answer(true)} />
+        <Actions
+          onCancel={() => answer(false)}
+          confirm={<JumpInCTA size="lg" className={styles.confirm} disabled={info == null} onClick={() => answer(true)} />}
+        />
       </div>
     </Modal>
   )

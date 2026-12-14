@@ -110,10 +110,10 @@ scenario(
     )
     const before = (await explorer.worldState()).arrivals
     await explorer.hud.click({ name: coordinate, role: 'button', index: buttons.length - 1 })
-    // the coordinate asks first, showing the place (chatLinkPrompts.tsx); its Jump in shows once the
-    // place has loaded, and travels
+    // the coordinate asks first, showing the place (chatLinkPrompts.tsx); its Jump in shows at once,
+    // disabled until the place has loaded, and travels
     await explorer.hud.wait(JUMP_PROMPT, { timeoutMs: CONTROL_TIMEOUT_MS })
-    await explorer.hud.wait(JUMP_IN, { timeoutMs: CONTROL_TIMEOUT_MS })
+    await explorer.hud.wait(JUMP_IN, { state: 'enabled', timeoutMs: CONTROL_TIMEOUT_MS })
     await explorer.hud.click(JUMP_IN)
     await waitArrivalAt(explorer, before, target)
     await closeChat(explorer)

@@ -41,14 +41,16 @@ function start<T>(run: () => Promise<T>): Promise<T> {
 }
 
 describe('teleport confirmation', () => {
-  it('loads the place first, then teleports only after Jump in', async () => {
+  it('loads the place first, Jump in disabled meanwhile, then teleports only after Jump in', async () => {
     const teleport = vi.fn()
     const done = start(() => confirmTeleport(52, 2, 'https://realm.example/main', teleport))
-    expect(screen.getByRole('dialog', { name: 'Jump to this location?' })).toBeTruthy()
-    expect(screen.getByText('Loading...')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Jump in' })).toBeNull()
+    const dialog = screen.getByRole('dialog', { name: 'Jump to this location?' })
+    expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect((screen.getByRole('button', { name: 'Jump in' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
     expect(await screen.findByText('Genesis Plaza')).toBeTruthy()
+    expect(dialog.querySelector('[aria-busy="true"]')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Jump in' }) as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByText('Decentraland Foundation')).toBeTruthy()
     expect(screen.getByText(/created by/)).toBeTruthy()
     expect(fetchPlaceAt).toHaveBeenCalledWith({ x: 52, y: 2 }, undefined)
@@ -118,7 +120,7 @@ describe('teleport confirmation', () => {
     vi.mocked(fetchPlaceAt).mockReturnValueOnce(new Promise(() => {}))
     const teleport = vi.fn()
     const done = start(() => confirmTeleport(52, 2, 'https://realm.example/main', teleport))
-    expect(screen.getByText('Loading...')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Jump in' }) as HTMLButtonElement).disabled).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await done
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -150,13 +152,6 @@ describe('realm change confirmation', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
-  it('shows a message of its own in place of the question', async () => {
-    const done = start(() => confirmChangeRealm('boedo.dcl.eth', vi.fn(), 'Join the party?'))
-    expect(screen.getByText('Join the party?')).toBeTruthy()
-    act(() => closeTopPopup())
-    await done
-  })
-
   it('Cancel and dismissal stay in the realm', async () => {
     const onConfirm = vi.fn()
     let done = start(() => confirmChangeRealm('boedo.dcl.eth', onConfirm))
@@ -178,13 +173,14 @@ describe('realm change confirmation', () => {
 })
 
 describe('link confirmation', () => {
-  it('shows the host and opens a new tab only after Continue', async () => {
+  it('shows the full link under the title and opens a new tab only after Continue', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const openExternal = vi.fn(async () => true)
     const done = start(() => confirmOpenLink('https://decentraland.org/play', openExternal))
     expect(await screen.findByRole('dialog', { name: 'Are you sure you want to follow this link?' })).toBeTruthy()
-    expect(screen.getByText('decentraland.org')).toBeTruthy()
-    expect(screen.getByText('https://decentraland.org/play')).toBeTruthy()
+    const title = screen.getByRole('heading', { name: 'Are you sure you want to follow this link?' })
+    expect(title.nextElementSibling?.textContent).toBe('https://decentraland.org/play')
+    expect(screen.queryByText('decentraland.org')).toBeNull()
     expect(open).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await done
@@ -193,24 +189,34 @@ describe('link confirmation', () => {
   })
 
   it.each([
-    ['the real host of a user@host URL', 'https://decentraland.org@evil.example/', 'evil.example'],
-    ['the port', 'https://decentraland.org:8443/', 'decentraland.org:8443'],
-    ['a non-Latin host as punycode', 'https://d\u0435centraland.org/', 'xn--dcentraland-okj.org'] // Cyrillic е
-  ])('the host line shows %s', async (_, url, host) => {
+    ['the real host of a user@host URL, without the userinfo', 'https://decentraland.org@evil.example/', 'https://evil.example'],
+    ['the port', 'https://decentraland.org:8443/', 'https://decentraland.org:8443'],
+    ['a non-Latin host as punycode', 'https://d\u0435centraland.org/', 'https://xn--dcentraland-okj.org'] // Cyrillic е
+  ])('the link starts with %s', async (_, url, origin) => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const done = start(() => confirmOpenLink(url, vi.fn(async () => true)))
-    expect(await screen.findByText(host)).toBeTruthy()
-    act(() => closeTopPopup())
+    expect(await screen.findByText(origin)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await done
+    expect(open).toHaveBeenCalledWith(`${origin}/`, '_blank', 'noopener,noreferrer')
   })
 
-  it('shows a long lookalike host whole, with the domain it really belongs to', async () => {
+  it('shows a long lookalike host whole, with the domain it really belongs to, and cuts only the end of a long link', async () => {
     const host = `decentraland.org.account-verify-session-${'x'.repeat(160)}.evil.example`
-    const done = start(() => confirmOpenLink(`https://${host}/login`, vi.fn(async () => true)))
-    const shown = await screen.findByText(host)
-    expect(shown.textContent).toBe(host)
-    expect(shown.textContent?.endsWith('.evil.example')).toBe(true)
-    act(() => closeTopPopup())
+    const path = `/login?next=${'y'.repeat(400)}`
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const done = start(() => confirmOpenLink(`https://${host}${path}`, vi.fn(async () => true)))
+    // The scheme and host sit whole in an element of their own, and the line that holds them is never clamped.
+    const origin = await screen.findByText(`https://${host}`)
+    expect(origin.textContent?.endsWith('.evil.example')).toBe(true)
+    const line = origin.parentElement as HTMLElement
+    expect(line.textContent?.startsWith(`https://${host}/login?next=`)).toBe(true)
+    expect(line.textContent?.endsWith('…')).toBe(true)
+    expect(line.textContent?.length).toBeLessThan(`https://${host}${path}`.length)
+    // What opens is the whole link, not the shortened text.
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await done
+    expect(open).toHaveBeenCalledWith(`https://${host}${path}`, '_blank', 'noopener,noreferrer')
   })
 
   it('dismissal opens nothing', async () => {
@@ -225,8 +231,8 @@ describe('link confirmation', () => {
   it('shows and opens the parsed URL, so bidi controls in the path are percent-encoded', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const done = start(() => confirmOpenLink('https://evil.example/\u202Egro.dnalartnecd', vi.fn(async () => true)))
-    expect(await screen.findByText('evil.example')).toBeTruthy()
-    expect(screen.getByText('https://evil.example/%E2%80%AEgro.dnalartnecd')).toBeTruthy()
+    const origin = await screen.findByText('https://evil.example')
+    expect(origin.parentElement?.textContent).toBe('https://evil.example/%E2%80%AEgro.dnalartnecd')
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await done
     expect(open).toHaveBeenCalledWith('https://evil.example/%E2%80%AEgro.dnalartnecd', '_blank', 'noopener,noreferrer')

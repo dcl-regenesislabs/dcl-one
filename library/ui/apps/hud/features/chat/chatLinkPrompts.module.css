@@ -8,10 +8,10 @@
   backdrop-filter: none;
 }
 
-/* 600 to 800 wide, at least 346 tall, hugging its content: 48px above and below, 64px at the sides, 32px between
-   the groups; Brand/Purple Dark under the Modal Glow, 24px corners, no close button. Content shorter than the
-   minimum is centred (the design draws no such case). It is the shared ModalCard (its dialog role and click
-   containment) without that card's border, shadow and height cap. */
+/* At least 346 tall, hugging its content: 48px above and below, 64px at the sides, 32px between the groups;
+   Brand/Purple Dark under the Modal Glow, 24px corners, no close button. Content shorter than the minimum is
+   centred (the design draws no such case). It is the shared ModalCard (its dialog role, its width, which the
+   prompt passes, and click containment) without that card's border, shadow and height cap. */
 .card {
   position: relative;
   box-sizing: border-box;
@@ -20,7 +20,6 @@
   align-items: center;
   justify-content: center;
   gap: var(--dcl-space-32);
-  width: 600px;
   min-height: 346px;
   padding: var(--dcl-space-48) var(--dcl-space-64);
   max-height: none;
@@ -79,36 +78,22 @@
   min-width: 0;
 }
 /* ---- unity-explorer's parts the design does not draw ---- */
-/* The realm and the host: SemiBold 18, light blue, 390 wide. A long realm shrinks to 10px, then is cut. */
-.realm,
-.host {
-  width: 390px;
-  max-width: 100%;
-  font-size: var(--type-18);
-  font-weight: var(--fw-semibold);
-  color: var(--prompt-destination);
-  overflow-wrap: anywhere;
-}
+/* The World: SemiBold 18, light blue, 390 wide. A long name shrinks to 10px, then is cut. */
 .realm {
   --autosize-min: var(--type-10);
   --autosize-max: var(--type-18);
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 390px;
+  max-width: 100%;
   height: 30px;
   overflow: hidden;
+  font-size: var(--type-18);
+  font-weight: var(--fw-semibold);
   line-height: 1.21;
-}
-/* The host is never cut: a lookalike host's registrable domain is at its end, so it wraps whole. One line keeps the
-   realm's 30px row. */
-.host {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: auto;
-  min-height: 30px;
-  line-height: 1.21;
-  white-space: normal;
+  color: var(--prompt-destination);
+  overflow-wrap: anywhere;
 }
 /* Not drawn by Unity either: a link that is not https says so. */
 .insecure {
@@ -116,84 +101,61 @@
   font-weight: var(--fw-semibold);
   color: var(--error-text);
 }
-/* The link: SemiBold 16 down to 14, light blue, two lines, then an ellipsis. */
+/* The link: SemiBold 16, light blue, wrapping. It is never clamped by lines: the prompt cuts only its end, past
+   the scheme and host, so the host always shows whole. */
 .url {
-  --autosize-min: var(--type-14);
-  --autosize-max: var(--type-16);
   width: 100%;
-  max-height: 46px;
-  overflow: hidden;
   font-size: var(--type-16);
   font-weight: var(--fw-semibold);
   line-height: 1.21;
   color: var(--prompt-destination);
   overflow-wrap: anywhere;
 }
-.url[data-overflow] {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  max-height: 2.42em;
-}
-/* ---- the teleport prompt: the design has no picture header, so its width and picture are Unity's; the surface,
-   type and buttons are the design's ---- */
+/* ---- the teleport prompt: the design's place card, at Unity's width. Its picture is 16:9 with all four corners
+   round, as are its loading skeletons; the surface, type and buttons are the design's ---- */
 .teleportCard {
-  width: 410px;
   min-height: 0;
   padding: 0;
   gap: 0;
   text-align: start;
 }
-.teleportImage {
-  position: relative;
-  flex: none;
-  width: 410px;
-  height: 287px;
-  overflow: hidden;
-}
-.teleportImage img {
-  display: block;
-  width: 410px;
-  height: 287px;
-  object-fit: cover;
-}
-/* GradientVertical over the picture's top. */
-.teleportShade {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 410px;
-  height: 80px;
-  background: linear-gradient(to bottom, var(--prompt-image-shade), transparent);
-}
-.teleportSpinner {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-}
-.teleportBody {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--dcl-space-16);
-  width: 100%;
-  height: 188px;
-  padding: var(--dcl-space-24) 34px;
-}
-.teleportLoading {
-  font-size: var(--type-14);
-  font-weight: var(--fw-regular);
-  line-height: 30px;
-  text-align: center;
-  text-transform: uppercase;
-  color: var(--prompt-loading);
-}
 .teleportPlace {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  width: 100%;
   min-width: 0;
+}
+.teleportImage {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--dcl-radius-xl);
+  object-fit: cover;
+}
+.teleportInfo {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-8);
+  width: 100%;
+  min-width: 0;
+  padding: var(--dcl-space-24) var(--dcl-space-24) 0;
+}
+.teleportNameSkeleton {
+  width: 72px;
+  height: 24px;
+  border-radius: var(--dcl-radius-full);
+}
+.teleportCreatorSkeleton {
+  width: 160px;
+  height: 16px;
+  border-radius: var(--dcl-radius-full);
+}
+.teleportBody {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--dcl-space-24);
 }
 .teleportName,
 .teleportCreator {

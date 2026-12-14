@@ -114,11 +114,7 @@ async fn committee_replay(ix: CommitteeIndex, other: i64) {
             member_set(last, ALICE, false, s + 4, 1),
         ]
     };
-    let settings = |budget, window| IndexSettings {
-        chain_id_matic: id,
-        chain_id_ethereum: if id == 137 { 1 } else { 11_155_111 },
-        ..index_settings(budget, window)
-    };
+    let settings = |budget, window| fixture_settings(id, budget, window);
     let clean = Replay::new(&db.pool, &ix, s + 7, history(), settings(100, 8)).await;
     assert!(clean.run().await.unwrap().published);
     clean.assert_published(s + 7).await;
@@ -613,4 +609,5 @@ async fn measure_committee(history: History) {
 }
 
 #[path = "version_checks.rs"]
-mod versions;
+pub(super) mod versions;
+use versions::fixture_settings;

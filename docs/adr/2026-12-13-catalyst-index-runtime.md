@@ -289,7 +289,7 @@ sequenceDiagram
     Note over B,D: B loses its lease and the successor advances owner_generation
     B->>D: Attempt cursor advance to 108
     D-->>B: Ownership fence fails
-    Note over A,B: A retains 108 and B must reload durable state
+    Note over A,N: A retains 108 and the successor for B reloads durable state
     N->>D: Read cursor and hash
     D-->>N: Still at 100 in this example
     N->>R: Revalidate the branch before resuming at 101
@@ -378,8 +378,9 @@ is safe only when the guarded cursor update is sufficient.
 **LAND.** A range without an authorization event can advance scan coverage
 without changing rights. LAND verifies registry identity, history, branch,
 coverage and freshness according to the consumer. The [reader contracts](../../services/catalyst/land-authz/src/lib.rs)
-allow ten minutes for public queries, thirty minutes for deployment checks
-and 330 seconds for scene rewards. Missing evidence must leave the
+allow ten minutes for public queries and 330 seconds for scene rewards.
+[Deployment checks](../../services/catalyst/land-authz/src/indexer.rs)
+use the thirty-minute `READY_WINDOW`. Missing evidence must leave the
 authorization decision unavailable.
 
 ## Performance and alternatives

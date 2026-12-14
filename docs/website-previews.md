@@ -7,7 +7,7 @@ Sign in only with a throwaway wallet. The preview runs the pull request's code, 
 ## Enable it
 
 1. Create a Vercel project with no build settings and preview deployments without Vercel authentication, so reviewers open the link without a Vercel account.
-2. Set the repository secret `VERCEL_TOKEN`, and the variables `VERCEL_ORG_ID` and `SITES_PREVIEW_VERCEL_PROJECT_ID`.
+2. Set the repository secret `VERCEL_TOKEN`, and `VERCEL_ORG_ID` and `SITES_PREVIEW_VERCEL_PROJECT_ID`, as variables or secrets.
 3. Set the repository variable `SITES_PREVIEW_ENABLED` to `true`.
 
 `SITES_PREVIEW_BACKEND` sets another node than `https://dcl.dev`.

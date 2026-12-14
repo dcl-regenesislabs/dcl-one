@@ -52,15 +52,14 @@ impl Plugin for AudioSourcePlugin {
     }
 }
 
-/// A scene re-sends `current_time` with every change of the component (volume, loop, pitch):
-/// a playing instance seeks only to a value it has not already applied. Sending the component
-/// again unchanged (`replay`) is the scene's request to play from `current_time` again.
-pub(crate) fn seek_target(
-    requested: Option<f32>,
-    applied: Option<f32>,
-    replay: bool,
-) -> Option<f32> {
-    requested.filter(|time| replay || applied != Some(*time))
+/// A scene re-sends `current_time` with every change of the component (volume, loop, pitch), so
+/// only a value that differs from the previous write's is a seek. Sending the component again
+/// unchanged is the scene's request to play from `current_time` again.
+fn asks_to_seek(previous: Option<&AudioEmitter>, next: &AudioEmitter) -> bool {
+    next.seek_time.is_some()
+        && previous.is_some_and(|previous| {
+            previous.seek_time != next.seek_time || same_playback(previous, next)
+        })
 }
 
 fn same_playback(a: &AudioEmitter, b: &AudioEmitter) -> bool {
@@ -133,7 +132,7 @@ fn map_scene_audio_sources(
             volume: crate::scene_volume(audio_source.0.volume),
             global: audio_source.0.global(),
             seek_time,
-            replay: false,
+            seek: false,
             ty: if system_scene {
                 AudioType::System
             } else {
@@ -141,7 +140,7 @@ fn map_scene_audio_sources(
             },
             rolloff: Rolloff::Quadratic,
         };
-        emitter.replay = same_clip.is_some_and(|previous| same_playback(&previous, &emitter));
+        emitter.seek = asks_to_seek(same_clip.as_deref(), &emitter);
 
         debug!("emitter: {emitter:?}");
 
@@ -153,85 +152,77 @@ fn map_scene_audio_sources(
 mod tests {
     use common::structs::AudioEmitter;
 
-    use super::{same_playback, seek_target};
+    use super::asks_to_seek;
+
+    fn sent(seek_time: Option<f32>) -> AudioEmitter {
+        AudioEmitter {
+            seek_time,
+            ..Default::default()
+        }
+    }
 
     #[test]
-    fn a_resent_current_time_is_not_a_seek() {
-        assert_eq!(seek_target(Some(0.0), Some(0.0), false), None);
-        assert_eq!(seek_target(Some(2.5), Some(2.5), false), None);
+    fn a_changed_property_with_the_same_current_time_is_not_a_seek() {
+        let previous = sent(Some(0.0));
+        for changed in [
+            AudioEmitter {
+                volume: 0.5,
+                ..sent(Some(0.0))
+            },
+            AudioEmitter {
+                playback_speed: 1.1,
+                ..sent(Some(0.0))
+            },
+            AudioEmitter {
+                r#loop: true,
+                ..sent(Some(0.0))
+            },
+            AudioEmitter {
+                global: true,
+                ..sent(Some(0.0))
+            },
+            AudioEmitter {
+                playing: false,
+                ..sent(Some(0.0))
+            },
+        ] {
+            assert!(!asks_to_seek(Some(&previous), &changed));
+        }
     }
 
     #[test]
     fn a_new_current_time_is_a_seek() {
-        assert_eq!(seek_target(Some(5.0), Some(0.0), false), Some(5.0));
-        assert_eq!(seek_target(Some(0.0), None, false), Some(0.0));
+        assert!(asks_to_seek(Some(&sent(Some(0.0))), &sent(Some(5.0))));
+        let louder = AudioEmitter {
+            volume: 0.5,
+            ..sent(Some(5.0))
+        };
+        assert!(asks_to_seek(Some(&sent(Some(0.0))), &louder));
+    }
+
+    #[test]
+    fn a_current_time_set_again_after_it_was_cleared_is_a_seek() {
+        assert!(asks_to_seek(Some(&sent(None)), &sent(Some(0.0))));
     }
 
     #[test]
     fn a_cleared_current_time_is_not_a_seek() {
-        assert_eq!(seek_target(None, Some(5.0), false), None);
-        assert_eq!(seek_target(None, None, false), None);
+        assert!(!asks_to_seek(Some(&sent(Some(5.0))), &sent(None)));
     }
 
     #[test]
-    fn a_replayed_current_time_is_a_seek() {
-        assert_eq!(seek_target(Some(0.0), Some(0.0), true), Some(0.0));
-        assert_eq!(seek_target(Some(2.5), Some(2.5), true), Some(2.5));
+    fn the_same_component_sent_again_is_a_seek() {
+        assert!(asks_to_seek(Some(&sent(Some(0.0))), &sent(Some(0.0))));
+        assert!(asks_to_seek(Some(&sent(Some(2.5))), &sent(Some(2.5))));
     }
 
     #[test]
-    fn a_replay_with_no_current_time_is_not_a_seek() {
-        assert_eq!(seek_target(None, Some(5.0), true), None);
-        assert_eq!(seek_target(None, None, true), None);
+    fn the_same_component_sent_again_with_no_current_time_is_not_a_seek() {
+        assert!(!asks_to_seek(Some(&sent(None)), &sent(None)));
     }
 
     #[test]
-    fn the_same_component_sent_again_is_the_same_playback() {
-        let emitter = || AudioEmitter {
-            seek_time: Some(0.0),
-            ..Default::default()
-        };
-        assert!(same_playback(&emitter(), &emitter()));
-    }
-
-    #[test]
-    fn a_changed_property_is_another_playback() {
-        let sent = AudioEmitter {
-            seek_time: Some(0.0),
-            ..Default::default()
-        };
-        for changed in [
-            AudioEmitter {
-                volume: 0.5,
-                ..Default::default()
-            },
-            AudioEmitter {
-                playback_speed: 1.1,
-                ..Default::default()
-            },
-            AudioEmitter {
-                r#loop: true,
-                ..Default::default()
-            },
-            AudioEmitter {
-                global: true,
-                ..Default::default()
-            },
-            AudioEmitter {
-                playing: false,
-                ..Default::default()
-            },
-        ] {
-            let changed = AudioEmitter {
-                seek_time: Some(0.0),
-                ..changed
-            };
-            assert!(!same_playback(&sent, &changed));
-        }
-        let moved = AudioEmitter {
-            seek_time: Some(1.0),
-            ..Default::default()
-        };
-        assert!(!same_playback(&sent, &moved));
+    fn a_first_write_or_a_new_clip_is_not_a_seek() {
+        assert!(!asks_to_seek(None, &sent(Some(0.0))));
     }
 }

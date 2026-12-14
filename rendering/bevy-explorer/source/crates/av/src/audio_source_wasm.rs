@@ -9,7 +9,6 @@ use scene_runner::{ContainingScene, SceneEntity};
 use crate::{
     audio_buffer_changes::{buffer_changes, BufferChange},
     audio_host_wasm::{send, AudioCommand, InstanceId},
-    audio_source::seek_target,
 };
 
 pub struct AudioSourcePluginImpl;
@@ -102,7 +101,6 @@ impl WebAudio {
             instance,
             elapsed_time: 0.0,
             duration,
-            seek_time: offset,
         })
     }
 }
@@ -117,7 +115,6 @@ pub struct AudioGraph {
     pub instance: InstanceId,
     pub elapsed_time: f64,
     pub duration: f64,
-    pub seek_time: Option<f32>,
 }
 
 impl AudioGraph {
@@ -186,12 +183,7 @@ fn manage_audio_sources(
         let existing = match prev_instances.remove(&ent) {
             Some((id, instance)) => {
                 if id == emitter.handle.id()
-                    && seek_target(
-                        emitter.seek_time,
-                        instance.seek_time,
-                        emitter.replay && emitter.is_changed(),
-                    )
-                    .is_none()
+                    && !(emitter.is_changed() && emitter.seek)
                     && (emitter.r#loop || instance.elapsed_time < instance.duration)
                 {
                     // reuse existing only if same source AND still playing

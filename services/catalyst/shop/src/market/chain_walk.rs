@@ -783,14 +783,24 @@ impl Owner {
     /// in quarantine. Take this lock before writing projection tables
     /// covered by the publication trigger.
     pub async fn check(&self, conn: &mut PgConnection) -> anyhow::Result<()> {
-        let row: Option<(i64, Option<i64>, Option<String>)> = sqlx::query_as(
+        self.verify(conn, true).await
+    }
+
+    // Keep the generation, binding and quarantine checks in sync with record_fold.
+    // Only transactions that will write need a row lock.
+    async fn verify(&self, conn: &mut PgConnection, lock: bool) -> anyhow::Result<()> {
+        let statement = if lock {
             "SELECT owner_generation, chain_id, quarantine_reason FROM shop.chain_cursor \
-             WHERE indexer = $1 AND network = $2 FOR UPDATE",
-        )
-        .bind(self.indexer)
-        .bind(self.net.db_name())
-        .fetch_optional(conn)
-        .await?;
+             WHERE indexer = $1 AND network = $2 FOR UPDATE"
+        } else {
+            "SELECT owner_generation, chain_id, quarantine_reason FROM shop.chain_cursor \
+             WHERE indexer = $1 AND network = $2"
+        };
+        let row: Option<(i64, Option<i64>, Option<String>)> = sqlx::query_as(statement)
+            .bind(self.indexer)
+            .bind(self.net.db_name())
+            .fetch_optional(conn)
+            .await?;
         let reason = match row {
             None => "its cursor row is gone".to_string(),
             Some((generation, _, _)) if generation != self.generation => format!(
@@ -1198,8 +1208,7 @@ pub async fn record_fold(pool: &PgPool, owner: &Owner, block: i64) -> anyhow::Re
     let recorded = sqlx::query(
         "UPDATE shop.chain_cursor SET fold_through = $3 \
          WHERE indexer = $1 AND network = $2 AND last_block = $3 \
-           AND owner_generation = $4 AND chain_id = $5 AND quarantine_reason IS NULL \
-           AND fold_through IS DISTINCT FROM $3",
+           AND owner_generation = $4 AND chain_id = $5 AND quarantine_reason IS NULL",
     )
     .bind(owner.indexer)
     .bind(owner.net.db_name())
@@ -1209,8 +1218,8 @@ pub async fn record_fold(pool: &PgPool, owner: &Owner, block: i64) -> anyhow::Re
     .execute(pool)
     .await?;
     if recorded.rows_affected() == 0 {
-        // A moved cursor or an already recorded fold is harmless. A lost
-        // generation must still invalidate the supervisor's cached claim.
+        // A moved cursor is harmless. A lost generation must still
+        // invalidate the supervisor's cached claim.
         let mut conn = pool.acquire().await?;
         owner.check(&mut conn).await?;
     }
@@ -3178,7 +3187,7 @@ pub(crate) async fn close(
         // The fold may have repaired rows, but its progress is already
         // durable. Fence the pass before reading the heads as usual.
         let mut conn = pool.acquire().await?;
-        owner.check(&mut conn).await?;
+        owner.verify(&mut conn, false).await?;
     } else {
         record_fold(pool, owner, out.indexed_to).await?;
     }

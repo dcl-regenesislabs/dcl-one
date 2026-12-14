@@ -12,6 +12,7 @@ import { fakeProfileState, fakeSession } from '../harness'
 import type { CardAction } from '../../features/communities/MemberMenu'
 import { setPlaceLike } from '@explorer-core/features/map/mapApi'
 import { pending, sessionId } from '@explorer-core/lib/analytics'
+import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 
 vi.mock('@explorer-core/features/map/mapApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@explorer-core/features/map/mapApi')>()),
@@ -874,10 +875,10 @@ describe('community create modal', () => {
 
     // A native <select> would open a Chromium popup, which the offscreen HUD cannot composite.
     expect(document.querySelector('select')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Membership' }))
-    await userEvent.click(screen.getByRole('option', { name: /^Private: Membership by request\/invite/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'Discoverability' }))
-    await userEvent.click(screen.getByRole('option', { name: /^Unlisted: Hidden from non-members/ }))
+    await userEvent.click(screen.getByRole('combobox', { name: /membership/i }))
+    await userEvent.click(screen.getByRole('option', { name: /^Private\s*Membership by request\/invite/ }))
+    await userEvent.click(screen.getByRole('combobox', { name: /discoverability/i }))
+    await userEvent.click(screen.getByRole('option', { name: 'Unlisted' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'CREATE' }))
     expect(communities.create).toHaveBeenCalledWith({
@@ -889,14 +890,80 @@ describe('community create modal', () => {
     })
   })
 
-  it('shows the counters only while their field has focus', async () => {
+  it('does not focus the name on open, and shows no error before anything is written', () => {
     renderCreate()
-    expect(screen.queryByText('0/30')).toBeNull()
+    expect(screen.getByLabelText(/community name/i)).not.toHaveFocus()
+    expect(screen.getByLabelText(/community name/i)).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText(/description/i)).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText('Character limit reached')).toBeNull()
+  })
+
+  it('counts the characters, and past a limit shows the error and blocks CREATE', async () => {
+    renderCreate()
     await userEvent.type(screen.getByLabelText(/community name/i), 'Bui')
     expect(screen.getByText('3/30')).toBeInTheDocument()
-    await userEvent.click(screen.getByLabelText(/description/i))
-    expect(screen.queryByText('3/30')).toBeNull()
     expect(screen.getByText('0/500')).toBeInTheDocument()
+    expect(screen.getByLabelText(/community name/i)).not.toHaveAttribute('maxLength')
+    await userEvent.type(screen.getByLabelText(/description/i), 'We build things')
+    expect(screen.getByRole('button', { name: 'CREATE' })).toBeEnabled()
+    await userEvent.type(screen.getByLabelText(/community name/i), 'x'.repeat(28))
+    expect(screen.getByText('31/30')).toBeInTheDocument()
+    expect(screen.getByText('Character limit reached')).toBeInTheDocument()
+    expect(screen.getByLabelText(/community name/i)).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'CREATE' })).toBeDisabled()
+  })
+
+  it('counts the text that is sent: a 30-character name with a trailing space is not past the limit', async () => {
+    const { communities } = renderCreate()
+    await fill(`${'x'.repeat(30)} `)
+    expect(screen.getByText('30/30')).toBeInTheDocument()
+    expect(screen.queryByText('Character limit reached')).toBeNull()
+    expect(screen.getByLabelText(/community name/i)).not.toHaveAttribute('aria-invalid', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'CREATE' }))
+    expect(communities.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'x'.repeat(30) }))
+  })
+
+  it('blocks CREATE on a description past 500 characters', async () => {
+    renderCreate()
+    await userEvent.type(screen.getByLabelText(/community name/i), 'Builders')
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'x'.repeat(501) } })
+    expect(screen.getByText('501/500')).toBeInTheDocument()
+    expect(screen.getByText('Character limit reached')).toBeInTheDocument()
+    expect(screen.getByLabelText(/description/i)).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'CREATE' })).toBeDisabled()
+  })
+
+  it('reads a picture dropped on the uploader, and keeps a drop elsewhere on the form from the browser', async () => {
+    renderCreate()
+    const gif = new File(['GIF89a'], 'pic.gif', { type: 'image/gif' })
+    const uploader = screen.getByLabelText('Profile picture').closest('[data-state]') as HTMLElement
+    fireEvent.drop(uploader, { dataTransfer: { files: [gif] } })
+    // the dropped file reached the picture's checks, which refuse a GIF
+    expect(await screen.findByText('Invalid image file selected. Please check file type and size.')).toBeInTheDocument()
+    const title = screen.getByRole('heading', { name: 'Create a Community' })
+    expect(fireEvent.dragOver(title, { dataTransfer: { files: [gif] } })).toBe(false)
+    expect(fireEvent.drop(title, { dataTransfer: { files: [gif] } })).toBe(false)
+  })
+
+  it("closes an open list on the engine's Cancel, and leaves the form open", async () => {
+    renderCreate()
+    const membership = screen.getByRole('combobox', { name: /membership/i })
+    await userEvent.click(membership)
+    expect(membership).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => expect(dispatchCancelLayer()).toBe(true))
+    expect(membership).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('dialog', { name: 'Create a Community' })).toBeInTheDocument()
+    expect(dispatchCancelLayer()).toBe(false)
+  })
+
+  it('links the Content Policy and the Code of Ethics under the form', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderCreate()
+    await userEvent.click(screen.getByRole('button', { name: 'Content Policy' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Code of Ethics.' }))
+    expect(new URL(String(open.mock.calls[0]![0])).pathname).toBe('/content')
+    expect(new URL(String(open.mock.calls[1]![0])).pathname).toBe('/ethics')
+    open.mockRestore()
   })
 
   it('waits for the content check, then opens the new community without asking', async () => {
@@ -905,7 +972,9 @@ describe('community create modal', () => {
     await userEvent.click(screen.getByRole('button', { name: 'CREATE' }))
     act(() => setSave({ status: 'saving' }))
     expect(screen.getByText('Running Content Policy check. This may take a moment.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'CREATE' })).toBeDisabled()
+    // the check's progress stands in for the actions, and the fields take no input
+    expect(screen.queryByRole('button', { name: 'CREATE' })).toBeNull()
+    expect(screen.getByLabelText(/community name/i).closest('[inert]')).not.toBeNull()
 
     act(() => setSave({ status: 'done', result: { kind: 'communitySaveResult', mode: 'create', id: 'c-new' } }))
     expect(onCreated).toHaveBeenCalledWith('c-new')
@@ -970,15 +1039,34 @@ describe('community create modal', () => {
     expect(session.communities.loadPlaceOptions).not.toHaveBeenCalled()
   })
 
+  it("opens the Worlds guide from the NAME gate's World link, and closes on CANCEL", async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    render(
+      <SessionProvider value={{ ...fakeSession() }}>
+        <PopupHost />
+      </SessionProvider>
+    )
+    act(() => {
+      openCommunityCreateModal(false, vi.fn())
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'World' }))
+    const url = new URL(String(open.mock.calls[0]![0]))
+    expect(url.pathname).toBe('/blog/about-decentraland/decentraland-worlds-your-own-virtual-space')
+    expect(url.searchParams.get('utm_campaign')).toBe('communities')
+    await userEvent.click(screen.getByRole('button', { name: 'CANCEL' }))
+    expect(screen.queryByRole('dialog', { name: 'Get a NAME' })).toBeNull()
+    open.mockRestore()
+  })
+
   it('reads the places as it opens, and waits for them before it can be filled', () => {
     const { communities, setPlaces } = renderCreate(null)
     expect(communities.loadPlaceOptions).toHaveBeenCalledWith(undefined)
-    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Loading' })).toBeInTheDocument()
     expect(screen.queryByLabelText(/community name/i)).toBeNull()
     expect(screen.getByRole('button', { name: 'CREATE' })).toBeDisabled()
     act(() => setPlaces(noPlaces({ owned: [land] })))
     expect(screen.getByLabelText(/community name/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add a place' })).toHaveTextContent('Select LAND or World')
+    expect(screen.getByRole('combobox', { name: /places/i })).toHaveTextContent('Select LAND or World')
   })
 
   it('shows a message for each places read that failed', async () => {
@@ -989,9 +1077,9 @@ describe('community create modal', () => {
   it('links places from the picker, hides the ones linked, and sends lands before worlds', async () => {
     const { communities } = renderCreate(noPlaces({ owned: [world, land] }))
     await fill()
-    await userEvent.click(screen.getByRole('button', { name: 'Add a place' }))
+    await userEvent.click(screen.getByRole('combobox', { name: /places/i }))
     await userEvent.click(screen.getByRole('option', { name: world.label }))
-    await userEvent.click(screen.getByRole('button', { name: 'Add a place' }))
+    await userEvent.click(screen.getByRole('combobox', { name: /places/i }))
     expect(screen.queryByRole('option', { name: world.label })).toBeNull()
     await userEvent.click(screen.getByRole('option', { name: land.label }))
     const tags = screen.getByRole('list', { name: 'Linked places' })
@@ -1000,7 +1088,7 @@ describe('community create modal', () => {
 
     // removing one offers it again
     await userEvent.click(screen.getByRole('button', { name: `Remove ${land.label}` }))
-    await userEvent.click(screen.getByRole('button', { name: 'Add a place' }))
+    await userEvent.click(screen.getByRole('combobox', { name: /places/i }))
     await userEvent.click(screen.getByRole('option', { name: land.label }))
 
     await userEvent.click(screen.getByRole('button', { name: 'CREATE' }))
@@ -1053,25 +1141,38 @@ describe('community edit', () => {
     expect(screen.getByRole('heading', { name: 'Edit Community' })).toBeInTheDocument()
     expect((screen.getByLabelText(/community name/i) as HTMLInputElement).value).toBe('Builders')
     expect((screen.getByLabelText(/description/i) as HTMLTextAreaElement).value).toBe('We build')
-    expect(screen.getByRole('button', { name: 'Membership' })).toHaveTextContent(/^Private/)
-    expect(screen.getByRole('button', { name: 'Discoverability' })).toHaveTextContent(/^Unlisted/)
+    expect(screen.getByRole('combobox', { name: /membership/i })).toHaveTextContent(/^Private/)
+    expect(screen.getByRole('combobox', { name: /discoverability/i })).toHaveTextContent(/^Unlisted/)
     expect(screen.getByRole('button', { name: 'SAVE' })).toBeEnabled()
   })
 
   it('lets a moderator change the description but not the name, membership or discoverability', () => {
     renderEdit({ ...owned, role: 'moderator' })
     expect(screen.getByLabelText(/community name/i)).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Membership' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Discoverability' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: /membership/i })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: /discoverability/i })).toBeDisabled()
     expect(screen.getByLabelText(/description/i)).toBeEnabled()
+  })
+
+  it("holds an owner's SAVE on a name past the limit", async () => {
+    renderEdit(owned)
+    fireEvent.change(screen.getByLabelText(/community name/i), { target: { value: 'x'.repeat(31) } })
+    expect(screen.getByText('Character limit reached')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'SAVE' })).toBeDisabled()
+  })
+
+  it("does not hold a moderator's SAVE on a stored name past the limit they cannot change", () => {
+    renderEdit({ ...owned, role: 'moderator', name: 'x'.repeat(31) })
+    expect(screen.queryByText('Character limit reached')).toBeNull()
+    expect(screen.getByRole('button', { name: 'SAVE' })).toBeEnabled()
   })
 
   it('sends only what changed', async () => {
     const { communities } = renderEdit(owned)
     await userEvent.clear(screen.getByLabelText(/description/i))
     await userEvent.type(screen.getByLabelText(/description/i), 'We build worlds')
-    await userEvent.click(screen.getByRole('button', { name: 'Discoverability' }))
-    await userEvent.click(screen.getByRole('option', { name: /^Discoverable/ }))
+    await userEvent.click(screen.getByRole('combobox', { name: /discoverability/i }))
+    await userEvent.click(screen.getByRole('option', { name: /^Publicly Listed/ }))
     await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
     expect(communities.update).toHaveBeenCalledWith({ id: 'c9', description: 'We build worlds', discoverable: true })
   })
@@ -1127,7 +1228,7 @@ describe('community edit', () => {
   it('cannot change the places when the linked ones could not be read', async () => {
     const { communities } = renderEdit(owned, noPlaces({ communityId: 'c9', owned: [land], linkedFailed: true, errors: ['There was an error getting the community places. Please try again.'] }))
     expect(await screen.findByText('There was an error getting the community places. Please try again.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add a place' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: /places/i })).toBeDisabled()
     await userEvent.type(screen.getByLabelText(/description/i), '!')
     await userEvent.click(screen.getByRole('button', { name: 'SAVE' }))
     expect(communities.update).toHaveBeenCalledWith({ id: 'c9', description: 'We build!' })

@@ -12,7 +12,7 @@
       "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
     },
     {
-      "waitMs": 1500
+      "probe": "new Promise((done) => { document.getElementById('show-avatar').click(); setTimeout(() => done(document.querySelector('#switcher').getAttribute('data-view')), 1500); })"
     },
     {
       "call": [
@@ -62,6 +62,10 @@
     {
       "step": 2,
       "equals": true
+    },
+    {
+      "step": 3,
+      "equals": "avatar"
     },
     {
       "step": 4,

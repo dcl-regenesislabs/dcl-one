@@ -26,6 +26,47 @@ METRICS = {*LIMITS, "wal_bytes", "p50_us", "p95_us", "blocks_per_s",
            "post_fold_requests_per_pair", "peak_rss_bytes", "startup_us"}
 
 
+def harness(ref):
+    """Compare measurement code before compiling either trusted revision."""
+    root = "services/catalyst/shop/src/market/index_tests"
+
+    def source(path):
+        return subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True)
+
+    index = source(root + ".rs")
+    replay = source(root + "/replay.rs")
+    for kind, test in TESTS.items():
+        name = test.split("::")[-1]
+        if f"async fn {name}()" not in (replay if kind == "replay" else index):
+            raise ValueError(f"{ref} lacks {test}. Select a benchmark-compatible writer.")
+
+    # Include helpers alongside the benchmarks, without unrelated recovery
+    # tests and version modules. Rustfmt aligns each closing brace with its fn.
+    def section(text, first, last, indent=""):
+        start = text.find(first)
+        end = text.find(last, start)
+        close = text.find("\n" + indent + "}\n", end)
+        if min(start, end, close) < 0:
+            raise ValueError(f"{ref} lacks the expected harness from {first} through {last}")
+        return text[start:close]
+
+    return {
+        "loopback RPC": section(index, "struct ScratchDb", "fn state_over("),
+        "supervisor": section(index, "mod supervisor {", "async fn measure_committee_supervisor(", "    "),
+        # Conformance tests widened visibility without changing behavior.
+        "replay setup": section(replay, "struct Replay", "async fn events(").replace("pub(super) ", ""),
+        "SQL and replay": section(replay, "async fn sql_cost(", "async fn measure_committee("),
+    }
+
+
+def check_harness(ref):
+    baseline, candidate = harness(ref), harness("HEAD")
+    for name in candidate:
+        if baseline[name] != candidate[name]:
+            raise ValueError(f"{name} harness differs between {ref} and HEAD. "
+                             "Run both writers with identical benchmark code.")
+
+
 def parse_heads(output):
     rows = re.findall(r"idle_passes=(\d+) shared_passes=(\d+) post_fold_requests=(\d+) "
                       r"independent_requests=(\d+) saved=(\d+)\s*$", output, re.M)
@@ -73,7 +114,9 @@ def parse(kind, output):
             number(row, "startup_us", 1)
         elif number(row, "events_written") != row["logs"]:
             raise ValueError("incorrect event count")
-        for field in ("elapsed_us", "http_requests", "sql_calls", "sql_wal_bytes"):
+        for field in ("http_requests", "sql_wal_bytes"):
+            number(row, field)
+        for field in ("elapsed_us", "sql_calls"):
             number(row, field, 1)
         samples[name][sample] = row
 
@@ -135,9 +178,14 @@ def compare(baseline, candidate, limits):
         for metric in metrics:
             before, after = (median(run[workload][metric] for run in series)
                              for series in (baseline, candidate))
-            change = (after - before) * 100 / before
-            worse = -change if metric == "blocks_per_s" else change
-            if metric in limits and worse > limits[metric]:
+            if before == 0:
+                change = None if after else 0
+                regressed = after > 0 and metric != "blocks_per_s"
+            else:
+                change = (after - before) * 100 / before
+                worse = -change if metric == "blocks_per_s" else change
+                regressed = worse > limits.get(metric, math.inf)
+            if metric in limits and regressed:
                 regressions.append(f"{workload}/{metric}")
             rows.append({"workload": workload, "metric": metric,
                          "baseline": before, "candidate": after, "change_pct": change})
@@ -146,12 +194,25 @@ def compare(baseline, candidate, limits):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True, type=Path)
-    parser.add_argument("--candidate", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-baseline-ref", metavar="SHA",
+                      help="check benchmark compatibility with HEAD and exit before building")
+    mode.add_argument("--baseline", type=Path)
+    parser.add_argument("--candidate", type=Path)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--limit", action="append", default=[], metavar="METRIC=PERCENT",
                         help="maximum regression, metric from " + ", ".join(sorted(METRICS)))
     args = parser.parse_args()
+    if args.check_baseline_ref is not None:
+        if args.candidate or not re.fullmatch("[0-9a-f]{40}", args.check_baseline_ref):
+            parser.error("provide only a full baseline commit SHA for the harness check")
+        try:
+            check_harness(args.check_baseline_ref)
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            parser.error(str(error))
+        return 0
+    if not args.candidate:
+        parser.error("--candidate is required with --baseline")
     if not os.getenv("CATALYST_TEST_DATABASE_URL", "").strip():
         parser.error("set CATALYST_TEST_DATABASE_URL to a disposable cluster")
     if sys.platform not in ("darwin", "linux") or args.rounds < 1:

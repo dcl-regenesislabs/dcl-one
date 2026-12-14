@@ -38,6 +38,56 @@ def output(kind, rows):
 
 
 class IndexRuntimePerfTests(unittest.TestCase):
+    def test_preflight_rejects_missing_benchmarks_and_changed_measurement_code(self):
+        index = """struct ScratchDb {}
+fn state_over() {
+    count_requests();
+}
+mod supervisor {
+    async fn benchmark_shared_idle_heads() {}
+    async fn benchmark_committee_supervisor() {}
+    async fn measure_committee_supervisor() {
+        start_timer();
+    }
+}
+"""
+        replay = """struct Replay {}
+async fn events() {
+}
+async fn sql_cost() {
+    count_calls();
+}
+async fn benchmark_committee_replay() {}
+async fn measure_committee() {
+}
+"""
+        for old_index, old_replay, problem in [
+                (index.replace("benchmark_shared_idle_heads", "other"), replay, "lacks"),
+                (index.replace("count_requests", "ignore_requests"), replay, "loopback RPC"),
+                (index.replace("start_timer", "ignore_timer"), replay, "supervisor"),
+                (index, replay.replace("count_calls", "ignore_calls"), "SQL and replay")]:
+            with (self.subTest(problem=problem),
+                  patch("subprocess.check_output", side_effect=[old_index, old_replay, index, replay]),
+                  self.assertRaisesRegex(ValueError, problem)):
+                MODULE["check_harness"]("baseline")
+        with patch("subprocess.check_output", side_effect=[index, replay] * 2):
+            MODULE["check_harness"]("baseline")
+
+    def test_zero_requests_and_wal_have_finite_json_and_directional_limits(self):
+        rows = fixture("replay")
+        for row in rows:
+            if row["workload"] == "idle":
+                row.update(http_requests=0, sql_wal_bytes=0)
+        zero = parse("replay", output("replay", rows))["replay/idle"]
+        for metric in ("http_requests", "wal_bytes"):
+            self.assertEqual(zero[metric], 0)
+            for old, new, change, failed in [(4, 0, -100, False), (0, 0, 0, False),
+                                               (0, 1, None, True)]:
+                result = compare([{"idle": {metric: old}}], [{"idle": {metric: new}}], {metric: 15})
+                self.assertEqual(result["comparisons"][0]["change_pct"], change)
+                self.assertEqual(bool(result["regressions"]), failed)
+                json.dumps(result, allow_nan=False)
+
     def test_separates_cold_and_warm_samples(self):
         direct = parse("replay", output("replay", fixture("replay")))
         self.assertEqual(direct["replay/advance"]["p50_us"], 5.5)

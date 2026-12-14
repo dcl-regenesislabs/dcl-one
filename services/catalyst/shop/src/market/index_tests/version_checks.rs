@@ -5,6 +5,20 @@ use std::path::Path;
 
 const WORKER: &str = "market::index_tests::replay::versions::run_version_phase";
 
+// Keep this in the fixture overlaid onto previous writers.
+pub(in super::super) fn fixture_settings(id: i64, budget: usize, window: u64) -> IndexSettings {
+    let (chain_id_matic, chain_id_ethereum) = match id {
+        137 | 1 => (137, 1),
+        80_002 | 11_155_111 => (80_002, 11_155_111),
+        _ => panic!("unknown fixture chain {id}"),
+    };
+    IndexSettings {
+        chain_id_matic,
+        chain_id_ethereum,
+        ..index_settings(budget, window)
+    }
+}
+
 async fn snapshot(replay: &Replay<'_>) -> Value {
     let cursor = replay.cursor().await;
     let id = replay.index.chain_id();
@@ -31,10 +45,23 @@ async fn snapshot(replay: &Replay<'_>) -> Value {
 async fn run_version_phase() {
     let phase = std::env::var("INDEX_TEST_PHASE").unwrap();
     let name = std::env::var("INDEX_TEST_SCRATCH").unwrap();
+    // Older writers keep scratch::prefix_for_run private.
+    let prefix = match std::env::var("CATALYST_TEST_RUN_ID") {
+        Ok(run) => {
+            assert!(
+                (1..=8).contains(&run.len()) && run.bytes().all(|b| b.is_ascii_alphanumeric()),
+                "invalid scratch run ID"
+            );
+            format!("catalyst_{run}_")
+        }
+        Err(std::env::VarError::NotPresent) => "catalyst_test_lib_".to_owned(),
+        Err(_) => panic!("invalid scratch run ID"),
+    };
     assert!(
-        name.starts_with("catalyst_test_lib_")
+        name.starts_with(&prefix)
             && name.contains("_mkt_")
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "expected a Shop scratch database with prefix {prefix}"
     );
     let mut url = url::Url::parse(&std::env::var("CATALYST_TEST_DATABASE_URL").unwrap()).unwrap();
     url.set_path(&name);
@@ -74,11 +101,7 @@ async fn run_version_phase() {
         "resume" => s + 9,
         _ => panic!("invalid phase"),
     };
-    let settings = IndexSettings {
-        chain_id_matic: id,
-        chain_id_ethereum: if id == 137 { 1 } else { 11_155_111 },
-        ..index_settings(1, 2)
-    };
+    let settings = fixture_settings(id, 1, 2);
     let replay = Replay::new(&pool, &ix, tip, logs, settings).await;
     let fork = || {
         replay.chain.fork(
@@ -148,21 +171,27 @@ async fn exercise(chain: i64, builds: [&Path; 3]) -> Vec<Value> {
     let db = ScratchDb::create()
         .await
         .expect("set CATALYST_TEST_DATABASE_URL to a disposable cluster");
+    let trace = run_phases(db.db.name(), chain, builds).await;
+    db.drop().await;
+    trace.unwrap()
+}
+
+async fn run_phases(name: &str, chain: i64, builds: [&Path; 3]) -> anyhow::Result<Vec<Value>> {
+    use anyhow::Context;
     let mut trace = Vec::new();
     for (phase, binary) in ["prefix", "replace", "resume"].into_iter().zip(builds) {
         let output = tokio::process::Command::new(binary)
             .args(["--exact", WORKER, "--ignored", "--nocapture"])
             .env("INDEX_TEST_PHASE", phase)
-            .env("INDEX_TEST_SCRATCH", db.db.name())
+            .env("INDEX_TEST_SCRATCH", name)
             .env("INDEX_TEST_CHAIN", chain.to_string())
             .kill_on_drop(true)
             .output()
             .await
-            .unwrap();
-        let log = String::from_utf8(output.stdout).unwrap();
+            .with_context(|| format!("starting {phase} in {binary:?}"))?;
+        let log = String::from_utf8(output.stdout)?;
         if !output.status.success() {
-            db.drop().await;
-            panic!(
+            anyhow::bail!(
                 "phase {phase} failed for {chain} in {binary:?}: {log} {}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -170,11 +199,10 @@ async fn exercise(chain: i64, builds: [&Path; 3]) -> Vec<Value> {
         let record = log
             .lines()
             .find_map(|l| l.strip_prefix("INDEX_REPLAY_V1 "))
-            .expect("missing version fixture output");
-        trace.push(serde_json::from_str(record).unwrap());
+            .context("missing version fixture output")?;
+        trace.push(serde_json::from_str(record)?);
     }
-    db.drop().await;
-    trace
+    Ok(trace)
 }
 
 #[tokio::test]

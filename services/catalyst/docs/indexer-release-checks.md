@@ -53,8 +53,8 @@ cargo test --locked -p catalyst-shop --lib market::index_tests::conformance:: --
 Expect four passing tests and twelve seed reports. Committee runs on
 Polygon and Amoy. MANA runs on Ethereum and Polygon. Each case generates
 a reproducible history and compares recovery with a fresh single-window
-replay. Use the printed chain and seed to reproduce failures. Keep any
-new failing seed as a regression case. When adding an event projection,
+replay. Use the printed chain and seed to reproduce failures. The seeds are fixed.
+When extending the set, retain any seed that exposes a regression. When adding an event projection,
 implement `Fixture` in [conformance.rs](../shop/src/market/index_tests/conformance.rs)
 with a log generator, stable rows and a consumer answer. Register a test
 for each network and update the expected coverage. Include domain tests
@@ -93,6 +93,7 @@ the repository root. Set `BASELINE` to a trusted previous commit and
 clean checkout and a new output directory outside the checkout.
 
 ```sh
+PAIR=$(mktemp -d)
 python3 tooling/index-runtime-versions.py --baseline-ref "$BASELINE" --bin-dir "$PAIR"
 ```
 

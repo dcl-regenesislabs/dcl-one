@@ -14,6 +14,22 @@ needs permission to create scratch databases and install the extension.
 Set `CATALYST_TEST_DATABASE_URL` in the environment for the duration of
 the comparison. Each test creates and drops its own databases.
 
+Before compiling, run this from the clean candidate checkout. Set
+`BASELINE` to the full SHA of a trusted ancestor with all three benchmarks.
+
+```sh
+python3 tooling/index-runtime-perf.py --check-baseline-ref "$BASELINE"
+```
+
+The check compares the committed loopback provider, replay setup, SQL
+counter, timing and supervisor benchmark code. The previous writer must
+include both supervisor benchmarks introduced on the runtime branch.
+A release predating them can still run the separate writer handoff check.
+For a performance comparison with an older writer, first port the same
+benchmark code to a trusted baseline without changing its runtime. Avoid
+comparing results from different counting rules. The binary runner cannot
+verify the source of externally supplied executables.
+
 Build each revision from its own `services/catalyst` directory using the
 same toolchain and profile. Keep the executables at distinct paths so
 the second build cannot replace the first.
@@ -35,7 +51,9 @@ The runner alternates baseline-first and candidate-first rounds. Each
 round runs all three benchmarks sequentially per build. The JSON report
 includes binary SHA-256 digests, per-round summaries, medians across
 rounds, percentage changes and a list of breached limits. Positive
-`change_pct` means the measured quantity increased.
+`change_pct` means the measured quantity increased. A zero baseline
+staying at zero reports 0%. A rise from zero reports `null` for the
+undefined percentage and fails any configured cost limit.
 
 - Exit 0 means all configured limits passed.
 - Exit 1 reports a regression. Retain the JSON for diagnosis.
@@ -92,8 +110,12 @@ leased supervisor results before changing a production setting.
 
 Start [Catalyst index release checks](../../../.github/workflows/index-runtime-checks.yml)
 on the candidate branch with the full commit SHA of a trusted ancestor.
-The workflow builds the release pair once, runs the Committee version
+The workflow verifies harness compatibility before installing dependencies,
+builds the release pair once, runs the Committee version
 handoff and twelve seeded recovery cases, then compares three alternating
-rounds against a private PostgreSQL 18 instance. Download `comparison.json`
+rounds against a private PostgreSQL 18 instance. The workflow reserves 50,000
+statement entries and resets cluster-wide statistics immediately before
+the comparison. Only reset counters on a dedicated disposable cluster.
+Download `comparison.json`
 and `recovery.log` from the run. A missing report means the comparison
 did not complete. Check the job log before interpreting results.

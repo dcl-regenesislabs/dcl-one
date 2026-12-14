@@ -17,10 +17,16 @@ when moving another writer.
 
 ## From a block to a reader
 
-Catalyst follows the chain by polling. Each Shop projection declares which
-logs it needs. A supervisor decides when to run each projection, and a
-walker fetches a range of blocks for one or more of them. The processors
-run inside the index process. Readers query PostgreSQL and can run elsewhere.
+Catalyst follows the chain by polling. Each projection declares which
+logs it needs. A **network supervisor** is a background job inside
+`catalyst index` that coordinates the projections registered for one
+blockchain network. It decides when each projection can run and which
+ones can share a read. A **chain walker** fetches and verifies a range
+of blocks. Each projection processes its matching logs. Readers query
+PostgreSQL and can run in other processes.
+
+The network supervisor and chain walker currently live in the
+`catalyst-shop` crate. Their projections also serve other domains.
 
 For example, suppose Polygon block 108 revokes a committee membership.
 The Committee writer decodes the log and stores it with its position in
@@ -32,7 +38,7 @@ unavailable. An empty member list would be a different answer.
 
 ```mermaid
 flowchart LR
-    S["Supervisor picks due work"] --> W["Walker plans filters"]
+    S["Network supervisor picks due work"] --> W["Walker plans filters"]
     W --> Q["Read and verify a block range"]
     Q --> R["Route matching logs"]
     R --> A["Committee events"]
@@ -70,15 +76,21 @@ database boxes represent tables in the same PostgreSQL database.
 
 ```mermaid
 flowchart TB
-    Root["catalyst index"] --> Shop["Shop supervisor per network"]
+    subgraph Shop["catalyst-shop"]
+        Supervisor["Network supervisor"] --> Walker["Chain walker and projection adapters"]
+    end
+    subgraph Common["catalyst-chain-index"]
+        Slots["Scheduling slots"]
+        Policy["Scan ranges and budgets"]
+        Source["LogSource"] --> RPC["RPC transport"]
+    end
+    Root["catalyst index"] --> Supervisor
     Root --> Land["LAND leased periodic job"]
-    Shop --> Walker["Shop walker and projection adapters"]
-    Shop --> Slots["Runtime scheduling slots"]
-    Walker --> Policy["Runtime ranges and budgets"]
+    Supervisor --> Slots
+    Walker --> Policy
     Land --> Policy
-    Walker --> Source["LogSource"]
-    Land --> RPC["RPC transport"]
-    Source --> RPC
+    Walker --> Source
+    Land --> RPC
     Walker --> ShopDB[("Shop events, cursors and projections")]
     Land --> LandDB[("LAND events, cursor and rights")]
     Readers["Shop and Builder readers"] --> ShopDB
@@ -89,12 +101,12 @@ flowchart TB
   services. [Fleet eligibility](2026-12-11-fleet-jobs-standby.md) determines
   which processes can run them. Reader processes can use a publication
   produced by another process.
-- The [Shop supervisor](../../services/catalyst/shop/src/market/chain_jobs.rs)
+- The [network supervisor](../../services/catalyst/shop/src/market/chain_jobs.rs)
   owns lease acquisition, dispatch, retries and endpoint cooldowns. Each
   acquisition gets a fresh projection instance. A group can share reads
   only for compatible sources, checkpoints and filters. Membership grants
   no authority over a peer's cursor.
-- The [Shop walker](../../services/catalyst/shop/src/market/chain_walk.rs)
+- The [chain walker](../../services/catalyst/shop/src/market/chain_walk.rs)
   checks chain identity, verifies the branch, runs projection hooks and
   coordinates PostgreSQL transactions. The [group walker](../../services/catalyst/shop/src/market/chain_group.rs)
   routes each member's logs and commits in a fixed order.
@@ -109,12 +121,18 @@ flowchart TB
 
 ## Polling, leases and replicas
 
-Each eligible index process runs a Shop supervisor for each enabled network.
-It tracks one scheduling slot per projection. A **lease** gives one process
-the turn to run that projection on that network. The supervisor asks for
-leases independently and waits for a due time, a task completion or lease
-loss. The scheduler decides *when to scan*. The walker and the projection
-decide *what to read and how to process it*.
+At startup, [`spawn_jobs`](../../services/catalyst/shop/src/market/chain_jobs.rs)
+starts one network supervisor for each network with runnable projections.
+A process serving Ethereum and Polygon can therefore run two jobs,
+`chain-walk-ethereum` and `chain-walk-matic`. Each is an instance of the
+Rust type `Supervisor`. Networks without runnable projections skip this step.
+
+The supervisor keeps one scheduling slot per projection. In a fleet, a
+**lease** gives one process the turn to run one projection. For example,
+`nft-index-matic` covers Polygon NFT indexing. Sales has its own lease.
+The supervisor requests leases independently and wakes when a projection
+is due, a task finishes or a lease is lost. With leases disabled, the
+process runs all its configured projections and still checks cursor ownership.
 
 - A projection has at most one attempt in flight. Different projections
   can run concurrently. By default the next regular attempt starts five
@@ -181,7 +199,7 @@ the projection a chance to progress even when a combined query keeps failing.
 | Registration | [`Registration::expected` and `bind`](../../services/catalyst/shop/src/market/chain_jobs/registration.rs) | Monitoring can retain a missing source. Execution needs a bound source, lease name and factory. |
 | Scheduling | [`Slot` and `IdleCadence`](../../services/catalyst/chain-index/src/runtime/schedule.rs) | A fallback spends its remaining budget. A new lease clears the in-memory checkpoint and fallback state. |
 | Read admission | [`Budget` and `ScanRange`](../../services/catalyst/chain-index/src/runtime/scan.rs) | Shop allows a first paid read for progress. LAND applies a strict remaining allowance. A returned prefix must end inside the requested inclusive range. |
-| Source | [`LogSource`](../../services/catalyst/chain-index/src/logs.rs) | The Shop walker validates headers, timestamps and coverage before offering a window to a writer. A network label such as `matic` alone cannot distinguish Polygon from Amoy. |
+| Source | [`LogSource`](../../services/catalyst/chain-index/src/logs.rs) | The chain walker validates headers, timestamps and coverage before offering a window to a writer. A network label such as `matic` alone cannot distinguish Polygon from Amoy. |
 | Projection | [`ChainIndex`](../../services/catalyst/shop/src/market/chain_walk.rs) | The writer defines filters, capture, extra coverage, rewind, fold, publication and repair. `walks_alone` controls sharing. `holds_fold` can defer folding while an existing publication is within `READY_WINDOW`. |
 | Commit | [`commit_window` and `CommitReceipt`](../../services/catalyst/shop/src/market/chain_walk.rs) | A receipt reports committed height, input logs and written rows only after commit. The durable cursor and hash remain the source of truth after restart. |
 
@@ -198,8 +216,8 @@ required by that projection. Fold work can span multiple transactions.
 
 ```mermaid
 sequenceDiagram
-    participant S as Supervisor
-    participant W as Shop walker
+    participant S as Network supervisor
+    participant W as Chain walker
     participant R as Chain source
     participant P as Projection
     participant D as PostgreSQL
@@ -373,6 +391,23 @@ data for delayed readers. Eager reads could increase traffic for a writer
 that currently batches several blocks. Revisit this option if measured
 cross-replica duplication justifies storage, delivery and replay costs.
 Request counts alone cannot establish which reads were interchangeable.
+
+### What could move into the shared runtime
+
+Today `catalyst-chain-index` supplies reusable policies. The network
+supervisor, solo and grouped walkers, `ChainIndex` and event adapters
+still live in Shop. LAND shares range and budget rules and runs its own
+job. Registering a writer with the supervisor currently requires a Shop
+implementation of `ChainIndex`.
+
+A future extraction could start with the supervisor. Shop would supply
+the registrations, lease names and callbacks for running a pass. The
+shared code could handle timing, cancellation and retries. Moving the
+walkers would also require separating range verification and routing
+from Shop's cursor transactions, recovery rules and publication checks.
+Before adopting either change, replay a second domain through the proposed
+interface and verify independent progress, lease handoff and recovery
+without introducing a dependency on Shop tables.
 
 ## Migration and consequences
 

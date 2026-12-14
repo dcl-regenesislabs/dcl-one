@@ -18,17 +18,25 @@ import { assertSender, offRelayChain, relayRuns } from "../chain/sender";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
+import type { TxReceipt } from "../chain/rpc";
 import {
   AuthorizationKind,
   ensureAuthorization,
   ExactGrantUnavailableError,
-  getAuthorizationStatus,
   GrantCancelledError,
   GrantInProgressElsewhereError,
   underGrantLock,
   type ShopAuthorization,
 } from "../lib/authorizations";
-import { AllowanceShortError, assertDirectSaleClear, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
+import {
+  AllowanceShortError,
+  assertDirectSaleClear,
+  directAllowanceOnce,
+  directGrantHold,
+  DirectSaleHeldError,
+  raiseDirectFloor,
+  SaleAllowanceUnreadError,
+} from "../lib/directGrant";
 import { getMarketplaceForTrade } from "../lib/marketplace";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
@@ -77,20 +85,24 @@ const DIRECT_ALLOWANCE_GAP_MS = 1_000;
  * Off the relay's chain the sale spends only what the buyer's wallet allowed at its step (`grantDirect`): read here and
  * never granted, so no second or wider approval follows the one the buyer gave. A node behind the one that answered the
  * approval's receipt may not show it yet, so it is read up to `DIRECT_ALLOWANCE_READS` times about a second apart, and
- * only read. Covered on any read, it goes on. Otherwise nothing is bought: short on a read that answered, the approval
+ * only read, each as of a block no older than the scope's floor (`directAllowanceOnce`): a node behind an approval or a
+ * sale this browser saw confirmed answers no read. A record of the scope that can't be read stops it before any
+ * (`DirectSaleHeldError`). Covered on any read, it goes on. Otherwise nothing is bought: short on a read that answered, the approval
  * isn't in effect yet (`AllowanceShortError`); no read answered, nothing says it isn't (`SaleAllowanceUnreadError`). The
  * review is read before each read: ended, nothing more is read (`SaleCancelledError`).
  */
 async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, requiredWei: bigint | undefined): Promise<void> {
   if (requiredWei === undefined) throw new AllowanceShortError();
+  const hold = directGrantHold(auth, ctx.buyer);
+  if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
   const sleep = ctx.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
   let answered = false;
   for (let read = 0; read < DIRECT_ALLOWANCE_READS; read++) {
     if (read > 0) await sleep(DIRECT_ALLOWANCE_GAP_MS);
     if (!ctx.review.live()) throw new SaleCancelledError();
-    const covered = await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => null);
-    if (covered) return;
-    if (covered === false) answered = true;
+    const allowance = await directAllowanceOnce(auth, ctx.buyer, ctx.reader, hold.floor);
+    if (allowance !== null && (requiredWei <= 0n ? allowance > 0n : allowance >= requiredWei)) return;
+    if (allowance !== null) answered = true;
   }
   throw answered ? new AllowanceShortError() : new SaleAllowanceUnreadError();
 }
@@ -106,14 +118,15 @@ function manaAuthorization(chainId: ChainId, spender: string): ShopAuthorization
  * an earlier nonce and leave the sale nothing to spend. Right before the wallet is asked, after the allowance, chain and
  * review checks, a clearing this browser holds, or a record of one it can't read, stops it (`assertDirectSaleClear`), and
  * so does a lock another window holds, or none to take (`DirectSaleHeldError`): nothing is sent or marked submitted
- * (`onSigned`). Nothing is granted here.
+ * (`onSigned`). Nothing is granted here. Its receipt's block becomes the scope's floor (`raiseDirectFloor`): a node behind
+ * it would answer the allowance it spent.
  */
 async function sendDirect(
   ctx: RailContext,
   chainId: ChainId,
   spender: string,
   requiredWei: bigint | undefined,
-  send: (onSigned: () => void) => Promise<Hex>,
+  send: (onSigned: () => void, onConfirmed: (receipt: TxReceipt) => void) => Promise<Hex>,
   onSigned?: () => void,
 ): Promise<Hex> {
   const auth = manaAuthorization(chainId, spender);
@@ -122,10 +135,13 @@ async function sendDirect(
     return await underGrantLock({ provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, locks: ctx.locks, grantLockHeld: ctx.grantLockHeld, review: ctx.review, auth }, async () => {
       locked = true;
       await directAllowanceReady(ctx, auth, requiredWei);
-      return send(() => {
-        assertDirectSaleClear(auth, ctx.buyer);
-        onSigned?.();
-      });
+      return send(
+        () => {
+          assertDirectSaleClear(auth, ctx.buyer);
+          onSigned?.();
+        },
+        (receipt) => raiseDirectFloor(auth, ctx.buyer, receipt.blockNumber),
+      );
     });
   } catch (e) {
     if (!locked && e instanceof GrantInProgressElsewhereError) throw new DirectSaleHeldError("busy");
@@ -162,7 +178,7 @@ async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: 
  */
 async function relayOrSend(
   ctx: RailContext,
-  opts: { target: MetaTxTarget; data: Hex; onSigned?: () => void; onBroadcast?: (txHash: Hex) => void; what: string },
+  opts: { target: MetaTxTarget; data: Hex; onSigned?: () => void; onBroadcast?: (txHash: Hex) => void; onConfirmed?: (receipt: TxReceipt) => void; what: string },
 ): Promise<Hex> {
   // Relayed only on the chain the relay runs calls on: anywhere else the wallet sends it (`assertSender` held it to one that can).
   const gasless = relayRuns(opts.target.chainId, ctx.gasless ?? gaslessEnabled());
@@ -206,6 +222,7 @@ async function relayOrSend(
     review: ctx.review,
     onHandoff: onSigned,
     onBroadcast: opts.onBroadcast,
+    onConfirmed: opts.onConfirmed,
     wait: ctx.wait,
     what: opts.what,
   });
@@ -224,12 +241,13 @@ export async function acceptPayingMana(
     throw new Error(`acceptWithCoupon needs one coupon per trade, got ${opts.coupons.length} for ${opts.trades.length} trades`);
   }
   assertSender({ chainId: market.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
-  const send = (onSigned?: () => void) =>
+  const send = (onSigned?: () => void, onConfirmed?: (receipt: TxReceipt) => void) =>
     relayOrSend(ctx, {
       target: { address: market.address, chainId: market.chainId, name: market.name, version: market.version, metaTx: "functionData" },
       data: encodeMarketplaceCall(opts.trades, ctx.buyer, opts.coupons),
       onSigned,
       onBroadcast: opts.onBroadcast,
+      onConfirmed,
       what: "The MANA purchase",
     });
   if (offRelayChain(first.chainId)) return sendDirect(ctx, first.chainId, market.address, opts.requiredManaWei, send, opts.onSigned);
@@ -246,12 +264,13 @@ export async function mintPayingMana(
   if (!store) throw new Error(`No CollectionStore on chain ${opts.chainId}`);
   const required = opts.requiredManaWei ?? opts.mints.reduce((sum, m) => sum + BigInt(m.item.priceWei), 0n);
   assertSender({ chainId: store.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
-  const send = (onSigned?: () => void) =>
+  const send = (onSigned?: () => void, onConfirmed?: (receipt: TxReceipt) => void) =>
     relayOrSend(ctx, {
       target: { address: store.address, chainId: store.chainId, name: store.name, version: store.version, metaTx: "functionSignature" },
       data: encodeStoreBuy(opts.mints.map((m) => m.item), ctx.buyer),
       onSigned,
       onBroadcast: opts.onBroadcast,
+      onConfirmed,
       what: "The MANA purchase",
     });
   if (offRelayChain(opts.chainId)) return sendDirect(ctx, opts.chainId, store.address, required, send, opts.onSigned);

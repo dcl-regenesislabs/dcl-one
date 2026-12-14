@@ -238,6 +238,8 @@ async function nodeAnswer(chain: ChainReader, chainId: typeof CHAIN.ETHEREUM, me
 }
 
 const record = () => localStorage.getItem(directGrantKey(AUTH, BUYER));
+/** The record once nothing is held: the newest block an approval of this scope was confirmed at, kept as its floor. */
+const settled = (floor: bigint) => JSON.stringify({ floor: floor.toString() });
 
 /** Resolves once the wallet has been handed the approval: its prompt is open. */
 async function handedOver(s: ReturnType<typeof setup>) {
@@ -254,7 +256,7 @@ describe("an Ethereum sale's own approval", () => {
     expect(s.approvals()).toEqual([{ to: ETH_MANA, functionName: "approve", spender: ETH_MARKET, amount: CAP }]);
     expect(s.signatures()).toHaveLength(0);
     expect(s.relay.posts).toHaveLength(0);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("asks for nothing when the allowance already covers the cap", async () => {
@@ -275,9 +277,17 @@ describe("an Ethereum sale's own approval", () => {
     expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
   });
 
-  it("sends nothing when the allowance can't be read", async () => {
-    const s = setup({ unreadable: () => true });
+  it("sends nothing when the allowance can't be read: with no floor, one read at latest, as it always was", async () => {
+    let reads = 0;
+    const s = setup({
+      unreadable: () => {
+        reads++;
+        return true;
+      },
+    });
     await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(reads).toBe(1);
+    expect(s.now()).toBe(0);
     expect(s.wallet.requests).toHaveLength(0);
   });
 
@@ -409,7 +419,7 @@ describe("two windows at once", () => {
     expect(s.sends()).toHaveLength(1);
     s.wallet.release();
     await first;
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
     expect(s.approvals()).toHaveLength(1);
   });
 
@@ -497,7 +507,7 @@ describe("a second approval while the first may still land", () => {
     };
     await s.grant();
     expect(s.wallet.sent).toHaveLength(1);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("says a confirmed revert as it is, and goes out again once that receipt is read", async () => {
@@ -573,7 +583,7 @@ describe("a sent one replaced in the wallet", () => {
     };
     await s.grant();
     expect(s.wallet.sent).toHaveLength(1);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("keeps the nonce the chain shows later, and releases by it once the chain forgot the transaction", async () => {
@@ -713,7 +723,7 @@ describe("what the RPC answers", () => {
     const s = setup({ rpc: () => undefined });
     await s.grant();
     expect(s.approvals().map((a) => a.amount)).toEqual([CAP]);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("says this transaction's own reverted receipt as it is, and releases it on the next attempt", async () => {
@@ -743,7 +753,7 @@ describe("an allowance short of the cap but not zero (Ethereum's MANA changes no
     ]);
     expect(s.legs).toEqual(["reset", "cap"]);
     expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("clears what a USD-pegged sale left unspent before the next purchase's cap", async () => {
@@ -821,7 +831,7 @@ describe("an allowance short of the cap but not zero (Ethereum's MANA changes no
     await expect(first).rejects.toBeInstanceOf(GrantCancelledError);
     expect(amounts(s)).toEqual([0n]);
     expect(s.chain.allowances.get(ALLOWANCE)).toBe(0n);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
     await s.grant();
     expect(amounts(s)).toEqual([0n, CAP]);
   });
@@ -840,7 +850,7 @@ describe("an allowance short of the cap but not zero (Ethereum's MANA changes no
     after.chain.receipts.set(HASH(1), "success");
     await after.grant();
     expect(after.approvals().map((a) => a.amount)).toEqual([CAP]);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("clears again when the pending clearing was cancelled in the wallet: its nonce passed proves only it won't land", async () => {
@@ -917,7 +927,7 @@ describe("a clearing held beside an allowance that covers a smaller purchase", (
     await after.grant(reviewAttempt(), SMALL);
     expect(amounts(after)).toEqual([SMALL]);
     expect(after.legs).toEqual(["cap"]);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("asks for nothing once a cancel in the wallet released the clearing and left the allowance covering the purchase", async () => {
@@ -930,7 +940,7 @@ describe("a clearing held beside an allowance that covers a smaller purchase", (
     await after.grant(reviewAttempt(), SMALL);
     expect(after.wallet.requests).toHaveLength(0);
     expect(after.reads.counted.length).toBeGreaterThan(0);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(1n));
   });
 
   it("uses a covering allowance as it is beside a held cap: nothing read of it, and its record left as it is", async () => {
@@ -1134,14 +1144,16 @@ describe("the allowance read once a held approval is released", () => {
     await s.grant();
     expect(amounts(s)).toEqual([0n, CAP]);
     expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
-    expect(s.reads.pinned).toEqual([10n]);
-    expect(record()).toBe(null);
+    // The first read, as of the newest block (past the clearing's), then the release's, as of the receipt's.
+    expect(s.reads.pinned).toEqual([9n, 10n]);
+    expect(record()).toBe(settled(10n));
   });
 
   it("sends nothing while no node is as recent as the receipt, keeps the record, and gives up after five reads; a later try decides", async () => {
     const s = setup();
     await heldAfterMinedCap(s);
     s.state.stale = 0n;
+    s.state.at = (block) => (block >= 10n ? CAP : 0n);
     let heads = 0;
     s.state.head = () => {
       heads++;
@@ -1149,16 +1161,18 @@ describe("the allowance read once a held approval is released", () => {
     };
     const before = s.now();
     await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
-    expect(heads).toBe(5);
+    // The first read (block 9 is past the clearing's), then five for the release.
+    expect(heads).toBe(6);
     expect(s.now() - before).toBe(4_000);
-    expect(s.reads.pinned).toEqual([]);
+    expect(s.reads.pinned).toEqual([9n]);
     expect(amounts(s)).toEqual([0n, CAP]);
-    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(2) });
-    // After a reload, with a node that caught up.
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(2), floor: "1" });
+    // After a reload, with a node that caught up: the cap that mined covers it, and is used as it is beside its record.
     s.state.head = null;
     await s.grant();
     expect(amounts(s)).toEqual([0n, CAP]);
-    expect(record()).toBe(null);
+    expect(s.reads.pinned).toEqual([9n, 10n]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(2), floor: "1" });
   });
 
   it("reads it as of the node's newest block, not the receipt's: one a later sale left short is cleared, then the cap approved", async () => {
@@ -1169,7 +1183,7 @@ describe("the allowance read once a held approval is released", () => {
     s.state.head = () => 12n;
     s.state.at = (block) => (block >= 12n ? CAP - PRICE : CAP);
     await s.grant();
-    expect(s.reads.pinned).toEqual([12n]);
+    expect(s.reads.pinned).toEqual([12n, 12n]);
     expect(amounts(s)).toEqual([0n, CAP, 0n, CAP]);
   });
 
@@ -1184,8 +1198,9 @@ describe("the allowance read once a held approval is released", () => {
     await heldAfterMinedCap(s);
     s.state.stale = SHORT;
     await s.grant();
+    // One read, as of block 10 (the cap that mined covers it, and is used as it is beside its record).
     expect(calls.map((params) => params[1])).toEqual(["0xa"]);
-    expect(record()).toBe(null);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", floor: "1" });
   });
 
   it("takes a receipt the next try can't find for no release: the count and the allowance as of one block, and a node behind them sends nothing", async () => {
@@ -1203,17 +1218,18 @@ describe("the allowance read once a held approval is released", () => {
     s.state.hidden.add(HASH(2));
     await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent", leg: "cap" });
     expect(s.reads.counted).toEqual([9n]);
-    expect(s.reads.pinned).toEqual([]);
+    // Only each try's first read, as of block 9 (past the clearing's): short there.
+    expect(s.reads.pinned).toEqual([9n, 9n]);
     expect(amounts(s)).toEqual([0n, CAP]);
     expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
     expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2), nonce: "1" });
-    // Once that node has caught up.
+    // Once that node has caught up, the cap that mined covers it, and is used as it is beside its record.
     s.state.head = () => 10n;
     await s.grant();
-    expect(s.reads.counted).toEqual([9n, 10n]);
-    expect(s.reads.pinned).toEqual([10n]);
+    expect(s.reads.counted).toEqual([9n]);
+    expect(s.reads.pinned).toEqual([9n, 9n, 10n]);
     expect(amounts(s)).toEqual([0n, CAP]);
-    expect(record()).toBe(null);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2), nonce: "1", floor: "1" });
   });
 
   it("releases one replaced at its nonce only by the count as of the node's newest block, and reads the allowance as of that block", async () => {
@@ -1236,7 +1252,7 @@ describe("the allowance read once a held approval is released", () => {
     expect(s.wallet.sent).toHaveLength(1);
     expect(s.reads.counted).toEqual([9n, 10n]);
     expect(s.reads.pinned).toEqual([10n]);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(10n));
   });
 
   it("keeps the record, and sends nothing, when the count released it but the allowance can't be read as of that block", async () => {
@@ -1295,7 +1311,7 @@ describe("the allowance read once a held approval is released", () => {
     expect(s.reads.counted).toEqual([30n, 31n]);
     expect(s.reads.pinned).toEqual([31n]);
     expect(s.wallet.sent).toHaveLength(1);
-    expect(record()).toBe(null);
+    expect(record()).toBe(settled(31n));
   });
 
   it("holds at once, with no second try, on a count equal to a nonce of zero", async () => {
@@ -1355,5 +1371,172 @@ describe("the allowance read once a held approval is released", () => {
     expect(s.reads.pinned).toEqual([]);
     expect(amounts(s)).toEqual([0n, CAP]);
     expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2) });
+  });
+});
+
+describe("the newest block this browser saw one of them confirmed at (its floor)", () => {
+  /** An earlier approval's leftover, short of the cap. */
+  const WEI = 1n;
+  const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
+  const allowanceReads = (s: ReturnType<typeof setup>) => s.chain.calls.filter((c) => c.data.startsWith("0xdd62ed3e")).length;
+
+  /** From 1 wei, a clearing and the cap, both mined in block 12: the floor is 12. */
+  async function grantedAt12(s: ReturnType<typeof setup>) {
+    s.chain.allowances.set(ALLOWANCE, WEI);
+    s.state.block = 12n;
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(record()).toBe(settled(12n));
+  }
+
+  it.each([
+    ["the 1 wei it replaced", WEI],
+    ["zero", 0n],
+  ])("sends nothing when a node behind the cap answers %s at latest: the cap is read as of a block past it, and used as it is", async (_name, stale) => {
+    const s = setup();
+    await grantedAt12(s);
+    s.state.stale = stale;
+    s.state.at = (block) => (block >= 12n ? CAP : stale);
+    // A prompt asked for now would be turned down: a second clearing, then a declined cap, would leave nothing approved.
+    s.wallet.next = "reject";
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+    expect(s.reads.pinned).toEqual([12n]);
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("sends nothing while every node is behind it, and gives up after five reads; one that caught up decides", async () => {
+    const s = setup();
+    await grantedAt12(s);
+    s.state.stale = WEI;
+    s.state.at = (block) => (block >= 12n ? CAP : WEI);
+    let heads = 0;
+    s.state.head = () => {
+      heads++;
+      return 11n;
+    };
+    const before = s.now();
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(heads).toBe(5);
+    expect(s.now() - before).toBe(4_000);
+    expect(s.reads.pinned).toEqual([]);
+    expect(s.sends()).toHaveLength(2);
+    expect(record()).toBe(settled(12n));
+    // It catches up on the third read.
+    const caught = [11n, 11n, 12n];
+    s.state.head = () => caught.shift() ?? 12n;
+    await s.grant();
+    expect(s.reads.pinned).toEqual([12n]);
+    expect(s.sends()).toHaveLength(2);
+  });
+
+  it("keeps it across a reload: the next page sends nothing on a node behind it", async () => {
+    await grantedAt12(setup());
+    const after = setup();
+    after.chain.allowances.set(ALLOWANCE, CAP);
+    after.state.stale = WEI;
+    after.state.head = () => 11n;
+    await expect(after.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(after.sends()).toHaveLength(0);
+    after.state.head = () => 12n;
+    await after.grant();
+    expect(after.sends()).toHaveLength(0);
+    expect(after.reads.pinned).toEqual([12n]);
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("reads a later spend as of the node's newest block: one a sale left short is cleared, then the cap approved, and it moves on", async () => {
+    const s = setup();
+    await grantedAt12(s);
+    // A sale in block 14 spent the price; nodes behind it still answer the cap.
+    s.chain.allowances.set(ALLOWANCE, CAP - PRICE);
+    s.state.stale = CAP;
+    s.state.at = (block) => (block >= 14n ? CAP - PRICE : CAP);
+    s.state.head = () => 14n;
+    s.state.block = 15n;
+    await s.grant();
+    expect(s.reads.pinned).toEqual([14n]);
+    expect(amounts(s)).toEqual([0n, CAP, 0n, CAP]);
+    expect(record()).toBe(settled(15n));
+  });
+
+  it("keeps it when the wallet turns down the next approval", async () => {
+    const s = setup();
+    await grantedAt12(s);
+    s.chain.allowances.set(ALLOWANCE, 0n);
+    s.state.head = () => 14n;
+    s.wallet.next = "reject";
+    await expect(s.grant()).rejects.toMatchObject({ code: 4001 });
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("never moves back for a receipt in an older block", async () => {
+    const s = setup();
+    await grantedAt12(s);
+    s.chain.allowances.set(ALLOWANCE, 0n);
+    s.state.head = () => 14n;
+    s.state.block = 7n;
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP, CAP]);
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("leaves the approval's record, its hash the evidence, when the floor can't be written: the next try proves it again", async () => {
+    const s = setup();
+    s.state.block = 12n;
+    const setItem = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (value.startsWith('{"floor"')) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    try {
+      await s.grant();
+    } finally {
+      full.mockRestore();
+    }
+    expect(amounts(s)).toEqual([CAP]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(1) });
+    // Nothing proves it as of a node behind it, so nothing is sent.
+    s.state.stale = 0n;
+    s.state.at = (block) => (block >= 12n ? CAP : 0n);
+    s.state.head = () => 11n;
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(s.sends()).toHaveLength(1);
+    // One that caught up proves it, and the floor is kept then.
+    s.state.head = () => 12n;
+    await s.grant();
+    expect(s.sends()).toHaveLength(1);
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("takes no release as of a block before it: a count past the nonce there, and the allowance there, decide nothing", async () => {
+    const s = setup({ mines: false });
+    // A cap handed over (nonce 0, its receipt never shown), beside the floor a later sale in block 15 set.
+    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: Date.now(), attempt: "earlier", leg: "cap", hash: HASH(99), nonce: "0", floor: "15" }));
+    // A speed-up of it mined in block 13, setting the cap, and the sale in 15 spent the price.
+    s.state.countAt = (block) => (block >= 13n ? 1n : 0n);
+    s.state.at = (block) => (block >= 15n ? CAP - PRICE : block >= 13n ? CAP : 0n);
+    const heads = [16n, 14n, 16n];
+    s.state.head = () => heads.shift() ?? 16n;
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", leg: "reset" });
+    expect(s.reads.counted).toEqual([16n]);
+    expect(s.reads.pinned).toEqual([16n, 16n]);
+    expect(amounts(s)).toEqual([0n]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "reset", floor: "16" });
+  });
+
+  it.each([
+    ["a floor that isn't a string", { floor: 12 }],
+    ["a floor with a leading zero", { floor: "012" }],
+    ["a negative floor", { floor: "-1" }],
+    ["nothing at all", {}],
+    ["a held approval with no attempt", { at: 1, leg: "cap", floor: "12" }],
+  ])("takes a record with %s for one it can't read: nothing is read or sent", async (_name, stored) => {
+    const s = setup();
+    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify(stored));
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantRecordError);
+    expect(allowanceReads(s)).toBe(0);
+    expect(s.sends()).toHaveLength(0);
   });
 });

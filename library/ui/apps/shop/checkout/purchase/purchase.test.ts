@@ -1690,7 +1690,23 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
       expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
       expect(requestApproval).not.toHaveBeenCalled();
       expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
-      expect(localStorage.getItem(KEY())).toBe(kept);
+      // Kept as it was, with the sale's receipt block as its floor.
+      expect(JSON.parse(localStorage.getItem(KEY())!)).toEqual({ ...JSON.parse(kept!), floor: "1" });
+    });
+
+    it("plans by an allowance no older than the block an approval this browser saw confirmed: behind it, nothing is asked for or sent", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      // The fake chain's nodes are all at block 1.
+      localStorage.setItem(KEY(), JSON.stringify({ floor: "5" }));
+      const { reader, reads } = counted(h);
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't read your MANA approval, so nothing was sent." } });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(reads()).toBe(0);
+      expect(sales(h)).toHaveLength(0);
     });
 
     it("refuses before any step when the record can't be read, which may hold a clearing: nothing read or sent", async () => {

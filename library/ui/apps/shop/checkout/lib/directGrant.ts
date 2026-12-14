@@ -7,7 +7,7 @@ import type { Hex } from "viem";
 import { directGrantKey } from "@shop/checkout/persistenceKeys";
 import { pageLocalStorage } from "../../../../../web-core/pageStorage";
 import { newAttemptId } from "../../../../../web-core/web-lock";
-import { defaultSleep, type ChainReader } from "../chain/rpc";
+import { defaultSleep, type ChainReader, type TxReceipt } from "../chain/rpc";
 import { assertSender } from "../chain/sender";
 import { isWalletRefusal, RefusedBeforeWallet, sendAndConfirm, TxRevertedError, type SendOptions } from "../chain/wallet";
 import {
@@ -176,7 +176,10 @@ export type NonceLookup = { everyMs: number; forMs: number; readMs: number };
 
 const NONCE_LOOKUP: NonceLookup = { everyMs: 1_000, forMs: 30_000, readMs: 5_000 };
 
-/** How many times, and how far apart, a held approval's release is read as of the node's newest block (`releasedAllowance`). */
+/**
+ * How many times, and how far apart, an allowance is read as of the node's newest block while no read reaches what it must
+ * (`releasedAllowance`, `freshAllowance`).
+ */
 const FRESH_READS = 5;
 const FRESH_GAP_MS = 1_000;
 
@@ -187,10 +190,17 @@ const FRESH_GAP_MS = 1_000;
  */
 type DirectGrant = { at: number; attempt: string; leg: DirectGrantLeg; hash?: string; nonce?: string };
 
-type DirectGrantRead = { state: "none" } | { state: "held"; grant: DirectGrant } | { state: "unreadable" };
+/**
+ * What this browser keeps of a scope's direct approvals: nothing, one handed over whose outcome isn't known (`held`), or
+ * one that can't be read. Beside either of the first two, `floor`: the newest block a direct approval of the scope, or a
+ * sale spending it, was confirmed at (0n with none), kept once nothing is held (a settled record: `{ floor }` alone), so
+ * no later decision reads the allowance as of a block before it.
+ */
+type DirectGrantRead = { state: "none"; floor: bigint } | { state: "held"; grant: DirectGrant; floor: bigint } | { state: "unreadable" };
 
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
-const NONCE = /^(0|[1-9][0-9]*)$/;
+/** A nonce or a block number, as a record keeps it. */
+const DECIMAL = /^(0|[1-9][0-9]*)$/;
 
 function isTxHash(value: unknown): value is Hex {
   return typeof value === "string" && TX_HASH.test(value);
@@ -200,7 +210,10 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** None stored, one held, or one that can't be read or isn't a record this code wrote (never taken for none). */
+/**
+ * None stored (or only a floor), one held, or one that can't be read or isn't a record this code wrote (never taken for
+ * none).
+ */
 function readDirectGrant(key: string): DirectGrantRead {
   let raw: string | null;
   try {
@@ -210,14 +223,22 @@ function readDirectGrant(key: string): DirectGrantRead {
   } catch {
     return { state: "unreadable" };
   }
-  if (raw === null) return { state: "none" };
+  if (raw === null) return { state: "none", floor: 0n };
   try {
     const g = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!g || typeof g !== "object" || typeof g.at !== "number" || typeof g.attempt !== "string") return { state: "unreadable" };
+    if (!g || typeof g !== "object") return { state: "unreadable" };
+    if (g.floor !== undefined && (typeof g.floor !== "string" || !DECIMAL.test(g.floor))) return { state: "unreadable" };
+    const floor = g.floor === undefined ? 0n : BigInt(g.floor);
+    // Settled: nothing handed over is held, and the floor alone is kept.
+    if (g.at === undefined && g.attempt === undefined && g.leg === undefined && g.hash === undefined && g.nonce === undefined) {
+      return g.floor === undefined ? { state: "unreadable" } : { state: "none", floor };
+    }
+    if (typeof g.at !== "number" || typeof g.attempt !== "string") return { state: "unreadable" };
     if (g.leg !== "reset" && g.leg !== "cap") return { state: "unreadable" };
     if (g.hash !== undefined && !isTxHash(g.hash)) return { state: "unreadable" };
-    if (g.nonce !== undefined && (typeof g.nonce !== "string" || !NONCE.test(g.nonce) || g.hash === undefined)) return { state: "unreadable" };
-    return { state: "held", grant: { at: g.at, attempt: g.attempt, leg: g.leg, ...(g.hash ? { hash: g.hash as string } : {}), ...(g.nonce ? { nonce: g.nonce as string } : {}) } };
+    if (g.nonce !== undefined && (typeof g.nonce !== "string" || !DECIMAL.test(g.nonce) || g.hash === undefined)) return { state: "unreadable" };
+    const grant: DirectGrant = { at: g.at, attempt: g.attempt, leg: g.leg, ...(g.hash ? { hash: g.hash as string } : {}), ...(g.nonce ? { nonce: g.nonce as string } : {}) };
+    return { state: "held", grant, floor };
   } catch {
     return { state: "unreadable" };
   }
@@ -225,13 +246,14 @@ function readDirectGrant(key: string): DirectGrantRead {
 
 /**
  * What this browser holds of a direct approval of `auth`'s token, chain and spender from `account`: nothing, one whose
- * outcome isn't known (and which, `leg`), or a record that can't be read, which may hold either.
+ * outcome isn't known (and which, `leg`), or a record that can't be read, which may hold either. `floor`: the newest block
+ * this browser saw one of them, or a sale spending it, confirmed at (`directAllowance` reads no older one).
  */
-export type DirectGrantHold = { state: "none" } | { state: "held"; leg: DirectGrantLeg } | { state: "unreadable" };
+export type DirectGrantHold = { state: "none"; floor: bigint } | { state: "held"; leg: DirectGrantLeg; floor: bigint } | { state: "unreadable" };
 
 export function directGrantHold(auth: ShopAuthorization, account: string): DirectGrantHold {
   const read = readDirectGrant(directGrantKey(auth, account));
-  return read.state === "held" ? { state: "held", leg: read.grant.leg } : read;
+  return read.state === "held" ? { state: "held", leg: read.grant.leg, floor: read.floor } : read;
 }
 
 /**
@@ -244,12 +266,12 @@ export function assertDirectSaleClear(auth: ShopAuthorization, account: string):
   if (hold.state === "held" && hold.leg === "reset") throw new DirectSaleHeldError("reset");
 }
 
-/** Whether the record was kept (written and read back): the approval is handed over only once it is. */
-function writeDirectGrant(key: string, grant: DirectGrant): boolean {
+/** Whether `record` was kept (written and read back). */
+function writeRecord(key: string, record: object): boolean {
   try {
     const storage = pageLocalStorage();
     if (!storage) return false;
-    const value = JSON.stringify(grant);
+    const value = JSON.stringify(record);
     storage.setItem(key, value);
     return storage.getItem(key) === value;
   } catch {
@@ -257,14 +279,51 @@ function writeDirectGrant(key: string, grant: DirectGrant): boolean {
   }
 }
 
-/** Clears `attempt`'s record, and nothing else: another attempt's, or one that can't be read, stays. */
+function withFloor(record: object, floor: bigint): object {
+  return floor > 0n ? { ...record, floor: floor.toString() } : record;
+}
+
+/**
+ * Whether the record was kept (written and read back), the floor already kept with it: the approval is handed over only
+ * once it is. A record that can't be read is never written over.
+ */
+function writeDirectGrant(key: string, grant: DirectGrant): boolean {
+  const read = readDirectGrant(key);
+  return read.state !== "unreadable" && writeRecord(key, withFloor(grant, read.floor));
+}
+
+/** Clears `attempt`'s record, and nothing else: another attempt's, or one that can't be read, stays, and so does the floor. */
 function clearDirectGrant(key: string, attempt: string): void {
   try {
     const read = readDirectGrant(key);
-    if (read.state === "held" && read.grant.attempt === attempt) pageLocalStorage()?.removeItem(key);
+    if (read.state !== "held" || read.grant.attempt !== attempt) return;
+    if (read.floor > 0n) writeRecord(key, { floor: read.floor.toString() });
+    else pageLocalStorage()?.removeItem(key);
   } catch {
     // It stays: a record left behind holds the next approval, and is never lost.
   }
+}
+
+/**
+ * `attempt`'s approval can no longer land, as of block `block` (its receipt's, or the one its release was proved at): its
+ * record gives way to the floor, `block` unless the floor is already past it, in one write. One that isn't kept leaves the
+ * record held, so the next attempt proves it again: the evidence never goes before the floor is kept.
+ */
+function settleDirectGrant(key: string, attempt: string, block: bigint): void {
+  const read = readDirectGrant(key);
+  if (read.state !== "held" || read.grant.attempt !== attempt) return;
+  writeRecord(key, { floor: (read.floor > block ? read.floor : block).toString() });
+}
+
+/**
+ * A sale of this scope was confirmed at `block`: the floor becomes `block` unless it is already past it, a held record kept
+ * as it is. A record that can't be read is left as it is.
+ */
+export function raiseDirectFloor(auth: ShopAuthorization, account: string, block: bigint): void {
+  const key = directGrantKey(auth, account);
+  const read = readDirectGrant(key);
+  if (read.state === "unreadable" || read.floor >= block) return;
+  writeRecord(key, read.state === "held" ? withFloor(read.grant, block) : { floor: block.toString() });
 }
 
 /**
@@ -327,12 +386,16 @@ function watchNonce(key: string, held: { attempt: string; hash: string }, auth: 
   return () => ctrl.abort();
 }
 
-/** What a held approval's evidence came to: it may still land, it can't but nothing read proved it, or it can't and left `allowance`. */
-type Release = { state: "held" } | { state: "unread" } | { state: "released"; allowance: bigint };
+/**
+ * What a held approval's evidence came to: it may still land, it can't but nothing read proved it, or it can't and left
+ * `allowance`, both as of `block`.
+ */
+type Release = { state: "held" } | { state: "unread" } | { state: "released"; allowance: bigint; block: bigint };
 
 /**
  * Whether `held`'s transaction can no longer land, and what it, or what replaced it, left: both as of one block H, the
- * node's newest. Its receipt (mined or reverted) proves it once H is at or past the receipt's block. Without one, this
+ * node's newest, never before the scope's `floor`. Its receipt (mined or reverted) proves it once H is at or past the
+ * receipt's block. Without one, this
  * account's mined count as of H past the nonce it was sent at proves it (a wallet's cancel or speed-up used it), and a
  * count as of H not past it leaves it `held` at once. The allowance is then read as of H too. A node behind the approval
  * answers what it replaced, and a read at "latest" or at another block proves no order with what released it, so none is
@@ -349,6 +412,7 @@ async function releasedAllowance(
   reader: ChainReader,
   lookup: NonceLookup,
   sleep: (ms: number) => Promise<void>,
+  floor: bigint,
 ): Promise<Release> {
   const receipt = await bounded((s) => reader.receipt(auth.chainId, held.hash, s), lookup.readMs);
   const nonce = receipt ? null : await sentNonce(key, held, auth, account, reader, lookup.readMs);
@@ -356,16 +420,71 @@ async function releasedAllowance(
   for (let read = 0; read < FRESH_READS; read++) {
     if (read > 0) await sleep(FRESH_GAP_MS);
     const head = await bounded((s) => reader.blockNumber!(auth.chainId, s), lookup.readMs);
-    if (head === null || (receipt && head < receipt.blockNumber)) continue;
+    if (head === null || head < floor || (receipt && head < receipt.blockNumber)) continue;
     if (nonce !== null) {
       const mined = await bounded((s) => reader.minedTransactionCount!(auth.chainId, account, head, s), lookup.readMs);
       if (mined === null) continue;
       if (mined <= nonce) return { state: "held" };
     }
     const allowance = await bounded((s) => readAllowanceAt(auth, account, reader, head, s), lookup.readMs);
-    if (allowance !== null) return { state: "released", allowance };
+    if (allowance !== null) return { state: "released", allowance, block: head };
   }
   return { state: "unread" };
+}
+
+/**
+ * The allowance as of a block no older than `floor`, once: the node's newest block H, and the allowance as of H once H is
+ * at or past `floor`, each read bounded to `readMs`. Null when either can't be read, H is behind `floor`, or the reader
+ * can't read as of a block. With no floor (0n: no direct approval of this scope, nor a sale spending it, confirmed in this
+ * browser) it is read at "latest", as it always was.
+ */
+async function allowanceSince(auth: ShopAuthorization, account: string, reader: ChainReader, floor: bigint, readMs: number): Promise<bigint | null> {
+  if (floor === 0n) return readAllowance(auth, account, reader).catch(() => null);
+  if (!reader.blockNumber || !reader.callAt) return null;
+  const head = await bounded((s) => reader.blockNumber!(auth.chainId, s), readMs);
+  if (head === null || head < floor) return null;
+  return bounded((s) => readAllowanceAt(auth, account, reader, head, s), readMs);
+}
+
+/**
+ * `allowanceSince`, tried up to `FRESH_READS` times `FRESH_GAP_MS` apart while no read reaches the floor: null once none
+ * did. A node behind it would answer what an approval since replaced, however many times it is asked. With no floor it is
+ * read once, as it always was.
+ */
+async function freshAllowance(
+  auth: ShopAuthorization,
+  account: string,
+  reader: ChainReader,
+  floor: bigint,
+  readMs: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<bigint | null> {
+  const tries = floor === 0n ? 1 : FRESH_READS;
+  for (let read = 0; read < tries; read++) {
+    if (read > 0) await sleep(FRESH_GAP_MS);
+    const allowance = await allowanceSince(auth, account, reader, floor, readMs);
+    if (allowance !== null) return allowance;
+  }
+  return null;
+}
+
+/**
+ * Off the relay's chain, the allowance a sale's planning decides on: as of a block no older than `floor`
+ * (`directGrantHold`), up to `FRESH_READS` tries (one with no floor). Null when no read reached it.
+ */
+export function directAllowance(
+  auth: ShopAuthorization,
+  account: string,
+  reader: ChainReader,
+  floor: bigint,
+  sleep: (ms: number) => Promise<void> = (ms) => defaultSleep(ms),
+): Promise<bigint | null> {
+  return freshAllowance(auth, account, reader, floor, NONCE_LOOKUP.readMs, sleep);
+}
+
+/** One read of `directAllowance` (`allowanceSince`), for a sale's own reads right before it: null when it didn't reach `floor`. */
+export function directAllowanceOnce(auth: ShopAuthorization, account: string, reader: ChainReader, floor: bigint): Promise<bigint | null> {
+  return allowanceSince(auth, account, reader, floor, NONCE_LOOKUP.readMs);
 }
 
 /**
@@ -398,6 +517,11 @@ export type DirectGrantOptions = AuthorizationContext & {
  * releases it, never time, and only as of a block that also gives the allowance it left (`releasedAllowance`): with no
  * such read the record stays and nothing is sent (`AllowanceUnreadError`). A first failure whose outcome isn't known says
  * so (`DirectGrantUnsettledError`). Never retried here.
+ *
+ * Each approval's receipt, and each release, keeps the block it was confirmed or proved at as the scope's floor once its
+ * record goes (`settleDirectGrant`), and every allowance it decides on is read as of a block no older than that floor
+ * (`freshAllowance`): a node behind an approval this browser saw confirmed would answer what it replaced, and a clearing
+ * or a cap sent on that would revert or undo it.
  */
 export async function grantDirect(opts: DirectGrantOptions): Promise<void> {
   return asGrantCancelled(async () => {
@@ -413,26 +537,24 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   const reader = opts.reader ?? readProvider();
   const lookup = { ...NONCE_LOOKUP, ...opts.lookup };
   const key = directGrantKey(auth, account);
-  const allowance = () =>
-    readAllowance(auth, account, reader).catch(() => {
-      throw new AllowanceUnreadError();
-    });
-  let current = await allowance();
+  const sleep = opts.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
   const read = readDirectGrant(key);
   // A record that can't be read may hold a clearing, which no allowance proves absent or settled.
   if (read.state === "unreadable") throw new DirectGrantRecordError();
+  let current = await freshAllowance(auth, account, reader, read.floor, lookup.readMs, sleep);
+  if (current === null) throw new AllowanceUnreadError();
   // Beside a held cap (its record left as it is) a covering allowance is used as it is. Beside a held clearing it isn't:
   // sent from this account, the clearing would mine before the sale.
   if (current >= cap && !(read.state === "held" && read.grant.leg === "reset")) return;
   if (read.state === "held") {
     const held = read.grant;
     if (!held.hash) throw new DirectGrantInFlightError(Date.now() - held.at < DIRECT_GRANT_HOLD_MS ? "prompt" : "unknown", held.leg);
-    const release = await releasedAllowance(key, { ...held, hash: held.hash }, auth, account, reader, lookup, opts.wait?.sleep ?? ((ms) => defaultSleep(ms)));
+    const release = await releasedAllowance(key, { ...held, hash: held.hash }, auth, account, reader, lookup, sleep, read.floor);
     if (release.state === "held") throw new DirectGrantInFlightError("sent", held.leg);
     if (release.state === "unread") throw new AllowanceUnreadError();
     // It can no longer land, which says nothing of what it, or what replaced it, left: the allowance read as of the block
-    // that proved it decides, and only then does the record go.
-    clearDirectGrant(key, held.attempt);
+    // that proved it decides, and only then does the record give way to that block as the floor.
+    settleDirectGrant(key, held.attempt, release.block);
     current = release.allowance;
     if (current >= cap) return;
   }
@@ -442,7 +564,8 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
 
 /**
  * Hands one approval to the wallet (`reset`: zero; `cap`: exactly the cap) and waits for its receipt, recorded before the
- * wallet is asked. It resolves only on a successful receipt, its record then gone. Turned down in the wallet, its record
+ * wallet is asked. It resolves only on a successful receipt, its record then giving way to that receipt's block as the
+ * floor (`settleDirectGrant`). Turned down in the wallet, its record
  * goes and the refusal is thrown; a revert is thrown as it is. Anything else may still land and stays held
  * (`DirectGrantUnsettledError`), its nonce looked for from the moment its hash is kept (`watchNonce`) and once more after.
  */
@@ -452,6 +575,7 @@ async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: strin
   let handedOver = false;
   let hash: Hex | null = null;
   let stopLookup = () => {};
+  let confirmedAt = 0n;
   opts.onLeg?.(leg);
   try {
     await sendAndConfirm({
@@ -476,9 +600,12 @@ async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: strin
         // A hash this browser fails to keep leaves the record as it was: held, with no hash.
         if (writeDirectGrant(key, { at: Date.now(), attempt, leg, hash: txHash })) stopLookup = watchNonce(key, { attempt, hash: txHash }, auth, account, reader, lookup);
       },
+      onConfirmed: (receipt: TxReceipt) => {
+        confirmedAt = receipt.blockNumber;
+      },
     });
     stopLookup();
-    clearDirectGrant(key, attempt);
+    settleDirectGrant(key, attempt, confirmedAt);
   } catch (e) {
     stopLookup();
     if (!handedOver) throw e;

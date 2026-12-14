@@ -248,6 +248,14 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       expect(onSigned).not.toHaveBeenCalled();
     });
 
+    it("a record that can't be read once it read its allowance stops it too, before the wallet is asked", async () => {
+      const r = covered((n) => n === 1 && localStorage.setItem(directGrantKey(AUTH, BUYER), "{held"));
+      const onSigned = vi.fn();
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "unreadable" });
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+    });
+
     it("a mint off the relay's chain stops the same way: a Polygon mint on an Amoy deployment", async () => {
       deployedOn(CHAIN.AMOY);
       const store = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();
@@ -266,6 +274,7 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
       await expect(sale).rejects.toBeInstanceOf(DirectSaleHeldError);
       await expect(sale).rejects.toMatchObject({ reason: "unreadable" });
+      expect(r.reads()).toBe(0);
       expect(r.sends()).toHaveLength(0);
     });
 
@@ -307,6 +316,53 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       r.wallet.release();
       await sale;
       expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
+    });
+
+    it("reads its allowance no older than the block an approval this browser saw confirmed: a node behind it answers no read", async () => {
+      const r = covered();
+      localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ floor: "12" }));
+      r.ctx.reader = { ...r.ctx.reader, blockNumber: async () => 11n };
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(SaleAllowanceUnreadError);
+      expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("keeps its own receipt's block as that floor: the next sale reads nothing from a node behind it", async () => {
+      const r = covered();
+      r.chain.allowances.set(ALLOWANCE, 2n * PRICE);
+      const base = r.ctx.reader;
+      let head = 9n;
+      r.ctx.reader = {
+        ...base,
+        blockNumber: async () => head,
+        receipt: async (chainId, hash, signal) => {
+          const got = await base.receipt(chainId, hash, signal);
+          return got && { ...got, blockNumber: 9n };
+        },
+      };
+      await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      expect(localStorage.getItem(directGrantKey(AUTH, BUYER))).toBe(JSON.stringify({ floor: "9" }));
+      head = 8n;
+      const reads = r.reads();
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(SaleAllowanceUnreadError);
+      expect(r.reads()).toBe(reads);
+      expect(r.sends()).toHaveLength(1);
+    });
+
+    it("never moves that floor back for its own receipt in an older block", async () => {
+      const r = covered();
+      localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ floor: "12" }));
+      const base = r.ctx.reader;
+      r.ctx.reader = {
+        ...base,
+        blockNumber: async () => 12n,
+        receipt: async (chainId, hash, signal) => {
+          const got = await base.receipt(chainId, hash, signal);
+          return got && { ...got, blockNumber: 9n };
+        },
+      };
+      await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      expect(localStorage.getItem(directGrantKey(AUTH, BUYER))).toBe(JSON.stringify({ floor: "12" }));
     });
   });
 

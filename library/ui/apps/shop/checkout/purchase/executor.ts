@@ -28,8 +28,8 @@ import { gaslessEnabled } from "../chain/config";
 import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
 import { assertSender, isNoSender, offRelayChain, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
-import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, readAllowance, type ShopAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, AllowanceUnreadError, directGrantHold, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
+import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
+import { AllowanceShortError, AllowanceUnreadError, directAllowance, directGrantHold, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
 import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
@@ -675,10 +675,10 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
         // covers the sale. A record that can't be read may hold one: nothing is read or asked for.
         const hold = directGrantHold(auth, ctx.buyer);
         if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
-        // Off the relay's chain an allowance that can't be read is not taken for enough: nothing is asked for or sent.
-        const allowance = await readAllowance(auth, ctx.buyer, ctx.reader).catch(() => {
-          throw new AllowanceUnreadError();
-        });
+        // Off the relay's chain an allowance that can't be read, as of a block no older than the floor this browser keeps
+        // for it (`directAllowance`), is not taken for enough: nothing is asked for or sent.
+        const allowance = await directAllowance(auth, ctx.buyer, ctx.reader, hold.floor, ctx.wait?.sleep);
+        if (allowance === null) throw new AllowanceUnreadError();
         if (hold.state === "held" && hold.leg === "reset") pending.push({ auth, requiredWei, direct: { usdPegged, heldClearing: allowance < requiredWei ? "short" : "covered" } });
         else if (allowance < requiredWei) pending.push({ auth, requiredWei, direct: { usdPegged, ...(allowance > 0n ? { replaces: allowance } : {}) } });
         continue;

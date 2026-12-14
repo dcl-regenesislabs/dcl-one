@@ -46,7 +46,8 @@ capture that answers a running review carries `validation_of`, the
 collection whose review it answers: the capture sends that collection's
 newest start's `validationId` and records the body as written, with its
 signature over that body, and the replay sends the node's open request of
-that collection and the claim it holds instead. A capture whose request made upstream
+that collection and the claim it holds instead, and writes the capture's
+`validationId` back in place of the node's in what the node posts to Slack. A capture whose request made upstream
 forward a subscription to the newsletter service carries `newsletter`: each
 call's `method`, `path`, `authorization`, `accept`, `content_type` and JSON
 `body`, in arrival order; the replay forwards the node's to a fake newsletter

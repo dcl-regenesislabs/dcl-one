@@ -572,9 +572,7 @@
     },
     "curation-notice-inert-text": {
       "text": "Creator text in the curators' Slack notices (a collection's name, a comment, an appeal note) carries a zero-width space around each formatting mark (*, _, ~, `) and after each :, . and @, so Slack shows it as written and turns none of it into a link, a mention, an emoji or formatting; upstream escapes only &, < and >.",
-      "captures": [
-        "source/510-review-appeal-owner.json"
-      ],
+      "captures": [],
       "anchors": []
     },
     "third-parties-listed-to-their-managers": {
@@ -791,6 +789,23 @@
     "retry-waits-for-an-open-appeal": {
       "text": "POST /v1/collections/:id/validations after a curator's rejection the creator appealed: the appeal opens a pending review for a curator, so the node answers 409 {ok:false, data:{id}, error:\"A curator has yet to answer this collection's appeal: wait for their review instead of validating again\"} and records no request, as the review flow's rule that a retry is refused after a curator's decision says. Upstream reads only the newest curation, which the appeal left pending, and lets the retry run, so its validator can reject the appeal before a curator reads it.",
       "captures": [],
+      "anchors": []
+    },
+    "slack-review-threads": {
+      "text": "Every operation that notifies the curators: upstream at the pinned revision posts each notice to the channel by itself. The node threads them per review, as builder-server does from df90f4f: a publication or changes submitted on an approved collection start a thread, every other notice replies in the current one (with `thread_ts`, under a short root when the collection has none), the root's reactions show the review's state, and a verdict from the current claim is reported in the thread, one message for the collection and one reply per item, which the job posted itself before the builder took over its Slack messages.",
+      "captures": [
+        "source/393-collection-curation-request-assigned.json",
+        "source/407-collection-curation-unassign.json",
+        "source/408-collection-curation-assign.json",
+        "source/409-collection-curation-approve.json",
+        "source/411-collection-curation-reject.json",
+        "source/415-collection-curation-request-after-rejection.json",
+        "source/416-collection-curation-approve-assigned.json",
+        "source/500-review-comment-owner.json",
+        "source/507-review-validation-result-rejected.json",
+        "source/510-review-appeal-owner.json",
+        "source/523-collection-curation-reject-approved.json"
+      ],
       "anchors": []
     }
   },
@@ -4858,17 +4873,32 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/407-collection-curation-unassign.json",
           "scope": "PATCH /collections/{id}/curation signed by the assigned committee member, unassigning.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was unassigned by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"🎨 Review of <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268>\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was unassigned by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was unassigned by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"🎨 Review of <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268>\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was unassigned by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/408-collection-curation-assign.json",
           "scope": "PATCH /collections/{id}/curation signed by a committee member, assigning itself.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/409-collection-curation-approve.json",
           "scope": "PATCH /collections/{id}/curation signed by the assigned committee member, approving.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/410-collection-curation-approve-again.json",
@@ -4878,7 +4908,12 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/411-collection-curation-reject.json",
           "scope": "PATCH /collections/{id}/curation signed by a committee member, rejecting with two reasons and a message with surrounding spaces.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/412-collection-curation-reject-edit.json",
@@ -4909,10 +4944,12 @@
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/416-collection-curation-approve-assigned.json",
           "scope": "PATCH /collections/{id}/curation signed by the assigned committee member, approving a collection it assigned itself.",
           "replay": [
-            "data.created_at and data.updated_at differ"
+            "data.created_at and data.updated_at differ",
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
           ],
           "explained_by": {
-            "data.created_at and data.updated_at differ": "deliberate:fixed-capture-clock"
+            "data.created_at and data.updated_at differ": "deliberate:fixed-capture-clock",
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"✅ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was approved by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
           }
         },
         {
@@ -4929,10 +4966,12 @@
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/523-collection-curation-reject-approved.json",
           "scope": "PATCH /collections/{id}/curation by a committee member, rejecting the changes requested on a collection approved on chain.",
           "replay": [
-            "data.created_at and data.updated_at differ"
+            "data.created_at and data.updated_at differ",
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000007&reviewing=true|Chain approved> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000007&reviewing=true|Chain approved> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
           ],
           "explained_by": {
-            "data.created_at and data.updated_at differ": "deliberate:fixed-capture-clock"
+            "data.created_at and data.updated_at differ": "deliberate:fixed-capture-clock",
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000007&reviewing=true|Chain approved> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"❌ <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000007&reviewing=true|Chain approved> was rejected by <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
           }
         },
         {
@@ -4957,7 +4996,8 @@
         "deliberate:owner-is-the-chain-creator",
         "deliberate:create-writes-switch",
         "deliberate:denied-signer-forbidden",
-        "deliberate:assignee-not-a-curator-invalid"
+        "deliberate:assignee-not-a-curator-invalid",
+        "deliberate:slack-review-threads"
       ],
       "remaining_verification": "None for the cases its captures cover."
     },
@@ -5015,7 +5055,12 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/393-collection-curation-request-assigned.json",
           "scope": "POST /collections/{id}/curation signed by a committee member assigning itself a collection on chain that was never curated.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"👤 <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> was assigned to <https://creators.example.org/profile/0x01eba3f0e992f53debaf51ed3738dc2f23e09aee|0x01eb...9aee>.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/394-collection-curation-request-committee.json",
@@ -5030,7 +5075,12 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/415-collection-curation-request-after-rejection.json",
           "scope": "POST /collections/{id}/curation signed by the owner after its collection's rejection: a review requested again.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"🔁 Review requested again for <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268> after a rejection.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"🔁 Review requested again for <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268> after a rejection.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"🔁 Review requested again for <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268> after a rejection.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"🔁 Review requested again for <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000401&reviewing=true|Forum hats> by <https://creators.example.org/shop/items/creator/0x043b83d2010ee75cc3c0419348327eb9c6da7268|0x043b...7268> after a rejection.\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/builder/src/tests/write_gate.rs",
@@ -5049,7 +5099,8 @@
         "deliberate:validator-switch",
         "deliberate:validation-request-bounds",
         "deliberate:create-writes-switch",
-        "deliberate:denied-signer-forbidden"
+        "deliberate:denied-signer-forbidden",
+        "deliberate:slack-review-threads"
       ],
       "remaining_verification": "None for the cases its captures cover."
     },
@@ -5481,10 +5532,10 @@
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/510-review-appeal-owner.json",
           "scope": "POST /collections/{id}/curation/appeal by the owner after the validator's rejection.",
           "replay": [
-            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended: see &lt;the&gt; reference.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended:​ see &lt;the&gt; reference.​\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended: see &lt;the&gt; reference.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended:​ see &lt;the&gt; reference.​\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
           ],
           "explained_by": {
-            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended: see &lt;the&gt; reference.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended:​ see &lt;the&gt; reference.​\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:curation-notice-inert-text"
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended: see &lt;the&gt; reference.\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"Human review requested for collection \\\"Items on chain\\\" (c011ec71-0000-4000-8000-000000000302) https://creators.example.org/collections/c011ec71-0000-4000-8000-000000000302.\\n> The clipping is intended:​ see &lt;the&gt; reference.​\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
           }
         },
         {
@@ -5531,7 +5582,8 @@
         "deliberate:review-flow-switch",
         "deliberate:review-text-bounds",
         "deliberate:create-writes-switch",
-        "deliberate:denied-signer-forbidden"
+        "deliberate:denied-signer-forbidden",
+        "deliberate:slack-review-threads"
       ],
       "remaining_verification": "Concurrent appeals and the daily bounds are covered by the node's tests, not by a capture."
     },
@@ -5610,7 +5662,12 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/500-review-comment-owner.json",
           "scope": "POST /collections/{id}/comments by the owner, markup on two lines.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"💬 New comment on <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> by <https://creators.example.org/shop/items/creator/0xc1aba94a79ca07d9d15a62ff5c9b382777e0c70e|0xc1ab...c70e>: Is the clipping fine now? &lt;b&gt;thanks&lt;/b&gt; &amp; bye\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"💬 New comment on <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> by <https://creators.example.org/shop/items/creator/0xc1aba94a79ca07d9d15a62ff5c9b382777e0c70e|0xc1ab...c70e>: Is the clipping fine now? &lt;b&gt;thanks&lt;/b&gt; &amp; bye\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[{\"channel\":\"curation-example\",\"text\":\"💬 New comment on <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> by <https://creators.example.org/shop/items/creator/0xc1aba94a79ca07d9d15a62ff5c9b382777e0c70e|0xc1ab...c70e>: Is the clipping fine now? &lt;b&gt;thanks&lt;/b&gt; &amp; bye\",\"unfurl_links\":false,\"unfurl_media\":false}] candidate=[{\"channel\":\"curation-example\",\"text\":\"💬 New comment on <https://creators.example.org/collections/editor?collection=c011ec71-0000-4000-8000-000000000302&reviewing=true|Items on chain> by <https://creators.example.org/shop/items/creator/0xc1aba94a79ca07d9d15a62ff5c9b382777e0c70e|0xc1ab...c70e>: Is the clipping fine now? &lt;b&gt;thanks&lt;/b&gt; &amp; bye\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/501-review-comment-committee.json",
@@ -5643,7 +5700,8 @@
         "deliberate:review-text-bounds",
         "deliberate:review-access-before-body",
         "deliberate:create-writes-switch",
-        "deliberate:denied-signer-forbidden"
+        "deliberate:denied-signer-forbidden",
+        "deliberate:slack-review-threads"
       ],
       "remaining_verification": "A closed review, an unpublished collection, a foreign item and the daily bounds are covered by the node's tests, not by a capture."
     },
@@ -5707,7 +5765,12 @@
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/507-review-validation-result-rejected.json",
           "scope": "POST /collections/{id}/validation-result rejecting the running review, the review flow on.",
-          "replay": []
+          "replay": [
+            "slack: fixture=[] candidate=[{\"channel\":\"curation-example\",\"text\":\"*Collection c011ec71-0000-4000-8000-000000000302*\\n*Verdict* ❌ Rejected — one or more items failed\\n• *Minted hat renamed* — ❌ Failed · 1 to fix\\n• *Unminted cap renamed* — ✅ Passed · nothing to fix\\n_validation c011ec71-0000-4000-8000-0000000005a2 · 2 items · rules v1.​4.​0_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"*Minted hat renamed*\\n*❌ Failed* · 1 to fix\\n\\n*To fix*\\n❌ *triangles* · M-01\\n• Too many triangles\\n_item c011ec71-0000-4000-8000-0000000003b1 · content bafkreibk2rcaifdobrjwlon5bbyrn6immanlsfy5yjsa4lisz6mh6rw4dm_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"*Unminted cap renamed*\\n*✅ Passed* · nothing to fix\\n_item c011ec71-0000-4000-8000-0000000003b2 · content bafkreidvdvwrg5c75hsxt7ubcmfb5ppjvtkg7wun5abdakvchcujopqhi4_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]"
+          ],
+          "explained_by": {
+            "slack: fixture=[] candidate=[{\"channel\":\"curation-example\",\"text\":\"*Collection c011ec71-0000-4000-8000-000000000302*\\n*Verdict* ❌ Rejected — one or more items failed\\n• *Minted hat renamed* — ❌ Failed · 1 to fix\\n• *Unminted cap renamed* — ✅ Passed · nothing to fix\\n_validation c011ec71-0000-4000-8000-0000000005a2 · 2 items · rules v1.​4.​0_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"*Minted hat renamed*\\n*❌ Failed* · 1 to fix\\n\\n*To fix*\\n❌ *triangles* · M-01\\n• Too many triangles\\n_item c011ec71-0000-4000-8000-0000000003b1 · content bafkreibk2rcaifdobrjwlon5bbyrn6immanlsfy5yjsa4lisz6mh6rw4dm_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false},{\"channel\":\"curation-example\",\"text\":\"*Unminted cap renamed*\\n*✅ Passed* · nothing to fix\\n_item c011ec71-0000-4000-8000-0000000003b2 · content bafkreidvdvwrg5c75hsxt7ubcmfb5ppjvtkg7wun5abdakvchcujopqhi4_\",\"thread_ts\":\"1767225600.000100\",\"unfurl_links\":false,\"unfurl_media\":false}]": "deliberate:slack-review-threads"
+          }
         }
       ],
       "gaps": [
@@ -5718,7 +5781,8 @@
         "deliberate:validator-switch",
         "deliberate:validator-write-gate",
         "deliberate:validator-call-bounds",
-        "deliberate:review-verdict-acts-by-claim"
+        "deliberate:review-verdict-acts-by-claim",
+        "deliberate:slack-review-threads"
       ],
       "remaining_verification": "Passes, errors, stale and superseded claims and a curator's decision since the request are covered by the node's tests, not by a capture: upstream issues no claim."
     },

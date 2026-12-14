@@ -434,28 +434,3 @@ a committed prefix before handing over a live writer.
 A domain can also use just the window reader or scan policies. LAND keeps
 its periodic job and authorization evidence. It uses `Budget` and
 `ScanRange` independently of the network supervisor.
-
-## Migration and consequences
-
-1. Preserve the lease key, chain binding, deployment, event identity,
-   checkpoint semantics and reader API. A wider filter can require older
-   events. Decide on backfill or rebuild before reusing the cursor.
-2. Compare old and new writers on identical input in separate databases.
-   Check empty and shortened ranges, reorgs, partial repairs, lease loss
-   and published reader answers. Compare physical requests, database work,
-   memory, throughput and tail latency under equivalent load.
-3. Rehearse an old → new → old handoff against one durable history. Drain
-   or fence the prior owner before the successor acquires the lease.
-   Verify the cursor hash, outstanding work and reader decisions after
-   each switch. Never run a second live writer as a comparison job.
-4. If a gate fails, stop the replacement and reacquire with the previous
-   binary only when its storage and history contracts remain compatible.
-   Keep reads unavailable if identity or coverage is uncertain. A storage
-   incompatibility requires its own migration and recovery decision.
-
-This design retains two domain runners and requires domain-specific tests.
-It keeps the shared runtime independent of Shop and LAND SQL. A common
-publication schema would lose the distinction between a versioned event
-history, a mutable catalogue and authorization evidence. Changing scan
-widths, parallelizing dependent commits or replacing a source requires
-separate evidence and is outside this decision.

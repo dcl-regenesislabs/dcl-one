@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-12
 
-For the component diagram, pass sequence and migration guidance, see the proposed ADR
+For the component diagram and pass sequence, see the proposed ADR
 [Shared runtime for Catalyst chain indexers](2026-12-13-catalyst-index-runtime.md).
 Use this handbook to implement, test and operate a projection.
 
@@ -279,6 +279,9 @@ Compare `sends` for HTTP requests. When the report includes
 and call count for each source. Short pages can trigger alignment retries.
 See the [measurement guide](../../METRICS.md) for loopback measurements.
 Neither source timings nor HTTP counts establish a provider's bill.
+
+Use the [indexer release checks](../../services/catalyst/docs/indexer-release-checks.md)
+to test recovery and rehearse a version change on disposable data.
 
 For rollout, apply the schema upgrade before enabling a writer that depends
 on it. Compare the new reader with the existing answer at the same block

@@ -479,9 +479,19 @@ fn built_avatar(
     wearable_uses_colours: bool,
     skinned: bool,
 ) -> (App, [Handle<Mesh>; 3]) {
+    built_avatar_with(body_uses_colours, wearable_uses_colours, skinned, |_| ())
+}
+
+/// `built_avatar`, with `extend` run on the app before it is finished.
+fn built_avatar_with(
+    body_uses_colours: bool,
+    wearable_uses_colours: bool,
+    skinned: bool,
+    extend: impl FnOnce(&mut App),
+) -> (App, [Handle<Mesh>; 3]) {
     use bevy::render::mesh::VertexAttributeValues;
 
-    let mut app = app_with_avatar_scenes();
+    let mut app = app_with_avatar_scenes_and(extend);
     // the scene spawner fails an instance whose component types are not registered
     app.register_type::<Mesh3d>()
         .register_type::<SkinnedMesh>()
@@ -633,6 +643,94 @@ fn built_avatar(
     assert!(app.world().get::<AvatarProcessed>(build).is_some());
 
     (app, [body_mesh, hat_mesh, bystander_mesh])
+}
+
+/// A built avatar whose bevy animation runs, and its body's armature.
+fn animated_avatar_armature() -> (App, Entity) {
+    let (mut app, _) = built_avatar_with(false, false, false, |app| {
+        app.add_plugins(bevy::animation::AnimationPlugin).add_systems(
+            PostUpdate,
+            restore_armature_rest.before(bevy::app::Animation),
+        );
+    });
+    let world = app.world_mut();
+    let armature = world
+        .query_filtered::<(Entity, &Name), With<AnimationTarget>>()
+        .iter(world)
+        .find(|(_, name)| name.as_str() == "Armature")
+        .map(|(entity, _)| entity)
+        .expect("the body's armature is animated");
+    (app, armature)
+}
+
+/// A tilt of 30 degrees about X, as a prop emote's armature curve leaves the skeleton.
+fn tilt() -> Quat {
+    Quat::from_rotation_x(30f32.to_radians())
+}
+
+#[test]
+fn an_avatar_stands_straight_again_after_an_emote_that_turned_its_armature() {
+    use bevy::animation::{animated_field, AnimatableCurve};
+    use bevy::math::curve::{ConstantCurve, Interval};
+
+    let (mut app, armature) = animated_avatar_armature();
+    let player = app.world().get::<AnimationTarget>(armature).unwrap().player;
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        AnimationTargetId::from_name(&Name::new("Armature")),
+        AnimatableCurve::new(
+            animated_field!(Transform::rotation),
+            ConstantCurve::new(Interval::UNIT, tilt()),
+        ),
+    );
+    let clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(graph);
+    let mut emote = AnimationPlayer::default();
+    emote.play(node).repeat();
+    app.world_mut()
+        .entity_mut(player)
+        .remove::<AnimationTransitions>()
+        .insert((emote, AnimationGraphHandle(graph)));
+
+    app.update();
+    let rotation = app.world().get::<Transform>(armature).unwrap().rotation;
+    assert!(
+        rotation.angle_between(tilt()) < 1e-4,
+        "the emote turns the armature: {rotation:?}"
+    );
+
+    app.world_mut()
+        .get_mut::<AnimationPlayer>(player)
+        .unwrap()
+        .stop_all();
+    app.update();
+    assert_eq!(
+        *app.world().get::<Transform>(armature).unwrap(),
+        Transform::default(),
+        "the armature is back at its rest once the emote ends"
+    );
+}
+
+#[test]
+fn a_paused_avatar_keeps_its_armatures_pose() {
+    let (mut app, armature) = animated_avatar_armature();
+    app.world_mut()
+        .entity_mut(armature)
+        .remove::<AnimationTarget>()
+        .insert(Transform::from_rotation(tilt()));
+    app.update();
+    let rotation = app.world().get::<Transform>(armature).unwrap().rotation;
+    assert!(
+        rotation.angle_between(tilt()) < 1e-4,
+        "a paused armature is left as it is: {rotation:?}"
+    );
 }
 
 fn body_and_hat(app: &mut App) -> [Entity; 2] {

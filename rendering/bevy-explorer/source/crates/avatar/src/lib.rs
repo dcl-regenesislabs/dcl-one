@@ -220,6 +220,11 @@ impl Plugin for AvatarRenderPlugin {
             ),
         );
 
+        app.add_systems(
+            PostUpdate,
+            restore_armature_rest.before(bevy::app::Animation),
+        );
+
         app.add_observer(add_attach_points_to_avatar_shape);
         app.add_observer(remove_attach_points_from_avatar_shape);
     }
@@ -1799,6 +1804,23 @@ fn avatar_emission(factor: f32) -> f32 {
 /// worst point of its capsule, so all of it shows the floor. Higher than text's for that reason.
 const AVATAR_DITHER_BASE_OPACITY: f32 = 0.5;
 
+/// The body armature's own transform. It is put back before animation every frame, so an emote
+/// that moved or turned the whole skeleton leaves it standing as built once the emote ends: no
+/// other clip animates the armature.
+#[derive(Component)]
+pub(crate) struct ArmatureRest(Transform);
+
+/// Puts each animated avatar's armature back to its `ArmatureRest`; a clip playing this frame
+/// moves it again. An avatar whose animation is paused (`pause_hidden`) has no
+/// `AnimationTarget` on its armature and keeps its pose.
+pub(crate) fn restore_armature_rest(
+    mut armatures: Query<(&ArmatureRest, &mut Transform), With<AnimationTarget>>,
+) {
+    for (rest, mut transform) in armatures.iter_mut() {
+        transform.set_if_neq(rest.0);
+    }
+}
+
 // update materials and hide base parts
 fn process_avatar(
     mut commands: Commands,
@@ -2284,6 +2306,11 @@ fn process_avatar(
                 id: AnimationTargetId::from_name(&Name::new("Armature")),
                 player: root_player_entity.parent(),
             });
+            if let Ok((transform, _)) = local_transforms.get(armature_node) {
+                commands
+                    .entity(armature_node)
+                    .try_insert(ArmatureRest(*transform));
+            }
         }
 
         // color the components of wearables

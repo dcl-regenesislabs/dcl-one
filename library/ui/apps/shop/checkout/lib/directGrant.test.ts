@@ -1482,6 +1482,17 @@ describe("the newest block this browser saw one of them confirmed at (its floor)
     expect(record()).toBe(settled(12n));
   });
 
+  it("never moves back for a clearing confirmed in a block older than the one kept, carried into the next approval's record", async () => {
+    const s = setup();
+    await grantedAt12(s);
+    s.chain.allowances.set(ALLOWANCE, CAP - PRICE);
+    s.state.head = () => 14n;
+    s.state.block = 7n;
+    await expect(declineCap(s)).rejects.toMatchObject({ code: 4001 });
+    expect(amounts(s)).toEqual([0n, CAP, 0n]);
+    expect(record()).toBe(settled(12n));
+  });
+
   it("leaves the approval's record, its hash the evidence, when the floor can't be written: the next try proves it again", async () => {
     const s = setup();
     s.state.block = 12n;
@@ -1507,6 +1518,109 @@ describe("the newest block this browser saw one of them confirmed at (its floor)
     s.state.head = () => 12n;
     await s.grant();
     expect(s.sends()).toHaveLength(1);
+    expect(record()).toBe(settled(12n));
+  });
+
+  /** Storage that refuses the first write of a floor alone (a full quota, say) and takes every other. */
+  function refuseFirstFloorWrite() {
+    const setItem = Storage.prototype.setItem;
+    let refused = false;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (!refused && value.startsWith('{"floor"')) {
+        refused = true;
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    });
+  }
+  /** A grant whose cap prompt is turned down in the wallet, after whatever came before it went through. */
+  const declineCap = (s: ReturnType<typeof setup>, cap = CAP) =>
+    s.grant(reviewAttempt(), cap, {
+      onLeg: (leg) => {
+        if (leg === "cap") s.wallet.next = "reject";
+      },
+    });
+
+  it("carries a mined clearing's block into the cap's record when its own floor wasn't kept: a declined cap leaves it", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, 2n);
+    s.state.block = 12n;
+    const full = refuseFirstFloorWrite();
+    try {
+      await expect(declineCap(s)).rejects.toMatchObject({ code: 4001 });
+    } finally {
+      full.mockRestore();
+    }
+    expect(amounts(s)).toEqual([0n]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(0n);
+    expect(record()).toBe(settled(12n));
+    // A node behind the clearing answers the 2 wei it cleared: a smaller purchase takes nothing from it.
+    s.state.stale = 2n;
+    s.state.at = (block) => (block >= 12n ? 0n : 2n);
+    s.state.head = () => 11n;
+    await expect(s.grant(reviewAttempt(), 1n)).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(amounts(s)).toEqual([0n]);
+    // A reload, on the same node.
+    const after = setup();
+    after.state.stale = 2n;
+    after.state.at = (block) => (block >= 12n ? 0n : 2n);
+    after.state.head = () => 11n;
+    await expect(after.grant(reviewAttempt(), 1n)).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(after.sends()).toHaveLength(0);
+    // Once it caught up: zero, so one approval of the cap.
+    after.state.head = () => 12n;
+    await after.grant(reviewAttempt(), 1n);
+    expect(after.approvals().map((a) => a.amount)).toEqual([1n]);
+    expect(after.reads.pinned).toEqual([12n]);
+    expect(record()).toBe(settled(12n));
+  });
+
+  it("carries a release's block into the next approval's record when its own floor wasn't kept: a declined cap leaves it", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, 2n);
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", leg: "reset" });
+    // A reload: the clearing mined in block 20.
+    const after = setup();
+    after.chain.receipts.set(HASH(1), "success");
+    after.state.block = 20n;
+    const full = refuseFirstFloorWrite();
+    try {
+      await expect(declineCap(after)).rejects.toMatchObject({ code: 4001 });
+    } finally {
+      full.mockRestore();
+    }
+    expect(after.reads.pinned).toEqual([20n]);
+    expect(record()).toBe(settled(20n));
+    after.state.stale = 2n;
+    after.state.at = (block) => (block >= 20n ? 0n : 2n);
+    after.state.head = () => 19n;
+    await expect(after.grant(reviewAttempt(), 1n)).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(after.wallet.sent).toHaveLength(0);
+  });
+
+  it("sends no cap, and keeps the clearing's own record, when neither its floor nor the cap's record can be kept", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, 2n);
+    s.state.block = 12n;
+    const setItem = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (value.startsWith('{"floor"') || value.includes('"leg":"cap"')) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    try {
+      await expect(s.grant()).rejects.toBeInstanceOf(GrantNotRecordedError);
+    } finally {
+      full.mockRestore();
+    }
+    expect(amounts(s)).toEqual([0n]);
+    expect(s.legs).toEqual(["reset", "cap"]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "reset", hash: HASH(1) });
+    // The next try proves the clearing from its record, as of a block past its receipt, and approves the cap.
+    s.state.stale = 2n;
+    s.state.at = (block) => (block >= 12n ? 0n : 2n);
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(s.reads.pinned).toEqual([12n]);
     expect(record()).toBe(settled(12n));
   });
 

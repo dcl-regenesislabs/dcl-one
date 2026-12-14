@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import AuthorizeStep from "./AuthorizeStep";
-import { AuthorizationKind, type ShopAuthorization } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
+import { AuthorizationKind, GrantNotRecordedError, type ShopAuthorization } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
 import {
   AllowanceUnreadError,
   DirectGrantInFlightError,
@@ -246,6 +246,26 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     );
     expect(button()).toBe("Approve");
     expect(progress()).toBe(null);
+  });
+
+  it("says the earlier approval is already gone when the new one can't be recorded after it, not that nothing was sent", async () => {
+    const { grant, next, fail } = walkedGrant();
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await next();
+    await fail(new GrantNotRecordedError());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so 0x0000…0b22 can't move your MANA now. Nothing was bought.",
+    );
+  });
+
+  it("keeps the plain message when an approval can't be recorded before any clearing", async () => {
+    const grant = vi.fn(async () => {
+      throw new GrantNotRecordedError();
+    });
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    expect(screen.getByRole("alert").textContent).toBe("Your browser couldn't keep a record of this approval, so it wasn't sent.");
   });
 
   it("says a declined clearing as any declined approval, the earlier allowance still standing", async () => {

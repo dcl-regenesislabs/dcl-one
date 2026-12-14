@@ -140,6 +140,8 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
           ? `You declined the new approval in your wallet. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
           : isRejection(e)
           ? "You declined the approval in your wallet."
+          : e instanceof GrantNotRecordedError && known.current.state === "cleared"
+          ? `This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
           : e instanceof GrantInProgressElsewhereError ||
               e instanceof DirectGrantInFlightError ||
               e instanceof DirectGrantUnsettledError ||

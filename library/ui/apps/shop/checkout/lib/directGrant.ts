@@ -284,12 +284,14 @@ function withFloor(record: object, floor: bigint): object {
 }
 
 /**
- * Whether the record was kept (written and read back), the floor already kept with it: the approval is handed over only
- * once it is. A record that can't be read is never written over.
+ * Whether the record was kept (written and read back), with the floor already kept or `floor`, whichever is newer: the
+ * approval is handed over only once it is. `floor`: the newest block this attempt proved, which a floor that failed to be
+ * kept (`settleDirectGrant`) would otherwise lose once this record replaces the one that held its evidence. A record that
+ * can't be read is never written over, and one that isn't written leaves the one before it as it was.
  */
-function writeDirectGrant(key: string, grant: DirectGrant): boolean {
+function writeDirectGrant(key: string, grant: DirectGrant, floor = 0n): boolean {
   const read = readDirectGrant(key);
-  return read.state !== "unreadable" && writeRecord(key, withFloor(grant, read.floor));
+  return read.state !== "unreadable" && writeRecord(key, withFloor(grant, read.floor > floor ? read.floor : floor));
 }
 
 /** Clears `attempt`'s record, and nothing else: another attempt's, or one that can't be read, stays, and so does the floor. */
@@ -543,6 +545,8 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   if (read.state === "unreadable") throw new DirectGrantRecordError();
   let current = await freshAllowance(auth, account, reader, read.floor, lookup.readMs, sleep);
   if (current === null) throw new AllowanceUnreadError();
+  /** The newest block this attempt proved an approval confirmed or released at. */
+  let proven = 0n;
   // Beside a held cap (its record left as it is) a covering allowance is used as it is. Beside a held clearing it isn't:
   // sent from this account, the clearing would mine before the sale.
   if (current >= cap && !(read.state === "held" && read.grant.leg === "reset")) return;
@@ -555,21 +559,28 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
     // It can no longer land, which says nothing of what it, or what replaced it, left: the allowance read as of the block
     // that proved it decides, and only then does the record give way to that block as the floor.
     settleDirectGrant(key, held.attempt, release.block);
+    proven = release.block;
     current = release.allowance;
     if (current >= cap) return;
   }
-  if (current > 0n) await sendLeg(opts, reader, key, "reset", lookup);
-  await sendLeg(opts, reader, key, "cap", lookup);
+  // Each approval's record carries the newest block this attempt proved, kept before the wallet is asked: should that
+  // block's own floor have failed to be kept, the record it replaces held the only evidence of it.
+  if (current > 0n) {
+    const cleared = await sendLeg(opts, reader, key, "reset", lookup, proven);
+    if (cleared > proven) proven = cleared;
+  }
+  await sendLeg(opts, reader, key, "cap", lookup, proven);
 }
 
 /**
  * Hands one approval to the wallet (`reset`: zero; `cap`: exactly the cap) and waits for its receipt, recorded before the
- * wallet is asked. It resolves only on a successful receipt, its record then giving way to that receipt's block as the
- * floor (`settleDirectGrant`). Turned down in the wallet, its record
+ * wallet is asked, with `floor` (the newest block its attempt proved) unless the one kept is newer. It resolves, with its
+ * receipt's block, only on a successful receipt, its record then giving way to that block as the floor
+ * (`settleDirectGrant`). Turned down in the wallet, its record
  * goes and the refusal is thrown; a revert is thrown as it is. Anything else may still land and stays held
  * (`DirectGrantUnsettledError`), its nonce looked for from the moment its hash is kept (`watchNonce`) and once more after.
  */
-async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: string, leg: DirectGrantLeg, lookup: NonceLookup): Promise<void> {
+async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: string, leg: DirectGrantLeg, lookup: NonceLookup, floor: bigint): Promise<bigint> {
   const { auth, cap, provider, account } = opts;
   const attempt = newAttemptId();
   let handedOver = false;
@@ -590,7 +601,7 @@ async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: strin
       wait: opts.wait,
       // Kept before the wallet is asked: should this page close with the prompt open, the next approval waits for it.
       onHandoff: () => {
-        if (!writeDirectGrant(key, { at: Date.now(), attempt, leg })) throw new GrantNotRecordedError();
+        if (!writeDirectGrant(key, { at: Date.now(), attempt, leg }, floor)) throw new GrantNotRecordedError();
         handedOver = true;
       },
       onBroadcast: (txHash: unknown) => {
@@ -606,6 +617,7 @@ async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: strin
     });
     stopLookup();
     settleDirectGrant(key, attempt, confirmedAt);
+    return confirmedAt;
   } catch (e) {
     stopLookup();
     if (!handedOver) throw e;

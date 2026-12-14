@@ -3,7 +3,7 @@ import "../../test-setup";
 // The approval step waits on the wallet: what follows the grant is the step's callback as it is then, and nothing once the
 // step is gone.
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import AuthorizeStep from "./AuthorizeStep";
@@ -58,25 +58,105 @@ describe("the approval step", () => {
   });
 });
 
+
+const ETHEREUM_MARKET = "0x0f11d0d1671519683bd48abf3dbe779e300941cd";
+
+const copy = () => screen.getByTestId("authorize-step").textContent ?? "";
+/** The value beside a term of the step's summary, or null when the step shows no such row. */
+const row = (term: string) => screen.queryByText(term, { selector: "dt" })?.nextElementSibling?.textContent ?? null;
+const confirmations = () => screen.queryByTestId("authorize-step-confirmations")?.textContent ?? null;
+const status = () => screen.queryByTestId("authorize-step-status")?.textContent ?? null;
+/** The wallet's two steps as the step lists them, or null with none listed. */
+const steps = () => {
+  const block = screen.queryByTestId("authorize-step-reset");
+  // Each step's words, after its numbered indicator.
+  return block ? within(block).getAllByRole("listitem").map((li) => li.lastElementChild?.textContent ?? null) : null;
+};
+/** Which of the steps is in the wallet now (1 or 2), or null. */
+const current = () => {
+  const items = screen.queryByTestId("authorize-step-reset") ? within(screen.getByTestId("authorize-step-reset")).getAllByRole("listitem") : [];
+  const i = items.findIndex((li) => li.getAttribute("aria-current") === "step");
+  return i < 0 ? null : i + 1;
+};
+const resetNote = "Ethereum's MANA can't change an existing approval, so the earlier one is cleared first. Each step is a transaction with its own network fee.";
+
 describe("an Ethereum sale's own approval step", () => {
   const ethereum: ShopAuthorization = { ...auth, chainId: 1 };
   const CAP = 2_040_000_000_000_000_000n;
-  const copy = () => screen.getByTestId("authorize-step").textContent ?? "";
 
-  it("asks for exactly the most the purchase can take", () => {
+  it("asks for exactly the most the purchase can take, and says where", () => {
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-    expect(copy()).toContain("move up to 2.04 MANA from your wallet, the most this purchase can take");
+    expect(copy()).toContain("Allow this contract to spend up to 2.04 MANA from your wallet, the most this purchase can take.");
+    expect(row("Network")).toBe("Ethereum");
+    expect(row("Spending limit")).toBe("2.04 MANA");
+    expect(confirmations()).toBe("1");
     expect(screen.queryByTestId("authorize-step-pegged")).toBeNull();
+    expect(steps()).toBe(null);
+  });
+
+  it("names the contract in full, linked to the network's explorer in a new tab", () => {
+    const { unmount } = render(
+      <AuthorizeStep auth={{ ...ethereum, spenderAddress: ETHEREUM_MARKET }} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />,
+    );
+    const named = screen.getByRole("link", { name: "DecentralandMarketplaceEthereum (opens in a new tab)" });
+    expect(named).toBe(screen.getByTestId("authorize-step-contract"));
+    expect(named.getAttribute("href")).toBe(`https://etherscan.io/address/${ETHEREUM_MARKET}`);
+    expect(named.getAttribute("target")).toBe("_blank");
+    expect(named.getAttribute("rel")).toBe("noreferrer");
+    unmount();
+    // A contract the Shop doesn't name: its whole address, never a shortened one.
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+    const bare = screen.getByRole("link", { name: `${auth.spenderAddress} (opens in a new tab)` });
+    expect(bare.getAttribute("href")).toBe(`https://etherscan.io/address/${auth.spenderAddress}`);
+    expect(copy()).not.toContain("…");
+  });
+
+  it("puts MANA's mark before every MANA it names, the error's too, of the approval's own network", async () => {
+    const marks = () => screen.getByTestId("authorize-step").querySelectorAll("[data-network]");
+    /** Every "MANA" the step's text names, counted text by text (its text run together joins one to the next word). */
+    const named = () => {
+      const walk = document.createTreeWalker(screen.getByTestId("authorize-step"), NodeFilter.SHOW_TEXT);
+      let n = 0;
+      while (walk.nextNode()) n += walk.currentNode.textContent?.match(/\bMANA\b/g)?.length ?? 0;
+      return n;
+    };
+    const { unmount } = render(
+      <AuthorizeStep
+        auth={ethereum}
+        requiredWei={CAP}
+        direct={{ usdPegged: true, replaces: 240_000_000_000_000_000n }}
+        grant={() => Promise.reject(new AllowanceUnreadError())}
+        onAuthorized={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    expect(screen.getByRole("alert").textContent).toBe("We couldn't read your MANA approval, so nothing was sent.");
+    // The title, the lead, the limit, both steps, the clearing's note, the margin's and the error's.
+    expect(named()).toBe(8);
+    expect(marks()).toHaveLength(named());
+    for (const mark of marks()) {
+      expect(mark.getAttribute("data-network")).toBe("ethereum");
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+    }
+    unmount();
+    render(<AuthorizeStep auth={auth} requiredWei={CAP} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+    expect(marks().length).toBeGreaterThan(0);
+    expect(marks()).toHaveLength(named());
+    for (const mark of marks()) expect(mark.getAttribute("data-network")).toBe("polygon");
   });
 
   it("says why a price set in US dollars asks for more, by the cap's own percentage", () => {
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: true }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-    expect(screen.getByTestId("authorize-step-pegged").textContent).toContain("the approval allows 3% more");
+    expect(screen.getByTestId("authorize-step-pegged").textContent).toBe("Priced in US dollars: the limit includes 3% extra in case MANA's rate moves before the sale.");
   });
 
   it("keeps the relayed approval's copy off the relay's chain's step", () => {
     render(<AuthorizeStep auth={auth} requiredWei={CAP} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-    expect(copy()).toContain("(this purchase needs 2.04 MANA)");
+    expect(copy()).toContain("Allow this contract to spend MANA from your wallet for this purchase.");
+    expect(row("This purchase")).toBe("2.04 MANA");
+    expect(row("Spending limit")).toBe(null);
+    expect(row("Network")).toBe("Polygon");
     expect(copy()).not.toContain("up to");
   });
 
@@ -116,7 +196,7 @@ describe("an Ethereum sale's own approval step", () => {
       <AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={() => Promise.reject(error)} onAuthorized={() => {}} onCancel={() => {}} />,
     );
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    expect(copy()).toContain(text);
+    expect(screen.getByRole("alert").textContent).toContain(text);
   });
 });
 
@@ -124,10 +204,10 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
   const ethereum: ShopAuthorization = { ...auth, chainId: 1 };
   const CAP = 2_040_000_000_000_000_000n;
   const EARLIER = 240_000_000_000_000_000n;
-  const copy = () => screen.getByTestId("authorize-step").textContent ?? "";
   const button = () => screen.getByTestId("authorize-step-action").textContent;
   const progress = () => screen.queryByTestId("authorize-step-progress")?.textContent ?? null;
   const declined = () => Object.assign(new Error("User rejected the request."), { code: 4001 });
+  const afterClearing = "You declined the new approval in your wallet. The earlier one was already cleared, so this contract can't move your MANA now. Nothing was bought.";
 
   const OTHER = 500_000_000_000_000_000n;
 
@@ -155,19 +235,32 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     return { grant, next: () => act(async () => step?.()), fail: (e: unknown) => act(async () => fail?.(e)) };
   }
   const click = () => act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-  const note = () => screen.queryByTestId("authorize-step-reset")?.textContent ?? null;
+  const note = () => screen.queryByTestId("authorize-step-reset")?.querySelector("p")?.textContent ?? null;
 
-  it("says before the first prompt that the wallet asks twice, why, and that each pays its own fee", () => {
+  it("lists the wallet's two steps before the first prompt, why, and that each pays its own fee", () => {
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-    expect(copy()).toContain("the most this purchase can take. Your wallet asks you to confirm twice.");
-    const note = screen.getByTestId("authorize-step-reset").textContent;
-    expect(note).toContain("move 0.24 MANA, and Ethereum's MANA can't change one approval amount into another.");
-    expect(note).toContain("first asks to clear the earlier approval, then to approve the new amount: two transactions, each with its own network fee.");
+    expect(steps()).toEqual(["Clear the earlier approval of 0.24 MANA", "Approve up to 2.04 MANA"]);
+    expect(screen.getByRole("list", { name: "In your wallet" })).toBe(screen.getByTestId("authorize-step-reset").querySelector("ol"));
+    expect(current()).toBe(null);
+    expect(note()).toBe(resetNote);
+    // The steps count the prompts: no second count beside them.
+    expect(confirmations()).toBe(null);
   });
 
-  it("says once, and no clearing, when there's nothing to clear", () => {
+  it("marks no step as in the wallet while the approval still reads, before the wallet is asked", async () => {
+    const { grant, next } = walkedGrant([{ legs: ["reset", "cap"], reads: true }]);
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await click();
+    expect(button()).toBe("Confirm in your wallet…");
+    expect(current()).toBe(null);
+    expect(steps()).toEqual(["Clear the earlier approval of 0.24 MANA", "Approve up to 2.04 MANA"]);
+    await next();
+    expect(current()).toBe(1);
+  });
+
+  it("lists no steps, and one confirmation, when there's nothing to clear", () => {
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-    expect(copy()).toContain("Your wallet asks you to confirm it once.");
+    expect(confirmations()).toBe("1");
     expect(screen.queryByTestId("authorize-step-reset")).toBeNull();
   });
 
@@ -176,11 +269,15 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     const authorized = vi.fn();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={authorized} onCancel={() => {}} />);
     expect(progress()).toBe(null);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
+    expect(current()).toBe(1);
+    expect(steps()).toEqual(["Clear the earlier approval of 0.24 MANAIn your wallet", "Approve up to 2.04 MANA"]);
     expect(button()).toBe("Confirm in your wallet…");
     await next();
     expect(progress()).toBe("Step 2 of 2: approve up to 2.04 MANA in your wallet.");
+    expect(current()).toBe(2);
+    expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANAIn your wallet"]);
     await next();
     expect(authorized).toHaveBeenCalledTimes(1);
   });
@@ -193,7 +290,7 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     const live = screen.getByTestId("authorize-step-live");
     const same = () => {
       expect(screen.getByTestId("authorize-step-live")).toBe(live);
-      expect(container.querySelectorAll("[aria-live]")).toHaveLength(1);
+      expect(container.ownerDocument.querySelectorAll("[aria-live]")).toHaveLength(1);
     };
     expect(live.getAttribute("aria-live")).toBe("polite");
     expect(live.textContent).toBe("");
@@ -223,28 +320,31 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       return new Promise<void>(() => {});
     });
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     expect(progress()).toBe(null);
+    expect(steps()).toBe(null);
     expect(button()).toBe("Confirm in your wallet…");
   });
 
-  it("says so when the clearing is found only once it runs", async () => {
+  it("lists the steps when the clearing is found only once it runs, naming no amount it didn't read", async () => {
     const { grant } = walkedGrant();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    expect(screen.getByTestId("authorize-step-reset").textContent).toContain("Ethereum's MANA can't change one approval amount into another. So your wallet first asks");
+    await click();
+    expect(steps()).toEqual(["Clear the earlier approval" + "In your wallet", "Approve up to 2.04 MANA"]);
+    expect(note()).toBe(resetNote);
+    expect(confirmations()).toBe(null);
     expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
   });
 
   it("says the earlier approval is already gone when the second prompt is declined", async () => {
     const { grant, next, fail } = walkedGrant();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     await next();
     await fail(declined());
-    expect(screen.getByRole("alert").textContent).toBe(
-      "You declined the new approval in your wallet. The earlier one was already cleared, so 0x0000…0b22 can't move your MANA now. Nothing was bought.",
-    );
+    expect(screen.getByRole("alert").textContent).toBe(afterClearing);
+    expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANA"]);
+    expect(current()).toBe(null);
     expect(button()).toBe("Approve");
     expect(progress()).toBe(null);
   });
@@ -252,11 +352,11 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
   it("says the earlier approval is already gone when the new one can't be recorded after it, not that nothing was sent", async () => {
     const { grant, next, fail } = walkedGrant();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     await next();
     await fail(new GrantNotRecordedError());
     expect(screen.getByRole("alert").textContent).toBe(
-      "This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so 0x0000…0b22 can't move your MANA now. Nothing was bought.",
+      "This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so this contract can't move your MANA now. Nothing was bought.",
     );
   });
 
@@ -265,18 +365,18 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       throw new GrantNotRecordedError();
     });
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     expect(screen.getByRole("alert").textContent).toBe("Your browser couldn't keep a record of this approval, so it wasn't sent.");
   });
 
   it("says a declined clearing as any declined approval, the earlier allowance still standing", async () => {
     const { grant, fail } = walkedGrant();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    await click();
     await fail(declined());
     expect(screen.getByRole("alert").textContent).toBe("You declined the approval in your wallet.");
-    expect(copy()).toContain("Your wallet asks you to confirm twice.");
-    expect(note()).toContain("It already lets 0x0000…0b22 move 0.24 MANA");
+    expect(steps()).toEqual(["Clear the earlier approval of 0.24 MANA", "Approve up to 2.04 MANA"]);
+    expect(note()).toBe(resetNote);
   });
 
   describe("on the same step, once the clearing mined", () => {
@@ -287,40 +387,33 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       await next();
       // The second prompt of the same two.
       expect(progress()).toBe("Step 2 of 2: approve up to 2.04 MANA in your wallet.");
-      expect(copy()).toContain("Your wallet asks you to confirm twice.");
-      expect(note()).toBe(
-        "Your earlier approval is cleared. Your wallet now asks to approve the new amount, the second of the two transactions, with its own network fee.",
-      );
+      expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANAIn your wallet"]);
+      expect(note()).toBe(null);
       expect(copy()).not.toContain("0.24 MANA");
       // Declined: only the cap is left.
       await fail(declined());
-      expect(screen.getByRole("alert").textContent).toBe(
-        "You declined the new approval in your wallet. The earlier one was already cleared, so 0x0000…0b22 can't move your MANA now. Nothing was bought.",
-      );
-      expect(note()).toBe("Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee.");
-      expect(copy()).toContain("Your wallet asks you to confirm it once.");
+      expect(screen.getByRole("alert").textContent).toBe(afterClearing);
+      expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANA"]);
+      expect(note()).toBe(null);
+      expect(confirmations()).toBe(null);
       expect(copy()).not.toContain("0.24 MANA");
-      expect(copy()).not.toContain("two transactions");
       expect(progress()).toBe(null);
-      // The retry reads first, then asks for the cap alone.
+      // The retry reads first: nothing is in the wallet yet. Then it asks for the cap alone.
       await click();
       expect(progress()).toBe(null);
+      expect(current()).toBe(null);
       await next();
       expect(progress()).toBe(null);
-      expect(copy()).toContain("Your wallet asks you to confirm it once.");
-      expect(copy()).not.toContain("twice");
-      expect(copy()).not.toContain("two transactions");
+      expect(current()).toBe(2);
+      expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANAIn your wallet"]);
       expect(copy()).not.toContain("Step");
-      expect(note()).toBe("Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee.");
       expect(grant).toHaveBeenCalledTimes(2);
       // Declined again, the earlier approval is still the one cleared.
       await fail(declined());
-      expect(screen.getByRole("alert").textContent).toBe(
-        "You declined the new approval in your wallet. The earlier one was already cleared, so 0x0000…0b22 can't move your MANA now. Nothing was bought.",
-      );
+      expect(screen.getByRole("alert").textContent).toBe(afterClearing);
     });
 
-    it("explains two prompts again when a later try has to clear once more, without the amount read before", async () => {
+    it("lists the two steps again when a later try has to clear once more, without the amount read before", async () => {
       const { grant, next, fail } = walkedGrant([{ legs: ["reset", "cap"] }, { legs: ["reset", "cap"] }]);
       render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
       await click();
@@ -328,10 +421,8 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       await fail(declined());
       await click();
       expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
-      expect(copy()).toContain("Your wallet asks you to confirm twice.");
-      expect(note()).toBe(
-        "Ethereum's MANA can't change one approval amount into another. So your wallet first asks to clear the earlier approval, then to approve the new amount: two transactions, each with its own network fee.",
-      );
+      expect(steps()).toEqual(["Clear the earlier approval" + "In your wallet", "Approve up to 2.04 MANA"]);
+      expect(note()).toBe(resetNote);
     });
 
     it("starts again from another approval's own allowance", async () => {
@@ -343,17 +434,13 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       await next();
       await fail(declined());
       rerender(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: OTHER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
-      expect(note()).toContain("It already lets 0x0000…0b22 move 0.5 MANA");
-      expect(copy()).toContain("Your wallet asks you to confirm twice.");
+      expect(steps()).toEqual(["Clear the earlier approval of 0.5 MANA", "Approve up to 2.04 MANA"]);
+      expect(note()).toBe(resetNote);
     });
   });
 
   describe("an approval whose outcome isn't known, holding the next", () => {
-    const heldNote = "This browser can't tell yet how an earlier MANA approval ended, so it won't send a new one until it knows.";
-    const heldClearedNote =
-      "Your earlier approval is cleared, but this browser can't tell yet how the new approval ended, so it won't send another one until it knows.";
-
-    it("held before any prompt, names no earlier allowance and counts no prompts; a later try that clears explains two again", async () => {
+    it("held before any prompt, names no earlier allowance and counts no prompts; a later try that clears lists the two steps again", async () => {
       const { grant: walked } = walkedGrant([{ legs: ["reset", "cap"] }]);
       const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
         grant.mock.calls.length > 1 ? walked(onLeg) : Promise.reject(new DirectGrantInFlightError("unknown", "cap")),
@@ -361,21 +448,35 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
       await click();
       expect(screen.getByRole("alert").textContent).toContain("This browser can't tell whether your earlier MANA approval left your wallet, so it won't send another one.");
-      expect(note()).toBe(heldNote);
+      expect(steps()).toBe(null);
+      expect(confirmations()).toBe(null);
       expect(copy()).not.toContain("0.24 MANA");
-      expect(copy()).not.toContain("twice");
-      expect(copy()).not.toContain("two transactions");
-      expect(copy()).not.toContain("confirm it once");
       // Settled meanwhile, with an allowance short of the cap again: the next try clears it first.
       await click();
       expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
-      expect(copy()).toContain("Your wallet asks you to confirm twice.");
-      expect(note()).toBe(
-        "Ethereum's MANA can't change one approval amount into another. So your wallet first asks to clear the earlier approval, then to approve the new amount: two transactions, each with its own network fee.",
-      );
+      expect(steps()).toEqual(["Clear the earlier approval" + "In your wallet", "Approve up to 2.04 MANA"]);
+      expect(note()).toBe(resetNote);
     });
 
-    it("after a clearing that mined, a cap of unknown outcome keeps the clearing and says nothing is left to approve; a retry for the cap alone asks once", async () => {
+    it("tells a held approval while the next try checks it, and says nothing of it once that try answers", async () => {
+      let answer: () => void = () => {};
+      const grant = vi.fn(async () => {
+        if (grant.mock.calls.length === 1) throw new DirectGrantInFlightError("sent", "cap");
+        await new Promise<void>((resolve) => (answer = resolve));
+      });
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      // The error says it; nothing beside it repeats it.
+      expect(screen.getByRole("alert").textContent).toContain("was sent, and this browser can't tell yet how it ended");
+      expect(status()).toBe(null);
+      await click();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe("An earlier approval hasn't confirmed yet. No new one is sent until it does.");
+      expect(screen.getByTestId("authorize-step-status").getAttribute("role")).toBe("status");
+      await act(async () => answer());
+    });
+
+    it("after a clearing that mined, a cap of unknown outcome keeps the clearing and says the cap is unconfirmed; a retry for the cap alone asks once", async () => {
       const { grant: walked, next, fail } = walkedGrant([{ legs: ["reset", "cap"] }, { legs: ["cap"] }]);
       const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
         grant.mock.calls.length === 2 ? Promise.reject(new DirectGrantInFlightError("sent", "cap")) : walked(onLeg),
@@ -385,28 +486,25 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       await next();
       await fail(new DirectGrantUnsettledError(true, "cap"));
       expect(screen.getByRole("alert").textContent).toContain("Your MANA approval was sent but hasn't confirmed yet");
-      expect(note()).toBe(heldClearedNote);
-      expect(copy()).not.toContain("only the new amount is left");
+      const held = ["Earlier approval cleared", "Approval of up to 2.04 MANA sent, not confirmed yet"];
+      expect(steps()).toEqual(held);
       expect(copy()).not.toContain("0.24 MANA");
-      expect(copy()).not.toContain("twice");
-      expect(copy()).not.toContain("confirm it once");
+      expect(confirmations()).toBe(null);
       // Refused next, still unsettled: the clearing still stands.
       await click();
       expect(screen.getByRole("alert").textContent).toContain("Your earlier MANA approval was sent, and this browser can't tell yet how it ended");
-      expect(note()).toBe(heldClearedNote);
+      expect(steps()).toEqual(held);
       // Settled with no allowance left: the cap alone.
       await click();
       expect(progress()).toBe(null);
-      expect(note()).toBe("Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee.");
-      expect(copy()).toContain("Your wallet asks you to confirm it once.");
+      expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANAIn your wallet"]);
+      expect(note()).toBe(null);
     });
   });
 
   describe("a clearing this browser holds, checked before the wallet is asked anything", () => {
-    const checking =
-      "Your earlier request to clear your MANA approval hasn't been confirmed yet, so this browser checks how it ended before your wallet asks you for anything.";
-    const unknown =
-      "This browser can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount: two transactions, each with its own network fee.";
+    const checking = "We first check how your earlier request to clear this approval ended. Your wallet asks for nothing until then.";
+    const unknown = "We can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount.";
 
     it("beside an allowance that covers the purchase, counts no prompts nor names one to clear, and stays so while it is still held", async () => {
       const authorized = vi.fn();
@@ -414,13 +512,14 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
         if (grant.mock.calls.length === 1) throw new DirectGrantInFlightError("sent", "reset");
       });
       render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={grant} onAuthorized={authorized} onCancel={() => {}} />);
-      expect(note()).toBe(checking);
+      expect(status()).toBe(checking);
       expect(copy()).toContain("the most this purchase can take.");
-      for (const absent of ["twice", "confirm it once", "two transactions", "It already lets"]) expect(copy()).not.toContain(absent);
+      expect(confirmations()).toBe(null);
+      expect(steps()).toBe(null);
       await click();
       expect(screen.getByRole("alert").textContent).toContain("Your request to clear your earlier MANA approval was sent, and this browser can't tell yet how it ended");
-      expect(note()).toBe(checking);
-      expect(copy()).not.toContain("twice");
+      expect(steps()).toBe(null);
+      expect(confirmations()).toBe(null);
       // Released, and the allowance it left still covers the purchase: nothing is asked.
       await click();
       expect(authorized).toHaveBeenCalledOnce();
@@ -430,24 +529,27 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       const once = walkedGrant([{ legs: ["cap"] }]);
       const view = render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={once.grant} onAuthorized={() => {}} onCancel={() => {}} />);
       await click();
-      expect(note()).toBe(null);
-      expect(copy()).toContain("Your wallet asks you to confirm it once.");
+      expect(steps()).toBe(null);
+      expect(status()).toBe(null);
+      expect(confirmations()).toBe("1");
       view.unmount();
 
       const twice = walkedGrant([{ legs: ["reset", "cap"] }]);
       render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={twice.grant} onAuthorized={() => {}} onCancel={() => {}} />);
       await click();
       expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
-      expect(copy()).toContain("Your wallet asks you to confirm twice.");
+      expect(steps()).toEqual(["Clear the earlier approval" + "In your wallet", "Approve up to 2.04 MANA"]);
       await twice.fail(new DirectGrantUnsettledError(true, "reset"));
-      expect(note()).toBe(unknown);
+      expect(steps()).toBe(null);
+      expect(confirmations()).toBe("1 or 2");
     });
 
     it("beside a short allowance, says the clearing isn't known yet and that the wallet may ask twice, naming no amount", () => {
       render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "short" }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
-      expect(note()).toBe(unknown);
-      expect(copy()).toContain("Your wallet may ask you to confirm twice.");
-      expect(copy()).not.toContain("It already lets");
+      expect(status()).toBe(unknown);
+      expect(confirmations()).toBe("1 or 2");
+      expect(steps()).toBe(null);
+      expect(copy()).not.toContain("0.24");
     });
   });
 
@@ -467,15 +569,13 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
     await click();
     await fail(new DirectGrantUnsettledError(true, "reset"));
-    const unknown =
-      "This browser can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount: two transactions, each with its own network fee.";
-    expect(note()).toBe(unknown);
-    expect(copy()).toContain("Your wallet may ask you to confirm twice.");
+    expect(steps()).toBe(null);
+    expect(confirmations()).toBe("1 or 2");
     expect(copy()).not.toContain("0.24 MANA");
-    expect(copy()).not.toContain("is cleared");
+    expect(copy()).not.toContain("cleared");
     // Refused next, before any prompt: still not known.
     await click();
     expect(screen.getByRole("alert").textContent).toContain("Your request to clear your earlier MANA approval was sent, and this browser can't tell yet how it ended");
-    expect(note()).toBe(unknown);
+    expect(confirmations()).toBe("1 or 2");
   });
 });

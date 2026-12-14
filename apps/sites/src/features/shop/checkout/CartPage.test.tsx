@@ -157,7 +157,8 @@ describe("the cart page", () => {
 
     await clickWhenEnabled(confirmButton);
     const approve = await screen.findByTestId("authorize-step-action");
-    expect(screen.getByTestId("authorize-step").textContent).toContain("OffChainMarketplaceV3");
+    // The contract the step names is the marketplace the resale settles on, by its own name.
+    expect(screen.getByTestId("authorize-step-contract").textContent).toBe("DecentralandMarketplacePolygon");
     await act(async () => fireEvent.click(approve));
     await screen.findByText("SUCCESS PAGE");
     expect(demo.cart.getSnapshot().lines).toEqual([]);
@@ -193,7 +194,7 @@ describe("the cart page", () => {
     await clickWhenEnabled(confirmButton);
     const approve = await screen.findByTestId("authorize-step-action");
     // The resale's price is set in US dollars: 2 MANA now, and up to 2% more at settlement.
-    expect(screen.getByTestId("authorize-step").textContent).toContain("move up to 2.04 MANA from your wallet");
+    expect(screen.getByTestId("authorize-step").textContent).toContain("spend up to 2.04 MANA from your wallet");
     expect(screen.getByTestId("authorize-step-pegged")).toBeTruthy();
     await act(async () => fireEvent.click(approve));
     await screen.findByText("SUCCESS PAGE", undefined, { timeout: 5000 });

@@ -3,11 +3,11 @@
 // the buyer's MANA and why, counted when a basket needs several ("1 of 2"). The grant runs inside the
 // buyer's click (wallets refuse unattributed wallet requests). A managed wallet never sees this.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { Button, Modal } from "@dcl/one-ui";
-import { shortAddress } from "@shop/model/address";
-import { chainLabel } from "@shop/model/chain";
+import { Alert, Button, GeneralExternalLink, Modal, ShopManaMark, StepIndicator } from "@dcl/one-ui";
+import { CHAIN, chainLabel } from "@shop/model/chain";
+import { explorerAddressUrl } from "@shop/checkout/chain/explorer";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { contractAt } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
 import { RefusedBeforeWallet, TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
@@ -83,10 +83,21 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
   }
   // Which of a clearing's two prompts the wallet holds now, for the attempt under way.
   const [progress, setProgress] = useState<1 | 2 | null>(null);
-  // Two prompts while an earlier allowance stands, and through the cap that follows its clearing.
-  const twice = !!direct && (clearing.state === "needed" || (busy && progress === 2));
+  // The approval the wallet was last asked for in the attempt under way: a step is "in your wallet" only once it is.
+  const [asking, setAsking] = useState<DirectGrantLeg | null>(null);
   const spender = contractAt(auth.chainId, auth.spenderAddress);
-  const spenderName = spender?.label ?? shortAddress(auth.spenderAddress);
+  const network = chainLabel(auth.chainId);
+  const markNetwork = auth.chainId === CHAIN.POLYGON || auth.chainId === CHAIN.AMOY ? "polygon" : "ethereum";
+  /** MANA with its mark before the name, and its amount when given: "◎ 2.04 MANA". */
+  const mana = (wei?: bigint): ReactNode => (
+    <span className={styles.mana}>
+      <ShopManaMark network={markNetwork} size={16} />
+      {wei !== undefined ? `${formatMana(wei as ManaWei, { group: true })} MANA` : "MANA"}
+    </span>
+  );
+  /** `text` with MANA's mark before each "MANA" in it (messages written as plain text, such as an error's). */
+  const marked = (text: string): ReactNode =>
+    text.split(/\bMANA\b/).flatMap((part, i) => (i === 0 ? [part] : [<span key={i}>{mana()}</span>, part]));
   // The grant waits on the wallet: what follows it is the step's callback as it is then, never the one the click saw, and
   // nothing once the step is gone (its purchase moved on meanwhile).
   const authorized = useRef(onAuthorized);
@@ -104,12 +115,14 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
     setError(null);
     // A retry names its prompt only once the wallet gets it: nothing is left from the attempt before.
     setProgress(null);
+    setAsking(null);
     let last: DirectGrantLeg | null = null;
     try {
       await grant((next) => {
         const was = last;
         last = next;
         if (!shown.current) return;
+        setAsking(next);
         if (next === "reset") {
           // A clearing runs: two prompts again, naming the earlier allowance only while it is the one read before.
           learn({ ...known.current, state: "needed" });
@@ -137,11 +150,11 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
         e instanceof RefusedBeforeWallet
           ? e.message
           : isRejection(e) && known.current.state === "cleared"
-          ? `You declined the new approval in your wallet. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
+          ? "You declined the new approval in your wallet. The earlier one was already cleared, so this contract can't move your MANA now. Nothing was bought."
           : isRejection(e)
           ? "You declined the approval in your wallet."
           : e instanceof GrantNotRecordedError && known.current.state === "cleared"
-          ? `This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
+          ? "This browser couldn't keep a record of the new approval, so it wasn't sent. The earlier one was already cleared, so this contract can't move your MANA now. Nothing was bought."
           : e instanceof GrantInProgressElsewhereError ||
               e instanceof DirectGrantInFlightError ||
               e instanceof DirectGrantUnsettledError ||
@@ -162,9 +175,40 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
     }
   }
 
+  // The wallet's prompts as steps, while an earlier allowance is cleared before the cap (or was, this attempt).
+  const stepped = !!direct && (clearing.state === "needed" || clearing.state === "cleared" || clearing.state === "held-cleared");
+  const first = clearing.state === "needed" ? (busy && asking === "reset" ? "current" : "todo") : "done";
+  const second = busy && asking === "cap" ? "current" : "todo";
+  // How many times the wallet asks, where no steps already show it, and only once it is known.
+  const confirmations = !direct ? "1" : clearing.state === "none" ? "1" : clearing.state === "unknown" ? "1 or 2" : null;
+  const status =
+    !direct || error
+      ? null
+      : clearing.state === "checking"
+        ? "We first check how your earlier request to clear this approval ended. Your wallet asks for nothing until then."
+        : clearing.state === "unknown"
+          ? "We can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount."
+          : clearing.state === "held"
+            ? "An earlier approval hasn't confirmed yet. No new one is sent until it does."
+            : clearing.state === "held-cleared"
+              ? "The new approval hasn't confirmed yet. Nothing more is sent until it does."
+              : null;
+  const explorer = explorerAddressUrl(auth.chainId, auth.spenderAddress);
+  // The contract by the name Decentraland's contract records give it (its signatures' name, which the Marketplace showed),
+  // or by its whole address when the Shop doesn't know it: never a shortened one. Its link is to the exact address.
+  const contractName = spender?.name ?? auth.spenderAddress;
+
   return (
     <Modal
-      title="Approve MANA spending"
+      layout="titled"
+      title={<>Approve {mana()} spending</>}
+      subtitle={
+        step && step.total > 1 ? (
+          <span data-testid="authorize-step-count">
+            Approval {step.index} of {step.total}
+          </span>
+        ) : undefined
+      }
       onClose={onCancel}
       dismissible={!busy}
       closeOnBackdrop={false}
@@ -181,86 +225,102 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
       }
     >
       <div className={styles.root}>
-        {step && step.total > 1 ? (
-          <span className={styles.count} data-testid="authorize-step-count">
-            {step.index} of {step.total}
-          </span>
-        ) : null}
-        {direct && requiredWei ? (
-          <p>
-            To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move up to{" "}
-            <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b> from your wallet, the most this purchase can take.
-            {twice
-              ? " Your wallet asks you to confirm twice."
-              : clearing.state === "unknown"
-                ? " Your wallet may ask you to confirm twice."
-                : clearing.state === "held" || clearing.state === "held-cleared" || clearing.state === "checking"
-                  ? null
-                  : " Your wallet asks you to confirm it once."}
-          </p>
-        ) : (
-          <p>
-            To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move MANA from your wallet
-            {requiredWei ? (
-              <>
-                {" "}
-                (this purchase needs <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b>)
-              </>
+        <p className={styles.lead}>
+          {direct && requiredWei ? (
+            <>Allow this contract to spend up to {mana(requiredWei)} from your wallet, the most this purchase can take.</>
+          ) : (
+            <>Allow this contract to spend {mana()} from your wallet for this purchase.</>
+          )}
+        </p>
+        <dl className={styles.box}>
+          <div className={styles.row}>
+            <dt>Contract</dt>
+            <dd>
+              {explorer ? (
+                <a
+                  className={styles.contract}
+                  href={explorer}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`${contractName} (opens in a new tab)`}
+                  data-testid="authorize-step-contract"
+                >
+                  {contractName}
+                  <GeneralExternalLink size={14} aria-hidden="true" />
+                </a>
+              ) : (
+                <span className={styles.contract} data-testid="authorize-step-contract">
+                  {contractName}
+                </span>
+              )}
+            </dd>
+          </div>
+          <div className={styles.row}>
+            <dt>Network</dt>
+            <dd>{network}</dd>
+          </div>
+          {requiredWei ? (
+            <div className={styles.row}>
+              <dt>{direct ? "Spending limit" : "This purchase"}</dt>
+              <dd>{mana(requiredWei)}</dd>
+            </div>
+          ) : null}
+          {confirmations ? (
+            <div className={styles.row}>
+              <dt>Wallet confirmations</dt>
+              <dd data-testid="authorize-step-confirmations">{confirmations}</dd>
+            </div>
+          ) : null}
+        </dl>
+        {stepped ? (
+          <div className={styles.stepsBlock} data-testid="authorize-step-reset">
+            <ol className={styles.steps} aria-label="In your wallet">
+              <li className={styles.step} aria-current={first === "current" ? "step" : undefined}>
+                <StepIndicator number={1} state={first} />
+                <span>
+                  {first === "done" ? (
+                    "Earlier approval cleared"
+                  ) : clearing.stated > 0n ? (
+                    <>Clear the earlier approval of {mana(clearing.stated)}</>
+                  ) : (
+                    "Clear the earlier approval"
+                  )}
+                  {first === "current" ? <span className={styles.now}>In your wallet</span> : null}
+                </span>
+              </li>
+              <li className={styles.step} aria-current={second === "current" ? "step" : undefined}>
+                <StepIndicator number={2} state={second} />
+                <span>
+                  {clearing.state === "held-cleared" ? <>Approval of up to {mana(requiredWei)} sent, not confirmed yet</> : <>Approve up to {mana(requiredWei)}</>}
+                  {second === "current" ? <span className={styles.now}>In your wallet</span> : null}
+                </span>
+              </li>
+            </ol>
+            {clearing.state === "needed" ? (
+              <p className={styles.note}>
+                Ethereum&apos;s {mana()} can&apos;t change an existing approval, so the earlier one is cleared first. Each step
+                is a transaction with its own network fee.
+              </p>
             ) : null}
-            . Your wallet asks you to confirm it once.
-          </p>
-        )}
-        {direct && clearing.state === "needed" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            {clearing.stated > 0n ? (
-              <>
-                It already lets {spenderName} move {formatMana(clearing.stated as ManaWei, { group: true })} MANA, and
-                Ethereum&apos;s MANA can&apos;t change one approval amount into another.
-              </>
-            ) : (
-              <>Ethereum&apos;s MANA can&apos;t change one approval amount into another.</>
-            )}{" "}
-            So your wallet first asks to clear the earlier approval, then to approve the new amount: two transactions, each
-            with its own network fee.
-          </p>
-        ) : direct && clearing.state === "cleared" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            {busy && progress === 2
-              ? "Your earlier approval is cleared. Your wallet now asks to approve the new amount, the second of the two transactions, with its own network fee."
-              : "Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee."}
-          </p>
-        ) : direct && clearing.state === "held" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            This browser can&apos;t tell yet how an earlier MANA approval ended, so it won&apos;t send a new one until it knows.
-          </p>
-        ) : direct && clearing.state === "held-cleared" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            Your earlier approval is cleared, but this browser can&apos;t tell yet how the new approval ended, so it won&apos;t
-            send another one until it knows.
-          </p>
-        ) : direct && clearing.state === "checking" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            Your earlier request to clear your MANA approval hasn&apos;t been confirmed yet, so this browser checks how it ended
-            before your wallet asks you for anything.
-          </p>
-        ) : direct && clearing.state === "unknown" ? (
-          <p className={styles.note} data-testid="authorize-step-reset">
-            This browser can&apos;t tell yet whether your earlier approval was cleared. If it wasn&apos;t, your wallet first asks
-            to clear it, then to approve the new amount: two transactions, each with its own network fee.
-          </p>
+          </div>
         ) : null}
-        {direct?.usdPegged ? (
-          <p className={styles.note} data-testid="authorize-step-pegged">
-            This price is set in US dollars, so its MANA is fixed when the sale goes through: the approval allows{" "}
-            {String(USD_PEGGED_ALLOWANCE_BUFFER_PCT)}% more in case MANA&apos;s rate moves before then.
-          </p>
+        {status ? (
+          <Alert tone="info" data-testid="authorize-step-status">
+            {status}
+          </Alert>
         ) : null}
-        {/* One grid item: the live region is there, empty, before the first prompt, so each line put in it is announced. */}
-        <div>
+        {error ? <Alert tone="error">{marked(error)}</Alert> : null}
+        <div className={styles.notes}>
+          {direct?.usdPegged ? (
+            <p className={styles.note} data-testid="authorize-step-pegged">
+              Priced in US dollars: the limit includes {String(USD_PEGGED_ALLOWANCE_BUFFER_PCT)}% extra in case {mana()}&apos;s
+              rate moves before the sale.
+            </p>
+          ) : null}
           <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
-          <div aria-live="polite" data-testid="authorize-step-live">
+          <div aria-live="polite" data-testid="authorize-step-live" className={styles.visuallyHidden}>
             {busy && progress ? (
-              <p className={`${styles.note} ${styles.progress}`} data-testid="authorize-step-progress">
+              <p data-testid="authorize-step-progress">
                 {progress === 1 ? (
                   "Step 1 of 2: clear the earlier approval in your wallet."
                 ) : (
@@ -270,11 +330,6 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
             ) : null}
           </div>
         </div>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
       </div>
     </Modal>
   );

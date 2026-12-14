@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DIRECTORY, getParentPath } from '../../lib/data-layer/host/fs-utils';
 import { getPublishRulesWith } from '../../lib/logic/project-files';
@@ -18,7 +18,7 @@ import { generateAssetTree } from '../ProjectAssetExplorer/tree';
 import { useAssetOperations } from '../ProjectAssetExplorer/useAssetOperations';
 import { buildAssetTree } from '../ProjectAssetExplorer/utils';
 
-import './UnpublishedAssetModal.css';
+import styles from './UnpublishedAssetModal.module.css';
 
 const NO_VIRTUAL_FOLDERS: string[] = [];
 
@@ -41,6 +41,7 @@ function UnpublishedAssetModal() {
   const isUnpublished = useAppSelector(selectIsUnpublished);
   const thumbnails = useAppSelector(selectThumbnails);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const tree = useMemo(
     () => generateAssetTree(buildAssetTree(projectFiles?.paths ?? []).children, new Set()).tree,
     [projectFiles],
@@ -52,6 +53,7 @@ function UnpublishedAssetModal() {
   });
 
   const close = useCallback(() => dispatch(setUnpublishedAssetNotice({ path: null })), [dispatch]);
+  useEffect(() => setError(null), [path]);
 
   const insideAssets = !!path && path.startsWith(`${DIRECTORY.ASSETS}/`);
   const destination = path ? getAssetsDestination(path) : '';
@@ -66,32 +68,35 @@ function UnpublishedAssetModal() {
     return getPublishRulesWith(projectFiles.dclIgnore, path, true);
   }, [path, canMove, projectFiles]);
 
+  // A failed action keeps the modal open with the reason, so it never reads as done.
   const handleMove = useCallback(async () => {
     if (!path) return;
     setBusy(true);
-    try {
-      await transferMany([path], { targetFolder: destination, move: true });
-    } finally {
-      setBusy(false);
-      close();
-    }
+    setError(null);
+    const moved = await transferMany([path], { targetFolder: destination, move: true }).catch(
+      () => [],
+    );
+    setBusy(false);
+    if (moved.length) close();
+    else setError(`Could not move it to ${destination}/.`);
   }, [path, destination, transferMany, close]);
 
   const handleInclude = useCallback(async () => {
-    if (rulesToInclude === null) return;
+    const client = getSceneClient();
+    if (rulesToInclude === null || !client) return;
     setBusy(true);
+    setError(null);
     try {
-      const client = getSceneClient();
-      if (!client) return;
       await client.savePublishRules(rulesToInclude);
-      dispatch(updatePublishRules(rulesToInclude));
-      dispatch(getAssetCatalog());
-    } catch (error) {
-      console.error('Could not include the file in the published scene', error);
-    } finally {
+    } catch (reason) {
       setBusy(false);
-      close();
+      setError(`Could not include it: ${(reason as Error).message}`);
+      return;
     }
+    dispatch(updatePublishRules(rulesToInclude));
+    dispatch(getAssetCatalog());
+    setBusy(false);
+    close();
   }, [rulesToInclude, dispatch, close]);
 
   if (!path) return null;
@@ -100,7 +105,7 @@ function UnpublishedAssetModal() {
     <Modal
       isOpen
       onRequestClose={busy ? undefined : close}
-      className="UnpublishedAssetModal"
+      className={styles.modal}
       aria={{ labelledby: 'unpublished-asset-title', describedby: 'unpublished-asset-body' }}
     >
       <h2 id="unpublished-asset-title">This asset won't be published</h2>
@@ -122,8 +127,16 @@ function UnpublishedAssetModal() {
             'To publish it, remove the line of that file that covers it.'
           )}
         </p>
+        {error !== null && (
+          <p
+            role="alert"
+            className={styles.error}
+          >
+            {error}
+          </p>
+        )}
       </div>
-      <div className="UnpublishedAssetModalButtons">
+      <div className={styles.buttons}>
         <Button
           variant="secondary"
           size="lg"

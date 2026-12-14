@@ -109,29 +109,66 @@ export function getPublishRulesWith(
   path: string,
   published: boolean,
 ): string | null {
-  const isUnpublished = (content: string | null) =>
-    createUnpublishedTest(getPublishIgnorePatterns(content))(path);
-  if (isUnpublished(dclIgnore) !== published) return null;
+  return getPublishRulesFor(dclIgnore, [path], published);
+}
 
-  const folder = path.endsWith('/');
-  const name = escapeRule(folder ? path.slice(0, -1) : path);
-  const ownRules = new Set([name, `/${name}`, `${name}/`, `/${name}/`]);
-  const rule = `/${name}${folder ? '/' : ''}`;
+// Rounds of `getPublishRulesFor` that drop the paths no rule can change. Each round builds two
+// matchers, so the cost stays a fixed number of passes over the rules, whatever the selection.
+const MAX_ROUNDS = 3;
+
+/**
+ * `getPublishRulesWith` for many paths at once, such as a selection: the `.dclignore` that puts
+ * every path a rule can change in the `published` state, picking each path's rule as
+ * `getPublishRulesWith` does, or null when it can change none. It builds a few matchers in all,
+ * not a few per path, so a large selection costs a few passes over the rules.
+ */
+export function getPublishRulesFor(
+  dclIgnore: string | null,
+  paths: Iterable<string>,
+  published: boolean,
+): string | null {
+  const testWith = (lines: string[]) =>
+    createUnpublishedTest(getPublishIgnorePatterns(lines.join('\n') + '\n'));
+  const current = createUnpublishedTest(getPublishIgnorePatterns(dclIgnore));
+  let targets = [...new Set(paths)].filter(path => current(path) === published);
+
   const lines = dclIgnore === null ? [...DEFAULT_DCL_IGNORE] : dclIgnore.split(/\r?\n/);
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
 
-  const kept = lines.filter(line => {
-    const trimmed = line.trim();
-    return published
-      ? !ownRules.has(trimmed)
-      : !(trimmed.startsWith('!') && ownRules.has(trimmed.slice(1)));
-  });
-  // A rule that brings a path back follows the original lines: dropping a line that is also a
-  // default would let `sdk-commands` add that default again after the rule.
-  const added = published ? [...lines, `!${rule}`] : [...kept, rule];
-  for (const candidate of [kept, added]) {
-    const content = candidate.join('\n') + '\n';
-    if (isUnpublished(content) !== published) return content;
+  // The lines that name a path (`name`, `/name`, `name/`, `/name/`), and the rule that changes it.
+  const nameOf = (path: string) => escapeRule(path.endsWith('/') ? path.slice(0, -1) : path);
+  const ruleOf = (path: string) =>
+    `${published ? '!' : ''}/${nameOf(path)}${path.endsWith('/') ? '/' : ''}`;
+  const ownerOf = new Map<string, string>();
+  for (const path of targets) {
+    const name = nameOf(path);
+    for (const form of [name, `/${name}`, `${name}/`, `/${name}/`]) ownerOf.set(form, path);
+  }
+  // Without the lines that set one of `owners` the other way: its rule when bringing it back, a
+  // `!` rule when leaving it out.
+  const withoutLinesOf = (owners: Set<string>) =>
+    lines.filter(line => {
+      const trimmed = line.trim();
+      const owner = published
+        ? ownerOf.get(trimmed)
+        : trimmed.startsWith('!')
+          ? ownerOf.get(trimmed.slice(1))
+          : undefined;
+      return owner === undefined || !owners.has(owner);
+    });
+
+  for (let round = 0; round < MAX_ROUNDS && targets.length; round++) {
+    const keptTest = testWith(withoutLinesOf(new Set(targets)));
+    const needRule = targets.filter(path => keptTest(path) === published);
+    // Bringing a path back keeps its own lines when dropping them is not enough: dropping a line
+    // that is also a default would let `sdk-commands` add that default again after the rule.
+    const dropped = published ? targets.filter(path => keptTest(path) !== published) : targets;
+    const content = [...withoutLinesOf(new Set(dropped)), ...needRule.map(ruleOf)];
+    const test = testWith(content);
+    const done = targets.filter(path => test(path) !== published);
+    if (done.length === targets.length) return content.join('\n') + '\n';
+    // Leave the paths no rule can change as they are, and work out the rest again.
+    targets = done;
   }
   return null;
 }

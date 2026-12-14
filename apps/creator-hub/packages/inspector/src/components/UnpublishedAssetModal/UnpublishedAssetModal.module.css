@@ -1,7 +1,8 @@
 /* The DCL-ONE Design System "ch-modal/no-title-bar/no-image/two-buttons/desktop": the Shadow
    fill under two Mythic glows (top right and below the bottom edge), no close button (Escape and
-   the overlay close it), and two buttons of equal width. */
-.Modal.UnpublishedAssetModal {
+   the overlay close it), and two buttons of equal width. The class is doubled to win over the
+   shared `.Modal` rules. */
+.modal.modal {
   box-sizing: border-box;
   width: 680px;
   max-width: min(800px, calc(100vw - 32px));
@@ -18,7 +19,7 @@
     #161518;
 }
 
-.UnpublishedAssetModal h2 {
+.modal h2 {
   margin: 0;
   font-size: 22px;
   font-weight: 600;
@@ -26,31 +27,36 @@
   color: var(--palette-neutral-softWhite);
 }
 
-.UnpublishedAssetModal p {
+.modal p {
   margin: 0 0 16px;
   font-size: 16px;
   line-height: 1.5;
   color: var(--ui-designer-text-value);
 }
 
-.UnpublishedAssetModal p:last-child {
+.modal p:last-child {
   margin-bottom: 0;
 }
 
-.UnpublishedAssetModal code {
+.modal code {
   font-family: var(--font-mono);
   color: var(--palette-neutral-softWhite);
   overflow-wrap: anywhere;
 }
 
-.UnpublishedAssetModalButtons {
+.modal p.error {
+  font-size: 14px;
+  color: var(--error-light);
+}
+
+.buttons {
   display: flex;
   gap: 24px;
   padding-top: 10px;
 }
 
 /* Design System "button" lg: 48px, radius/md, Inter 15 / 700 upper case. */
-.UnpublishedAssetModalButtons .btn.btn--lg {
+.buttons :global(.btn.btn--lg) {
   --ctl-weight: 700;
   --ctl-tracking: 0.5px;
   --ctl-fs-lg: 15px;

@@ -816,6 +816,20 @@ describe('ChatView reply links', () => {
       fireEvent.click(screen.getByRole('link', { name: 'design/gdd.md' }));
 
       expect(aiPreload.openProjectFile).toHaveBeenCalledExactlyOnceWith('design/gdd.md');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe("when main can't open the linked file", () => {
+    it('should say so next to the link', async () => {
+      vi.mocked(aiPreload.openProjectFile).mockRejectedValueOnce(new Error('Refused'));
+      renderChat({ messages: reply('Saved to [design/missing.md](design/missing.md).') });
+
+      fireEvent.click(screen.getByRole('link', { name: 'design/missing.md' }));
+
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        "Couldn't open this file. It may not be in the scene.",
+      );
     });
   });
 

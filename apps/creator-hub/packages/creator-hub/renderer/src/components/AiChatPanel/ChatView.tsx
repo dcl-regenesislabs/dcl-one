@@ -100,16 +100,34 @@ function ReplyLink({ href = '', children }: { href?: string; children?: ReactNod
       </a>
     );
   }
+  return <FileLink href={href}>{children}</FileLink>;
+}
+
+// A model can link a file it never wrote, so a link main refuses or can't find says so next to
+// it. The detached chat window has no snackbar, so the notice stays in the reply.
+function FileLink({ href, children }: { href: string; children?: ReactNode }) {
+  const [failed, setFailed] = useState(false);
   return (
-    <a
-      href={href}
-      onClick={event => {
-        event.preventDefault();
-        void aiPreload.openProjectFile(href).catch(() => undefined);
-      }}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        href={href}
+        onClick={event => {
+          event.preventDefault();
+          setFailed(false);
+          void aiPreload.openProjectFile(href).catch(() => setFailed(true));
+        }}
+      >
+        {children}
+      </a>
+      {failed && (
+        <span
+          role="alert"
+          className={styles.linkError}
+        >
+          {t('editor.ai.open_file_failed')}
+        </span>
+      )}
+    </>
   );
 }
 

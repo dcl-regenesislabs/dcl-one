@@ -132,6 +132,7 @@
       "send": "Enviar",
       "stop": "Detener",
       "thinking": "Pensando…",
+      "open_file_failed": "No se pudo abrir este archivo. Puede que no esté en la escena.",
       "empty": "¡Hola! Estoy aquí para ayudarte. Haz preguntas sobre tu escena, pide ayuda con el scripting o dime qué te gustaría construir o cambiar. Puedo inspeccionar tu escena y escribir el código necesario para dar vida a tus ideas.",
       "billing_title": "Sobre el uso de la IA",
       "billing": "El Asistente IA consume tokens de tu cuenta conectada. Vigila el uso de tu cuenta.",

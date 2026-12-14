@@ -65,10 +65,13 @@ export function contentType(file: string): string {
   return CONTENT_TYPES[extension] ?? 'application/octet-stream';
 }
 
-/** True when `file` is `root` or a path below it. `<root>-other` is not below `<root>`. */
-export function isInside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+/**
+ * True when `file` is `root` or a path below it. `<root>-other` is not below `<root>`. `paths` is
+ * the path module whose rules apply, the platform's by default.
+ */
+export function isInside(root: string, file: string, paths: path.PlatformPath = path): boolean {
+  const relative = paths.relative(root, file);
+  return relative !== '..' && !relative.startsWith('..' + paths.sep) && !paths.isAbsolute(relative);
 }
 
 /**

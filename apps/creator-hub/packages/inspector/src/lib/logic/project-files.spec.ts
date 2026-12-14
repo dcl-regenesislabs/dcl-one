@@ -2,6 +2,7 @@ import {
   createUnpublishedTest,
   getAssetsRelativePath,
   getPublishIgnorePatterns,
+  getPublishRulesFor,
   getPublishRulesWith,
   HIDDEN_PROJECT_PATTERNS,
 } from './project-files';
@@ -181,6 +182,73 @@ describe('lib/logic/project-files', () => {
         const content = getPublishRulesWith('', 'assets/rock[1].glb', false)!;
         expect(isUnpublished(content, 'assets/rock[1].glb')).toBe(true);
         expect(isUnpublished(content, 'assets/rock1.glb')).toBe(false);
+      });
+    });
+  });
+
+  describe('getPublishRulesFor', () => {
+    const isUnpublished = (content: string | null, path: string) =>
+      createUnpublishedTest(getPublishIgnorePatterns(content))(path);
+
+    describe('when published files are left out together', () => {
+      it('should drop the lines that bring them back and add a rule for the others', () => {
+        const content = getPublishRulesFor(
+          'prototypes\n*.psd\n!/assets/b.psd\n',
+          ['assets/a.glb', 'assets/b.psd', 'assets/folder/'],
+          false,
+        );
+        expect(content).toBe('prototypes\n*.psd\n/assets/a.glb\n/assets/folder/\n');
+      });
+    });
+
+    describe('when left-out files are brought back together', () => {
+      it('should drop the rules that name them and add one where a pattern covers them', () => {
+        const content = getPublishRulesFor(
+          '/assets/a.glb\n*.psd\n',
+          ['assets/a.glb', 'assets/cover.psd'],
+          true,
+        )!;
+        expect(content).toBe('*.psd\n!/assets/cover.psd\n');
+        expect(isUnpublished(content, 'assets/a.glb')).toBe(false);
+        expect(isUnpublished(content, 'assets/cover.psd')).toBe(false);
+        expect(isUnpublished(content, 'assets/other.psd')).toBe(true);
+      });
+    });
+
+    describe('when some of the paths are already in that state or no rule can change them', () => {
+      it('should change the others alone', () => {
+        const content = getPublishRulesFor(
+          'prototypes\n/assets/a.glb\n',
+          ['assets/a.glb', 'assets/b.glb', 'design/gdd.md', 'prototypes/rock.glb'],
+          true,
+        );
+        expect(content).toBe('prototypes\n');
+      });
+
+      it('should answer null when it can change none of them', () => {
+        expect(getPublishRulesFor('', ['design/gdd.md', 'assets/a.glb'], true)).toBeNull();
+        expect(getPublishRulesFor('', ['src/index.ts'], false)).toBeNull();
+      });
+    });
+
+    describe('when the selection is large', () => {
+      const paths = Array.from({ length: 2000 }, (_, i) => `assets/models/model-${i}.glb`);
+
+      it('should leave every file out in one pass, not one pass per file', () => {
+        const started = performance.now();
+        const content = getPublishRulesFor('', paths, false)!;
+        const elapsed = performance.now() - started;
+        // One matcher per file made this take minutes; a few matchers in all take well under a
+        // second.
+        expect(elapsed).toBeLessThan(3000);
+        expect(content.split('\n').filter(Boolean)).toHaveLength(paths.length);
+        const leftOut = createUnpublishedTest(getPublishIgnorePatterns(content));
+        expect(paths.every(leftOut)).toBe(true);
+      });
+
+      it('should bring every file back', () => {
+        const dclIgnore = paths.map(path => `/${path}`).join('\n') + '\n';
+        expect(getPublishRulesFor(dclIgnore, paths, true)).toBe('\n');
       });
     });
   });

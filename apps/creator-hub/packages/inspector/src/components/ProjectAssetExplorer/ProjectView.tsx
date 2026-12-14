@@ -42,7 +42,6 @@ import {
   selectThumbnailsLoaded,
   updatePublishRules,
 } from '../../redux/app';
-import { getPublishRulesWith } from '../../lib/logic/project-files';
 import { useAppDispatch, useAppSelector } from '../../redux/hooks';
 import { getLocalAssetsView, setLocalAssetsView } from '../../redux/ui';
 import { useContextMenu } from '../../hooks/sdk/useContextMenu';
@@ -86,6 +85,7 @@ import type { AiQuickAction } from '../../lib/rpc/scene/client';
 import type { AssetNode, AssetNodeFolder, AssetNodeItem } from './types';
 import { Tile } from './Tile';
 import type { PublishAction } from './Tile/types';
+import { createPublishRulesLookup } from './publish-rules';
 import {
   countMatches,
   generateAssetTree,
@@ -753,6 +753,26 @@ function ProjectView({ nodes, thumbnails }: Props) {
   );
 
   /**
+   * The `.dclignore` that the menu's publish action saves for a row. Worked out once per
+   * selection, `.dclignore` and tree, not on each render of every row and tile. Undefined with no
+   * host to save the file.
+   */
+  const getPublishRules = useMemo(() => {
+    const dclIgnore = projectFiles?.dclIgnore;
+    if (dclIgnore === undefined) return undefined;
+    return createPublishRulesLookup({
+      dclIgnore,
+      selection,
+      isUnpublished,
+      toRule: path => {
+        const node = tree.get(path);
+        if (!node || isBuiltInPath(path)) return undefined;
+        return node.type === 'folder' ? `${path}/` : path;
+      },
+    });
+  }, [projectFiles, selection, isUnpublished, tree]);
+
+  /**
    * The menu action that leaves `val` (and the rest of the selection in the same state) out of the
    * published scene, or brings it back, by editing `.dclignore`. Undefined when no edit can do it
    * (files a publish always leaves out, files inside a folder that is left out) or with no host to
@@ -760,23 +780,10 @@ function ProjectView({ nodes, thumbnails }: Props) {
    */
   const getPublishAction = useCallback(
     (val: string): PublishAction | undefined => {
-      const dclIgnore = projectFiles?.dclIgnore;
-      if (!getSceneClient() || dclIgnore === undefined || !tree.has(val) || isBuiltInPath(val)) {
-        return undefined;
-      }
-      const asRule = (path: string) => (tree.get(path)?.type === 'folder' ? `${path}/` : path);
-      const published = isUnpublished(asRule(val));
-      let content: string | null = dclIgnore;
-      let changed = false;
-      for (const path of getTargets(val)) {
-        if (!tree.has(path) || isBuiltInPath(path)) continue;
-        const next = getPublishRulesWith(content, asRule(path), published);
-        if (next === null) continue;
-        content = next;
-        changed = true;
-      }
-      if (!changed || content === null) return undefined;
-      const rules = content;
+      if (!getSceneClient()) return undefined;
+      const found = getPublishRules?.(val);
+      if (!found) return undefined;
+      const { published, rules } = found;
       return {
         published,
         label: published ? 'Include when publishing' : 'Leave out when publishing',
@@ -795,7 +802,7 @@ function ProjectView({ nodes, thumbnails }: Props) {
         },
       };
     },
-    [projectFiles, tree, isUnpublished, getTargets, dispatch, operations],
+    [getPublishRules, dispatch, operations],
   );
 
   const getExtraContextMenu = useCallback(

@@ -47,7 +47,7 @@ struct SubscribeDeferredWarned;
 /// Counts one outbound message (binary or topic) the scene's ops dropped.
 pub(crate) fn count_dropped(state: &mut impl State) -> u64 {
     let counters = state.borrow_mut::<SceneResourceCounters>();
-    counters.comms_msgs_dropped += 1;
+    counters.comms_msgs_dropped = counters.comms_msgs_dropped.saturating_add(1);
     counters.comms_msgs_dropped
 }
 
@@ -241,6 +241,16 @@ mod tests {
                 .comms_bytes_out,
             MAX_BINARY_MESSAGE_BYTES as u64
         );
+    }
+
+    #[test]
+    fn a_drop_on_a_full_counter_stays_at_the_maximum() {
+        let mut state = TestState::default();
+        state.put(SceneResourceCounters {
+            comms_msgs_dropped: u64::MAX,
+            ..Default::default()
+        });
+        assert_eq!(count_dropped(&mut state), u64::MAX);
     }
 
     #[test]

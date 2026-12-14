@@ -38,13 +38,9 @@ const CARRY_PAIR_MIN_SECS: f64 = 0.1 / (1.0 + CLOSING_SHARE);
 const EXTRAPOLATE_REACH_SECS: f64 = 0.2;
 /// Rate of the critically damped spring a correction offset settles on, 1/s. From rest an offset
 /// falls to 53% of itself in 0.1 s and to 5% in 0.3 s, and moves at most 5.8 times its size a
-/// second, 63 ms after the correction. Doubled while the path is at rest, and for a height above
-/// the ground under an avatar whose path is on the ground: 5% in 0.15 s, at most 11.6 times its
-/// size a second.
+/// second, 63 ms after the correction. Doubled while the path is at rest: 5% in 0.15 s, at most
+/// 11.6 times its size a second.
 const OFFSET_RATE: f64 = 15.8;
-/// While the path stands on the ground the avatar is drawn at most this far above the ground under
-/// it, m: as far as the hips drop by default to plant the feet.
-const GROUND_HEIGHT_MAX: f64 = crate::foot_ik::MAX_PELVIS_DROP as f64;
 /// A body is braking when the newest pair lost more than this much horizontal speed, m/s. A
 /// smaller loss is a turn's slowdown or a sent speed's rounding.
 const BRAKING_SPEED_LOSS: f32 = 0.5;
@@ -860,17 +856,11 @@ pub(crate) struct RenderedPose {
 /// offset's velocity, and draws `new + o` while `o` settles on a critically damped spring (see
 /// [`Settling`]). The avatar keeps its position through the correction, and its speed but for the
 /// part a clamp drops: a velocity away from the path. The offset across the ground and its height
-/// settle apart, so the ground can hold the height. The heading gets an offset of its own, the
-/// short way round, on the same spring; a correction gives it no rate of turn. While the path is
-/// at rest the position's offset settles twice as fast: an avatar sliding without steps shows
-/// most.
-///
-/// While the path stands on the ground the avatar is kept between the ground under it and
-/// [`GROUND_HEIGHT_MAX`] above it, and a height above it settles twice as fast. On level ground the
-/// ground under it is the path's height. On a slope an avatar drawn ahead of the path or behind it
-/// may also stand on the line the path's velocity climbs, so it follows the slope instead of
-/// rising off it. The springs are solved in closed form, so how much of a correction is left
-/// depends on the time since it, not on the frames drawn in between.
+/// settle apart: the cap on the avatar's drawn speed holds only the part across the ground. The
+/// heading gets an offset of its own, the short way round, on the same spring; a correction gives
+/// it no rate of turn. While the path is at rest the position's offset settles twice as fast: an
+/// avatar sliding without steps shows most. The springs are solved in closed form, so how much of
+/// a correction is left depends on the time since it, not on the frames drawn in between.
 ///
 /// The position's offset closes no faster than [`closing_cap`], from the speeds the sender sent:
 /// a large correction is run over at that speed, not snapped. A jump the path cannot draw (a snap
@@ -1055,13 +1045,12 @@ impl PoseSampler {
                 speeds
             }
         };
-        let grounded = grounded_at(points, step.t_play);
         // The pose starts here this frame, its step from the last frame not held to the cap.
         let mut snapped = self.last.is_none();
         match self.last {
             None => self.clear(),
             Some((t_last, seen)) => {
-                self.settle(&speeds, now.velocity, grounded, dt_real);
+                self.settle(&speeds, now.velocity, dt_real);
                 // The largest correction this frame, m.
                 let mut corrected = 0.0f64;
                 if seen != revision || step.hard_reset || drawn_shaping.draws_otherwise(&shaping) {
@@ -1114,18 +1103,6 @@ impl PoseSampler {
                     self.snaps += 1;
                     self.clear();
                     snapped = true;
-                }
-                if grounded {
-                    let (low, high) = ground_under(now.velocity, self.across.offset);
-                    let height = &mut self.height;
-                    if height.offset.y < low {
-                        *height = Settling {
-                            offset: DVec3::Y * low,
-                            ..Settling::default()
-                        };
-                    } else if height.offset.y > high + GROUND_HEIGHT_MAX {
-                        height.offset.y = high + GROUND_HEIGHT_MAX;
-                    }
                 }
             }
         }
@@ -1180,9 +1157,9 @@ impl PoseSampler {
     }
 
     /// Moves the offsets `dt` seconds along their springs, for a path its sender moved over at
-    /// `speeds`, moving at `path_velocity`, that stands on the ground or not. Each of the
-    /// position's offsets closes no faster than [`closing_cap`].
-    fn settle(&mut self, speeds: &SenderSpeeds, path_velocity: Vec3, grounded: bool, dt: f64) {
+    /// `speeds`, moving at `path_velocity`. Each of the position's offsets closes no faster than
+    /// [`closing_cap`].
+    fn settle(&mut self, speeds: &SenderSpeeds, path_velocity: Vec3, dt: f64) {
         let dt = dt.min(SETTLE_MAX_SECS);
         let negligible = OFFSET_NEGLIGIBLE * OFFSET_NEGLIGIBLE;
         let cap = if self.across.offset.length_squared() < negligible
@@ -1197,21 +1174,12 @@ impl PoseSampler {
         } else {
             OFFSET_RATE
         };
-        let above_ground = grounded && {
-            let (_, high) = ground_under(path_velocity, self.across.offset);
-            self.height.offset.y > high + OFFSET_NEGLIGIBLE
-        };
-        let height_rate = if above_ground {
-            2.0 * OFFSET_RATE
-        } else {
-            rate
-        };
         let steps = settle_steps(dt, cap.is_finite());
         let h = dt / f64::from(steps);
         for _ in 0..steps {
             let (across, height) = (self.across.offset, self.height.offset);
             self.across.settle(rate, cap, h);
-            self.height.settle(height_rate, cap, h);
+            self.height.settle(rate, cap, h);
             // One cap on the whole position, so its height keeps its share: an avatar on a slope
             // stays on it.
             let moved = (self.across.offset - across) + (self.height.offset - height);
@@ -1302,31 +1270,6 @@ impl Settling {
         self.offset = (self.offset + j * dt) * decay;
         self.velocity = (self.velocity - j * (rate * dt)) * decay;
     }
-}
-
-/// Where the ground under an avatar drawn `across` off a path on the ground, moving at `velocity`,
-/// lies relative to the path's height: between that height and the line the path climbs along,
-/// `velocity.y / |velocity across|` times the part of `across` along the path, as the low and the
-/// high of the two. A path that barely moves across the ground climbs along no line, and the line
-/// is no steeper than one in one: a platform that rises or sinks while it drifts a little is no
-/// slope to draw an avatar metres off its floor along.
-fn ground_under(velocity: Vec3, across: DVec3) -> (f64, f64) {
-    let velocity = velocity.as_dvec3();
-    let level = DVec3::new(velocity.x, 0.0, velocity.z);
-    if level.length() < f64::from(REST_SPEED) {
-        return (0.0, 0.0);
-    }
-    let reach = across.length();
-    let slope = (velocity.y * across.dot(level) / level.length_squared()).clamp(-reach, reach);
-    (slope.min(0.0), slope.max(0.0))
-}
-
-/// Whether the path stands on the ground at `t`: the point at or before it is grounded, and so
-/// is the next one if there is one. A take-off segment is in the air from its start, a landing
-/// segment until its end.
-fn grounded_at(points: &[Point], t: f64) -> bool {
-    let i = points.partition_point(|p| p.s <= t).saturating_sub(1);
-    points.get(i).is_some_and(|p| p.grounded) && points.get(i + 1).is_none_or(|p| p.grounded)
 }
 
 /// The fastest the sender moved over a path's points by its packets, m/s, as the caps read it.
@@ -2962,7 +2905,7 @@ mod tests {
         let settled = |dt: f64| {
             let mut sampler = PoseSampler::new(EdgeMode::default());
             sampler.correct(DVec3::X * 20.0, DVec3::ZERO, 0.0);
-            sampler.settle(&SenderSpeeds::default(), Vec3::ZERO, false, dt);
+            sampler.settle(&SenderSpeeds::default(), Vec3::ZERO, dt);
             sampler.across.offset
         };
         assert_eq!(settled(300.0), settled(SETTLE_MAX_SECS));
@@ -3134,31 +3077,6 @@ mod tests {
                 }
             })
             .collect()
-    }
-
-    #[test]
-    fn a_late_landing_on_a_ledge_is_not_drawn_inside_it() {
-        // Landing a metre up, the landing 350 ms late: the fall extrapolates down to the floor it
-        // left, 60 cm inside the ledge, by the time the landing arrives.
-        let held_until = 1.15;
-        let frames = play(60, &jump_onto(1.0, held_until), 1.6);
-        let arrival = frames
-            .iter()
-            .position(|(now, _)| *now >= held_until - 1e-9)
-            .unwrap();
-        assert!(frames[arrival - 1].1.position.y < 0.5);
-        for (now, pose) in &frames[arrival..] {
-            assert!(
-                pose.offset.y >= 0.0,
-                "{now}: {} m below the path",
-                -pose.offset.y
-            );
-            assert!(
-                pose.position.y >= 1.0 - 1e-4,
-                "{now}: at {} m",
-                pose.position.y
-            );
-        }
     }
 
     #[test]
@@ -3405,45 +3323,6 @@ mod tests {
         x0 * ((-rate * t).exp() * (1.0 + rate * t)) as f32
     }
 
-    /// A run at 4 m/s along x on a floor at `y`, sampled at 10 Hz for a second.
-    fn run_on(y: f32) -> impl Iterator<Item = (f64, Pose)> {
-        (0..=10).map(move |k| {
-            let s = 0.1 * k as f64;
-            let position = Vec3::new(4.0 * s as f32, y, 0.0);
-            (s, moving(position, Vec3::X * 4.0, true))
-        })
-    }
-
-    #[test]
-    fn height_above_the_ground_settles_twice_as_fast() {
-        // A run on a floor 10 cm up turns out, with the playhead at 0.5 s, to be on the floor at
-        // 0: the avatar is 10 cm above the ground and comes down twice as fast as the spring.
-        let mut buffer = buffer_of(run_on(0.1));
-        let mut sampler = PoseSampler::new(EdgeMode::default());
-        let dt = 1.0 / 60.0;
-        sampler.sample(&buffer, &step(0.5, false), dt, in_view);
-        for (s, pose) in run_on(0.0) {
-            assert_eq!(
-                buffer.insert(sample(s, SampleKind::Delta, pose)),
-                Inserted::Duplicate
-            );
-        }
-        for k in 0..=12 {
-            let offset = sampler
-                .sample(
-                    &buffer,
-                    &step(0.5 + dt * f64::from(k + 1), false),
-                    dt,
-                    in_view,
-                )
-                .unwrap()
-                .offset;
-            let up = settled(0.1, 2.0 * OFFSET_RATE, dt * f64::from(k));
-            assert!(offset.x.abs() < 1e-6, "{k}: {offset}");
-            assert!((offset.y - up).abs() < 1e-5, "{k}: {offset} vs {up}");
-        }
-    }
-
     #[test]
     fn a_hard_reset_on_a_slope_keeps_the_avatar_on_it() {
         // Running up and down a 1:3 slope at 6 m/s along and 2 m/s up or down, the playhead
@@ -3463,40 +3342,6 @@ mod tests {
                     "{climb} m/s up, frame {k}: {above_slope} m off the slope"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn a_sinking_platform_that_drifts_keeps_the_avatar_on_its_floor() {
-        // A platform sinking at 2 m/s while it drifts 10 cm/s along x; with the playhead at 0.5 s
-        // its samples turn out to be 5 cm further back and a metre higher. The avatar, drawn
-        // 5 cm ahead of the path and a metre under it, is lifted to within those 5 cm of the
-        // floor instead of staying under it.
-        let velocity = Vec3::new(0.1, -2.0, 0.0);
-        let platform = move |shift: Vec3| {
-            (0..=10).map(move |k| {
-                let s = 0.1 * k as f64;
-                (s, moving(velocity * s as f32 + shift, velocity, true))
-            })
-        };
-        let mut buffer = buffer_of(platform(Vec3::ZERO));
-        let mut sampler = PoseSampler::new(EdgeMode::default());
-        let dt = 1.0 / 60.0;
-        sampler.sample(&buffer, &step(0.5, false), dt, in_view);
-        for (s, pose) in platform(Vec3::new(-0.05, 1.0, 0.0)) {
-            buffer.insert(sample(s, SampleKind::Delta, pose));
-        }
-        for k in 0..=12 {
-            let offset = sampler
-                .sample(
-                    &buffer,
-                    &step(0.5 + dt * f64::from(k + 1), false),
-                    dt,
-                    in_view,
-                )
-                .unwrap()
-                .offset;
-            assert!(offset.y >= -0.05 - 1e-4, "{k}: {offset}");
         }
     }
 
@@ -3525,34 +3370,6 @@ mod tests {
                 .offset;
             let left = settled(-0.3, 2.0 * OFFSET_RATE, dt * f64::from(k));
             assert!((offset.x - left).abs() < 1e-5, "{k}: {offset} vs {left}");
-        }
-    }
-
-    #[test]
-    fn a_late_step_up_on_the_ground_is_not_drawn_inside_it() {
-        // Running onto a step 30 cm up at 0.8 s, the samples from there on held up until 1.15 s:
-        // the run extrapolates along the floor, under the step, and the path stays on the ground
-        // throughout.
-        let arrivals: Vec<Arrival> = (0..=14)
-            .map(|k| {
-                let s = 0.1 * k as f64;
-                let up = if k >= 8 { 0.3 } else { 0.0 };
-                let position = Vec3::new(4.0 * s as f32, up, 0.0);
-                Arrival {
-                    r: if k >= 8 { 1.15 } else { s + 0.02 },
-                    sample: sample(s, SampleKind::Delta, moving(position, Vec3::X * 4.0, true)),
-                }
-            })
-            .collect();
-        let frames = play(60, &arrivals, 1.6);
-        let arrival = frames
-            .iter()
-            .position(|(now, _)| *now >= 1.15 - 1e-9)
-            .unwrap();
-        assert!(frames[arrival - 1].1.position.y < 0.1);
-        for (now, pose) in &frames[arrival..] {
-            assert!(pose.offset.y >= 0.0, "{now}: {}", pose.offset);
-            assert!(pose.position.y >= 0.3 - 1e-4, "{now}: {}", pose.position);
         }
     }
 

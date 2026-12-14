@@ -1,0 +1,139 @@
+{
+  "title": "ヘルプセンター",
+  "description": "よくある質問やサポートからのお知らせをご覧ください。以下の窓口からサポートに問い合わせることもできます。",
+  "tabs": {
+    "faq": "よくある質問",
+    "creatorFund": "クリエイターファンド",
+    "supportUpdates": "サポートアップデート"
+  },
+  "faq": {
+    "title": "よくある質問",
+    "paragraph": "お探しの質問が見つからない場合は、",
+    "ctaLink": "よくある質問の一覧をご覧ください",
+    "items": [
+      {
+        "question": "Decentraland に参加するには？",
+        "answer": "decentraland.org/download からアプリをダウンロードしてインストールしてください。Google、Discord などのソーシャルアカウント、または MetaMask や Coinbase などのウォレットでログインします。認証後、アプリを開いて「Jump Into Decentraland」を選ぶと、アバターをカスタマイズしたり、コミュニティが作った世界を探検したり、イベントで交流したりできます。"
+      },
+      {
+        "question": "利用には暗号資産やウォレットが必要ですか？",
+        "answer": "Decentraland は無料で、暗号資産やウォレットを持っていなくても利用できます。Marketplace では暗号資産のほか、クレジットカードやデビットカードでも購入できます。Google や Discord などでログインすると、アカウント用のウォレットが自動的に作成されます。"
+      },
+      {
+        "question": "必要な動作環境は？",
+        "answer": "Windows の最小要件は Windows 10（64 ビット）、第 7 世代 Intel i5 または AMD Ryzen 5、Nvidia RTX 20 シリーズまたは AMD Radeon RX 5000 シリーズ、VRAM 6 GB、RAM 16 GB、ストレージ 8 GB です。Mac では macOS 11 Big Sur 以降、Apple M1 チップ、RAM 16 GB、ストレージ 8 GB が必要です。Android 版と iOS 版は Google Play または App Store からダウンロードできます。詳細は docs.decentraland.org/faqs/decentraland-101 をご覧ください。"
+      },
+      {
+        "question": "ワールド内を探索・移動するには？",
+        "answer": "Genesis City は座標で区別されるコミュニティの区画からなるオープンワールドです。このほか、より小規模な 3D 空間である Worlds にもテレポートできます。Genesis City では矢印キーまたは WASD キーで移動し、地図から目的地を選ぶか、チャットに /goto x,y と入力します。World を訪れるには、WorldName を訪問先の名前に置き換えて /goto WorldName と入力します。"
+      },
+      {
+        "question": "Marketplace で Wearables、Emotes、LAND、NAME を入手するには？",
+        "answer": "decentraland.org/marketplace には、アバターを彩るコミュニティ制作の Wearables や Emotes が数百点あります。Genesis City の LAND を購入・レンタルしたり、自分の World が付く独自の NAME を取得したりすることもできます。カードや各種暗号資産で支払えます。購入品の所有権はブロックチェーンに記録され、いつでも再販売できます。"
+      },
+      {
+        "question": "他のプレイヤーと知り合うには？",
+        "answer": "decentraland.org/events で開催中・開催予定のイベントを探し、参加者に話しかけてみましょう。初めての方も歓迎されます。ABC DCL - Adventures of Decentraland など、新規参加者向けのツアーや交流会も毎週開かれています。"
+      },
+      {
+        "question": "ワールド内のイベント情報はどこで確認できますか？",
+        "answer": "公式イベントページ decentraland.org/events には、コミュニティの誰でもイベントを掲載できます。定期的にページを確認したり、X などで Decentraland をフォローしたり、decentraland.beehiiv.com の週刊ニュースレターに登録したりして最新情報を入手できます。"
+      },
+      {
+        "question": "ワールド内で写真を撮るには？",
+        "answer": "C キーでカメラを開くと、画面右下に操作ガイドが表示されます。ギャラリーには最大 1,000 枚の写真を保存でき、リンクで共有したりダウンロードしたりできます。「Set as Public」をオンにすると、お気に入りの写真をプロフィールに表示できます。"
+      },
+      {
+        "question": "Decentraland のガバナンスに参加するには？",
+        "answer": "DAO はコミュニティによるガバナンスの中心です。decentraland.org/governance のフォーラムで議題や他のメンバーの意見を読み、自分のコメントを投稿できます。詳しくは decentraland.org/dao をご覧ください。"
+      }
+    ]
+  },
+  "creatorFund": {
+    "title": "クリエイターファンド",
+    "paragraph": "クリエイターファンドのベータシーズンに関する質問と回答です。",
+    "contactPrompt": "ご質問やサポートについては、こちらまでご連絡ください：",
+    "items": [
+      {
+        "id": "join",
+        "question": "参加方法は？",
+        "answer": "オプトインは11月11日にCreator Hubで開始します。18歳以上で、体験をデプロイしているLAND、NAME、またはWorldを所有している必要があります。所有ウォレットでプログラム規約に署名してください。1回のオプトインで、そのウォレットが所有する対象のLAND、NAME、Worldがすべて含まれます。"
+      },
+      {
+        "id": "rewards",
+        "question": "報酬はどのように決まりますか？",
+        "answer": "各サイクルの割り当て額は、アクティブなプレイ時間、プレイヤーの定着率、Decentralandの新規プレイヤー数に基づいて、対象となる体験で分配されます。Creator Hubの指標は参考情報です。最終的な報酬は審査とさらなるフィルタリングの後に算出されるため、使用される数値はダッシュボードと異なる場合があります。"
+      },
+      {
+        "id": "worlds",
+        "question": "Worldsも対象ですか？",
+        "answer": "はい。Genesis CityのシーンもWorldsも対象です。"
+      },
+      {
+        "id": "wallet",
+        "question": "支払い用ウォレットを指定できますか？",
+        "answer": "はい。報酬はCreator Hubで設定した支払い用ウォレットに支払われます。ご自身が管理する任意のウォレットまたは取引所アカウントを設定できます。サイクル終了から7日以内に設定しない場合、報酬の支払いは失効します。"
+      },
+      {
+        "id": "transfer",
+        "question": "サイクル中にLAND、NAME、またはWorldを譲渡した場合は？",
+        "answer": "サイクル中に譲渡した場合、そのサイクルのアクティビティは誰にも計上されません。新しい所有者は次のサイクルから対象になります。譲渡前に終了したサイクルの報酬は、各サイクルで登録されている支払い用ウォレットに引き続き支払われます。自分が管理する別のウォレットへ移す場合は、譲渡前にご連絡ください。参加の継続として扱う場合があります。"
+      },
+      {
+        "id": "runs",
+        "question": "クリエイターファンドは誰が運営していますか？",
+        "answer": "クリエイターファンドはDCL Regenesis Labs FoundationとDecentraland Foundationが設立し、資金を提供しています。運営はDecentraland Foundationが行います。"
+      },
+      {
+        "id": "after",
+        "question": "ベータシーズンの後は？",
+        "answer": "シーズン1は2027年1月から3月を予定しています。日程と最新情報は12月28日に確定します。"
+      },
+      {
+        "id": "grant",
+        "question": "これは助成金ですか？",
+        "answer": "いいえ。助成金はローンチ前のプロジェクトを支援するものです。クリエイターファンドが報酬を提供するのは、Decentralandですでに公開され、成長している体験です。"
+      }
+    ]
+  },
+  "supportUpdates": {
+    "title": "サポートアップデート",
+    "items": [
+      {
+        "question": "クリエイターの皆様へ：Backface Cullingの更新",
+        "answer": "Backface Cullingがエンジンのすべてのモデルマテリアルでデフォルトで有効になりました。\n\n理由：大幅なパフォーマンス最適化。\n方法：エンジンの最適化であるため、すでに公開されているマテリアルにも影響します。\n\nアクションポイント：\nドキュメントのトラブルシューティングセクションに従ってシーンを確認することをお勧めします。\n\nまず確認すべきシナリオ：\n- 平面で作られた旗、カーテン、壁：片面マテリアルの平面で作られた壁は、反対側から見えません。\n- 片面マテリアルの平面で作られた草/木の葉：上記と同じケースです。\n- 部屋として機能するキューブやその他の形状の内部：キューブのマテリアルが外側を向いている場合、内側から見えません。"
+      },
+      {
+        "question": "Visual Studio拡張機能 - サポート終了",
+        "answer": "Creator Hubに注力するため、Visual Studio拡張機能のサポートは終了しました。\n\n拡張機能はVS Marketplaceから削除されました。"
+      },
+      {
+        "question": "Player.logs - 取得方法",
+        "answer": "以下はPlayer.logファイルを見つけて生成する方法のガイドです。これらのファイルは報告された問題のトラブルシューティングに役立ちます。\n\nDecentralandデスクトップアプリでチャットを開き、次のように入力します：/logs\n\nまたは：\n\nWindows の場合：\n次の場所に移動：C:\\Users\\{YourUserName}\\AppData\\LocalLow\\Decentraland\\Explorer\nPlayer.logという名前のファイルを見つけてください\n\nMac の場合：\nFinderを開き、Cmd + Shift + Gを押して「フォルダへ移動」ダイアログを開きます。\nパスを入力：/Users/UserName/Library/Logs/Decentraland/Explorer/\nPlayer.logという名前のファイルを見つけてください\n\nPlayer.logファイルは現在/アクティブなセッションの問題を表示します。\nPlayer-prev.logファイルは前のセッションの問題を表示します。\n\nLauncherログ（output.log）：\nWindows：C:\\Users\\username\\AppData\\Roaming\\DecentralandLauncherLight\nMac：/Users/UserName/Library/Logs/DecentralandLauncherLight"
+      }
+    ]
+  },
+  "status": {
+    "title": "システムステータス",
+    "details": "詳細を見る",
+    "ok": "すべて正常稼働",
+    "down": "サービス停止中",
+    "slow": "問題が発生中",
+    "serviceStates": {
+      "ok": "稼働中",
+      "down": "停止中"
+    }
+  },
+  "chat": {
+    "title": "お困りですか？",
+    "subtitle": "サポートチームがご質問にお答えします。",
+    "button": "今すぐチャットする",
+    "contactPrompt": "メールでのお問い合わせ先：",
+    "emailButton": "サポートにメールを送る",
+    "copyEmailButton": "メールアドレスをコピー",
+    "emailCopied": "コピーしました",
+    "copyEmailSuccess": "サポートのメールアドレスをコピーしました。",
+    "copyEmailFailure": "サポートのメールアドレスをコピーできませんでした。",
+    "copyEmailRetryHint": "コピーできませんでした。もう一度お試しください"
+  }
+}

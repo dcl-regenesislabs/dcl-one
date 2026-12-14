@@ -41,6 +41,9 @@ export interface SceneRunBridge {
    * reboot. The caller re-asserts freeze afterwards. `paused`: land paused, not
    * stopped. Returns the reset's id, which `onResetComplete` reports back. */
   reset(options?: { paused?: boolean }): number;
+  /** Hot-reload: restart the scene as `reset` does, keeping the player where it is.
+   * Takes `paused` and returns an id from the same sequence as `reset`. */
+  reload(options?: { paused?: boolean }): number;
   disconnect(): void;
 }
 
@@ -107,11 +110,12 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
   };
 
   let lastResetId = 0;
-  const reset = (options: { paused?: boolean } = {}): number => {
+  const restart = (
+    kind: 'reset-scene' | 'reload-scene',
+    options: { paused?: boolean } = {},
+  ): number => {
     const id = ++lastResetId;
-    const msg: PageToScene = options.paused
-      ? { kind: 'reset-scene', id, paused: true }
-      : { kind: 'reset-scene', id };
+    const msg: PageToScene = options.paused ? { kind, id, paused: true } : { kind, id };
     const envelope: BusEnvelope = { to: 'scene', msg };
     channel.postMessage(envelope);
     if (!options.paused) setStopped(true);
@@ -130,7 +134,8 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
       if (!running) setStopped(true);
     },
     markRunPending: () => setStopped(false),
-    reset,
+    reset: options => restart('reset-scene', options),
+    reload: options => restart('reload-scene', options),
     disconnect: () => {
       stoppedHandlers.clear();
       if (channel.onmessage) channel.onmessage = null;

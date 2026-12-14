@@ -1367,6 +1367,12 @@ mod tests {
         assert_eq!(state_of(pool, id).await.0, "executed");
         let generation:i64=sqlx::query_scalar("SELECT position FROM shop.worker_progress WHERE worker='rental_listing_generation' AND scope=11155111").fetch_one(pool).await.unwrap();
         assert_eq!(generation, owner.generation);
+        // The same generation's next fold finds no event past its block:
+        // the stored verdict and the generation row stay.
+        writer.fold(pool, Some(40), 40, &owner).await.unwrap();
+        assert_eq!(state_of(pool, id).await.0, "executed");
+        let generation:i64=sqlx::query_scalar("SELECT position FROM shop.worker_progress WHERE worker='rental_listing_generation' AND scope=11155111").fetch_one(pool).await.unwrap();
+        assert_eq!(generation, owner.generation);
         db.drop().await;
     }
 

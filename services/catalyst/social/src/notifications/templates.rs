@@ -157,11 +157,22 @@ pub struct Rendered {
 
 /// `None` when `kind` has no template; `Err` when a template fails or the
 /// subject is not a JSON object.
-pub fn render(kind: &str, address: &str, metadata: &Json) -> Result<Option<Rendered>, String> {
+pub fn render(
+    kind: &str,
+    address: &str,
+    metadata: &Json,
+    config: &super::EmailConfig,
+) -> Result<Option<Rendered>, String> {
     if !is_emailable(kind) {
         return Ok(None);
     }
-    let ctx = json!({ "type": kind, "address": address, "metadata": metadata });
+    let mut ctx = json!({
+        "type": kind,
+        "address": address,
+        "metadata": metadata,
+        "shopEmailAssets": config.shop_email_assets_url,
+    });
+    super::assets::resolve_icon(&mut ctx["metadata"], &config.notifications_cdn_url);
     let r = &*REGISTRIES;
     let subject = r
         .subjects
@@ -179,6 +190,10 @@ pub fn render(kind: &str, address: &str, metadata: &Json) -> Result<Option<Rende
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn render(kind: &str, address: &str, metadata: &Json) -> Result<Option<Rendered>, String> {
+        super::render(kind, address, metadata, &Default::default())
+    }
 
     const FIXTURES: &str = include_str!(concat!(
         env!("DCL_ONE_ROOT"),

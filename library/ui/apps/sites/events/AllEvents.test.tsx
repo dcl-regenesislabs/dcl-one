@@ -106,6 +106,15 @@ describe('AllEvents', () => {
     })
   })
 
+  describe('when the phone day list renders', () => {
+    it('should give its small cards the Remind Me surface', () => {
+      const { container } = mount({ layout: 'list', days: [{ ...DAY, cards: [card()] }] })
+      const article = container.querySelector('article')
+      expect(article?.classList.contains('small')).toBe(true)
+      expect(article?.classList.contains('reminderSurface')).toBe(true)
+    })
+  })
+
   describe('when the days are loading', () => {
     it('should show a spinner named for the wait, not an empty day', () => {
       mount({ status: 'loading' })

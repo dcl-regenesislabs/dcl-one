@@ -137,7 +137,11 @@
    the rail's width can grow into a row shorter than it. `dots`: PaginationDots 24px under the cards with 8px
    below, and a NavArrow 8px inside each edge of the cards, centred on them, from 768px up (below that a swipe
    and the dots page). `controls`: the NavArrows and the dots in one 32px pill, Transparencies/Black 60; its 2px
-   and 10px insides are Figma's space/2 and space/10, which have no token. */
+   and 10px insides are Figma's space/2 and space/10, which have no token. `reveal`: the controls' pill, with its
+   arrows hidden and its fill clear, so the dots alone show (type dots) until the row is hovered or holds focus
+   (type controls). The arrows keep their room, so the dots never move, and stay in the Tab order, so Tab and
+   Shift+Tab from outside the row still reach them (and show them); hidden, they take no press. A screen with no
+   hover always shows the controls. */
 .carrousel {
   padding-bottom: 0;
 }
@@ -156,6 +160,11 @@
   display: none;
   transform: translateY(-50%);
 }
+
+/* A disabled edge arrow lets a press through to the card under it. */
+.side:disabled {
+  pointer-events: none;
+}
 .sideNext {
   left: auto;
   right: var(--dcl-space-8);
@@ -164,9 +173,6 @@
   .side {
     display: inline-flex;
   }
-}
-.side[hidden] {
-  display: none;
 }
 .pager {
   display: flex;
@@ -184,4 +190,41 @@
 }
 .pillDots {
   padding: 0 10px;
+}
+.reveal .pill {
+  background: transparent;
+}
+.reveal .pillArrow {
+  opacity: 0;
+  pointer-events: none;
+}
+.reveal:hover .pill,
+.reveal:focus-within .pill {
+  background: var(--dcl-transparencies-black-60);
+}
+.reveal:hover .pillArrow,
+.reveal:focus-within .pillArrow {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .reveal .pill {
+    background: var(--dcl-transparencies-black-60);
+  }
+  .reveal .pillArrow {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* The controls fade in over 140ms (= HUD --dur-fast), unless less motion is asked for. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal .pill {
+    transition: background-color 140ms ease-out;
+  }
+  .reveal .pillArrow {
+    /* NavArrow's own hover fill keeps its 100ms. */
+    transition:
+      background-color 100ms ease-out,
+      opacity 140ms ease-out;
+  }
 }

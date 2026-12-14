@@ -9,11 +9,12 @@ import type { LaunchHostOptions } from '@explorer-core/engine/engineRpc'
 import { fetchCrowd, recordVisit } from '@explorer-core/features/lobby/lobbyApi'
 import { type GotoTarget, randomParcel, worldOfRealm } from '@explorer-core/features/lobby/goto'
 import { answerItemPurchase, type PurchaseSceneItem } from '../itemPurchase/answer'
-import type { PlatformBanNotice, PortableInfo, PortableState, SatelliteView, SceneBanScope, ShopRefusal, WorldAccessVerdict } from '@explorer-core/engine/generated'
+import type { AutoGraphicsNotice, ItemPurchaseItem, PlatformBanNotice, PortableInfo, PortableState, SatelliteView, SceneBanScope, ShopRefusal, WorldAccessVerdict } from '@explorer-core/engine/generated'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { PLATFORM_BANNED_REFUSAL, type UiSound, type EngineViewportRegion, type GiftingPageMessage, type GiftingQueryRequest, type PassportPreviewMessage, type PhotoModeSnapshot, type PhotoModeSource, type PreviewFocus, type PreviewNametag, type PreviewStageFraming, type PreviewStageTheme, type SituationalReaction } from '@explorer-core/engine/protocol'
 import { clickButton, screenViewed, sessionId, track, trackPreAuth } from '@explorer-core/lib/analytics'
 import { listenForShellCommerce, trackShop } from '@explorer-core/features/shop/commerceAnalytics'
+import { inWorldShopLine } from '@explorer-core/features/shop/shopApi'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { walletLoginFailure } from './walletLoginError'
 import { inShell, onShellMessage, postToShell } from '@explorer-core/lib/shell'
@@ -59,6 +60,7 @@ import { formatConsoleReply, parseChatCommand, resolveGoto, type GotoHere } from
 import { applyLanguageSetting, clearAutoTranslate } from '@explorer-core/features/chat/translation'
 import { clearPingMode, sendSoundEnabled, shouldPing } from '../chat/ping'
 import { useAskBeforeLeaving } from '../settings/askBeforeLeaving'
+import { setSettingsTab } from '../settings/settingsTab'
 import { risingIds, rowKeys } from '@explorer-core/features/chat/lineIds'
 import { communityChannel, communityIdOf } from '@explorer-core/engine/communityChannel'
 import { mentionName, mentionsName } from '@explorer-core/engine/mention'
@@ -220,7 +222,7 @@ const INVITABLE_FAILED = "Error loading 'Invite to Community' menu option. Reope
 // A community member as the profile store keeps them: an unclaimed name with its #tag, as every
 // explorer shows it (the card reads a bare name as claimed).
 function memberProfiles(members: CommunityMember[]): Parameters<typeof seedProfiles>[0] {
-  return members.map((m) => ({ address: m.address, name: m.hasClaimedName === true || m.name.includes('#') ? m.name : `${m.name}#${m.address.slice(-4)}`, picture: m.picture, claimed: m.hasClaimedName }))
+  return members.map((m) => ({ address: m.address, name: m.hasClaimedName === true || m.name.includes('#') ? m.name : `${m.name}#${m.address.slice(-4)}`, picture: m.picture, claimed: m.hasClaimedName, nameColor: m.nameColor }))
 }
 
 // The engine's clock starts at 10:00 (crates/visuals/src/day_night.rs start_clock).
@@ -271,8 +273,13 @@ export interface BackpackState {
   /** Ask again for the page last requested. */
   retry: () => void
   equipped: Wearable[]
+  /** Asks the engine for the look (equipped, body shape, colours, forced categories) once a session, without opening
+   *  the Backpack: what a try-on outside it (the shell's purchase dialog) dresses. */
+  loadLook?: () => void
   open: boolean
   toggle: () => void
+  /** Opens the Backpack, never a toggle (a purchase's Go to backpack). */
+  show: () => void
   /** Put a full equipped set on the Backpack's look (the explicit Equip action); deployed on close. */
   equip: (urns: string[]) => void
   /** The avatar's current body shape urn (items without a representation for it can't render). */
@@ -400,6 +407,55 @@ export const BROWSE_ERROR = 'There was an error loading Communities. Please try 
 
 const NO_BROWSE: CommunityBrowse = { search: '', items: [], total: 0, loading: false, loadingMore: false }
 
+/** The open card's Members tab: the pages of members read so far. */
+export interface CommunityMembers {
+  /** The community they belong to. */
+  id: string
+  members: CommunityMember[]
+  /** Every member the community has (the service's total). */
+  total: number
+  /** The first page is being read. */
+  loading: boolean
+  /** A further page is being read. */
+  loadingMore: boolean
+  /** The first page could not be read: there are no rows to show. */
+  failed?: boolean
+}
+
+/** One of the open card's Members tab sections: the pages read so far. */
+export type CommunityMemberSectionRead = CommunityMemberSectionMessage & {
+  /** A further page is being read. */
+  loadingMore?: boolean
+}
+
+/** A list with a further page added: each row once, by address. */
+function withMemberPage<T extends CommunityMember>(prev: readonly T[], page: readonly T[]): T[] {
+  const held = new Set(prev.map((m) => m.address.toLowerCase()))
+  return [...prev, ...page.filter((m) => !held.has(m.address.toLowerCase()))]
+}
+
+/** How many photos the card's Photos tab reads at a time. */
+export const COMMUNITY_PHOTOS_PAGE = 15
+
+/** The open card's Photos tab: the public photos taken at the community's places, read so far. */
+export interface CommunityPhotos {
+  /** The community they belong to. */
+  id: string
+  photos: GalleryPhoto[]
+  /** How many photos the community's places have in all (the service's count). */
+  total: number
+  /** The first page is being read. */
+  loading: boolean
+  /** A further page is being read. */
+  loadingMore: boolean
+  /** Every page is held. */
+  done: boolean
+  /** The first page could not be read. */
+  failed: boolean
+  /** A further page could not be read. */
+  moreFailed: boolean
+}
+
 /** The open card's Announcements tab: the pages read so far, newest first. */
 export interface CommunityPosts {
   /** The community they belong to. */
@@ -426,6 +482,8 @@ export interface CommunityPosts {
 export interface CommunitiesState {
   /** My Communities: every community the user is a member of. */
   list: Community[]
+  /** `list` has been read for this account. */
+  loaded: boolean
   /** The browse grid, a page at a time. */
   browse: CommunityBrowse
   /** Read the grid's first page for a search ('' for every community), replacing the grid. */
@@ -475,7 +533,13 @@ export interface CommunitiesState {
   /** Receive a community's notifications or stop. The value shows at once; a failure is toasted
    *  and puts the old one back. */
   setNotifications: (id: string, subscribed: boolean) => void
-  /** Per-community detail (members/posts/places/events) for the open modal. */
+  /** The open card's members, a page at a time. */
+  members: CommunityMembers | null
+  /** Read the first page of a community's members (its card opening). */
+  loadMembers: (id: string) => void
+  /** Read the next page of them, if there is one and none is on its way. */
+  loadMoreMembers: () => void
+  /** Per-community detail (places/events/photos) for the open modal. */
   detail: CommunityDetailMessage | null
   /** Request a community's detail (call when its modal opens). */
   loadDetail: (id: string) => void
@@ -491,6 +555,9 @@ export interface CommunitiesState {
   /** How many invites and requests received wait on the user, for the sidebar's counter; null
    *  until read. */
   pendingCount: number | null
+  /** The join requests each private community the user owns or moderates received, by community
+   *  id, for its My Communities row; read with the counter and the Invites & Requests section. */
+  requestsReceived: Readonly<Record<string, number>>
   /** Read the counter alone (the Communities page opening). */
   loadInvitesCount: () => void
   /** Accept, reject or cancel an invite or a join request. `address` names the member when an
@@ -498,11 +565,13 @@ export interface CommunitiesState {
    *  the user's own invite. A failure is toasted. */
   manageRequest: (id: string, requestId: string, intention: 'accepted' | 'rejected' | 'cancelled', address?: string) => void
   /** The open card's Members tab sections (Banned, Requests, Invites), as last read. */
-  memberSections: Partial<Record<CommunityMemberSection, CommunityMemberSectionMessage>>
+  memberSections: Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>>
   /** The card for a community opened or closed (null), so a failure on it shows on the card. */
   cardOpen: (id: string | null) => void
-  /** Read one of the open card's Members tab sections. */
+  /** Read the first page of one of the open card's Members tab sections. */
   loadMemberSection: (id: string, section: CommunityMemberSection) => void
+  /** Read the next page of one, if there is one and none is on its way. */
+  loadMoreMemberSection: (id: string, section: CommunityMemberSection) => void
   /** The communities the user may invite the person last asked about to, or null until read. */
   invitable: InvitableCommunitiesMessage | null
   /** Read the communities the user may invite someone to (the Invite to Community submenu). */
@@ -511,6 +580,12 @@ export interface CommunitiesState {
   invite: (id: string, address: string) => void
   /** Lift a member's ban (the card's Banned section); the section is read again after it. */
   unban: (id: string, address: string) => void
+  /** The open card's photos, null until the card's places are read (they say where to look). */
+  photos: CommunityPhotos | null
+  /** Read the next page of photos, when the grid's end comes into view or the viewer nears it. */
+  loadMorePhotos: () => void
+  /** Read the photos again from the first page (after a failed read). */
+  retryPhotos: () => void
   /** The open card's announcements, null until its first page is asked for. */
   posts: CommunityPosts | null
   /** Read a community's first page of announcements (the card opening). */
@@ -638,13 +713,29 @@ export interface ShopState {
   /** The section a scene asked to open the Shop on (`openExplorerUi`), while the Shop it opened
    *  is up; null once it closes. Absent where no scene request reaches the Shop. */
   request?: ShopRequestMessage | null
-  /** The item another HUD surface asked to open the Shop on (the passport's SHOP), while the Shop it
+  /** The item another HUD surface asked to open the Shop on (a passport card), while the Shop it
    *  opened is up; null once it closes. A new object per ask, so the same item asked again is a new ask. */
-  item?: { urn: string } | null
-  /** Opens the Shop on an item (a collections-v2 item urn): its panel beside the Shop's home, the item
-   *  tried on. Absent where this host has no in-world Shop. */
-  openItem?: (urn: string) => void
+  item?: { urn: string; kind: ShopItemKind } | null
+  /** Opens the Shop on an item (a collections-v2 item urn) of `kind`: its panel beside Wearables or Emotes, the
+   *  item tried on. Absent where this host has no in-world Shop. */
+  openItem?: (urn: string, kind: ShopItemKind) => void
+  /** Opens the host's purchase confirmation for one unit of an item (a collections-v2 item urn) over the HUD, no
+   *  Shop opening, and resolves with how the opening went; `unavailable` for any other urn. `input` is how BUY was
+   *  pressed; `onBackpack` runs on the purchase's Go to backpack while `signal` (the asking surface's life) lasts.
+   *  Absent where this host cannot buy there. */
+  buyItem?: (urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal) => Promise<ItemPurchaseOpening>
 }
+
+/** Which of the Shop's catalogues an item is in. */
+export type ShopItemKind = 'wearable' | 'emote'
+/** How opening a purchase over the HUD went: open (`opened`), another purchase holds the dialog or an earlier one holding
+ *  the item is still settling, shown again (`busy`), or the host would not open it (`unavailable`). `onBackpack` runs on
+ *  the Go to backpack of the operation opened, or of the earlier one shown again: for a checkout of several parts, the
+ *  part holding the item, whose Go to backpack is the checkout's, said on its last part and naming every part. */
+export type ItemPurchaseOpening = 'opened' | 'busy' | 'unavailable'
+/** Opens the host's purchase confirmation for one collection item over the HUD; `onBackpack` runs on its Go to backpack
+ *  until the purchase ends without one or `signal` aborts. */
+export type OpenItemPurchase = (item: ItemPurchaseItem, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal) => Promise<ItemPurchaseOpening>
 
 // Unity's minimap Night/Day footer: time of day, driven through the engine's `/time <hours> 0` and
 // `/time --day-cycle`.
@@ -745,6 +836,8 @@ export interface SettingsState {
   list: Setting[]
   open: boolean
   toggle: () => void
+  /** Open the page on a tab (a category such as 'Performance'); one already open only changes tab. */
+  openOn: (tab: string) => void
   set: (name: string, value: number) => void
   /** Fetch the settings without opening the page (once per session). */
   load: () => void
@@ -888,6 +981,9 @@ export interface SessionHost {
   /** Opens the host's purchase confirmation for an item a scene asked to sell. Absent where the
    *  host cannot buy: such a request is answered `unavailable`. */
   purchaseSceneItem?: PurchaseSceneItem
+  /** Opens the same confirmation for an item a HUD surface sells (the passport's BUY). Absent where the host cannot
+   *  buy there. */
+  openItemPurchase?: OpenItemPurchase
 }
 
 export interface PortablesState {
@@ -948,7 +1044,7 @@ export interface CommunityConversation {
   mention: boolean
   /** The members online now, once asked for (when the tab is first shown); null until then. */
   members: CommunityMember[] | null
-  /** How many of `members` count: not the local user, not anyone they blocked. */
+  /** How many of `members` count: not the local user, not anyone blocked either way. */
   online: number
   /** Community chat's state from the engine while this tab is shown (the private chat room, and
    *  the server's message router in it); null until the first report. */
@@ -1324,6 +1420,9 @@ export interface EngineSession {
     confirmed: boolean
     recheck: () => Promise<void>
   }
+  /** What Auto Graphics last lowered. `id` goes up with each notice, so one with the same content
+   *  shows again. Null after sign-out or `dismiss`. */
+  autoGraphics: { notice: (AutoGraphicsNotice & { id: number }) | null; dismiss: () => void }
   /** The realm a HUD-requested travel is heading to, until the engine reports the outcome. The
    *  loader shows meanwhile. */
   travellingTo: string | null
@@ -1665,6 +1764,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [platformBan, setPlatformBan] = useState<PlatformBanNotice | null>(null)
   const [sceneBan, setSceneBan] = useState<SceneBanScope | null>(null)
   const [banRefusedTravel, setBanRefusedTravel] = useState(false)
+  const [autoGraphicsNotice, setAutoGraphicsNotice] = useState<(AutoGraphicsNotice & { id: number }) | null>(null)
+  const autoGraphicsSeq = useRef(0)
+  const dismissAutoGraphics = useCallback(() => setAutoGraphicsNotice(null), [])
   const [banConfirmed, setBanConfirmed] = useState(false)
   const platformBanRef = useRef(platformBan)
   platformBanRef.current = platformBan
@@ -1703,6 +1805,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const closedCommunitiesRef = useRef<ReadonlySet<string>>(closedCommunities)
   closedCommunitiesRef.current = closedCommunities
   const [members, setMembers] = useState<NearbyMember[]>([])
+  // The block lists of the last `friends` message sent while social was available.
+  const [knownBlocks, setKnownBlocks] = useState<{ blocked: string[]; blockedBy: string[] }>({ blocked: [], blockedBy: [] })
   const [speaking, setSpeaking] = useState<ReadonlySet<string>>(() => new Set())
   const [nearbyMuted, setNearbyMuted] = useState<ReadonlySet<string>>(() => new Set())
   // `nearbyMuted`, readable before the next render
@@ -1871,6 +1975,25 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     communityPostsRef.current = next(communityPostsRef.current)
     setCommunityPosts(communityPostsRef.current)
   }, [])
+  // The open card's photos; `communityPhotosAsked` is the offset of the page on its way (-1: none),
+  // `communityPhotosNext` the offset the next page starts at, and `communityPhotosPlaces` the place
+  // ids the photos were read for: they are read again when the card's places change.
+  const [communityPhotos, setCommunityPhotos] = useState<CommunityPhotos | null>(null)
+  const communityPhotosRef = useRef<CommunityPhotos | null>(null)
+  const communityPhotosAsked = useRef(-1)
+  const communityPhotosNext = useRef(0)
+  const communityPhotosPlaces = useRef<string | null>(null)
+  const updateCommunityPhotos = useCallback((next: (prev: CommunityPhotos | null) => CommunityPhotos | null) => {
+    communityPhotosRef.current = next(communityPhotosRef.current)
+    setCommunityPhotos(communityPhotosRef.current)
+  }, [])
+  /** The card's photos from the first page; without places there is nothing to ask for. */
+  const startCommunityPhotos = useCallback((id: string, hasPlaces: boolean) => {
+    communityPhotosNext.current = 0
+    communityPhotosAsked.current = hasPlaces ? 0 : -1
+    updateCommunityPhotos(() => ({ id, photos: [], total: 0, loading: hasPlaces, loadingMore: false, done: !hasPlaces, failed: false, moreFailed: false }))
+    if (hasPlaces) driverRef.current?.send({ kind: 'getCommunityPhotos', id, offset: 0, limit: COMMUNITY_PHOTOS_PAGE })
+  }, [updateCommunityPhotos])
   const [communitiesOpen, setCommunitiesOpen] = useState(false)
   // read by the bridge handler, which outlives each render
   const communitiesOpenRef = useRef(false)
@@ -1890,7 +2013,25 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const communityInvitesRef = useRef<CommunityInvitesMessage | null>(null)
   communityInvitesRef.current = communityInvites
   const [pendingCount, setPendingCount] = useState<number | null>(null)
-  const [memberSections, setMemberSections] = useState<Partial<Record<CommunityMemberSection, CommunityMemberSectionMessage>>>({})
+  const [requestsReceived, setRequestsReceived] = useState<Readonly<Record<string, number>>>({})
+  // The open card's Members tab sections, kept in a ref too for the paging callbacks.
+  const [memberSections, setMemberSectionsState] = useState<Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>>>({})
+  const memberSectionsRef = useRef<Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>>>({})
+  const setMemberSections = useCallback(
+    (next: Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>> | ((prev: Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>>) => Partial<Record<CommunityMemberSection, CommunityMemberSectionRead>>)) => {
+      memberSectionsRef.current = typeof next === 'function' ? next(memberSectionsRef.current) : next
+      setMemberSectionsState(memberSectionsRef.current)
+    },
+    []
+  )
+  // The open card's members, and the page read last (0: none yet).
+  const [communityMembers, setCommunityMembers] = useState<CommunityMembers | null>(null)
+  const communityMembersRef = useRef<CommunityMembers | null>(null)
+  const communityMembersPage = useRef(0)
+  const updateCommunityMembers = useCallback((next: (prev: CommunityMembers | null) => CommunityMembers | null) => {
+    communityMembersRef.current = next(communityMembersRef.current)
+    setCommunityMembers(communityMembersRef.current)
+  }, [])
   const [invitable, setInvitable] = useState<InvitableCommunitiesMessage | null>(null)
   const invitableWanted = useRef<string | null>(null)
   // the requests being answered, each released when the bridge says it settled
@@ -1947,7 +2088,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [shopAsk, setShopAsk] = useState<ShopRequestMessage | null>(null)
   const [shopRequest, setShopRequest] = useState<ShopRequestMessage | null>(null)
   // an item another HUD surface asked the Shop to open on, while the Shop it opened is up
-  const [shopItem, setShopItem] = useState<{ urn: string } | null>(null)
+  const [shopItem, setShopItem] = useState<{ urn: string; kind: ShopItemKind } | null>(null)
   const lastShopRequest = useRef<number | null>(null)
   const bridgeRequestRef = useRef(0)
   const bridgePendingRef = useRef(new Map<number, (msg: BridgeReply) => void>())
@@ -2387,6 +2528,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           if (soundDue(soundAtRef.current, 'toastFriendOnline')) driver.send({ kind: 'playUiSound', sound: 'toastFriendOnline' })
           break
         case 'friends':
+          // While social reconnects the lists arrive empty: community members lists keep the last known.
+          if (msg.available) setKnownBlocks({ blocked: msg.blocked, blockedBy: msg.blockedBy ?? [] })
           setFriendsData({
             available: msg.available,
             friends: msg.friends,
@@ -2497,6 +2640,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
             if (open != null && joined.includes(open)) {
               driverRef.current?.send({ kind: 'getCommunity', id: open })
               driverRef.current?.send({ kind: 'getCommunityDetail', id: open })
+              driverRef.current?.send({ kind: 'getCommunityMembers', id: open, page: 1 })
             }
           }
           // Newest first in the list; toasts and reward popups play in arrival order. A gift shows its toast only,
@@ -2691,6 +2835,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           seedProfiles(memberProfiles(msg.requestsReceived.flatMap((g) => g.requests)))
           setCommunityInvites({ ...msg, invites: msg.invites.map(withSavedPicture), requestsSent: msg.requestsSent.map(withSavedPicture) })
           setPendingCount(msg.invites.length + msg.requestsReceived.reduce((n, g) => n + g.total, 0))
+          // the section lists the communities with requests whose read succeeded: every other one shows none,
+          // including one whose read failed, until the next read
+          if (!msg.failed.includes('requestsReceived')) setRequestsReceived(Object.fromEntries(msg.requestsReceived.map((g) => [g.community.id, g.total])))
           break
         case 'communityJoinRequest': {
           // every copy of the community shows the request (or its cancel) at once
@@ -2702,13 +2849,44 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         }
         case 'communityInvitesCount':
           setPendingCount(msg.count)
+          if (msg.received != null) setRequestsReceived(msg.received)
           break
         case 'communityMemberSection':
           // only the card open now
           if (msg.id !== detailWanted.current) break
           seedProfiles(memberProfiles(msg.members))
-          setMemberSections((prev) => ({ ...prev, [msg.section]: msg }))
+          setMemberSections((prev) => {
+            const held = prev[msg.section]
+            // a first page, or the list read again after a change, replaces it; a further page is
+            // added, and one that failed leaves the rows as they are
+            if (msg.page === 1 || msg.whole === true) return { ...prev, [msg.section]: msg }
+            // a page asked for before the list was read again would leave out the rows in between
+            if (held == null || held.failed === true || msg.page !== held.page + 1) return prev
+            if (msg.failed === true) return { ...prev, [msg.section]: { ...held, loadingMore: false } }
+            return { ...prev, [msg.section]: { ...msg, members: withMemberPage(held.members, msg.members) } }
+          })
           break
+        case 'communityMembers': {
+          const current = communityMembersRef.current
+          if (current == null || current.id !== msg.id) break
+          // a page asked for before the list was read again would leave out the rows in between
+          if (msg.whole !== true && msg.page !== 1 && msg.page !== communityMembersPage.current + 1) break
+          // a read that failed leaves the list as it is
+          if (msg.failed === true) {
+            const none = communityMembersPage.current === 0
+            updateCommunityMembers((prev) => (prev == null || prev.id !== msg.id ? prev : { ...prev, loading: false, loadingMore: false, ...(none ? { failed: true } : {}) }))
+            break
+          }
+          communityMembersPage.current = msg.page
+          // the members' names, faces and name colours, for the rows, the member menu and the passport
+          seedProfiles(memberProfiles(msg.members))
+          updateCommunityMembers((prev) => {
+            if (prev == null || prev.id !== msg.id) return prev
+            const members = msg.page === 1 || msg.whole === true ? msg.members : withMemberPage(prev.members, msg.members)
+            return { id: prev.id, members, total: msg.total, loading: false, loadingMore: false }
+          })
+          break
+        }
         case 'invitableCommunities':
           if (msg.address !== invitableWanted.current) break
           if (msg.failed === true) showToast(INVITABLE_FAILED, { tone: 'error' })
@@ -2746,10 +2924,38 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         case 'communityDetail':
           // only the card open now: a re-read for a card already closed must not replace its detail
           if (msg.id !== detailWanted.current) break
-          // the members' names and faces, for the member menu and the passport they open
-          seedProfiles(memberProfiles(msg.members))
           setCommunityDetail(msg)
+          // the photos are those taken at the card's places: read with the first detail, and again
+          // when a later one lists other places (one linked or removed)
+          {
+            const placeIds = msg.places.map((p) => p.id).join(',')
+            if (communityPhotosPlaces.current !== placeIds) {
+              communityPhotosPlaces.current = placeIds
+              startCommunityPhotos(msg.id, placeIds !== '')
+            }
+          }
           break
+        case 'communityPhotos': {
+          const current = communityPhotosRef.current
+          // only the page asked for last, for the card open now
+          if (current == null || current.id !== msg.id || msg.offset !== communityPhotosAsked.current) break
+          communityPhotosAsked.current = -1
+          if (msg.failed === true) {
+            // a further page that failed leaves the ones held; the grid's end offers to read it again
+            updateCommunityPhotos((prev) => (prev == null ? prev : { ...prev, loading: false, loadingMore: false, failed: prev.photos.length === 0, moreFailed: prev.photos.length > 0 }))
+            break
+          }
+          communityPhotosNext.current = msg.offset + COMMUNITY_PHOTOS_PAGE
+          updateCommunityPhotos((prev) => {
+            if (prev == null) return prev
+            // a photo taken since the last page shifts the list: each is kept once
+            const photos = msg.offset === 0 ? msg.photos : [...prev.photos, ...msg.photos.filter((p) => !prev.photos.some((q) => q.id === p.id))]
+            // an empty page ends the list whatever the count says, so the end never asks forever
+            const done = msg.photos.length === 0 || communityPhotosNext.current >= msg.total
+            return { ...prev, photos, total: msg.total, loading: false, loadingMore: false, done, failed: false }
+          })
+          break
+        }
         case 'events':
         case 'eventAttending':
         case 'eventPlaces':
@@ -3131,6 +3337,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         case 'platformBan':
           setPlatformBan(msg.ban.banned ? msg.ban : null)
           if (!msg.ban.banned) setBanConfirmed(false)
+          break
+        case 'autoGraphics':
+          setAutoGraphicsNotice({ ...msg.notice, id: ++autoGraphicsSeq.current })
           break
         case 'sceneBan':
           setSceneBan(msg.ban.scope)
@@ -3643,16 +3852,18 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     })
     if (channelRef.current === key) setChannel('Nearby')
   }, [closedCommunities, setCommunityClosed])
-  // The tabs shown, with the online count: not the local user, not anyone they blocked.
+  // Who a community members list leaves out: anyone blocked either way. (Nearby's list comes from
+  // the engine without them, and without anyone banned from the scene.)
+  const blockedEitherWay = useMemo(() => new Set([...knownBlocks.blocked, ...knownBlocks.blockedBy].map((a) => a.toLowerCase())), [knownBlocks])
+  // The tabs shown, with the online count: not the local user, not anyone blocked either way.
   const communityConversations = useMemo(() => {
-    const blocked = new Set(friendsData.blocked.map((a) => a.toLowerCase()))
     return communityConvos
       .filter((c) => !closedCommunities.has(c.id))
       .map((c) => {
-        const members = c.members?.filter((m) => m.address.toLowerCase() !== chatAccount && !blocked.has(m.address.toLowerCase())) ?? null
+        const members = c.members?.filter((m) => m.address.toLowerCase() !== chatAccount && !blockedEitherWay.has(m.address.toLowerCase())) ?? null
         return { ...c, members, online: members?.length ?? 0 }
       })
-  }, [communityConvos, closedCommunities, chatAccount, friendsData.blocked])
+  }, [communityConvos, closedCommunities, chatAccount, blockedEitherWay])
   const openConversation = useCallback((address: string) => {
     const key = channelKey(address)
     panelSetters.forEach((set) => set(false))
@@ -3750,21 +3961,31 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // Re-read on every open: the engine changes settings itself (the DM privacy slot follows the
   // social service), and settings are local, so there is nothing to spare by caching.
   const toggleSettings = useCallback(() => exclusive(setSettingsOpen, () => send('getSettings')), [exclusive, send])
+  const openSettingsOn = useCallback(
+    (tab: string) => {
+      // Read at call time: a modal popup (permission dialog, password, Connection Lost) must not get Settings opened beneath it.
+      if (hasOpenPopup()) return
+      setSettingsTab(tab)
+      showOnly(setSettingsOpen, () => send('getSettings'))
+    },
+    [showOnly, send]
+  )
   const toggleProfile = useCallback(() => exclusive(setProfileOpen, () => ensure('getProfile')), [exclusive, ensure])
   const toggleNotifications = useCallback(() => exclusive(setNotificationsOpen, () => send('getNotifications')), [exclusive, send])
   const toggleEmotes = useCallback(() => exclusive(setEmotesOpen, () => ensure('getEmotes')), [exclusive, ensure])
-  const toggleBackpack = useCallback(
-    () => {
-      if (!playerReadyRef.current) return
-      exclusive(setBackpackOpen, () => {
-        ensure('getWearables')
-        ensure('getEmotes') // Backpack's Emotes tab reuses the emotes list.
-        ensure('getOutfits') // Backpack's Outfits tab.
-        driverRef.current?.send({ kind: 'getOwnedNames' })
-      })
-    },
-    [exclusive, ensure]
-  )
+  const loadLook = useCallback(() => ensure('getWearables'), [ensure])
+  const loadBackpack = useCallback(() => {
+    ensure('getWearables')
+    ensure('getEmotes') // Backpack's Emotes tab reuses the emotes list.
+    ensure('getOutfits') // Backpack's Outfits tab.
+    driverRef.current?.send({ kind: 'getOwnedNames' })
+  }, [ensure])
+  const toggleBackpack = useCallback(() => {
+    if (playerReadyRef.current) exclusive(setBackpackOpen, loadBackpack)
+  }, [exclusive, loadBackpack])
+  const showBackpack = useCallback(() => {
+    if (playerReadyRef.current) showOnly(setBackpackOpen, loadBackpack)
+  }, [showOnly, loadBackpack])
   const toggleCommunities = useCallback(() => exclusive(setCommunitiesOpen, () => ensure('getCommunities')), [exclusive, ensure])
   const communitiesVisitReported = useRef(false)
   useEffect(() => {
@@ -3846,15 +4067,26 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       }),
     [showOnly, ensure]
   )
-  // Opens the Shop on an item another HUD surface picked (the passport's SHOP). Never a toggle, as a
+  // Opens the Shop on an item another HUD surface picked (a passport card). Never a toggle, as a
   // scene's request.
   const openShopItem = useCallback(
-    (urn: string) => {
-      setShopItem({ urn })
+    (urn: string, kind: ShopItemKind) => {
+      setShopItem({ urn, kind })
       showShop()
     },
     [showShop]
   )
+  // Buys an item another HUD surface sells where the player is (the passport's BUY): the host's purchase
+  // confirmation over the HUD, no Shop opening. The host is fixed for the page.
+  const buyShopItem = useCallback((urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal): Promise<ItemPurchaseOpening> => {
+    const line = inWorldShopLine(urn)
+    const open = hostRef.current.openItemPurchase
+    if (line == null || open == null) return Promise.resolve('unavailable')
+    return new Promise<ItemPurchaseOpening>((resolve) => resolve(open(line, input, onBackpack, signal))).catch((e: unknown) => {
+      console.warn('[shop] the purchase could not open', e)
+      return 'unavailable'
+    })
+  }, [])
   // the section a scene asked for, and the item a surface asked for, last as long as the Shop they opened
   useEffect(() => {
     const source = shopOpenSource.current
@@ -4839,8 +5071,26 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     openCard.current = id
   }, [])
   const loadMemberSection = useCallback((id: string, section: CommunityMemberSection) => {
-    driverRef.current?.send({ kind: 'getCommunityMemberSection', id, section })
+    driverRef.current?.send({ kind: 'getCommunityMemberSection', id, section, page: 1 })
   }, [])
+  const loadMoreMemberSection = useCallback((id: string, section: CommunityMemberSection) => {
+    const held = memberSectionsRef.current[section]
+    if (held == null || held.id !== id || held.failed === true || held.loadingMore === true || held.members.length >= held.total) return
+    setMemberSections((prev) => (prev[section] == null ? prev : { ...prev, [section]: { ...prev[section], loadingMore: true } }))
+    driverRef.current?.send({ kind: 'getCommunityMemberSection', id, section, page: held.page + 1 })
+  }, [setMemberSections])
+  const loadCommunityMembers = useCallback((id: string) => {
+    communityMembersPage.current = 0
+    updateCommunityMembers(() => ({ id, members: [], total: 0, loading: true, loadingMore: false }))
+    driverRef.current?.send({ kind: 'getCommunityMembers', id, page: 1 })
+  }, [updateCommunityMembers])
+  const loadMoreCommunityMembers = useCallback(() => {
+    const current = communityMembersRef.current
+    if (current == null || current.loading || current.loadingMore) return
+    if (communityMembersPage.current === 0 || current.members.length >= current.total) return
+    updateCommunityMembers((prev) => (prev == null ? prev : { ...prev, loadingMore: true }))
+    driverRef.current?.send({ kind: 'getCommunityMembers', id: current.id, page: communityMembersPage.current + 1 })
+  }, [updateCommunityMembers])
   const loadInvitable = useCallback((address: string) => {
     invitableWanted.current = address
     setInvitable(null)
@@ -4886,8 +5136,24 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     if (detailWanted.current !== id) setMemberSections({})
     detailWanted.current = id
     setCommunityDetail(null) // clear stale detail while the new one loads
+    // and its photos, which wait for the card's places
+    communityPhotosPlaces.current = null
+    communityPhotosAsked.current = -1
+    updateCommunityPhotos(() => null)
     driverRef.current?.send({ kind: 'getCommunityDetail', id })
-  }, [])
+  }, [setMemberSections, updateCommunityPhotos])
+  const loadMoreCommunityPhotos = useCallback(() => {
+    const current = communityPhotosRef.current
+    if (current == null || current.loading || current.loadingMore || current.done || current.failed) return
+    communityPhotosAsked.current = communityPhotosNext.current
+    updateCommunityPhotos((prev) => (prev == null ? prev : { ...prev, loadingMore: true, moreFailed: false }))
+    driverRef.current?.send({ kind: 'getCommunityPhotos', id: current.id, offset: communityPhotosNext.current, limit: COMMUNITY_PHOTOS_PAGE })
+  }, [updateCommunityPhotos])
+  const retryCommunityPhotos = useCallback(() => {
+    const current = communityPhotosRef.current
+    if (current == null || current.loading) return
+    startCommunityPhotos(current.id, true)
+  }, [startCommunityPhotos])
   const playEmote = useCallback((urn: string) => {
     driverRef.current?.send({ kind: 'triggerEmote', urn })
     setEmotesOpen(false)
@@ -5137,6 +5403,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setCommunityCards({})
     setCommunityInvites(null)
     setPendingCount(null)
+    setRequestsReceived({})
     answering.current.clear()
     setMemberSections({})
     setInvitable(null)
@@ -5160,6 +5427,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setDmLines({})
     setChatUnread(0)
     setNearbyUnread(0)
+    // the next account's community members lists don't follow this one's blocks
+    setKnownBlocks({ blocked: [], blockedBy: [] })
     setPortables([])
     portableStates.current = null
     portableToasts.current = false
@@ -5167,6 +5436,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setPlatformBan(null)
     setSceneBan(null)
     setBanRefusedTravel(false)
+    setAutoGraphicsNotice(null)
     setBanConfirmed(false)
     travelSeq.current++
     setTravellingTo(null)
@@ -6076,6 +6346,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     }),
     [satelliteView, sceneTitle, mic.sceneBlocked, sceneBan, donatePlaceKey, linkRealm, setMinimapConfig, minimapCameraReady, reloadScene]
   )
+  // Where this host has an in-world Shop the HUD may open: not while the scene editor holds the Shop's surface.
+  const shopActsHere = IN_WORLD_SHOP && !(EDITOR_BUILD && !hudActsOn(editorMode, 'Shop'))
 
   return {
     phase,
@@ -6109,6 +6381,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     travelError,
     dismissTravelError,
     platformBan: { notice: platformBan, travelRefused: banRefusedTravel, dismissTravelRefused: dismissBanRefusedTravel, confirmed: banConfirmed, recheck: recheckPlatformBan },
+    autoGraphics: { notice: autoGraphicsNotice, dismiss: dismissAutoGraphics },
     travellingTo,
     loadingTips,
     fatalError,
@@ -6171,7 +6444,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       mutuals: mutualFriends,
       loadMutuals: loadMutualFriends
     },
-    settings: { list: settings, open: settingsOpen, toggle: toggleSettings, set: settingSet, load: loadSettings, refresh: refreshSettings },
+    settings: { list: settings, open: settingsOpen, toggle: toggleSettings, openOn: openSettingsOn, set: settingSet, load: loadSettings, refresh: refreshSettings },
     bindings: { list: bindings, set: bindingsSet, reset: bindingsReset, capture: captureBinding },
     profile: {
       data: profile,
@@ -6207,17 +6480,17 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     queryGifting,
     backpack: {
       list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
-      equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, scroll: scrollPreview, pan: panPreview, forceRender, setForceRender,
+      equipped: equippedWearables, loadLook, open: backpackOpen, toggle: toggleBackpack, show: showBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, nametag: nametagPreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, scroll: scrollPreview, pan: panPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
       saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview, showOutfits,
       outfitHistory, randomizeOutfit, undoOutfit, redoOutfit
     },
-    communities: { list: communities, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, notifications: communityNotifications, loadNotifications: loadCommunityNotifications, setNotifications: setCommunityNotificationsFor, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },
+    communities: { list: communities, loaded: communitiesLoaded, browse: communityBrowse, loadBrowse: loadCommunityBrowse, loadMoreBrowse: loadMoreCommunityBrowse, open: communitiesOpen, toggle: toggleCommunities, create: createCommunity, update: updateCommunity, remove: deleteCommunity, deleted: deletedCommunity, save: communitySave, clearSave: clearCommunitySave, placeOptions: communityPlaceOptions, loadPlaceOptions: loadCommunityPlaceOptions, clearPlaceOptions: clearCommunityPlaceOptions, removePlace: removeCommunityPlace, memberAction: communityMemberAction, join: joinCommunity, requestToJoin: requestToJoinCommunity, cancelRequest: cancelJoinRequest, leave: leaveCommunity, error: communityError, notifications: communityNotifications, loadNotifications: loadCommunityNotifications, setNotifications: setCommunityNotificationsFor, members: communityMembers, loadMembers: loadCommunityMembers, loadMoreMembers: loadMoreCommunityMembers, detail: communityDetail, loadDetail: loadCommunityDetail, cards: communityCards, fetch: fetchCommunity, invites: communityInvites, loadInvites: loadCommunityInvites, pendingCount, requestsReceived, loadInvitesCount: loadCommunityInvitesCount, manageRequest: manageCommunityRequest, memberSections, cardOpen: setOpenCard, loadMemberSection, loadMoreMemberSection, invitable, loadInvitable, invite: inviteToCommunity, unban: unbanCommunityMember, photos: communityPhotos, loadMorePhotos: loadMoreCommunityPhotos, retryPhotos: retryCommunityPhotos, posts: communityPosts, loadPosts: loadCommunityPosts, loadMorePosts: loadMoreCommunityPosts, createPost: createCommunityPost, deletePost: deleteCommunityPost, likePost: likeCommunityPost },
     map: mapSlice,
     minimap: minimapSlice,
     places: { open: placesOpen, toggle: togglePlaces, close: closePlaces, readSigned: readSignedPlace, worldAccess },
     events: { open: eventsOpen, toggle: toggleEvents, close: closeEvents, data: eventsData, memberOf: eventCommunities },
-    shop: { open: shopOpen, toggle: toggleShop, request: shopRequest, item: shopItem, openItem: IN_WORLD_SHOP && !(EDITOR_BUILD && !hudActsOn(editorMode, 'Shop')) ? openShopItem : undefined },
+    shop: { open: shopOpen, toggle: toggleShop, request: shopRequest, item: shopItem, openItem: shopActsHere ? openShopItem : undefined, buyItem: shopActsHere && host.openItemPurchase != null ? buyShopItem : undefined },
     create: { open: createOpen, toggle: toggleCreate, show: showCreate },
     photoMode: {
       snapshot: photoMode,

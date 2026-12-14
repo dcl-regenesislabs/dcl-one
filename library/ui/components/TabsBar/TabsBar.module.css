@@ -24,6 +24,17 @@
     gap: var(--dcl-space-16);
   }
 
+  /* The row of `plain` tabs (pdp-activity's Tabs): no bar, rule or inline padding; space/8 apart, space/4 on a phone. */
+  .plain {
+    gap: var(--dcl-space-8);
+  }
+
+  @media (max-width: 767.98px) {
+    .plain {
+      gap: var(--dcl-space-4);
+    }
+  }
+
   /* A row of the design system's pill-icon-text pills, space/8 apart. */
   .pillIcon {
     flex-wrap: wrap;
@@ -98,7 +109,7 @@
   }
 
   /* underline: bare labels on a hairline; the selected one's underline slides in. A host on a dark card sets
-     --tab-ink for brighter idle labels. */
+     --tab-ink for brighter idle labels, and --tab-bar-height for a thicker underline. */
   .hudUnderline {
     gap: 28px;
     border-bottom: 1px solid var(--dcl-transparencies-white-10);
@@ -119,7 +130,7 @@
     right: 0;
     bottom: -1px;
     left: 0;
-    height: 2px;
+    height: var(--tab-bar-height, 2px);
     background: var(--dcl-primary-primary);
     transform: scaleX(0);
     transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);

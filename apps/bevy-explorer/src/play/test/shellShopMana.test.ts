@@ -933,6 +933,12 @@ describe('the in-world purchase with MANA', () => {
       // Nothing it shows changed: it says only that the Credits weren't authorized, never that the balance changed.
       expect(p.shown.at(-1)!.view).toMatchObject({ notice: 'The Credits payment couldn’t be authorized. Please review your payment options.' })
       expect(w.relay.posts).toHaveLength(0)
+      // Read anew as a fresh purchase, which the first one's end names (followed there by the passport's BUY).
+      const firstOp = p.events[0].operation
+      const fresh = p.events.at(-1)
+      expect(fresh).toMatchObject({ state: 'reviewing' })
+      expect(fresh?.operation).not.toBe(firstOp)
+      expect(p.events.find((e) => e.operation === firstOp && e.state === 'cancelled')).toMatchObject({ restartedAs: fresh?.operation })
     })
 
     it('asks no authorization when the allowance already covers the gap', async () => {
@@ -3011,6 +3017,11 @@ describe('the in-world purchase with MANA', () => {
       p.shown.at(-1)!.handlers.onRetry?.()
       await p.until('method')
       expect(p.events.filter((e) => e.operation === op && (e.state === 'failed' || e.state === 'cancelled')).map((e) => e.state)).toEqual(['failed'])
+      // Its end names the fresh purchase that carries it on (followed there by the passport's BUY).
+      const fresh = p.events.at(-1)
+      expect(fresh).toMatchObject({ state: 'reviewing' })
+      expect(fresh?.operation).not.toBe(op)
+      expect(p.events.find((e) => e.operation === op && e.state === 'failed')).toMatchObject({ restartedAs: fresh?.operation })
     })
 
     it.each([

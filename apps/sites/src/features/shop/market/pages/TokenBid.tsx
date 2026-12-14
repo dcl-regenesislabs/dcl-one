@@ -18,6 +18,7 @@ import { shopPath } from "@shop/route-pages";
 import ManaGuidance from "../../wallet/ManaGuidance";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchBidsByAsset } from "@shop/market/lib/api";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
 import { parseManaInput, readManaBalance } from "../lib/mana";
 import { DEFAULT_BID_DAYS, placeBid, type BidPhase, type BidTarget } from "../purchase/bids";
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, NetworkNotice, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
@@ -98,11 +99,22 @@ export function BidForm({ subject, now = Date.now }: { subject: BidSubject; now?
 
   const submit = () => {
     if (!amount) return;
+    const target = subject.target;
     void write.run("Preparing your bid…", "Bid placed.", async (progress, review) => {
+      // The wallet signs this bid and no other: the item, the MANA and the expiry confirmed here.
+      const confirmed = confirmIntent({
+        kind: "bid",
+        account: account ?? "",
+        chainId: target.chainId,
+        asset: "tokenId" in target ? { kind: "token", contract: target.contractAddress, tokenId: BigInt(target.tokenId) } : { kind: "item", contract: target.contractAddress, itemId: BigInt(target.itemId) },
+        priceWei: amount,
+        expiresAtMs,
+      });
+      const bound = intentProvider(provider!, confirmed, () => review.live());
       const trade = await placeBid({
-        provider: provider!,
+        provider: bound,
         review,
-        target: subject.target,
+        target,
         priceWei: amount,
         expiresAtMs,
         onPhase: (phase) => progress(PHASE_TEXT[phase]),

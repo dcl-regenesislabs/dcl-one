@@ -170,7 +170,15 @@ async fn unsigned_scene_signed_and_missigned_requests_are_refused() {
 
 #[tokio::test]
 async fn signed_list_read_subscription_and_opt_outs_round_trip() {
-    let Some(state) = state(Settings::default()).await else {
+    let Some(state) = state(Settings {
+        email: super::EmailConfig {
+            notifications_cdn_url: "https://node.example.org/notifications/assets".into(),
+            ..Settings::default().email
+        },
+        ..Settings::default()
+    })
+    .await
+    else {
         return;
     };
     let pool = state.store.pool().clone();
@@ -180,7 +188,14 @@ async fn signed_list_read_subscription_and_opt_outs_round_trip() {
     let base = chrono::Utc::now().timestamp_millis()
         + (Uuid::new_v4().as_u128() % 1_000_000_000) as i64
         + 1_000_000_000_000;
-    let older = seed_notification(&pool, &me, base + 1, false).await;
+    let older = super::store::test_support::seed_notification_with_metadata(
+        &pool,
+        &me,
+        base + 1,
+        false,
+        json!({"image": "/notifications/assets/credits/notification-icon.png"}),
+    )
+    .await;
     let newer = seed_notification(&pool, &me, base + 2, false).await;
     seed_notification(&pool, &fresh_address(), base + 3, false).await;
 
@@ -201,6 +216,10 @@ async fn signed_list_read_subscription_and_opt_outs_round_trip() {
             .map(|i| i["id"].as_str().unwrap().to_string())
             .collect::<Vec<_>>(),
         vec![newer.to_string(), older.to_string()]
+    );
+    assert_eq!(
+        items[1]["metadata"]["image"],
+        "https://node.example.org/notifications/assets/credits/notification-icon.png"
     );
     assert_eq!(items[0]["timestamp"], json!((base + 2).to_string()));
     assert_eq!(items[0]["type"], json!("bid_received"));

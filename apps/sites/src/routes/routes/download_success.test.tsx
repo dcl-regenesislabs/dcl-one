@@ -2,7 +2,7 @@
 import { StrictMode, type ComponentProps } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterProvider, useLoaderData } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DownloadSuccessRoute from "./download_success";
 import { parseReferrer, readStoredReferrer, storeReferrer } from "@/core/lib/referrer";
@@ -37,9 +37,9 @@ function show(search = "") {
         id: "success",
         path: "*",
         loader: ({ request }) => data(new URL(request.url).search),
-        element: (
+        Component: () => (
           <DownloadSuccessRoute
-            {...({ loaderData } as ComponentProps<typeof DownloadSuccessRoute>)}
+            {...({ loaderData: useLoaderData() } as ComponentProps<typeof DownloadSuccessRoute>)}
           />
         ),
       },
@@ -110,10 +110,14 @@ describe("Download success", () => {
       const user = userEvent.setup();
       show();
       await user.click(
-        screen.getByRole("button", { name: "Change language: English" }),
+        screen.getByRole("combobox", { name: "Change language: English" }),
       );
       await user.click(screen.getByRole("option", { name: "Español" }));
-      await screen.findByRole("button", { name: "Change language: Español" });
+      await screen.findByRole("combobox", { name: "Cambiar idioma: Español" });
+      expect(screen.getByRole("link", { name: "Política de privacidad" }).getAttribute("href")).toBe("/privacy");
+      expect(screen.getByRole("link", { name: "Términos de uso" }).getAttribute("href")).toBe("/terms");
+      expect(screen.getByRole("link", { name: "Política de contenido" }).getAttribute("href")).toBe("/content");
+      expect(screen.getByRole("link", { name: "Código de ética" }).getAttribute("href")).toBe("/ethics");
       expect(requests).toHaveLength(1);
     });
   });

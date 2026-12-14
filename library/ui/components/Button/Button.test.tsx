@@ -794,6 +794,23 @@ describe('when a Button takes the hud appearance', () => {
       expect(link).not.toHaveAttribute('type')
     })
 
+    it('should render the square beside a card action as a named link', () => {
+      render(
+        <Button
+          appearance="hud"
+          variant="secondary"
+          size="cardIcon"
+          href="/shop/item"
+          aria-label="Open the item on the web"
+        >
+          <svg aria-hidden="true" />
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Open the item on the web' })
+      expect(link).toHaveAttribute('data-size', 'cardIcon')
+      expect(link).toHaveAttribute('data-variant', 'secondary')
+    })
+
     it('should protect a link that opens another tab', () => {
       render(
         <Button appearance="hud" href="https://example.com" target="_blank" rel="noopener">

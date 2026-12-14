@@ -1,41 +1,44 @@
 import { NullEngine, Scene } from '@babylonjs/core';
 import { future } from '../../utils/future';
 import { getDataLayerInterface } from '../../../redux/data-layer';
-import { loadAssetContainer, resourcesByPath } from './sdkComponents/gltf-container';
+import { collectDependencies, loadAssetContainer } from './sdkComponents/gltf-container';
 
-// This function takes a path to a gltf or glb file, loads it in Babylon, checks for all the resources loaded by the file, and returns them
-export async function getResourcesFromModel(path: string) {
+export async function getResourcesFromModel(path: string): Promise<Set<string>> {
+  const dataLayer = getDataLayerInterface();
+  if (!dataLayer) return new Set();
+
   const base = path.split('/').slice(0, -1).join('/');
   const src = path + '?base=' + encodeURIComponent(base);
-  const engine = new NullEngine();
-  const resources: Set<string> = new Set();
-  const scene = new Scene(engine);
   const extension = path.toLowerCase().endsWith('.gltf') ? '.gltf' : '.glb';
-  const dataLayer = getDataLayerInterface();
-  if (!dataLayer) {
-    return resources;
-  }
   const { content } = await dataLayer.getFile({ path });
   const file = new File([content as BlobPart], src);
 
-  const load = future<void>();
-
-  loadAssetContainer(
-    file,
-    scene,
-    () => load.resolve(),
-    () => {},
-    (_scene, _error) => load.reject(new Error(_error)),
-    extension,
-    path,
-  );
-
-  await load;
-
-  return resourcesByPath.get(path);
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const dependencies = collectDependencies(scene);
+    const load = future<void>();
+    loadAssetContainer(
+      file,
+      scene,
+      () => load.resolve(),
+      () => {},
+      (_scene, message) => load.reject(new Error(`Failed to load ${path}: ${message}`)),
+      extension,
+      path,
+    );
+    await load;
+    return dependencies;
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
 }
 
 export async function getResourcesFromModels(paths: string[]): Promise<string[]> {
-  const results = await Promise.all(paths.map(getResourcesFromModel));
-  return results.flatMap(resourceSet => (resourceSet ? Array.from(resourceSet) : []));
+  const resources = new Set<string>();
+  for (const path of new Set(paths)) {
+    for (const resource of await getResourcesFromModel(path)) resources.add(resource);
+  }
+  return Array.from(resources);
 }

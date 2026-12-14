@@ -66,18 +66,11 @@ export function ShopNamesFilters({
   onSale,
   onOnSale
 }: ShopNamesFiltersProps) {
-  const [openCategories, setOpenCategories] = useState(true)
   const [openPrice, setOpenPrice] = useState(true)
   const Anchor = linkComponent ?? 'a'
   return (
     <ShopFilters className={styles.filters} data-testid="names-filters">
-      <ShopFilterSection
-        variant="filterSection"
-        divider
-        title="Shop All"
-        open={openCategories}
-        onToggle={() => setOpenCategories((o) => !o)}
-      >
+      <ShopFilterSection variant="filterSection" divider title="Shop All">
         <div className={styles.content}>
         <Anchor className={styles.collapsed} href={hrefs.wearables}>
           <span className={styles.collapsedTitle}>

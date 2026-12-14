@@ -28,7 +28,7 @@ workspace, beside this folder.
 ## Building
 
 `just scene-runtime`, in `source/`, builds everything a client needs into
-`source/assets/scene-runtime` (`js_guest.wasm`, `tables.txt`, `library.js`), and
+`source/assets/scene-runtime` (`js_guest.wasm`, `scene_rewrite.wasm`, `tables.txt`, `library.js`), and
 `just native-debug` and `just wasm` do that where it has not been done. The steps by hand:
 
 ```bash

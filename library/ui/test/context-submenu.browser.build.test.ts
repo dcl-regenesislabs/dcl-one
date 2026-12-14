@@ -1,12 +1,20 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { productionBrowser } from './production-browser.helpers'
 
 const browser = productionBrowser('test/consumer/context-submenu-browser.tsx')
 
 type Box = { left: number; right: number; top: number; bottom: number }
 // `next` is the menu's Block row, below the row that opens the list.
-type State = { open: boolean; row: Box; next: Box; list: Box | null; focused: string | null }
+// `scrollLeft` is the clipping column's: a keyboard opening must not scroll it towards the list.
+type State = {
+  open: boolean
+  row: Box
+  next: Box
+  list: Box | null
+  focused: string | null
+  scrollLeft: number
+}
 
 // Two frames after the input, so React has committed what the pointer or key changed.
 const read = (side: string) =>
@@ -17,7 +25,7 @@ const read = (side: string) =>
     const id=row.getAttribute('aria-controls')
     const list=id?document.getElementById(id).querySelector('[role=menu]'):null
     const next=[...root.querySelectorAll('[role=menuitem]')].find(item=>item.textContent==='Block')
-    resolve({open:row.getAttribute('aria-expanded')==='true',row:box(row),next:box(next),list:list?box(list):null,focused:document.activeElement?.textContent??null})
+    resolve({open:row.getAttribute('aria-expanded')==='true',row:box(row),next:box(next),list:list?box(list):null,focused:document.activeElement?.textContent??null,scrollLeft:root.scrollLeft})
   })))`)
 
 const move = (x: number, y: number) =>
@@ -34,12 +42,20 @@ async function key(name: 'Enter', code: number, text: string) {
     })
 }
 
+// Each case checks only the errors of its own page.
+let errorStart = 0
+
 beforeEach(async () => {
+  errorStart = browser.session.runtimeErrors.length
   await move(0, 0)
   await browser.session.navigate(browser.origin)
   await browser.evaluate(
     '(async()=>{for(let n=0;n<100&&!document.querySelector("#left [aria-haspopup]");n++)await new Promise(r=>setTimeout(r,20));await document.fonts.ready})()'
   )
+})
+
+afterEach(() => {
+  expect(browser.session.runtimeErrors.slice(errorStart)).toEqual([])
 })
 
 describe.each([
@@ -60,7 +76,6 @@ describe.each([
     expect(state.open).toBe(true)
     if (step > 0) expect(state.list!.left).toBeGreaterThan(state.row.right)
     else expect(state.list!.right).toBeLessThan(state.row.left)
-    expect(browser.session.runtimeErrors).toEqual([])
   })
 
   it('should keep the list open at every pixel the pointer crosses from the row to the list', async () => {
@@ -91,6 +106,22 @@ describe.each([
     const state = await read(side)
     expect(state.open).toBe(true)
     expect(state.focused).toBe('Pixel Builders')
+    expect(state.scrollLeft).toBe(0)
+    if (step > 0) expect(state.list!.left).toBeGreaterThan(state.row.right)
+    else expect(state.list!.right).toBeLessThan(state.row.left)
+  })
+
+  it(`should keep the list on the row's ${side} when Enter follows a hover that opened it`, async () => {
+    const { state: hovered } = await hover()
+    expect(hovered.open).toBe(true)
+    await browser.evaluate(
+      `document.getElementById(${JSON.stringify(side)}).querySelector('[aria-haspopup=menu]').focus()`
+    )
+    await key('Enter', 13, '\r')
+    const state = await read(side)
+    expect(state.open).toBe(true)
+    expect(state.focused).toBe('Pixel Builders')
+    expect(state.scrollLeft).toBe(0)
     if (step > 0) expect(state.list!.left).toBeGreaterThan(state.row.right)
     else expect(state.list!.right).toBeLessThan(state.row.left)
   })

@@ -18,7 +18,7 @@ use bevy::{
             MeshAabb, MeshTag,
         },
         render_resource::Face,
-        view::{DynamicSkinnedMeshBounds, RenderLayers},
+        view::DynamicSkinnedMeshBounds,
     },
     scene::InstanceId,
 };
@@ -75,6 +75,8 @@ pub mod jump_marker;
 pub mod mask_material;
 pub mod material_cache;
 #[cfg(feature = "explorer")]
+mod max_avatars;
+#[cfg(feature = "explorer")]
 pub mod nametag;
 #[cfg(feature = "explorer")]
 pub mod npc_dynamics;
@@ -90,6 +92,8 @@ mod two_bone_ik;
 
 #[cfg(test)]
 mod outline_emission;
+#[cfg(all(test, feature = "explorer"))]
+mod replication_sim;
 #[cfg(test)]
 mod tests;
 
@@ -212,7 +216,6 @@ impl Plugin for AvatarRenderPlugin {
                 update_render_avatar,
                 spawn_scenes,
                 process_avatar.after(update_render_avatar),
-                set_avatar_visibility,
                 retag_avatars_on_style_change,
             ),
         );
@@ -246,6 +249,7 @@ impl Plugin for AvatarPlugin {
         app.add_plugins(PointAtIkPlugin);
         app.add_plugins(PointAtMarkerPlugin);
         app.add_plugins(pause_hidden::PauseHiddenAvatarsPlugin);
+        app.add_plugins(max_avatars::MaxAvatarsPlugin);
         app.add_systems(
             Update,
             (
@@ -2284,10 +2288,14 @@ fn process_avatar(
 
         // color the components of wearables
         // wearable_instances is built from the wearables with models, in order
-        let wearable_models = def.wearables.iter().filter_map(|(_, w)| w.model.as_ref());
+        let wearable_models = def
+            .wearables
+            .iter()
+            .filter_map(|(urn, w)| w.model.as_ref().map(|model| (urn, model)));
         let mut spring_chains = Vec::new();
         let mut moved_branches = HashSet::new();
-        for (instance, model) in loaded_avatar.wearable_instances.iter().zip(wearable_models) {
+        for (instance, (urn, model)) in loaded_avatar.wearable_instances.iter().zip(wearable_models)
+        {
             let Some(instance) = instance else {
                 warn!("failed to load instance for wearable");
                 continue;
@@ -2402,6 +2410,7 @@ fn process_avatar(
                 .filter(|joint| seen.insert(*joint))
                 .collect();
             spring_chains.extend(spring_bones::wearable_chains(
+                Some(urn.clone()),
                 &skin_joints,
                 &name_and_parent,
                 |joint| armature_map.get(&joint).map(|target| **target),
@@ -2790,77 +2799,6 @@ fn top_above_head(
             .reduce(f32::max)
     };
     top().unwrap_or(f32::NEG_INFINITY)
-}
-
-/// On a player whose avatar is hidden for being farther than the `max_avatars` nearest.
-#[derive(Component)]
-pub struct BeyondMaxAvatars;
-
-fn set_avatar_visibility(
-    mut commands: Commands,
-    mut q: Query<
-        (
-            &GlobalTransform,
-            &mut Visibility,
-            Option<&RenderLayers>,
-            &ChildOf,
-        ),
-        With<AvatarProcessed>,
-    >,
-    beyond_max: Query<(), With<BeyondMaxAvatars>>,
-    shown: Query<&InheritedVisibility>,
-    player: Query<&GlobalTransform, With<PrimaryUser>>,
-    config: Res<AppConfig>,
-) {
-    let Ok(player_pos) = player.single().map(|gt| gt.translation()) else {
-        return;
-    };
-    let max_avatars = config.avatar_cap();
-
-    // an avatar whose player is hidden for another reason (a block or ban, an avatar modifier
-    // area, its scene) draws nothing, so it takes no slot from one that would show. The cap
-    // itself hides the build, below its player, so it never feeds back into this
-    let counts = |player: Entity| shown.get(player).is_ok_and(|shown| shown.get());
-    let default_layer = RenderLayers::layer(0);
-    let mut distances = q
-        .iter()
-        .filter(|(_, _, maybe_layer, player)| {
-            maybe_layer.is_none_or(|layer| layer.intersects(&default_layer))
-                && counts(player.parent())
-        })
-        .map(|(t, ..)| (t.translation() - player_pos).length_squared())
-        .collect::<Vec<_>>();
-    // only the (max_avatars)-th distance matters; partition instead of sorting
-    let cutoff = if distances.len() > max_avatars {
-        *distances
-            .select_nth_unstable_by(max_avatars, |a, b| {
-                a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Less)
-            })
-            .1
-    } else {
-        f32::MAX
-    };
-
-    for (t, mut vis, maybe_layer, player) in q.iter_mut() {
-        let is_root_layer = maybe_layer.is_none_or(|layer| layer.intersects(&default_layer));
-        let new_vis = if is_root_layer && (t.translation() - player_pos).length_squared() >= cutoff
-        {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        // avoid dirtying Visibility (and the propagation pass) when unchanged
-        vis.set_if_neq(new_vis);
-        let hidden = new_vis == Visibility::Hidden;
-        if hidden != beyond_max.contains(player.parent()) {
-            let mut player = commands.entity(player.parent());
-            if hidden {
-                player.try_insert(BeyondMaxAvatars);
-            } else {
-                player.try_remove::<BeyondMaxAvatars>();
-            }
-        }
-    }
 }
 
 #[cfg(feature = "explorer")]

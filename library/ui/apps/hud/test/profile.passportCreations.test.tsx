@@ -6,8 +6,8 @@ import { marketplaceUrl, type ShopItem } from '@explorer-core/features/shop/shop
 import type { Profile } from '@explorer-core/engine/protocol'
 
 // The passport's Creations tab (unity-explorer's CreationsDetailsPassportModuleController): the
-// creator's wearables and emotes from the marketplace catalog, Buy with a Credits price on items on
-// primary sale and View on the rest, both opening the item's shop page.
+// creator's wearables and emotes from the marketplace catalog; Buy with a Credits price, the ON SALE
+// ribbon and a link to the page on items on primary sale, View on the rest.
 const CREATOR = '0xC0FFEE00000000000000000000000000000000AA'
 const profile: Profile = { address: CREATOR, name: 'maker', hasClaimedName: false, isGuest: false }
 
@@ -82,10 +82,14 @@ describe('passport creations', () => {
     expect(within(hat).getByText(/credits/)).toBeInTheDocument()
     // The Shop page's own link: the deployment's /shop on dcl-one, the marketplace upstream.
     expect(within(hat).getByRole('link', { name: 'Buy' }).getAttribute('href')).toBe(marketplaceUrl(HAT as unknown as ShopItem))
+    expect(within(hat).getByRole('link', { name: 'Open Neon Hat on the web' }).getAttribute('href')).toBe(marketplaceUrl(HAT as unknown as ShopItem))
+    expect(within(hat).getByText('On sale')).toBeInTheDocument()
 
     const shirt = screen.getByText('Old Shirt').closest('article') as HTMLElement
     expect(within(shirt).queryByText(/credits/i)).toBeNull()
     expect(within(shirt).getByRole('link', { name: 'View' })).toBeInTheDocument()
+    expect(within(shirt).queryByText('On sale')).toBeNull()
+    expect(within(shirt).getAllByRole('link')).toHaveLength(1)
 
     // On sale without a Credits price: Buy, but no price line.
     const dance = screen.getByText('Robot Dance').closest('article') as HTMLElement
@@ -100,9 +104,10 @@ describe('passport creations', () => {
     render(<ProfilePassport profile={profile} onShopItem={onShopItem} onClose={vi.fn()} />)
     await userEvent.click(screen.getByRole('tab', { name: 'CREATIONS' }))
     const boots = (await screen.findByText('Neon Boots')).closest('article') as HTMLElement
-    expect(within(boots).queryByRole('link')).toBeNull()
     await userEvent.click(within(boots).getByRole('button', { name: 'Buy' }))
-    expect(onShopItem).toHaveBeenCalledWith(BOOTS.urn)
+    expect(onShopItem).toHaveBeenCalledWith(BOOTS.urn, 'wearable')
+    // the page stays one link away
+    expect(within(boots).getByRole('link', { name: 'Open Neon Boots on the web' }).getAttribute('href')).toBe(marketplaceUrl(BOOTS as unknown as ShopItem))
     // an urn the in-world Shop cannot list keeps its page
     const shirt = screen.getByText('Old Shirt').closest('article') as HTMLElement
     expect(within(shirt).getByRole('link', { name: 'View' })).toBeInTheDocument()

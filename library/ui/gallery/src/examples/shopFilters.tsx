@@ -18,6 +18,9 @@ const STATUSES = [
   ['not_for_sale', 'Not for Sale']
 ] as const
 const TYPES = ['Wearables', 'Emotes'] as const
+// The hosted gallery builds from components/ alone, so the panel's own rows stand in as radios here: the Shop's
+// category rows live in apps/shop.
+const SECTIONS = ['Wearables', 'Emotes', 'NAMEs'] as const
 
 function FiltersExample({
   allClosed = false,
@@ -27,15 +30,31 @@ function FiltersExample({
   fill?: boolean
 }) {
   const name = useId()
+  const sectionName = useId()
   const [open, setOpen] = useState({ type: !allClosed, status: !allClosed })
   const [status, setStatus] = useState<string>('on_sale')
   const [types, setTypes] = useState<readonly string[]>(['Wearables'])
   const [onSale, setOnSale] = useState(true)
   const [smart, setSmart] = useState(false)
+  const [section, setSection] = useState<string>('Wearables')
   const statusLabel = STATUSES.find(([value]) => value === status)?.[1] ?? ''
   return (
     <div style={{ width: fill ? '100%' : 291 }}>
       <ShopFilters>
+        <FilterSection title="My Items" titleStyle="label" divider>
+          <div role="radiogroup" aria-label="My Items" className={styles.marks}>
+            {SECTIONS.map((label) => (
+              <RadioLabel
+                key={label}
+                label={label}
+                name={sectionName}
+                value={label}
+                checked={section === label}
+                onChange={() => setSection(label)}
+              />
+            ))}
+          </div>
+        </FilterSection>
         <FilterSection
           title="Type"
           open={open.type}
@@ -43,7 +62,7 @@ function FiltersExample({
           summary={types.join(', ')}
           divider
         >
-          <div role="group" aria-label="Type" className={styles.stack}>
+          <div role="group" aria-label="Type" className={styles.marks}>
             {TYPES.map((type) => (
               <CheckboxLabel
                 key={type}
@@ -63,7 +82,7 @@ function FiltersExample({
           summary={status === 'all' ? '' : statusLabel}
           divider
         >
-          <div role="radiogroup" aria-label="Status" className={styles.stack}>
+          <div role="radiogroup" aria-label="Status" className={styles.marks}>
             {STATUSES.map(([value, label]) => (
               <RadioLabel
                 key={value}
@@ -110,7 +129,7 @@ export const shopFiltersEntry: GalleryEntry = {
   name: 'ShopFilters',
   group: 'Forms',
   summary:
-    'The Shop filters column: collapsible filter sections, each closed by its divider, then the on/off rows with a switch. On a phone it sits in a bottom sheet with one full-width action.',
+    'The Shop filters column: a fixed first section that names the panel (no chevron), collapsible filter sections, each closed by its divider, then the on/off rows with a switch, all from one left edge space/12 in. On a phone it sits in a bottom sheet with one full-width action.',
   components: ['ShopFilters', 'FilterSection', 'FilterSwitchRow', 'ShopFiltersSheet'],
   minHeight: 720,
   examples: [

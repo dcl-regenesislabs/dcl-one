@@ -17,11 +17,19 @@ export type CloseButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'ch
 } & (
     | {
         variant: 'thick'
+        appearance?: never
         /** The `thick` look's size: `md` (32px, a 20px cross) or `lg` (48px, a 36px cross). */
         size?: 'md' | 'lg'
       }
     | {
-        variant?: Exclude<CloseButtonVariant, 'thick'>
+        variant: 'filled'
+        /** The 40px cover control above the phone breakpoint. */
+        appearance?: 'desktop-cover'
+        size?: never
+      }
+    | {
+        variant?: Exclude<CloseButtonVariant, 'thick' | 'filled'>
+        appearance?: never
         /** The other looks have one size. */
         size?: never
       }
@@ -30,7 +38,15 @@ export type CloseButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'ch
 /** The thick cross of the Figma `CloseCTA`; the other variants use the foundations' close icons. */
 function SolidCross() {
   return (
-    <svg className={styles.icon} width={17} height={17} viewBox="0 0 17 17" fill="none" focusable="false" aria-hidden="true">
+    <svg
+      className={styles.icon}
+      width={17}
+      height={17}
+      viewBox="0 0 17 17"
+      fill="none"
+      focusable="false"
+      aria-hidden="true"
+    >
       <path
         fill="currentColor"
         fillRule="evenodd"
@@ -54,6 +70,7 @@ function SolidCross() {
 export function CloseButton({
   variant = 'solid',
   size = 'md',
+  appearance,
   className,
   type = 'button',
   'aria-label': ariaLabel = 'Close',
@@ -66,14 +83,30 @@ export function CloseButton({
       aria-label={ariaLabel}
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-variant={variant}
+      data-appearance={appearance}
       data-size={variant === 'thick' && size === 'lg' ? 'lg' : undefined}
     >
       {variant === 'solid' ? (
         <SolidCross />
       ) : variant === 'filled' ? (
-        <GeneralClose className={styles.icon} size={32} focusable="false" aria-hidden="true" />
+        <>
+          <GeneralClose className={styles.icon} size={32} focusable="false" aria-hidden="true" />
+          {appearance === 'desktop-cover' ? (
+            <GeneralCloseThick
+              className={`${styles.icon} ${styles.coverIcon}`}
+              size={32}
+              focusable="false"
+              aria-hidden="true"
+            />
+          ) : null}
+        </>
       ) : variant === 'thick' ? (
-        <GeneralCloseThick className={styles.icon} size={size === 'lg' ? 36 : 20} focusable="false" aria-hidden="true" />
+        <GeneralCloseThick
+          className={styles.icon}
+          size={size === 'lg' ? 36 : 20}
+          focusable="false"
+          aria-hidden="true"
+        />
       ) : (
         <GeneralCloseThin className={styles.icon} size={24} focusable="false" aria-hidden="true" />
       )}

@@ -12,10 +12,14 @@ export type SliderProps = {
   arrows?: boolean
   /**
    * `thin` is a 6px track with a round knob. `thick` is a 22px track with a pin handle. `pin` is a
-   * 30px track with a tall pin and chevron steppers. `rail` is a 12px track with a 12 by 26 pin.
+   * 30px track with a tall pin and chevron steppers. `rail` is a 12px track with a 12 by 26 pin. `media` is Figma's
+   * slider-bar size=sm color=white, only for media playback (a video's scrubber): an 11px track filled in
+   * Neutrals/White and a 12 by 24 bar handle.
    */
-  variant?: 'thin' | 'thick' | 'pin' | 'rail'
+  variant?: 'thin' | 'thick' | 'pin' | 'rail' | 'media'
   'aria-label'?: string
+  /** The value as a person reads it, such as a playback time ("0:04 / 0:22"), when the number alone says less. */
+  'aria-valuetext'?: string
   /** Ids of elements that describe the control. */
   'aria-describedby'?: string
   /** The accessible name of the decrease button. "decrease" by default. */
@@ -35,6 +39,7 @@ export function Slider({
   arrows = false,
   variant = 'thin',
   'aria-label': ariaLabel,
+  'aria-valuetext': ariaValueText,
   'aria-describedby': ariaDescribedBy,
   decreaseLabel = 'decrease',
   increaseLabel = 'increase'
@@ -52,6 +57,7 @@ export function Slider({
       step={step}
       disabled={disabled}
       aria-label={ariaLabel}
+      aria-valuetext={ariaValueText}
       aria-describedby={ariaDescribedBy}
       style={{ '--pct': `${pct}%`, '--frac': pct / 100 } as CSSProperties}
       onChange={(event) => onChange(Number(event.target.value))}

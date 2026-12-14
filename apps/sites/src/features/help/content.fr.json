@@ -1,0 +1,139 @@
+{
+  "title": "Centre d'aide",
+  "description": "Consultez la foire aux questions et les actualités de l’assistance ou utilisez les moyens de contact ci-dessous pour obtenir de l’aide.",
+  "tabs": {
+    "faq": "QUESTIONS FRÉQUENTES",
+    "creatorFund": "FONDS POUR LES CRÉATEURS",
+    "supportUpdates": "MISES À JOUR DU SUPPORT"
+  },
+  "faq": {
+    "title": "Questions Fréquentes",
+    "paragraph": "Votre question ne figure pas dans la liste ? Consultez toutes les questions fréquentes",
+    "ctaLink": "ici",
+    "items": [
+      {
+        "question": "Comment entrer dans Decentraland ?",
+        "answer": "Téléchargez l’application sur decentraland.org/download et installez-la. Connectez-vous avec Google, Discord, un autre compte social ou un portefeuille numérique tel que MetaMask ou Coinbase. Après la vérification, ouvrez l’application et choisissez « Jump Into Decentraland ». Vous pouvez personnaliser votre avatar, explorer le monde créé par la communauté et rencontrer des gens lors des événements."
+      },
+      {
+        "question": "Faut-il des cryptomonnaies ou un portefeuille numérique pour utiliser Decentraland ?",
+        "answer": "Decentraland est gratuit. Vous pouvez commencer sans cryptomonnaies ni portefeuille. Sur le Marketplace, vous pouvez payer par carte de crédit ou de débit, ou en cryptomonnaies. Si vous vous connectez avec un compte social comme Google ou Discord, un portefeuille numérique est créé automatiquement pour votre compte."
+      },
+      {
+        "question": "Quelle configuration faut-il pour utiliser Decentraland ?",
+        "answer": "Sur PC, il faut au minimum Windows 10 64 bits, un Intel i5 de 7e génération ou un AMD Ryzen 5, une Nvidia RTX série 20 ou une AMD Radeon série RX 5000, 6 Go de mémoire vidéo, 16 Go de RAM et 8 Go de stockage. Sur Mac, il faut macOS 11 Big Sur ou ultérieur, une puce Apple M1, 16 Go de RAM et 8 Go de stockage. Decentraland est aussi disponible sur Android et iOS via Google Play et l’App Store. Retrouvez la configuration complète sur docs.decentraland.org/faqs/decentraland-101."
+      },
+      {
+        "question": "Comment explorer Decentraland et m’y déplacer ?",
+        "answer": "Genesis City est un monde ouvert composé de parcelles de la communauté repérées par leurs coordonnées. Les Worlds sont des espaces 3D plus intimes accessibles par téléportation. Dans Genesis City, utilisez les flèches ou les touches WASD, choisissez une destination sur la carte ou saisissez /goto x,y dans le chat. Pour visiter un World, saisissez /goto WorldName en indiquant son nom."
+      },
+      {
+        "question": "Comment obtenir des Wearables, des Emotes, des LAND et des NAME sur le Marketplace ?",
+        "answer": "Sur decentraland.org/marketplace, des centaines de Wearables et d’Emotes créés par la communauté permettent de personnaliser votre avatar. Vous pouvez aussi acheter ou louer des parcelles LAND dans Genesis City ou obtenir un NAME unique avec son propre World. Le paiement se fait par carte ou en cryptomonnaies. La blockchain enregistre la propriété de vos achats, que vous pouvez revendre quand vous le souhaitez."
+      },
+      {
+        "question": "Comment rencontrer d’autres personnes dans Decentraland ?",
+        "answer": "Rendez-vous sur decentraland.org/events pour trouver les événements en cours et à venir, participez et lancez la conversation. La communauté accueille volontiers les nouveaux venus. Des visites et rencontres hebdomadaires, comme ABC DCL - Adventures of Decentraland, leur sont spécialement destinées."
+      },
+      {
+        "question": "Où trouver les événements organisés dans le monde ?",
+        "answer": "Tout membre de la communauté peut publier ses événements sur decentraland.org/events. Consultez cette page régulièrement, suivez Decentraland sur les réseaux sociaux comme X ou abonnez-vous à la newsletter hebdomadaire sur decentraland.beehiiv.com."
+      },
+      {
+        "question": "Comment prendre des photos dans le monde ?",
+        "answer": "Appuyez sur C pour ouvrir l’appareil photo. Ses commandes s’affichent en bas à droite. La galerie accueille jusqu’à 1 000 photos, que vous pouvez partager par lien ou télécharger. Activez « Set as Public » pour afficher vos photos préférées sur votre profil Decentraland."
+      },
+      {
+        "question": "Comment participer à la gouvernance de Decentraland ?",
+        "answer": "La DAO est au cœur de la gouvernance communautaire de Decentraland. Sur decentraland.org/governance, consultez les sujets en discussion, découvrez les avis des membres et ajoutez vos commentaires. Pour en savoir plus, rendez-vous sur decentraland.org/dao."
+      }
+    ]
+  },
+  "creatorFund": {
+    "title": "Fonds pour les créateurs",
+    "paragraph": "Réponses sur la saison bêta du Fonds pour les créateurs.",
+    "contactPrompt": "Des questions ou besoin d’aide ? Écrivez-nous à",
+    "items": [
+      {
+        "id": "join",
+        "question": "Comment participer ?",
+        "answer": "L'inscription ouvre dans Creator Hub le 11 novembre. Vous devez avoir au moins 18 ans et posséder le LAND, le NAME ou le Monde où votre expérience est déployée. Signez les Conditions du Programme avec le wallet propriétaire ; une inscription couvre tous les LAND, NAME et Mondes éligibles détenus par ce wallet."
+      },
+      {
+        "id": "rewards",
+        "question": "Comment les récompenses sont-elles décidées ?",
+        "answer": "L’allocation de chaque cycle est répartie entre les expériences qualifiées selon le temps de jeu actif, la fidélisation des joueurs et les nouveaux joueurs Decentraland. Les métriques de Creator Hub sont informatives ; les récompenses finales sont calculées après examen et filtrage supplémentaire, de sorte que les chiffres retenus peuvent différer de votre tableau de bord."
+      },
+      {
+        "id": "worlds",
+        "question": "Les Mondes comptent-ils ?",
+        "answer": "Oui. Les Scènes de Genesis City et les Mondes comptent tous."
+      },
+      {
+        "id": "wallet",
+        "question": "Puis-je utiliser un wallet de paiement personnalisé ?",
+        "answer": "Oui. Les récompenses sont versées sur le wallet de paiement que vous définissez dans Creator Hub, qui peut être n’importe quel wallet ou compte d’exchange que vous contrôlez. Si vous n’en avez pas défini 7 jours après la fin d’un cycle, le paiement de la récompense est perdu."
+      },
+      {
+        "id": "transfer",
+        "question": "Que se passe-t-il si je transfère mon LAND, NAME ou Monde pendant un cycle ?",
+        "answer": "Si vous le transférez pendant un cycle, l’activité de ce cycle ne compte pour personne. Le nouveau propriétaire est comptabilisé à partir du cycle suivant. Les récompenses des cycles terminés avant le transfert restent versées au wallet de paiement enregistré pour chacun de ces cycles. Si vous le déplacez vers un autre wallet que vous contrôlez, prévenez-nous avant le transfert : nous pourrons le traiter comme une continuité de votre participation."
+      },
+      {
+        "id": "runs",
+        "question": "Qui gère le Fonds pour les créateurs ?",
+        "answer": "Le Fonds pour les créateurs a été créé et est financé par DCL Regenesis Labs Foundation et la Decentraland Foundation. Il est géré par la Decentraland Foundation."
+      },
+      {
+        "id": "after",
+        "question": "Que se passe-t-il après la Beta Season ?",
+        "answer": "La Season 1 est prévue de janvier à mars 2027. Les dates et les nouveautés seront confirmées le 28 décembre."
+      },
+      {
+        "id": "grant",
+        "question": "S'agit-il d'une subvention ?",
+        "answer": "Non. Les subventions soutiennent des projets avant leur lancement. Le Fonds pour les créateurs récompense les expériences déjà en ligne et en croissance sur Decentraland."
+      }
+    ]
+  },
+  "supportUpdates": {
+    "title": "Mises à jour du Support",
+    "items": [
+      {
+        "question": "Attention Créateurs : Mises à jour du Backface Culling",
+        "answer": "Le Backface Culling est désormais activé par défaut dans le moteur sur tous les matériaux des modèles.\n\nPourquoi : Optimisation significative des performances.\nComment : Étant une optimisation du moteur, elle affecte également les matériaux déjà publiés.\n\nPoints d'Action :\nNous vous encourageons à vérifier vos scènes en suivant la section Dépannage dans la documentation.\n\nQuelques scénarios à vérifier en priorité :\n- Drapeaux, rideaux, murs faits de Plans : Si un mur fait d'un plan avec un matériau simple face, il ne sera pas visible de l'autre côté.\n- Herbe / Feuilles d'un arbre faites de Plans avec des matériaux simple face : Même cas que ci-dessus.\n- Intérieur de Cubes et autres formes servant de pièces : Si le matériau du cube est orienté vers l'extérieur, il ne sera pas visible de l'intérieur."
+      },
+      {
+        "question": "Extension Visual Studio - Fin du Support",
+        "answer": "Avec la priorité donnée au Creator Hub, l'extension Visual Studio n'est plus supportée.\n\nL'extension a été retirée du VS Marketplace."
+      },
+      {
+        "question": "Player.logs - Comment les obtenir",
+        "answer": "Voici un guide pour trouver et générer le fichier Player.log. Ces fichiers peuvent être utiles pour le dépannage des problèmes signalés.\n\nOuvrez le chat dans l'application de bureau Decentraland et tapez : /logs\n\nOu :\n\nPour Windows :\nNaviguez vers : C:\\Users\\{YourUserName}\\AppData\\LocalLow\\Decentraland\\Explorer\nTrouvez le fichier nommé Player.log\n\nPour Mac :\nOuvrez Finder et appuyez sur Cmd + Shift + G pour ouvrir le dialogue \"Aller au dossier\".\nEntrez le chemin : /Users/UserName/Library/Logs/Decentraland/Explorer/\nTrouvez le fichier nommé Player.log\n\nLe fichier Player.log affiche les problèmes de la session actuelle/active.\nLe fichier Player-prev.log affiche les problèmes de la session précédente.\n\nLogs du Launcher (output.log) :\nWindows : C:\\Users\\username\\AppData\\Roaming\\DecentralandLauncherLight\nMac : /Users/UserName/Library/Logs/DecentralandLauncherLight"
+      }
+    ]
+  },
+  "status": {
+    "title": "État du Système",
+    "details": "Voir les Détails",
+    "ok": "Tout Opérationnel",
+    "down": "Services Arrêtés",
+    "slow": "Problèmes en Cours",
+    "serviceStates": {
+      "ok": "en ligne",
+      "down": "hors service"
+    }
+  },
+  "chat": {
+    "title": "Besoin d’aide ?",
+    "subtitle": "Notre équipe est là pour répondre à vos questions !",
+    "button": "DISCUTER MAINTENANT",
+    "contactPrompt": "Vous pouvez aussi contacter l’assistance à",
+    "emailButton": "Écrire à l’assistance",
+    "copyEmailButton": "Copier l’adresse e-mail",
+    "emailCopied": "Adresse copiée",
+    "copyEmailSuccess": "L’adresse e-mail de l’assistance a été copiée.",
+    "copyEmailFailure": "Impossible de copier l’adresse e-mail de l’assistance.",
+    "copyEmailRetryHint": "Échec de la copie. Réessayez"
+  }
+}

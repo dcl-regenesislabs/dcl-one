@@ -153,6 +153,17 @@
   .catalogue[data-layout='counter'] {
     gap: var(--dcl-space-12);
   }
+
+  /* In a table footer's row (table-footer): the free width, flush right. No block padding, but the inline padding
+     stays: the NavArrow glyph overhangs its button, and without it the pager's own scroller overflows by a few pixels
+     (a 15px scrollbar where scrollbars take room). The end margin puts the last arrow on the row's edge. */
+  .catalogue.footer {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    min-width: 0;
+    padding-block: 0;
+    margin-inline-end: calc(-1 * var(--dcl-space-4));
+  }
   .visuallyHidden {
     position: absolute;
     overflow: hidden;

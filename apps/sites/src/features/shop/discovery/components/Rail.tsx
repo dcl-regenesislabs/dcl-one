@@ -9,7 +9,7 @@ import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { listingKey } from "@shop/discovery/lib/listingKey";
 import { railPageCount, railPageFromScroll } from "@shop/discovery/lib/pagedRail";
 import AssetCard, { type CardSource } from "./AssetCard";
-import { NavArrow, PaginationDots, ShopSkeletonCards, TextArrow } from "@dcl/one-ui";
+import { NavArrow, PaginationDots, ShopCardSkeleton, ShopSkeletonCards, TextArrow } from "@dcl/one-ui";
 import "./rail.css";
 
 const SKELETON_COUNT = 6;
@@ -27,9 +27,11 @@ export type RailProps = {
   className?: string;
   renderItem?: (item: CatalogItem, index: number) => ReactNode;
   headerExtra?: ReactNode;
+  /** Its cards carry a note (Suggested's reasons): each skeleton sits in a suggested cell and keeps the note's room. */
+  notes?: boolean;
 };
 
-export default function Rail({ title, items, loading = false, source = "grid", viewAllTo, testId, renderItem, headerExtra, variant, className }: RailProps) {
+export default function Rail({ title, items, loading = false, source = "grid", viewAllTo, testId, renderItem, headerExtra, variant, className, notes = false }: RailProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [pageCount, setPageCount] = useState(1);
   const [page, setPage] = useState(0);
@@ -81,7 +83,15 @@ export default function Rail({ title, items, loading = false, source = "grid", v
         ) : null}
         <div className="shop-rail__track" ref={trackRef} aria-busy={loading || undefined}>
           {loading ? (
-            <ShopSkeletonCards count={SKELETON_COUNT} />
+            notes ? (
+              Array.from({ length: SKELETON_COUNT }, (_, i) => (
+                <div className="shop-suggested" key={i}>
+                  <ShopCardSkeleton variant="catalogue" note data-testid="skeleton-card" />
+                </div>
+              ))
+            ) : (
+              <ShopSkeletonCards count={SKELETON_COUNT} />
+            )
           ) : (
             items.map((item, i) => (
               <div className="shop-rail__cell" key={listingKey(item)}>

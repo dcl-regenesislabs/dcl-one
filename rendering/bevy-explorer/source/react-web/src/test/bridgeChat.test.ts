@@ -30,7 +30,7 @@ describe('bridge scene: the chat domain', () => {
     const handlers = new Map<string, (msg: PageToScene) => void>()
     registerChat(
       { send: vi.fn(), on: (kind, handler) => handlers.set(kind, handler as never), push: vi.fn() },
-      () => ({ passportDisabled: new Set(), pulseAbsent: new Set() })
+      () => ({ passportDisabled: new Set(), pulseAbsent: new Set(), moderated: new Set() })
     )
 
     handlers.get('chatBubbleText')!({ kind: 'chatBubbleText', sender: '0x1', messageId: 'm1', message: 'hola' })
@@ -72,8 +72,8 @@ describe('bridge scene: the chat domain', () => {
     await vi.waitFor(() => expect(avatarModifiers()).not.toBe(initial))
 
     getAvatarModifiers.mockResolvedValueOnce([
-      { userId: '0xa', hideAvatar: false, hideProfile: false, pulseAbsent: true },
-      { userId: '0xb', hideAvatar: true, hideProfile: false, pulseAbsent: false }
+      { userId: '0xa', hideAvatar: false, hideProfile: false, pulseAbsent: true, moderated: false },
+      { userId: '0xb', hideAvatar: true, hideProfile: false, pulseAbsent: false, moderated: false }
     ])
     tick(1)
     expect(getAvatarModifiers).toHaveBeenCalledTimes(2)
@@ -108,5 +108,36 @@ describe('bridge scene: the chat domain', () => {
       kind: 'mapPlayers',
       players: [{ address: '0xA', x: 20, z: 0 }, { address: '0xC', x: 60, z: 0 }]
     })
+  })
+
+  it('leaves out of Nearby a player the engine hides by moderation', async () => {
+    const { registerAvatarModifiers } = await import('../../bridge-scene/src/domains/avatarModifiers')
+    const { registerChat } = await import('../../bridge-scene/src/domains/chat')
+    getEntitiesWith.mockReturnValue([[1, { address: '0xA' }], [2, { address: '0xB' }]])
+    getAvatarModifiers
+      .mockReset()
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([{ userId: '0xb', hideAvatar: false, hideProfile: false, pulseAbsent: false, moderated: true }])
+    const systems: Array<(dt: number) => void> = []
+    const rosters: string[][] = []
+    const send = vi.fn((msg: SceneToPage) => {
+      if (msg.kind === 'members') rosters.push(msg.members.map((member) => member.address))
+    })
+    const ctx = { send, on: vi.fn(), push: (system: (dt: number) => void) => systems.push(system) }
+    const avatarModifiers = registerAvatarModifiers(ctx)
+    registerChat(ctx, avatarModifiers)
+    const tick = (dt: number): void => {
+      for (const system of systems) system(dt)
+    }
+
+    tick(0.016)
+    await vi.waitFor(() => expect(avatarModifiers().moderated.has('0xb')).toBe(true))
+    tick(3)
+    expect(rosters.at(-1)).toEqual(['0xA'])
+
+    // lifted (the engine's next answer): listed again
+    await vi.waitFor(() => expect(avatarModifiers().moderated.size).toBe(0))
+    tick(3)
+    expect(rosters.at(-1)).toEqual(['0xA', '0xB'])
   })
 })

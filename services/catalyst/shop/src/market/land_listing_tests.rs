@@ -1455,6 +1455,78 @@ async fn a_superseded_refresh_stands_down() {
     fx.drop().await;
 }
 
+/// An idle refresh whose version recorded a pass less than
+/// `HEARTBEAT_EVERY` ago writes nothing: `refreshed_at` and the state row's
+/// version stay. One whose record is older records itself, and a newer
+/// version whose record is older than the interval but within
+/// `NEWER_STALE_AFTER` still stands this one down.
+#[tokio::test]
+async fn an_idle_refresh_records_itself_at_most_every_heartbeat() {
+    let Some(fx) = Fixture::new("landlistingheartbeat", 4).await else {
+        return;
+    };
+    let day = 24 * 60 * MINUTE;
+    fx.trade(1, A, LAND, "1", &[100], 10_000, day, -day).await;
+    fx.settle().await;
+    let state = || async {
+        sqlx::query_as::<_, (NaiveDateTime, String, String)>(
+            "SELECT refreshed_at, xmin::text, ctid::text FROM shop.land_listing_state",
+        )
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap()
+    };
+    let heartbeat = trade_listing::HEARTBEAT_EVERY.as_secs_f64();
+
+    fx.sql(
+        "UPDATE shop.land_listing_state SET refreshed_at = refreshed_at - interval '10 seconds'",
+    )
+    .await;
+    let before = state().await;
+    assert_eq!(fx.refresh().await, Refreshed::Idle);
+    assert_eq!(state().await, before, "a fresh heartbeat is not rewritten");
+
+    fx.sql(&format!(
+        "UPDATE shop.land_listing_state SET refreshed_at = refreshed_at - make_interval(secs => {})",
+        heartbeat + 5.0
+    ))
+    .await;
+    assert_eq!(fx.refresh().await, Refreshed::Idle);
+    let quiet: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM timezone('UTC', clock_timestamp()) - refreshed_at)::float8 \
+         FROM shop.land_listing_state",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert!(quiet < 5.0, "the idle pass recorded itself: {quiet} s ago");
+
+    fx.sql(&format!(
+        "UPDATE shop.land_listing_state SET version = {}, \
+             refreshed_at = timezone('UTC', clock_timestamp()) - make_interval(secs => {})",
+        land_listing::VERSION + 1,
+        heartbeat * 1.5
+    ))
+    .await;
+    assert_eq!(fx.refresh().await, Refreshed::StoodDown, "a newer refresh");
+    fx.sql(&format!(
+        "UPDATE shop.land_listing_state SET version = {}; \
+         UPDATE shop.trade_listing_state SET predicate_version = {}, \
+             drained_at = timezone('UTC', clock_timestamp()) - make_interval(secs => {}) \
+         WHERE network = 'ethereum'",
+        land_listing::VERSION,
+        trade_listing::PREDICATE_VERSION + 1,
+        heartbeat * 1.5
+    ))
+    .await;
+    assert_eq!(
+        fx.refresh().await,
+        Refreshed::StoodDown,
+        "a newer legs drain"
+    );
+    fx.drop().await;
+}
+
 /// The legs drain never waits on the LAND refresh: while a refresh is held
 /// after staging, with its lock, a drain pass consumes both networks'
 /// entries without a lock wait, and copies Ethereum's into the offers'

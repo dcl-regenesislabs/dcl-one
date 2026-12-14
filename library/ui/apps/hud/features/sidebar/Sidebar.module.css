@@ -113,50 +113,15 @@ button.debugLauncher {
   transform: scale(var(--ui-scale));
   transform-origin: top left;
 }
-/* The "..." menu, as unity-explorer's: 245 wide, its top level with the handle's and its left 44px
-   from the handle's, one 45px row. The debug row, which unity-explorer has not, follows it. */
-div.config {
+/* The "..." menu, the design's menu surface: its top level with the handle's and its left 44px from the
+   handle's. The surface, its rows and the divider are the shared menu's. */
+.config {
   position: fixed;
   left: calc(57px * var(--ui-scale));
   top: calc(13px * var(--ui-scale));
   z-index: calc(var(--z-hud) + 1);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  box-sizing: border-box;
-  width: 245px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  font-family: var(--font-family);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  line-height: 17px;
-  color: var(--text);
-  box-shadow: none;
   transform: scale(var(--ui-scale));
   transform-origin: top left;
-}
-/* The 13.5px label starts 12px in and the switch ends 12px from the right edge; the gap is only the
-   least they keep. */
-.configRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 45px;
-  padding: 0 12px;
-  font-size: 13.5px;
-  white-space: nowrap;
-  /* the 32x18 switch with a 15px knob (the shared Switch reads these) */
-  --toggle-w: 32px;
-  --toggle-h: 18px;
-  --toggle-pad: 1.5px;
-  --toggle-off: var(--switch-off-rail);
-  --toggle-knob: var(--text);
-  --toggle-knob-shadow: none;
 }
 /* Under the open menu: a press outside it closes the menu and goes no further, so the menu's rows
    never share a hit area with what they lie over. */
@@ -165,23 +130,6 @@ div.config {
   inset: 0;
   z-index: calc(var(--z-hud) + 1);
 }
-/* The debug row. */
-.configExtra {
-  height: 36px;
-  margin: 0 2px 2px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.configExtra:hover {
-  background: var(--fill-3);
-}
-
 /* Nearby Voice while the player hears nobody: the glyph steps back. */
 .root .voiceOff > img {
   opacity: 0.5;

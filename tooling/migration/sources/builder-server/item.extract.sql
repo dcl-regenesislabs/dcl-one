@@ -45,14 +45,16 @@ SELECT i.id,
        i.created_at AT TIME ZONE 'UTC' AS created_at,
        i.updated_at AT TIME ZONE 'UTC' AS updated_at,
        ARRAY(SELECT f.value FROM json_each_text(k.contents) f
-             UNION SELECT w.video WHERE w.video IS NOT NULL) AS named_hashes
+             UNION SELECT w.video WHERE w.video IS NOT NULL) AS named_hashes,
+       -- The watermark: the item, its collection and its newest curation, which the row derives from.
+       GREATEST(i.created_at, i.updated_at, c.updated_at, ic.created_at, ic.updated_at) AT TIME ZONE 'UTC' AS changed_at
 FROM items i
 CROSS JOIN LATERAL (
     SELECT CASE WHEN json_typeof(i.contents) = 'object' THEN i.contents ELSE '{}'::json END AS contents
 ) o
 LEFT JOIN collections c ON c.id = i.collection_id
 LEFT JOIN LATERAL (
-    SELECT content_hash
+    SELECT content_hash, created_at, updated_at
     FROM item_curations
     WHERE item_id = i.id
     ORDER BY created_at DESC, id DESC

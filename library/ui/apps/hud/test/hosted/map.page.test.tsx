@@ -627,6 +627,35 @@ describe('map place panel', () => {
     expect(await within(panel()).findByText('No Upcoming Events')).toBeInTheDocument()
   })
 
+  it("offers JUMP IN on a live event's card and REMIND ME on one yet to start", async () => {
+    serve({ search: [CLUB], events: [event('party', 'Friday Party', -20, 60, { live: true }), event('later', 'Trivia Night', -20, 60)] })
+    const map = renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('tab', { name: 'events' }))
+    const live = (await within(panel()).findByRole('button', { name: 'Friday Party' })).closest('li') as HTMLElement
+    const later = within(panel()).getByRole('button', { name: 'Trivia Night' }).closest('li') as HTMLElement
+    expect(within(live).queryByRole('button', { name: 'remind me' })).not.toBeInTheDocument()
+    expect(within(live).getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(within(later).getByRole('button', { name: 'remind me' })).toBeInTheDocument()
+    expect(within(later).queryByRole('button', { name: 'jump in' })).not.toBeInTheDocument()
+    await userEvent.click(within(live).getByRole('button', { name: 'jump in' }))
+    expect(vi.mocked(map.teleportToPlace)).toHaveBeenCalledWith(-20, 60)
+    expect(vi.mocked(map.toggle)).toHaveBeenCalledTimes(1)
+  })
+
+  it("jumps in to a live World event from its card through the World's realm", async () => {
+    serve({ search: [CLUB], events: [event('w', 'World Party', -20, 60, { live: true, world: true, server: 'party.dcl.eth' })] })
+    const map = renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('tab', { name: 'events' }))
+    const card = (await within(panel()).findByRole('button', { name: 'World Party' })).closest('li') as HTMLElement
+    await userEvent.click(within(card).getByRole('button', { name: 'jump in' }))
+    expect(vi.mocked(map.changeRealm)).toHaveBeenCalledWith('party.dcl.eth')
+    expect(vi.mocked(map.teleportToPlace)).not.toHaveBeenCalled()
+  })
+
   it('names the live event of a place', async () => {
     serve({ search: [CLUB], events: [event('party', 'Friday Party', -20, 60, { live: true })] })
     renderMap()

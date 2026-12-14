@@ -79,15 +79,15 @@ describe('createSceneRunBridge', () => {
     it('should stay paused rather than stopped', () => {
       const changes: boolean[] = [];
       bridge.onStoppedChange(stopped => changes.push(stopped));
-      bridge.reset({ paused: true });
+      bridge.reload({ paused: true });
 
       expect(bridge.isStopped()).toBe(false);
       expect(changes).toEqual([]);
     });
 
     it('should tell the agent the scene stays paused', () => {
-      bridge.reset({ paused: true });
-      expect(posted).toEqual([{ to: 'scene', msg: { kind: 'reset-scene', id: 1, paused: true } }]);
+      bridge.reload({ paused: true });
+      expect(posted).toEqual([{ to: 'scene', msg: { kind: 'reload-scene', id: 1, paused: true } }]);
     });
   });
 
@@ -137,6 +137,30 @@ describe('createSceneRunBridge', () => {
         { to: 'scene', msg: { kind: 'reset-scene', id: 1 } },
         { to: 'scene', msg: { kind: 'reset-scene', id: 2, paused: true } },
       ]);
+    });
+  });
+
+  describe('when the scene is hot-reloaded', () => {
+    it('should post reload-scene, so the agent keeps the player where it is', () => {
+      bridge.reload();
+      expect(posted).toEqual([{ to: 'scene', msg: { kind: 'reload-scene', id: 1 } }]);
+    });
+
+    it('should number it in the same sequence as a reset, so its reset-complete matches', () => {
+      const ids = [bridge.reset(), bridge.reload(), bridge.reload({ paused: true })];
+      expect(ids).toEqual([1, 2, 3]);
+      expect(posted).toEqual([
+        { to: 'scene', msg: { kind: 'reset-scene', id: 1 } },
+        { to: 'scene', msg: { kind: 'reload-scene', id: 2 } },
+        { to: 'scene', msg: { kind: 'reload-scene', id: 3, paused: true } },
+      ]);
+    });
+
+    it('should land stopped, as a reset does', () => {
+      bridge.setRunning(true);
+      bridge.setRunning(false);
+      bridge.reload();
+      expect(bridge.isStopped()).toBe(true);
     });
   });
 

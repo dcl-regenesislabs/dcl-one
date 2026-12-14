@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDays,
   calendarBound,
   dayBounds,
   rangeUpperBound,
   readDateRange,
-  withDateRange,
+  readStartDate,
+  withPagedDate,
+  withStartDate,
 } from "./date-range";
 import { eventRecord } from "./fixtures";
 import { bucketByDay, dayKey, visibleDays } from "./view";
@@ -193,23 +196,35 @@ describe("when a range's days are bucketed", () => {
   });
 });
 
-describe("withDateRange", () => {
-  const apply = (query: string, range: { start: string; end: string } | null) =>
-    withDateRange(new URLSearchParams(query), range, TODAY).toString();
-
-  it("should set both dates and drop the pager position", () => {
-    expect(apply("day=3&id=e1", { start: "2026-12-10", end: "2026-12-12" })).toBe("id=e1&from=2026-12-10&to=2026-12-12");
+describe("when the pager moves the starting date", () => {
+  const at = (date: string, now = Date.parse(TODAY)) => calendarBound(new URLSearchParams({ date }), now);
+  // Blocks are 14 days from 1970-01-01: December 3 to 16, 2026 is one, so rows ending on the 12th to 16th share it.
+  it("should keep the same calendar read inside one block and move it when the row leaves the block", () => {
+    expect(at(addDays(TODAY, 1))).toBe(at(addDays(TODAY, 5)));
+    expect(at(addDays(TODAY, 6))).not.toBe(at(addDays(TODAY, 5)));
   });
 
-  it("should remove both dates when cleared", () => {
-    expect(apply("from=2026-12-10&to=2026-12-12&day=1&tab=my", null)).toBe("tab=my");
+  it("should keep the same read when UTC's day changes under an idle viewer", () => {
+    expect(at(addDays(TODAY, 3), Date.parse(`${TODAY}T23:59:00Z`))).toBe(at(addDays(TODAY, 3), Date.parse(`${addDays(TODAY, 1)}T00:01:00Z`)));
   });
 
-  it("should remove both dates for a range covering every day the page offers", () => {
-    expect(apply("from=2026-12-10&to=2026-12-12", { start: TODAY, end: "2027-12-07" })).toBe("");
+  it("should stay on the dated read when it steps back to today", () => {
+    expect(withPagedDate(new URLSearchParams("date=2026-12-08"), TODAY, TODAY).toString()).toBe(`date=${TODAY}`);
+  });
+});
+
+describe("when a single starting date is selected", () => {
+  it("should replace legacy pagination and range and keep unrelated parameters", () => {
+    const params = new URLSearchParams("day=3&from=2026-12-10&to=2026-12-13&id=e1");
+    const next = withStartDate(params, "2026-12-31", TODAY);
+    expect(next.toString()).toBe("id=e1&date=2026-12-31");
+    expect(withStartDate(next, TODAY, TODAY).toString()).toBe("id=e1");
+    expect(readStartDate(next, TODAY)).toBe("2026-12-31");
+    // The read reaches past the 31st's widest row, which ends on January 4.
+    expect(calendarBound(next, Date.parse(TODAY))! >= rangeUpperBound({ start: "2026-12-31", end: "2027-01-04" })).toBe(true);
   });
 
-  it("should keep a range one day short of the whole year", () => {
-    expect(apply("", { start: TODAY, end: "2027-12-06" })).toBe("from=2026-12-07&to=2027-12-06");
+  it.each(["", "yesterday", "2026-12-06", "2027-02-30", "2027-12-08"])("should ignore an unavailable starting date %s", (date) => {
+    expect(readStartDate(new URLSearchParams({ date }), TODAY)).toBeNull();
   });
 });

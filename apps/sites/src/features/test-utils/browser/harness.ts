@@ -61,6 +61,9 @@ export function browserPage(
 
   return {
     evaluate,
+    get runtimeErrors() {
+      return session!.runtimeErrors;
+    },
     send: (method: string, params?: Record<string, unknown>) => session!.send(method, params),
     load: () => session!.navigate(server!.resolvedUrls!.local[0]!),
     /** Waits until the expression is true in the page, then for two more frames. */

@@ -680,6 +680,121 @@
   }
 }
 
+/* The language variant, as the Sites footers drew their language selector: the chosen option's flag and label in
+   button/lg weight 600 on the page, a 20px chevron, and above it a list with body/sm rows whose chosen one is white
+   and bold. The list fades and rises in and out; the 4px rise and the 150ms have no motion token. */
+@layer dcl.components {
+  .icon {
+    flex: none;
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+  }
+
+  .root[data-variant='language'] {
+    width: auto;
+    gap: 0;
+  }
+
+  .root[data-variant='language'] .control {
+    gap: var(--dcl-space-8);
+    width: auto;
+    height: auto;
+    padding: 0;
+    border-radius: var(--dcl-radius-xs);
+    background: none;
+    color: var(--dcl-neutrals-white);
+    font-size: var(--dcl-font-size-button-lg);
+    line-height: 24px;
+  }
+
+  /* An option's icon sits before its label in the trigger of every variant. */
+  .value:has(> .icon) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+  }
+
+  .languageChevron {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+    transition: transform 0.3s ease;
+  }
+
+  .control[aria-expanded='true'] .languageChevron {
+    transform: rotate(180deg);
+  }
+
+  .root[data-variant='language'] .list,
+  .root[data-variant='language'] .list[data-side='top'] {
+    top: auto;
+    bottom: calc(100% + var(--dcl-space-8));
+    min-width: calc(var(--dcl-space-96) + var(--dcl-space-48));
+    max-height: none;
+    padding: var(--dcl-space-4) 0;
+    border: 1px solid var(--dcl-border-default);
+    border-radius: var(--dcl-radius-sm);
+    background: var(--dcl-bg-surface);
+    color: var(--dcl-text-secondary-on-brand);
+    opacity: 1;
+    transform: translate(var(--dropdown-shift, 0px), 0);
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease,
+      display 150ms allow-discrete;
+  }
+
+  /* Closed, the fading list takes no pointer. */
+  .root[data-variant='language'] .list[hidden] {
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(var(--dropdown-shift, 0px), 4px);
+  }
+
+  @starting-style {
+    .root[data-variant='language'] .list:not([hidden]) {
+      opacity: 0;
+      transform: translate(var(--dropdown-shift, 0px), 4px);
+    }
+  }
+
+  .root[data-variant='language'] .option {
+    justify-content: flex-start;
+    gap: var(--dcl-space-8);
+    min-height: 0;
+    padding: var(--dcl-space-8) var(--dcl-space-16);
+    border-radius: 0;
+    color: inherit;
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+
+  .root[data-variant='language'] .option[data-active] {
+    background: var(--dcl-bg-hover);
+  }
+
+  .root[data-variant='language'] .option[aria-selected='true'] {
+    color: var(--dcl-neutrals-white);
+    font-weight: 600;
+  }
+
+  .root[data-variant='language'] .check {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .languageChevron,
+    .root[data-variant='language'] .list {
+      transition: none;
+    }
+  }
+}
+
 /* `white`: Figma's dropdown-field (Top) over a White dropdown-trigger, and the White dropdown-panel. The panel's
    50% black shadow has no token. */
 @layer dcl.components {

@@ -317,15 +317,21 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     if !config.node.job_leases_enabled {
         tracing::info!("JOB_LEASES_ENABLED=false: fleet jobs run unconditionally in this process");
     }
-    if !config.node.fleet_jobs_enabled {
+    if config.node.fleet_jobs_standby {
+        tracing::info!(
+            comms_cleanup_standby = config.node.comms_cleanup_standby,
+            "FLEET_JOBS_STANDBY=true: this API replica contends for every fleet job lease and runs the jobs it holds"
+        );
+    } else if !config.node.fleet_jobs_enabled {
         tracing::info!(
             comms_cleanup_standby = config.node.comms_cleanup_standby,
             "general fleet jobs stand down on this API replica"
         );
     }
-    let jobs = crate::settings::jobs_from_config(&config, &pool)?.with_standby_jobs(
-        comms::gatekeeper::standby_cleanup_jobs(config.node.comms_cleanup_standby),
-    );
+    let jobs = crate::settings::jobs_from_config(&config, &pool, config.node.runs_fleet_jobs())?
+        .with_standby_jobs(comms::gatekeeper::standby_cleanup_jobs(
+            config.node.comms_cleanup_standby,
+        ));
     let jobs = Arc::new(jobs);
     ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
     content::operator_control::spawn_cache_refresh(&jobs, content.clone());
@@ -455,6 +461,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             "EVENTS_MIRROR_ADOPT adopts the mirrored events once the mirror is off: unset EVENTS_MIRROR_UPSTREAM first"
         );
     }
+    let configured_public_base =
+        explore::Settings::configured_public_base_for(config.node.public_url.as_deref());
     if config
         .node
         .public_url
@@ -463,7 +471,11 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     {
         tracing::warn!(
             own_url = %config.node.own_url(),
-            "PUBLIC_URL is unset: place report upload URLs and asset links use the bind address"
+            "PUBLIC_URL is unset. Place report uploads and default links for profiles, maps, LAND, notification icons and Credits email images use the bind address, which remote clients may not reach"
+        );
+    } else if configured_public_base.is_none() {
+        tracing::warn!(
+            "PUBLIC_URL is invalid. Events avatar redirects will use the request host without a path prefix"
         );
     }
     // An `Err` is the mirror refusal `serve_preflight` already returned, as with `worlds_names_reader`.
@@ -478,9 +490,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         asset_rewrite_base: explore::Settings::asset_rewrite_base_for(
             config.node.public_url.as_deref(),
         ),
-        configured_public_base: explore::Settings::configured_public_base_for(
-            config.node.public_url.as_deref(),
-        ),
+        configured_public_base,
         events_admin_token: config.explore.catalyrst_events_admin_token.clone(),
         events_slack_webhook: config.explore.events_slack_webhook.clone(),
         events_upcoming_summaries_enabled: config.explore.events_upcoming_summaries_enabled,
@@ -1193,7 +1203,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // One process holds every connector socket: the primary mounts /ws, /ws/v4
     // and the routes that read them, and runs the island subscriber that mints
     // for them; an API replica keeps the feed job (/core-status, /about).
-    let primary = config.node.fleet_jobs_enabled;
+    let primary = config.node.connector_primary();
     if primary {
         tracing::info!(
             "FLEET_JOBS_ENABLED=true: this process serves /ws, /ws/v4, the socket-reading connector routes and /cast-presenter-service and runs the island subscriber; run exactly one such process per node"
@@ -1401,7 +1411,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             names: Some(market.clone()),
             links: shop::credits::receipts::Links::new(
                 &config.shop.shop_base_url,
-                Some(&config.shop.shop_email_assets_url),
+                &config.shop_email_assets_url(),
                 &config.social.account_base_url,
             ),
         },
@@ -1607,8 +1617,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
                     .await
                     .context("connecting the sync pool to DATABASE_URL")?
                 } else {
-                    // FLEET_JOBS_ENABLED=false: the sync job stands down here, so
-                    // it gets no pool of its own.
+                    // The sync job stands down on a plain API replica, so it gets
+                    // no pool of its own.
                     pool.clone()
                 },
                 storage.clone(),

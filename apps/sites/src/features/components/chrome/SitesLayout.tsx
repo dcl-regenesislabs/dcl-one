@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   SitesFooter,
   SitesLocaleContext,
+  sitesFooterCopy,
   type FooterCopy,
   SitesSectionNavigation,
   type SitesSectionItem,
@@ -22,6 +23,7 @@ import { subscribeSiteNewsletter } from "@web-core/newsletter";
 import { sitesShopClient } from "@/data/lib/auth/shop-client";
 
 import SitesTopBar from "./SitesTopBar";
+import { navProfileCopy } from "./nav-profile-copy";
 import { sitesNavigationLabel } from "./sites-navigation-copy";
 import styles from "./SitesLayout.module.css";
 
@@ -32,6 +34,7 @@ type SitesLayoutProps = {
   account?: string;
   onSignIn?: () => void;
   overlayNav?: boolean | "mobile";
+  shadeOnScroll?: boolean;
   headerSurface?: "solid" | "overlay";
   hideNav?: boolean;
   footerCopy?: FooterCopy;
@@ -39,6 +42,8 @@ type SitesLayoutProps = {
 };
 
 function SitesCreditsChip({ account }: { account: string }) {
+  const locale = useContext(SitesLocaleContext)?.locale ?? "en";
+  const currency = navProfileCopy[locale].labels.credits;
   const { data, isLoading, isError } = useQuery<UsdBalance>({
     queryKey: creditsBalanceKey(account),
     staleTime: 30_000,
@@ -48,7 +53,7 @@ function SitesCreditsChip({ account }: { account: string }) {
   });
   if (isLoading || isError) return null;
   const shown = formatCreditsBalance(data?.credits ?? 0);
-  return <NavCreditsBalance as={Link} to="/shop/credits" label={shown} aria-label={`${shown} credits`} />;
+  return <NavCreditsBalance as={Link} to="/shop/credits" label={shown} tooltip={currency} data-testid="navbar-credits" />;
 }
 
 export default function SitesLayout({
@@ -58,6 +63,7 @@ export default function SitesLayout({
   account,
   onSignIn,
   overlayNav = false,
+  shadeOnScroll,
   headerSurface = "solid",
   hideNav = false,
   footerCopy,
@@ -81,6 +87,7 @@ export default function SitesLayout({
       navigation={hideNav ? undefined : (
         <SitesTopBar
           variant="sites"
+          shadeOnScroll={shadeOnScroll}
           transparent={headerSurface === "overlay"}
           active={SITES_NAV_AREAS[active]}
           signedIn={isIn}
@@ -95,7 +102,7 @@ export default function SitesLayout({
       <div className={styles.body}>
         <a className={styles.skip} href={`#${pageId}`}>{sitesNavigationLabel(locale, "Skip to content")}</a>
         <div className={styles.page} id={pageId} tabIndex={-1}>{children}</div>
-        <SitesFooter footerCopy={footerCopy} docsUrl={docsUrl} onSubscribe={subscribeSiteNewsletter} />
+        <SitesFooter footerCopy={footerCopy ?? sitesFooterCopy[locale]} docsUrl={docsUrl} onSubscribe={subscribeSiteNewsletter} />
       </div>
     </SiteLayout>
   );

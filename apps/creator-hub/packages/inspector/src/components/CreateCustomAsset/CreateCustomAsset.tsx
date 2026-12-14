@@ -7,8 +7,10 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks';
 import { selectAssetsTab } from '../../redux/ui';
 import { AssetsTab } from '../../redux/ui/types';
 import {
+  ErrorType,
   clearStagedCustomAsset,
   createCustomAsset,
+  error,
   getDataLayerInterface,
   selectStagedCustomAsset,
 } from '../../redux/data-layer';
@@ -35,16 +37,15 @@ const CreateCustomAsset: React.FC = () => {
   useEffect(() => {
     const loadPreviewFile = async () => {
       if (!sdk || !stagedCustomAsset) return;
-      const asset = sdk.operations.createCustomAsset(stagedCustomAsset.entities);
-      if (!asset) return;
-
-      // Find the first GLB/GLTF file in resources
-      const modelFile = asset.resources.find(
-        path => path.toLowerCase().endsWith('.glb') || path.toLowerCase().endsWith('.gltf'),
-      );
-      if (!modelFile) return;
-
       try {
+        const asset = sdk.operations.createCustomAsset(stagedCustomAsset.entities);
+        if (!asset) return;
+
+        const modelFile = asset.resources.find(
+          path => path.toLowerCase().endsWith('.glb') || path.toLowerCase().endsWith('.gltf'),
+        );
+        if (!modelFile) return;
+
         const dataLayer = getDataLayerInterface();
         if (!dataLayer) return;
         const { content } = await dataLayer.getFile({ path: modelFile });
@@ -63,8 +64,8 @@ const CreateCustomAsset: React.FC = () => {
           }),
         );
         setResources(files);
-      } catch (error) {
-        console.error('Failed to load preview file:', error);
+      } catch (e) {
+        console.error('Failed to load preview file:', e);
       }
     };
     void loadPreviewFile();
@@ -76,11 +77,16 @@ const CreateCustomAsset: React.FC = () => {
 
   const handleCreate = useCallback(() => {
     if (!sdk || !stagedCustomAsset) return;
-    const asset = sdk.operations.createCustomAsset(stagedCustomAsset.entities);
-    if (asset) {
-      dispatch(createCustomAsset({ ...asset, name, thumbnail: thumbnail || undefined }));
-      dispatch(selectAssetsTab({ tab: AssetsTab.CustomAssets }));
+    let asset: ReturnType<typeof sdk.operations.createCustomAsset>;
+    try {
+      asset = sdk.operations.createCustomAsset(stagedCustomAsset.entities);
+    } catch (e) {
+      console.error('[create-custom-asset] Failed to build custom item:', e);
+      dispatch(error({ error: ErrorType.CreateCustomAsset }));
+      return;
     }
+    dispatch(createCustomAsset({ ...asset, name, thumbnail: thumbnail || undefined }));
+    dispatch(selectAssetsTab({ tab: AssetsTab.CustomAssets }));
   }, [dispatch, sdk, stagedCustomAsset, name, thumbnail]);
 
   const handleCancel = useCallback(() => {

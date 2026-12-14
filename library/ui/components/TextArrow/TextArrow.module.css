@@ -7,6 +7,7 @@
     box-sizing: border-box;
     display: inline-flex;
     flex: none;
+    max-width: 100%;
     align-items: center;
     gap: var(--dcl-space-4);
     min-height: var(--text-arrow-height);
@@ -65,7 +66,7 @@
 
   .root:focus-visible {
     outline: 2px solid var(--dcl-neutrals-snow);
-    outline-offset: 2px;
+    outline-offset: 4px;
     border-radius: var(--dcl-radius-sm);
   }
 
@@ -74,6 +75,7 @@
     text-decoration: underline;
     text-decoration-color: transparent;
     transition: text-decoration-color 100ms ease-out;
+    overflow-wrap: anywhere;
   }
 
   /* Figma text-arrow: the arrow is Primary in every variant, the label stays Snow. */

@@ -1,5 +1,6 @@
 import { createRendererConformanceSuite } from '../conformance';
 import { BevyRenderer } from './BevyRenderer';
+import type { SceneRestartOptions } from './BevyRenderer';
 import type { EngineWindow } from './console';
 
 /**
@@ -154,7 +155,8 @@ describe('BevyRenderer scene run/freeze', () => {
 
   it('should reset by invoking the resetter and landing on frozen', async () => {
     let resets = 0;
-    renderer.setSceneResetter(async () => {
+    renderer.setSceneResetter(async ({ player }) => {
+      expect(player).toBe('spawn');
       resets++;
     });
     const seen: boolean[] = [];
@@ -169,8 +171,8 @@ describe('BevyRenderer scene run/freeze', () => {
     expect(seen).toEqual([false]); // subscribers told it's frozen again
   });
 
-  describe('when a paused scene is reset', () => {
-    let received: { paused?: boolean }[];
+  describe('when a paused scene is reset or reloaded', () => {
+    let received: SceneRestartOptions[];
 
     beforeEach(async () => {
       received = [];
@@ -179,10 +181,17 @@ describe('BevyRenderer scene run/freeze', () => {
       });
       await renderer.sceneRun.reset({ paused: true });
       await renderer.sceneRun.reset();
+      await renderer.sceneRun.reload({ paused: true });
+      await renderer.sceneRun.reload();
     });
 
-    it('should pass whether it lands paused to the resetter', () => {
-      expect(received).toEqual([{ paused: true }, {}]);
+    it('should pass whether it lands paused to the resetter, with where the player lands', () => {
+      expect(received).toEqual([
+        { player: 'spawn', paused: true },
+        { player: 'spawn' },
+        { player: 'kept', paused: true },
+        { player: 'kept' },
+      ]);
     });
   });
 
@@ -195,7 +204,7 @@ describe('BevyRenderer scene run/freeze', () => {
       renderer.onPendingRunChange(() => changes.push(renderer.hasPendingRun()));
       renderer.sceneRun.setRunning(true);
       // A code save while playing: reload, then ask to play again.
-      void renderer.sceneRun.reset();
+      void renderer.sceneRun.reload();
       renderer.sceneRun.setRunning(true);
     });
 
@@ -219,6 +228,18 @@ describe('BevyRenderer scene run/freeze', () => {
       expect(renderer.sceneRun.isRunning()).toBe(true);
       expect(changes).toEqual([true, false]);
     });
+  });
+
+  it('should reload by invoking the resetter with the player kept, landing on frozen', async () => {
+    const players: string[] = [];
+    renderer.setSceneResetter(async ({ player }) => {
+      players.push(player);
+    });
+    renderer.sceneRun.setRunning(true);
+
+    await renderer.sceneRun.reload();
+    expect(players).toEqual(['kept']);
+    expect(renderer.sceneRun.isRunning()).toBe(false);
   });
 
   it('should be a no-op reset when no resetter is wired (conformance path)', async () => {

@@ -62,13 +62,17 @@ export type ButtonHudVariant =
   | 'method'
   | 'navigate'
   | 'navigateExit'
-/** `bare` takes its size from the caller's class and is not dimmed while disabled. */
+/**
+ * `bare` takes its size from the caller's class and is not dimmed while disabled. `cardIcon` is a 40px
+ * square for one glyph beside a `card` button; name it with `aria-label`.
+ */
 export type ButtonHudSize =
   | 'sm'
   | 'md'
   | 'lg'
   | 'row'
   | 'card'
+  | 'cardIcon'
   | 'cardSm'
   | 'header'
   | 'modal'

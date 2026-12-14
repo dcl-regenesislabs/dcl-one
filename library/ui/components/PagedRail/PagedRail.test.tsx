@@ -81,6 +81,109 @@ describe('PagedRail', () => {
     })
   })
 
+  describe('when the keyboard focuses a card', () => {
+    const focusables = (count: number) =>
+      Array.from({ length: count }, (_, index) => (
+        <div key={index}>
+          <button type="button">Card {index + 1}</button>
+        </div>
+      ))
+
+    /** Focuses a card as the keyboard does (`keyboard`) or as a pointer does. */
+    const matches = Element.prototype.matches
+    async function focusCard(name: string, keyboard: boolean) {
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+        return selector === ':focus-visible' ? keyboard : matches.call(this, selector)
+      })
+      act(() => button(name)!.focus())
+      // The rail scrolls on the next frame, after the browser's own focus scroll.
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    }
+
+    async function renderNine() {
+      // Nine 100px cards, three a page, in a 300px viewport: pages start at 0, 300 and 600.
+      layout(100, 300, 900)
+      const calls = scrolling(600)
+      await renderSettled(
+        <PagedRail perPage={3} gap={0}>
+          {focusables(9)}
+        </PagedRail>
+      )
+      return calls
+    }
+
+    it('should bring in the whole page of a card past the one shown', async () => {
+      const calls = await renderNine()
+      await focusCard('Card 4', true)
+      expect(calls.at(-1)).toMatchObject({ left: 300 })
+      expect(current()).toEqual(['Page 2'])
+    })
+
+    it('should bring in the last page, at the end of the cards, for a card on it', async () => {
+      const calls = await renderNine()
+      await focusCard('Card 9', true)
+      expect(calls.at(-1)).toMatchObject({ left: 600 })
+      expect(current()).toEqual(['Page 3'])
+      expect(button('Next')).toBeNull()
+    })
+
+    it('should bring the first page back for a card on it, from the last', async () => {
+      const calls = await renderNine()
+      await focusCard('Card 9', true)
+      await focusCard('Card 1', true)
+      expect(calls.at(-1)).toMatchObject({ left: 0 })
+      expect(current()).toEqual(['Page 1'])
+    })
+
+    it('should keep the pinned last page when the keyboard moves back to a card it already shows whole', async () => {
+      // Ten 100px cards, three a page, in a 300px viewport: the last page is pinned at 700, over page 3 (600).
+      layout(100, 300, 1000)
+      const calls = scrolling(700)
+      await renderSettled(
+        <PagedRail perPage={3} gap={0}>
+          {focusables(10)}
+        </PagedRail>
+      )
+      await focusCard('Card 10', true)
+      const before = calls.length
+      await focusCard('Card 9', true)
+      expect(calls.slice(before)).toEqual([])
+    })
+
+    it('should not scroll for a card on the page already shown', async () => {
+      const calls = await renderNine()
+      await focusCard('Card 3', true)
+      expect(calls).toEqual([])
+    })
+
+    it('should leave the browser scroll when the page holds more cards than the viewport shows', async () => {
+      // Three 100px cards a page with 10px gaps in a 210px viewport: page 2 starts at 330px and its card 6 at 550px,
+      // past that page's view, so only the guard keeps the browser's scroll.
+      layout(100, 210, 1090)
+      const calls = scrolling(880)
+      await renderSettled(
+        <PagedRail perPage={3} gap={10}>
+          {focusables(9)}
+        </PagedRail>
+      )
+      await focusCard('Card 6', true)
+      expect(calls).toEqual([])
+    })
+
+    it('should leave the scroll where it is when a pointer focuses the card', async () => {
+      const calls = await renderNine()
+      await focusCard('Card 4', false)
+      expect(calls).toEqual([])
+    })
+
+    it('should not scroll when the focus lands on an arrow or a dot', async () => {
+      const calls = await renderNine()
+      await focusCard('Page 3', true)
+      await focusCard('Next', true)
+      expect(calls).toEqual([])
+    })
+  })
+
   describe('when every card fits', () => {
     it('should show neither arrows nor dots for one card', async () => {
       layout(194, 600, 600)
@@ -920,14 +1023,16 @@ describe('PagedRail', () => {
       layout(194, 600, 4032)
     })
 
-    it('should draw filled NavArrows, hide each at its end, and draw the shared dots under the cards', async () => {
+    it('should draw filled NavArrows, keep each in view but disabled at its end, and draw the shared dots under the cards', async () => {
       const calls = scrolling(3432)
       const { container } = await renderSettled(
         <PagedRail perPage={3} gap={8} pagination="dots" dotsLabel="Live pages" pageLabel={(page, pages) => `${page} of ${pages}`}>
           {cards(20)}
         </PagedRail>
       )
-      expect(button('Previous')).toBeNull()
+      expect(button('Previous')).toBeDisabled()
+      expect(button('Previous')).not.toHaveAttribute('hidden')
+      expect(button('Next')).toBeEnabled()
       expect(button('Next')?.getAttribute('data-appearance')).toBe('filled')
       expect(button('Next')?.getAttribute('data-viewport')).toBe('desktop')
       const dots = screen.getByRole('group', { name: 'Live pages' })
@@ -940,9 +1045,12 @@ describe('PagedRail', () => {
       fireEvent.click(button('Next')!)
       expect(calls.at(-1)?.left).toBe(606)
       expect(button('2 of 7')?.getAttribute('aria-current')).toBe('true')
-      expect(button('Previous')).not.toBeNull()
+      expect(button('Previous')).toBeEnabled()
       fireEvent.click(button('7 of 7')!)
-      expect(button('Next')).toBeNull()
+      expect(button('Next')).toBeDisabled()
+      expect(button('Next')).not.toHaveAttribute('hidden')
+      fireEvent.click(button('Next')!)
+      expect(button('7 of 7')?.getAttribute('aria-current')).toBe('true')
     })
 
     it('should keep the same viewport, and follow its scroll, when the pagination changes', async () => {
@@ -997,6 +1105,38 @@ describe('PagedRail', () => {
       expect(current()).toEqual(['Page 7'])
       expect(button('Next')).toBeDisabled()
       expect(button('Previous')).toHaveFocus()
+    })
+
+    it("should draw the controls' pill in reveal, its arrows shown only while the row is hovered or holds focus", async () => {
+      const { container } = await renderSettled(
+        <PagedRail perPage={3} gap={8} pagination="reveal" dotsLabel="Outfits pages">
+          {cards(20)}
+        </PagedRail>
+      )
+      expect(container.firstElementChild!.classList.contains('reveal')).toBe(true)
+      // The same pill as controls: previous, the dots, next, the arrows disabled at their ends.
+      const pill = button('Previous')!.parentElement!
+      expect(pill.firstElementChild).toBe(button('Previous'))
+      expect(pill.lastElementChild).toBe(button('Next'))
+      expect(pill.contains(screen.getByRole('group', { name: 'Outfits pages' }))).toBe(true)
+      expect(button('Previous')).toBeDisabled()
+      expect(button('Next')).toBeEnabled()
+      for (const arrow of [button('Previous')!, button('Next')!]) expect(arrow.classList.contains('pillArrow')).toBe(true)
+      const sheet = readFileSync(join(__dirname, 'PagedRail.module.css'), 'utf8')
+      const rule = (selector: string, from = 0) => {
+        const at = sheet.indexOf(`${selector} {`, from)
+        return at < 0 ? null : sheet.slice(at, sheet.indexOf('}', at))
+      }
+      // Hidden at rest, they stay in the Tab order (no visibility: hidden) and take no press.
+      expect(rule('.reveal .pillArrow')).toMatch(/opacity: 0;\s*pointer-events: none;/)
+      expect(sheet).not.toContain('visibility')
+      expect(rule('.reveal .pill')).toContain('background: transparent')
+      expect(sheet).toMatch(/\.reveal:hover \.pillArrow,\s*\.reveal:focus-within \.pillArrow \{\s*opacity: 1;\s*pointer-events: auto;/)
+      expect(sheet).toMatch(/\.reveal:hover \.pill,\s*\.reveal:focus-within \.pill \{\s*background: var\(--dcl-transparencies-black-60\);/)
+      // A screen with no hover always shows the controls.
+      const noHover = sheet.indexOf('@media (hover: none)')
+      expect(noHover).toBeGreaterThan(0)
+      expect(rule('.reveal .pillArrow', noHover)).toMatch(/opacity: 1;\s*pointer-events: auto;/)
     })
 
     it('should draw neither arrows nor dots when every card fits', async () => {

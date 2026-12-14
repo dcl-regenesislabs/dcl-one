@@ -618,8 +618,18 @@ pub fn guard_method(line: &Authoritative, method: PaymentMethod) -> Result<(), R
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "method", rename_all = "camelCase")]
 pub enum Quote {
-    Credits { quoted: UsdCents },
-    Mana { amount: ManaWei },
+    Credits {
+        quoted: UsdCents,
+    },
+    Mana {
+        amount: ManaWei,
+        /// A USD-pegged trade's price in cents, the very cents its credits
+        /// quote is (its signed USD amount, rounded up, then its coupon): the
+        /// USD price a buyer paying MANA confirms, so a wallet's signer can
+        /// hold the trade it signs to it. None for a price set in MANA.
+        #[serde(rename = "usdCents", skip_serializing_if = "Option::is_none")]
+        usd_cents: Option<UsdCents>,
+    },
 }
 
 /// The price an offer's source sets, in the unit it sets it.
@@ -669,7 +679,15 @@ pub fn quote(
     guard_method(line, method)?;
     match method {
         PaymentMethod::Credits => credits_quote(line, rate).map(|quoted| Quote::Credits { quoted }),
-        PaymentMethod::Mana => mana_quote(line, rate).map(|amount| Quote::Mana { amount }),
+        PaymentMethod::Mana => {
+            let amount = mana_quote(line, rate)?;
+            let usd_cents = if prices_in_usd(line) {
+                credits_quote(line, rate).ok()
+            } else {
+                None
+            };
+            Ok(Quote::Mana { amount, usd_cents })
+        }
     }
 }
 
@@ -1048,7 +1066,7 @@ fn add_quote(total: GroupTotal, quote: Quote) -> Option<GroupTotal> {
                 charged: charged.checked_add(line.charge_for_quote()?)?,
             })
         }
-        (GroupTotal::Mana { amount }, Quote::Mana { amount: line }) => Some(GroupTotal::Mana {
+        (GroupTotal::Mana { amount }, Quote::Mana { amount: line, .. }) => Some(GroupTotal::Mana {
             amount: amount.checked_add(line)?,
         }),
         _ => None,

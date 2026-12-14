@@ -353,6 +353,9 @@ export interface RendererSceneRun {
    * reset completes. `paused`: the scene lands paused rather than stopped.
    */
   reset(options?: { paused?: boolean }): Promise<void>;
+  /** Hot-reload: restart the scene and freeze it as `reset` does, with the player kept
+   * where it stands. `paused` as for `reset`. */
+  reload(options?: { paused?: boolean }): Promise<void>;
 }
 
 /**

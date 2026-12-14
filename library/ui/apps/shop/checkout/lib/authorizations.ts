@@ -7,7 +7,8 @@ import type { Eip1193Provider } from "../../../../../web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import type { WalletKind } from "../../session";
 import { COLLECTION_MINTER_ABI, ERC20_ABI, ERC721_ABI } from "@shop/checkout/chain/abi";
-import { gaslessEnabled, rpcUrl } from "../chain/config";
+import { rpcUrl } from "../chain/config";
+import { assertSender, relayRuns } from "../chain/sender";
 import { COLLECTION_V2_DOMAIN, requireContracts } from "../chain/contracts";
 import { decodeExecuteMetaTransaction, isSignatureDeclined, NonceMovedError, provedNotSent, readMetaTxNonce, relayMetaTransaction, relaySignedMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { shopChainReader, waitForReceipt, type ChainReader } from "../chain/rpc";
@@ -281,7 +282,7 @@ async function grantExactlyHeld(opts: AuthorizationContext & { auth: ShopAuthori
   if (pending) {
     if (await pendingGrantOpen(pending, account, reader, target)) {
       // Only the relay moves its nonce: without it nothing can, so this says so rather than "still confirming".
-      if (!gaslessEnabled() || !target) throw new ExactGrantUnavailableError();
+      if (!relayRuns(auth.chainId) || !target) throw new ExactGrantUnavailableError();
       if (Date.now() - pending.at < PENDING_GRANT_HOLD_MS) throw new AuthorizationPendingError();
       // Past the hold, the same terms send that same signed call again. Other terms sign a new approve, for this amount,
       // at the recorded one's own nonce: whichever of the two runs, the other never can, so the old amount is never sent
@@ -297,7 +298,7 @@ async function grantExactlyHeld(opts: AuthorizationContext & { auth: ShopAuthori
     }
   }
   if (!supersede && (await getAuthorizationStatus(auth, account, amount, reader))) return;
-  if (!gaslessEnabled() || !target) throw new ExactGrantUnavailableError();
+  if (!relayRuns(auth.chainId) || !target) throw new ExactGrantUnavailableError();
   const attempt = newAttemptId();
   const functionData = encodeAuthorizationCall(auth, true, amount);
   const sent: { grant: PendingGrant | null } = { grant: null };
@@ -419,7 +420,9 @@ async function setAuthorizationNow(opts: AuthorizationContext & { auth: ShopAuth
   const reader = opts.reader ?? readProvider();
   const functionData = encodeAuthorizationCall(auth, active, opts.amount);
   const target = metaTxTargetFor(auth);
-  if (gaslessEnabled() && target) {
+  // Off the relay's chain (an Ethereum approval), only a wallet that pays its own gas sends it: anything else, nothing.
+  assertSender({ chainId: auth.chainId, walletKind: opts.walletKind });
+  if (target && relayRuns(auth.chainId)) {
     try {
       const { txHash } = await relayMetaTransaction({
         provider,

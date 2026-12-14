@@ -35,6 +35,15 @@ import { createGltfAnimationsLookup } from './gltf-animations';
 import { createSpawnPointController } from './spawn-point-controller';
 import type { BevySpawnPointController } from './spawn-point-controller';
 
+export type PlayerOnRestart = 'spawn' | 'kept';
+
+/** What the scene resetter restarts with: `player` is where the player lands (the
+ * spawn point on Stop, kept on a hot reload); `paused`: the scene lands paused. */
+export interface SceneRestartOptions {
+  player: PlayerOnRestart;
+  paused?: boolean;
+}
+
 /** A spawn-point coordinate resolves to a single value, or a range's midpoint. */
 function spawnCoordValue(coord: DeepReadonlyObject<SceneSpawnPointCoord>): number {
   if (coord.$case === 'range') {
@@ -159,7 +168,7 @@ export class BevyRenderer implements IRenderer {
   #pendingRunHandlers = new Set<() => void>();
   // Resets the scene to its initial state (reboot the engine + re-freeze).
   // Injected by `register`; null in the conformance path (reset is then a no-op).
-  #sceneResetter: ((options: { paused?: boolean }) => Promise<void>) | null = null;
+  #sceneResetter: ((options: SceneRestartOptions) => Promise<void>) | null = null;
   // Posts a focus-on-entity to the agent (framing a world position). Injected by
   // `register`; null in the conformance path (focusOnEntity is then a no-op).
   #postFocus: ((position: Vector3) => void) | null = null;
@@ -400,7 +409,7 @@ export class BevyRenderer implements IRenderer {
 
   /** Wire the scene resetter (Stop = reboot the engine to the scene's initial
    * state + re-freeze). Injected by `register`. */
-  setSceneResetter(reset: (options: { paused?: boolean }) => Promise<void>): void {
+  setSceneResetter(reset: (options: SceneRestartOptions) => Promise<void>): void {
     this.#sceneResetter = reset;
   }
 
@@ -469,6 +478,31 @@ export class BevyRenderer implements IRenderer {
   }
 
   #createSceneRun(): RendererSceneRun {
+    // Stop (`reset`, the player back at the spawn point) and a hot reload (`reload`,
+    // the player kept where it stands) restart the scene the same way.
+    const restart = async (
+      player: PlayerOnRestart,
+      { paused }: { paused?: boolean } = {},
+    ): Promise<void> => {
+      // Reboot the engine to the scene's authored initial state, then land on
+      // frozen (static) — the editor's default — regardless of the prior
+      // run/freeze state. Block Play until the agent confirms the reloaded scene
+      // is re-pinned (`notifyResetComplete`), so a fast Stop→Play doesn't target
+      // an unpinned scene (#1420).
+      if (!this.#sceneResetter) return;
+      // A Stop during a hot reload drops the Play that reload was waiting on.
+      this.#updatePendingRun(() => {
+        this.#resetting = true;
+        this.#pendingRun = false;
+      });
+      // Land on frozen locally + reflect it in the toolbar right away (the button
+      // should read Play immediately on Stop, even while the reload settles).
+      if (this.#sceneRunning) {
+        this.#sceneRunning = false;
+        for (const cb of this.#sceneRunHandlers) cb(false);
+      }
+      await this.#sceneResetter({ player, paused });
+    };
     return {
       isRunning: () => this.#sceneRunning,
       setRunning: (running: boolean) => {
@@ -490,26 +524,8 @@ export class BevyRenderer implements IRenderer {
         this.#sceneRunHandlers.add(cb);
         return () => this.#sceneRunHandlers.delete(cb);
       },
-      reset: async (options: { paused?: boolean } = {}): Promise<void> => {
-        // Reboot the engine to the scene's authored initial state, then land on
-        // frozen (static) — the editor's default — regardless of the prior
-        // run/freeze state. Block Play until the agent confirms the reloaded scene
-        // is re-pinned (`notifyResetComplete`), so a fast Stop→Play doesn't target
-        // an unpinned scene (#1420).
-        if (!this.#sceneResetter) return;
-        // A Stop during a hot reload drops the Play that reload was waiting on.
-        this.#updatePendingRun(() => {
-          this.#resetting = true;
-          this.#pendingRun = false;
-        });
-        // Land on frozen locally + reflect it in the toolbar right away (the button
-        // should read Play immediately on Stop, even while the reload settles).
-        if (this.#sceneRunning) {
-          this.#sceneRunning = false;
-          for (const cb of this.#sceneRunHandlers) cb(false);
-        }
-        await this.#sceneResetter(options);
-      },
+      reset: options => restart('spawn', options),
+      reload: options => restart('kept', options),
     };
   }
 

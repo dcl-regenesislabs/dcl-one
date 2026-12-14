@@ -20,21 +20,28 @@ const cards: PlaceCardData[] = Array.from({ length: 5 }, (_, index) => ({
 const opened: string[] = [];
 Object.assign(window, { opened });
 
-createRoot(document.getElementById("root")!).render(
-  <main style={{ padding: 24 }}>
-    <PlacesLiveNow
-      title="Live now"
-      cards={cards}
-      labels={{ previous: "Previous live places", next: "More live places", goTo: (n, title) => `Show ${title} (${n})` }}
-      cardLabels={{ by: "By", jumpIn: "Jump in", featured: "Featured", live: "Live" }}
-      onOpen={(card, event) => {
-        event.preventDefault();
-        opened.push(card.id);
-      }}
-      onJumpIn={(card, event) => {
-        event.preventDefault();
-        opened.push(`jump:${card.id}`);
-      }}
-    />
-  </main>,
-);
+const root = createRoot(document.getElementById("root")!);
+function show(loading: boolean, withActions = false) {
+  root.render(
+    <main style={{ padding: 24 }}>
+      <PlacesLiveNow
+        title="Live now"
+        cards={loading ? [] : cards}
+        skeletons={loading ? cards.length : 0}
+        renderActions={withActions ? () => <button style={{ height: 48 }}>Favorite</button> : undefined}
+        labels={{ previous: "Previous live places", next: "More live places", goTo: (n, title) => `Show ${title} (${n})` }}
+        cardLabels={{ by: "By", jumpIn: "Jump in", featured: "Featured", live: "Live" }}
+        onOpen={(card, event) => {
+          event.preventDefault();
+          opened.push(card.id);
+        }}
+        onJumpIn={(card, event) => {
+          event.preventDefault();
+          opened.push(`jump:${card.id}`);
+        }}
+      />
+    </main>,
+  );
+}
+Object.assign(window, { showPlacesRail: (loading: boolean) => show(loading, true) });
+show(false);

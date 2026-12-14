@@ -26,7 +26,7 @@ export type PreviewFrameOptions = {
   disableBackground?: boolean;
   disableDefaultEmotes?: boolean;
   disableFadeEffect?: boolean;
-  /** The preview shows no loading spinner while it starts (mount URL only). */
+  /** The preview shows no loading spinner while it starts (Unity reads it from the mount URL only). */
   disableLoader?: boolean;
   /** The avatar stays facing the camera instead of turning slowly. */
   disableAutoRotate?: boolean;

@@ -20,7 +20,8 @@ vi.mock("@/core/lib/telemetry/track", () => ({
   legacyAnalyticsReady: () => true,
   whenLegacyAnalyticsReady: (fire: () => void) => fire(),
 }));
-// The in-page three.js renderer: the factory runs only if something imports it.
+// The wearable-preview component, which lazy-loads the in-page three.js renderer: the factory runs only if something
+// imports it. Only this page's own imports are covered: the layout, which imports it too, is mocked here.
 const threeLoaded = vi.hoisted(() => vi.fn());
 vi.mock("../wearable-preview/WearablePreview", () => {
   threeLoaded();
@@ -29,7 +30,9 @@ vi.mock("../wearable-preview/WearablePreview", () => {
 vi.mock("../shop/detail/lib/pickRenderer", () => ({ pickRenderer: () => ({ renderer: "full", reason: "connection-ok" }) }));
 
 // An observer the test drives: it reports a box entering or leaving the viewport on demand.
-const observers = vi.hoisted(() => [] as { callback: (entries: { isIntersecting: boolean }[]) => void; options?: IntersectionObserverInit; disconnected: boolean }[]);
+const observers = vi.hoisted(
+  () => [] as { callback: (entries: { isIntersecting: boolean }[]) => void; options?: IntersectionObserverInit; disconnected: boolean; targets: Element[] }[],
+);
 beforeEach(() => {
   observers.length = 0;
   vi.stubGlobal(
@@ -37,10 +40,12 @@ beforeEach(() => {
     class {
       entry: (typeof observers)[number];
       constructor(callback: (entries: { isIntersecting: boolean }[]) => void, options?: IntersectionObserverInit) {
-        this.entry = { callback, options, disconnected: false };
+        this.entry = { callback, options, disconnected: false, targets: [] };
         observers.push(this.entry);
       }
-      observe() {}
+      observe(target: Element) {
+        this.entry.targets.push(target);
+      }
       disconnect() {
         this.entry.disconnected = true;
       }
@@ -60,6 +65,8 @@ const WINDOWS = { os: "windows", arch: "amd64", url: "https://installers.test/De
 const MACOS = { os: "macos", arch: "arm64", url: "https://installers.test/Decentraland_installer.dmg" } as const;
 const frames = () => Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe[title='3D preview']"));
 const live = () => observers.filter((o) => !o.disconnected);
+/** The observer watching the avatar's box, whichever other observers the page creates. */
+const boxObserver = () => live().find((o) => o.targets.includes(screen.getByRole("img", { name: "Decentraland Avatar Preview" })));
 const moveTo = (isIntersecting: boolean) => act(() => live().forEach((o) => o.callback([{ isIntersecting }])));
 const page = () => render(<DownloadPage primary={WINDOWS} secondary={MACOS} android={false} downloads={null} sid="s1" />);
 
@@ -68,7 +75,7 @@ describe("when a signed-in visitor opens the download page", () => {
     page();
     expect(screen.getByRole("img", { name: "Decentraland Avatar Preview" })).toBeTruthy();
     expect(frames()).toHaveLength(0);
-    expect(live().at(-1)!.options?.rootMargin).toBe("200px");
+    expect(boxObserver()?.options?.rootMargin).toBe("200px");
   });
 
   it("should draw the account's avatar with the Bevy preview, still and without controls, while the box is near", async () => {
@@ -116,7 +123,7 @@ describe("when a signed-in visitor opens the download page", () => {
     await waitFor(() => expect(frames()).toHaveLength(1));
   });
 
-  it("should not load the in-page three.js renderer", async () => {
+  it("should not import the wearable-preview component that loads the in-page three.js renderer", async () => {
     page();
     moveTo(true);
     await waitFor(() => expect(frames()).toHaveLength(1));

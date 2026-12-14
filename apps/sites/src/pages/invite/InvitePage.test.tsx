@@ -26,7 +26,8 @@ vi.mock("@/features/components/chrome/SitesLayout", () => ({
     return <>{children}</>;
   },
 }));
-// The in-page three.js renderer: the factory runs only if something imports it.
+// The wearable-preview component, which lazy-loads the in-page three.js renderer: the factory runs only if something
+// imports it. Only this page's own imports are covered: the layout, which imports it too, is mocked here.
 const threeLoaded = vi.hoisted(() => vi.fn());
 vi.mock("@/features/wearable-preview/WearablePreview", () => {
   threeLoaded();
@@ -104,7 +105,7 @@ describe("when the invite page renders", () => {
       expect(mask.getPropertyValue("-webkit-mask-composite")).toBe("source-in");
     });
 
-    it("should not load the in-page three.js renderer", async () => {
+    it("should not import the wearable-preview component that loads the in-page three.js renderer", async () => {
       render(<InvitePage referrerName="Jane" referrerAddress={ADDRESS} />);
       await waitFor(() => expect(frames()).toHaveLength(1));
       expect(threeLoaded).not.toHaveBeenCalled();

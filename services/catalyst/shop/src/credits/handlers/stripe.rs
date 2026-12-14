@@ -567,6 +567,9 @@ async fn restore_won_dispute(
             refund,
         } => {
             tracing::info!(event_id = %event_id, payment_intent = %pi_id, dispute = %dispute_id, address = %address, restored = %restored, "dispute won: restored the credits its reversal removed (atomic)");
+            if state.settings.activity.is_some() {
+                alerts::record(tx,"dispute_won",dispute_id,serde_json::json!({"address":address,"restored":restored,"stripeEvent":event_id,"amount":object["amount"],"currency":object["currency"]})).await?;
+            }
             if let Some(outcome) = refund {
                 log_reversal(
                     &outcome,
@@ -602,6 +605,7 @@ fn log_reversal(
             shortfall,
             has_shortfall,
             dispute,
+            ..
         } => {
             let reversal = if *dispute {
                 ReversalKind::Dispute

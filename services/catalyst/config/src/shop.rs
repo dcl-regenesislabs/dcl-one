@@ -592,6 +592,24 @@ pub struct ShopConfig {
     )]
     pub credits_captcha_verify_url: String,
 
+    /// Shop event dispatch. Shadow measures coverage without posting.
+    #[arg(long, env = "SHOP_SLACK_MODE", default_value = "off", value_parser = ["off","shadow","live"])]
+    pub shop_slack_mode: String,
+    /// UTC Unix seconds. Advance on each explicit live handoff.
+    #[arg(long, env = "SHOP_SLACK_ACTIVATED_AT", default_value_t = 0)]
+    pub shop_slack_activated_at: i64,
+    #[arg(long, env = "SHOP_SLACK_WINDOW_SECS", default_value_t = 300)]
+    pub shop_slack_window_secs: i64,
+    #[arg(long, env = "SHOP_SLACK_ACTIVITY_CHANNEL_ID")]
+    pub shop_slack_activity_channel_id: Option<String>,
+    #[arg(long, env = "SHOP_SLACK_OPS_CHANNEL_ID")]
+    pub shop_slack_ops_channel_id: Option<String>,
+    #[arg(long, env = "SHOP_SLACK_SITES_ORIGIN")]
+    pub shop_slack_sites_origin: Option<String>,
+    /// Read the bot token from the worker's secret mount only.
+    #[arg(long, env = "SHOP_SLACK_BOT_TOKEN_FILE", hide_env_values = true)]
+    pub shop_slack_bot_token_file: Option<std::path::PathBuf>,
+
     /// The Slack incoming webhook the credits alerts are posted to (or
     /// `_FILE`), a public https URL; unset, each alert is logged at error.
     #[arg(long, env = "CREDITS_ALERTS_SLACK_WEBHOOK", hide_env_values = true)]

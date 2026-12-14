@@ -6316,6 +6316,83 @@ per pack sold, reversal and item purchase.
 They are kept as the record. The bootstrap defines the table; an existing
 database gains it from the object pass, so no step exists.
 
+### Shop activity dispatch
+
+The leased `shop-activity` task runs on an operations writer when
+`SHOP_SLACK_MODE` is `shadow` or `live`. The default is `off`. Use a single
+mode across all replicas. Shadow produces local records without contacting
+Slack. Keep the existing payment notifications active through the shadow
+comparison. Before activating the live owner, retire overlapping senders
+and drain old binaries. In live mode the credits webhook skips pack grants,
+reversals, settled sale lines, repeated expiry and daily summaries. It keeps
+the separate financial alarms. Won disputes produce a dedicated restoration
+fact in the webhook transaction when Shop activity is enabled.
+
+The workload is sparse and can burst. Budget for tens of purchases a day,
+several executions per transaction and hundreds of candidates in a busy day.
+Each ten-second pass looks for committed payment facts and checks finalized
+height on both mainnet networks. Each independent source advances by at most
+512 blocks per pass. The sales publication supplies executions and payment
+legs. The raw trade cursor also covers exchanges involving an external NFT.
+The collection cursor and owned projection supply first completions.
+A complete receipt supplies transaction-local venue log positions and
+manager payment evidence. Network reads stay outside the source writers.
+The optional profile read seeks the active pointer and deployment for a
+single wallet and has a 150 ms deadline. Dispatch uses a linked masked
+wallet whenever decoration is absent.
+
+`credits.shop_activity_input` acknowledges alert IDs separately from the
+dispatch key. Multiple retries or suppressed episodes can collapse into
+one post without blocking subsequent payments.
+`credits.shop_activity_progress` holds activation time, the send cooldown
+and each source position per mode. `credits.shop_activity` retains one
+event per mode and stable source key, with the original occurrence time,
+first observation, due time, presentation facts, dispatch batch and outcome.
+The independent lifetime of these records lets the source folds rebuild
+without erasing delivery history. A chain sale uses chain, transaction hash
+and receipt position. The payer is optional. A collection uses network and
+contract. Credits settlement evidence can improve a pending purchase before
+dispatch. Payment records use the grant, reversal transition, dispute or
+expiry episode. Recaps cover a closed UTC day of admitted activity. The
+window defaults to 300 seconds (`SHOP_SLACK_WINDOW_SECS`) and each post
+holds at most five purchases. A partial index serves the next pending
+batch. The time index serves the daily recap, and a batch index serves
+outcome updates. A partial creation-time index on `credits.alerts` limits
+the payment scan to recent activity independently of webhook lease state.
+The reversal index on `credits.stripe_events` finds the original payment
+event even if the refund arrived before the grant. The transaction index
+on `shop.broker_purchases` excludes broker executors from buyer attribution.
+`credits.shop_activity_proof` records each observation with its cursor
+advance. Its due index allows independent receipt retries for up to a day.
+Proof after the dispatch deadline can contribute to the recap only.
+
+A transaction reserves the batch before the HTTP request. A confirmed
+rate-limit refusal delays the whole sender. Timeouts and lost responses
+remain uncertain. A process lost after reservation may lose a post and will
+never automatically repeat it. Retain the identity rows across rebuilds.
+Initialize a new deployment with delivery disabled. After a restore, reconcile
+the independent delivery records and activation positions before restarting
+the sender. Never enable a fork of the live database. Events over 15 minutes
+old expire. Compare shadow observations, skips and dispatch ages by venue
+before enabling a deployment.
+
+Supply the HTTPS origin in `SHOP_SLACK_SITES_ORIGIN`, the chain endpoints
+and the Credits manager for payment attribution. For live dispatch mount
+`SHOP_SLACK_BOT_TOKEN_FILE` read-only and set two distinct existing channel
+IDs in `SHOP_SLACK_ACTIVITY_CHANNEL_ID` and `SHOP_SLACK_OPS_CHANNEL_ID`.
+The bot must already be a member. No channel or application is provisioned
+by the service. Run schema migration with delivery off. The object pass
+installs the tables and indexes on an existing database. Building the
+indexes on `credits.alerts`, `credits.stripe_events` and
+`shop.broker_purchases` blocks writes on those tables until commit. For
+busy deployments prebuild the same definitions concurrently before migration.
+
+Set `SHOP_SLACK_ACTIVATED_AT` to the same Unix second on all live replicas.
+For each handoff use a new timestamp within the past 15 minutes. Keep it
+unchanged across ordinary restarts. A new handoff expires pending live
+events and resets the scan positions. An older activation cannot reserve
+another post.
+
 ## Credits balance notifications
 
 `credits.notify_balance()` and `credits.notify_balance_of_sender()`

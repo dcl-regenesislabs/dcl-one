@@ -239,6 +239,7 @@ pub(crate) async fn record_pack_credited(
         &format!("pack:{key}"),
         json!({
             "address": purchase.address, "credits": purchase.credits, "chargedCents": purchase.amount_cents,
+            "stripeEvent":event_id, "activityKey":purchase.id.to_string(), "currency":purchase.currency,
             "packId": purchase.sku, "quantity": purchase.quantity, "source": source,
         }),
     )
@@ -261,23 +262,35 @@ pub(crate) async fn record_reversal(
         ReversalOutcome::Reversed {
             address,
             charged_back,
+            removed,
+            refund_delta,
+            cumulative,
+            dispute: is_dispute,
             shortfall,
             has_shortfall,
             ..
         } => {
-            let pack: Option<String> = sqlx::query_scalar(
-                "SELECT sku FROM credits.purchases WHERE stripe_payment_intent = $1 LIMIT 1",
+            let pack: Option<(String,String,i64,Option<String>)> = sqlx::query_as(
+                "SELECT p.sku,p.currency,p.id,r.dispute_id FROM credits.purchases p LEFT JOIN credits.payment_reversals r ON r.payment_intent=p.stripe_payment_intent WHERE p.stripe_payment_intent = $1 LIMIT 1",
             )
             .bind(payment_intent)
             .fetch_optional(&mut *conn)
             .await?;
+            let (pack, currency, id, dispute) = pack.unwrap_or_default();
+            let reason = if *is_dispute { "chargeback" } else { "refund" };
+            let amount = *refund_delta;
+            let activity_key = if reason == "refund" {
+                format!("{id}:refund:{cumulative}")
+            } else {
+                format!("{id}:dispute:{}", dispute.as_deref().unwrap_or(event_id))
+            };
             record(
                 conn,
                 PACK_REVERSED,
                 &key,
                 json!({
                     "address": address, "chargedBack": charged_back, "shortfall": shortfall,
-                    "hasShortfall": has_shortfall, "packId": pack, "paymentIntent": payment_intent,
+                    "hasShortfall": has_shortfall, "packId": pack, "removed":removed,"amount":amount,"cumulative":cumulative,"disputeId":dispute,"currency":currency,"stripeEvent":event_id,"activityKey":activity_key, "paymentIntent": payment_intent,
                     "reason": reason,
                 }),
             )
@@ -353,7 +366,7 @@ pub(crate) fn expiry_ctes(now: &str, chain: &str) -> String {
              INSERT INTO credits.alerts (kind, dedupe_key, payload, created_at, next_attempt_at) \
              SELECT '{REPEATED_EXPIRY}', g.address || ':' || g.item || ':' || g.newest, \
                     jsonb_build_object('address', g.address, 'item', g.item, 'attempts', g.attempts, \
-                                       'windowSecs', {REPEATED_EXPIRY_WINDOW_SECS}), {now}, {now} \
+                                       'newest',g.newest,'windowSecs', {REPEATED_EXPIRY_WINDOW_SECS}), {now}, {now} \
              FROM (SELECT address, item, count(DISTINCT id) AS attempts, \
                           (array_agg(id ORDER BY created_at DESC, id DESC) FILTER (WHERE fresh))[1] AS newest \
                    FROM anchored WHERE anchor IS NOT NULL AND created_at > anchor - {window} \
@@ -368,6 +381,7 @@ pub(crate) fn expiry_ctes(now: &str, chain: &str) -> String {
 /// outbound client, or, with none, the error log.
 #[derive(Clone)]
 pub struct Delivery {
+    activity: Option<Arc<super::activity::Settings>>,
     webhook: Option<Arc<str>>,
     /// `SHOP_BASE_URL`: where a settled item links to.
     shop: Arc<str>,
@@ -404,10 +418,19 @@ pub struct PassOutcome {
 impl Delivery {
     pub fn new(webhook: Option<String>, shop_base_url: &str, http: Outbound) -> Self {
         Self {
+            activity: None,
             webhook: webhook.map(Arc::from),
             shop: Arc::from(shop_base_url.trim_end_matches('/')),
             http,
         }
+    }
+
+    pub(super) fn with_activity(
+        mut self,
+        settings: Option<Arc<super::activity::Settings>>,
+    ) -> Self {
+        self.activity = settings;
+        self
     }
 
     /// One pass at `now`: claims up to [`BATCH`] due alerts for [`LEASE`],
@@ -420,6 +443,11 @@ impl Delivery {
         credits: &Credits,
         now: chrono::NaiveDateTime,
     ) -> Result<PassOutcome, ApiError> {
+        let cutover = if let Some(s) = self.activity.as_ref().filter(|s| s.live) {
+            Some(super::activity::handoff(&credits.pool, s, now.and_utc().timestamp()).await)
+        } else {
+            None
+        };
         let lease_until = now + LEASE;
         let mut claimed: Vec<Claimed> = sqlx::query(
             "UPDATE credits.alerts a SET attempts = a.attempts + 1, next_attempt_at = $2 \
@@ -450,6 +478,25 @@ impl Delivery {
         let mut outcome = PassOutcome::default();
         let mut due = Vec::new();
         for alert in claimed {
+            if alert.kind == "dispute_won" {
+                finish(credits, alert.id, "skipped", now).await?;
+                outcome.skipped += 1;
+                continue;
+            }
+            if let Some(boundary) = &cutover
+                && super::activity::migrated(&alert.kind)
+            {
+                let Ok(start) = boundary else {
+                    // Leave the claim retryable. Other financial alarms still run.
+                    tracing::warn!("Shop handoff unavailable, holding overlapping notification");
+                    continue;
+                };
+                if alert.created_at.and_utc().timestamp() >= *start {
+                    finish(credits, alert.id, "skipped", now).await?;
+                    outcome.skipped += 1;
+                    continue;
+                }
+            }
             if self.webhook.is_none() {
                 let text = render(&alert.kind, &alert.payload, &self.shop);
                 tracing::error!(alert = %text, kind = alert.kind, "CREDITS_ALERTS_SLACK_WEBHOOK is unset: a credits alert is logged here and not sent");
@@ -928,7 +975,7 @@ fn via(payload: &Value) -> String {
 
 /// The transaction linked to its chain's explorer, or the bare hash on a
 /// chain with none mapped (a guessed host would read as authoritative).
-fn tx_ref(chain_id: Option<i64>, hash: Option<&str>) -> Option<String> {
+pub(super) fn tx_ref(chain_id: Option<i64>, hash: Option<&str>) -> Option<String> {
     let hash = hash?;
     if !hash.starts_with("0x") || !hash[2..].chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -972,7 +1019,7 @@ fn whole_credits(text: &str) -> Option<i64> {
 }
 
 /// A numeric credits amount without trailing fractional zeros.
-fn credits_text(text: &str) -> String {
+pub(super) fn credits_text(text: &str) -> String {
     match text.split_once('.') {
         Some((whole, fraction)) => {
             let fraction = fraction.trim_end_matches('0');
@@ -1091,6 +1138,14 @@ pub fn spawn(jobs: &Jobs, credits: Credits, delivery: Delivery, writes_enabled: 
     if !writes_enabled {
         tracing::info!("OPS_WRITES_ENABLED=false: the credits alerts job is not running");
         return;
+    }
+    if let Some(settings) = &delivery.activity {
+        super::activity::spawn(
+            jobs,
+            credits.pool.clone(),
+            delivery.http.clone(),
+            settings.clone(),
+        );
     }
     if delivery.webhook.is_none() {
         tracing::warn!(

@@ -1555,3 +1555,54 @@ CREATE TRIGGER packs_packs_revision_changed_delete
     AFTER DELETE ON credits.packs
     REFERENCING OLD TABLE AS changed_old
     FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');
+
+-- Shop activity survives a rebuild of any one contributing fold. The
+-- shadow and live ledgers are disjoint, including their activation fences.
+-- Acknowledge suppressed and collapsed facts independently of the
+-- outbound identity. Late webhook commits remain discoverable.
+CREATE TABLE credits.shop_activity_input (
+    live boolean NOT NULL,
+    alert_id bigint NOT NULL,
+    PRIMARY KEY (live,alert_id)
+);
+CREATE TABLE credits.shop_activity_progress (
+    live boolean NOT NULL,
+    source text NOT NULL,
+    position bigint NOT NULL,
+    PRIMARY KEY (live, source)
+);
+CREATE TABLE credits.shop_activity (
+    live boolean NOT NULL,
+    identity text NOT NULL,
+    kind text NOT NULL,
+    occurred bigint NOT NULL,
+    observed bigint NOT NULL,
+    due bigint NOT NULL,
+    data jsonb NOT NULL,
+    state text NOT NULL CHECK(state IN ('pending','reserved','expired','sent','uncertain','shadow','rejected')),
+    batch uuid,
+    slack_ts text,
+    PRIMARY KEY (live,identity)
+);
+CREATE INDEX shop_activity_pending ON credits.shop_activity (live,due,identity) WHERE state='pending';
+CREATE INDEX shop_activity_day ON credits.shop_activity (live,occurred);
+CREATE INDEX shop_activity_batch ON credits.shop_activity (batch) WHERE batch IS NOT NULL;
+CREATE INDEX alerts_activity_created ON credits.alerts (created_at,id)
+    WHERE kind IN ('pack_credited','pack_reversed','dispute_won','repeated_expiry','daily_summary');
+
+-- Intake positions and observations commit together. Only a verified
+-- canonical receipt can turn an observation into a dispatch identity.
+CREATE TABLE credits.shop_activity_proof (
+    live boolean NOT NULL,
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    observed bigint NOT NULL,
+    due bigint NOT NULL,
+    fact jsonb NOT NULL,
+    PRIMARY KEY (live,network,block_number,log_index)
+);
+CREATE INDEX shop_activity_proof_due ON credits.shop_activity_proof(live,network,due);
+CREATE INDEX shop_activity_reversal_source ON credits.stripe_events
+    ((payload->'data'->'object'->>'payment_intent'), received_at, event_id)
+    WHERE type IN ('charge.refunded','charge.dispute.created','charge.dispute.funds_withdrawn');

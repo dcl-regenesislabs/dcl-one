@@ -79,6 +79,7 @@
 //! `PRICE_BASE_URL`, `ECONOMY_BASE_URL` and `CATALYRST_ECONOMY_ADMIN_TOKEN`
 //! (the economy module's own).
 
+pub mod activity;
 pub mod admin;
 pub mod admin_store;
 pub mod alerts;
@@ -198,6 +199,7 @@ pub struct RawSettings {
     /// the credits alerts are posted to (`alerts.rs`); unset, each is logged
     /// at error and not sent.
     pub alerts_slack_webhook: Option<String>,
+    pub activity: Option<Arc<activity::Settings>>,
     /// `STRIPE_SECRET_KEY` (or `_FILE`): enables the Stripe client.
     pub stripe_secret_key: Option<String>,
     /// `STRIPE_WEBHOOK_SECRET` (or `_FILE`): the webhook signature secret.
@@ -312,6 +314,7 @@ impl Default for RawSettings {
             captcha_secret: None,
             captcha_verify_url: DEFAULT_CAPTCHA_VERIFY_URL.to_string(),
             alerts_slack_webhook: None,
+            activity: None,
             stripe_secret_key: None,
             stripe_webhook_secret: None,
             stripe_api_base: stripe::DEFAULT_STRIPE_API_BASE.to_string(),
@@ -382,6 +385,7 @@ pub struct Settings {
     pub captcha_verify_url: String,
     /// The credits alerts' Slack webhook, checked to be a public https URL.
     pub alerts_slack_webhook: Option<String>,
+    pub activity: Option<Arc<activity::Settings>>,
     pub stripe_secret_key: Option<String>,
     pub stripe_webhook_secret: Option<String>,
     pub stripe_api_base: String,
@@ -701,6 +705,7 @@ impl Settings {
             captcha_secret,
             captcha_verify_url,
             alerts_slack_webhook,
+            activity: raw.activity,
             stripe_secret_key,
             stripe_webhook_secret: non_empty(raw.stripe_webhook_secret),
             stripe_api_base,
@@ -977,7 +982,8 @@ impl State {
             settings.alerts_slack_webhook.clone(),
             &settings.shop_base_url,
             http.clone(),
-        );
+        )
+        .with_activity(settings.activity.clone());
         let daily_summary = daily_summary::DailySummary {
             hour_utc: settings.daily_summary_hour_utc,
             chain: daily_summary::ChainReader::for_usage(

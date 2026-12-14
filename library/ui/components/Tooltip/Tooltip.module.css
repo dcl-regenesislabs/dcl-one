@@ -7,6 +7,10 @@
   display: inline-flex;
 }
 
+.tip[hidden] {
+  display: none;
+}
+
 .tip {
   position: absolute;
   z-index: var(--z-overlay, 60);

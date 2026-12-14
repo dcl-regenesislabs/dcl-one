@@ -38,9 +38,10 @@ for avatars, wearables and emotes, replacing the Unity renderer slot of
   `INIT_JS` runs before the page's own scripts (hiding `navigator.gpu` tests the WebGL2
   fallback); `TIMELINE` captures the page at set seconds after it opens.
   `--scenario <file>` drives the page through a scenario file instead (`tools/scenarios/`: `update`
-  (with `blob`, a repository file sent as a wearable the way Sites' creators pages send a draft, and
-  an optional `category`, `hat` by default),
-  `blobFrom`, `call`, `probe` and `waitMs` steps, then `equals`, `rejects`, `sameAs` and
+  (with `blob`, a repository file sent as a wearable the way Sites' creators pages send a draft,
+  with an optional `category`, `hat` by default, under its file name or an `id`),
+  `blobFrom`, `call`, `probe` and `waitMs` steps, then `equals`, `resolves` (a call answered
+  without an error), `rejects`, `sameAs` and
   `differsFrom` (two results are, or are not, equal: two screenshots are the same bytes),
   `alphaZero` (a screenshot's corners, bottom row, edges or top fifth are fully transparent) and
   `alphaSome` (something is drawn there) expectations on their results), saves each screenshot a step
@@ -213,8 +214,12 @@ The target is the Unity renderer's behaviour, not only its look. In place so far
   sized screenshot of a wearable that has an item view captures the item view, whichever view the
   visitor last picked. When the page shows the avatar, the visitor sees the item view for the few
   frames of the capture, then the avatar again with its turn, zoom and pan as they were;
-  overlapping screenshots share one switch, and a view change or update during a capture reaches
-  the engine when the last capture ends. Without a size,
+  overlapping screenshots share one switch. A sized capture waits (up to 3 s) until the spring
+  bones in view have come to rest, so hair switched into view is captured where it settles, not
+  as it falls. A view change during that capture, and an update during any sized capture (the
+  latest one), reach the engine when the last capture ends, its wait included; a sized capture
+  asked while an update is being applied starts once that update's whole run has ended (its
+  profile, item and emote lookups included), or after 15 s if a lookup hangs. Without a size,
   the canvas as it is; an invalid size, one over 4096, or a request while loading fails as the
   renderer's does.
 - its metrics: `getMetrics()` counts the previewed wearable's own model, not the avatar, the
@@ -223,9 +228,25 @@ The target is the Unity renderer's behaviour, not only its look. In place so far
   rejects with `The preview is reloading`, the text hosts ask again on: the page while it applies
   the update, the module from the outfit command on (`tools/scenarios/metrics.json` checks no
   item, a hat, the t-shirt read while it loads and after it; `metrics-creators.json`, with the
-  creators pages' options, checks no item and a hat). Only the item view's wearable counts: an emote item, several items, builder
-  mode or a facial feature (eyes, eyebrows, mouth: drawn as masks on the body's head, not as a
-  model of its own) have none.
+  creators pages' options, checks no item and a hat). Only the item view's wearable counts: an
+  emote item, several items, builder mode or a facial feature (eyes, eyebrows, mouth: drawn as
+  masks on the body's head, not as a model of its own) have none.
+- its spring bones: the Explorer's simulation swings the extra bones of the subject in view (hair,
+  tails, capes), in the item view and on the avatar, ranked from the preview's camera.
+  `physics.setSpringBonesParams(item, params)`, as the creators pages call it (the item's urn or
+  the id of the definition they sent, in any case, which reaches a definition sent as
+  `<id>:<content hashes>` for an unsaved model file too, also one sent after the call, and `@dcl/schemas` `SpringBoneParams` by bone name for the model
+  shown), puts the params in place of the ones the item declares: read as the Explorer reads
+  a wearable's `springBones` metadata (a bone takes its own entry, else that of the nearest joint
+  of the item's skin above it, else the default; values out of range are clamped), on every
+  subject that wears the item, now and after a reload. It resolves once the engine holds them,
+  whether or not the item is loaded yet; a bone the item does not have is ignored. An id is
+  matched by the urn the page makes of it, where every character other than a letter, a digit, `_`
+  or `-` becomes `-` and case is ignored, so `item.1` and `Item-1` name the same item (the
+  creators pages' ids are UUIDs). Each call that changes a value restarts the swing from the pose
+  the bones hold at that moment. With `?debug=1`,
+  `window.__preview.springBonePoses()` reads where each chain ends against the bone it hangs off,
+  which `tools/scenarios/spring-bones.json` measures during a turn.
 
 - its builder mode (the publishing tool, which takes its thumbnails from it): not the profile's outfit, but the
   page's own items and the requested urns (the page's win a category), dressed with the renderer's
@@ -267,13 +288,13 @@ index) and `element-bounds` (a named UI element's rectangle on screen, on reques
 
 Waiting on the Explorer: the preview renders what the Explorer's crates render, so a feature the
 Explorer lacks waits for it there. Social emotes (the Explorer reads no `startAnimation` or
-`outcomes` and plays no second avatar; its comms protocol reserves the fields) and spring bones (it
-keeps a wearable's extra bones on the skeleton but simulates none) come once the Explorer has them.
+`outcomes` and plays no second avatar; its comms protocol reserves the fields) come once the
+Explorer has them.
 
 The emote controller follows the Unity renderer: `goTo` on a stopped emote starts it and holds
 it at that time, `play` resumes a paused one, and emote events wait for `load`.
 
-Not supported yet, answered with an error: `physics.setSpringBonesParams`; social emotes.
+Not supported yet: social emotes.
 `mode=configurator` renders as the marketplace does for now, and `setUsername` is accepted and
 ignored.
 
@@ -315,7 +336,7 @@ One avatar through the Explorer's own renderer (`avatar::AvatarRenderPlugin`, th
 crate without its `explorer` feature): body shape and wearables resolved through
 `collectibles` over the catalyst's `entities/active` and `contents` endpoints, hides, face
 masks, skin and hair tints, the scene material with the toon and outline tags, the idle
-animation and emotes by urn or base name.
+animation and emotes by urn or base name, and the wearables' spring bones.
 
 ## Verifying without a browser window
 
@@ -330,4 +351,4 @@ Windows Chrome can be driven headless from WSL over the DevTools protocol
 1. Hosts: the dcl-one Shop's preview origin pointed at `/avatar-preview`; then the production
    Shop, Marketplace and Builder, once it is proven there. `decentraland/shop` sends `mode` only
    with its Unity flag on.
-2. Social emotes and spring bones, once the Explorer renders them.
+2. Social emotes, once the Explorer renders them.

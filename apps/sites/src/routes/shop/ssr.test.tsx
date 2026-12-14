@@ -5,6 +5,7 @@ import { renderToString } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { PRIMARY_WEARABLE } from "@/features/shop/discovery/fixtures";
 import { CAMPAIGN_KEYS } from "@shop/discovery/campaign";
 import { SHOP_ROUTES } from "@shop/route-pages";
 
@@ -91,6 +92,15 @@ describe("server-read answers reach the first paint", () => {
     return body ? Response.json(body) : Response.json({ error: "not found" }, { status: 404 });
   }) as typeof fetch;
   const client = serverShopClient({ CATALYST_URL: "http://node.test" }, fetchImpl);
+
+  it("renders the public Collectibles results while the visitor's session is unresolved", async () => {
+    const pattern = "/shop/items";
+    const read = serverShopClient({ CATALYST_URL: "http://node.test" }, async () => Response.json({ data: [PRIMARY_WEARABLE], total: 1 }));
+    const { data } = await loadShopPage("items", { request: new Request("https://sites.test/shop/items"), params: {}, client: read, env: {} });
+    const html = render(pattern, pattern, byPattern.get(pattern)!.mod.default, data);
+    expect(html).toContain(PRIMARY_WEARABLE.name);
+    expect(html).not.toContain('data-testid="skeleton-card"');
+  });
 
   it("renders a loading grid for an out-of-range Collectibles URL", async () => {
     const pattern = "/shop/items";

@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
   type SetStateAction
@@ -14,6 +16,7 @@ import { GeneralLeftArrow, GeneralRightArrow } from '../../foundations/icons/gen
 import { NavArrow } from '../NavArrow/NavArrow'
 import { PaginationDots } from '../PaginationDots/PaginationDots'
 import { useArrowFocusHandoff } from '../../hooks/useArrowFocusHandoff'
+import { pressedWith } from '../ContextMenu/pressedWith'
 import styles from './PagedRail.module.css'
 
 type PagedRailCommonProps = {
@@ -69,11 +72,12 @@ type HudPagination = {
 
 /**
  * Figma's `pagination-carrousel`: `dots` draws PaginationDots under the cards and a NavArrow over each edge of
- * the cards from 768px up, each hidden at its end; `controls` draws the NavArrows beside the dots in one pill
- * under the cards, each disabled at its end.
+ * the cards from 768px up, each disabled at its end; `controls` draws the NavArrows beside the dots in one pill
+ * under the cards, each disabled at its end. `reveal` draws the dots alone (type dots) and turns them into the
+ * controls (type controls) while the row is hovered or holds focus, and on a screen with no hover.
  */
 type FigmaPagination = {
-  pagination: 'dots' | 'controls'
+  pagination: 'dots' | 'controls' | 'reveal'
   variant?: never
   dots?: never
   previousIcon?: never
@@ -152,6 +156,15 @@ function pageAt(el: HTMLDivElement, pages: number, perPage: number | 'fit', gap:
 
 const pageName = (page: number): string => `Page ${page}`
 
+/** Whether the focus came from the keyboard: Chrome's `:focus-visible`, and true where the selector is unknown. */
+function isKeyboardFocus(el: Element): boolean {
+  try {
+    return el.matches(':focus-visible')
+  } catch {
+    return true
+  }
+}
+
 type CarrouselControlsProps = {
   /** How many pages there are, two at least for anything to show. */
   count: number
@@ -162,8 +175,8 @@ type CarrouselControlsProps = {
   pageLabel?: (page: number, pages: number) => string
   previousLabel: string
   nextLabel: string
-  onPrevious: () => void
-  onNext: () => void
+  onPrevious: (event: MouseEvent<HTMLButtonElement>) => void
+  onNext: (event: MouseEvent<HTMLButtonElement>) => void
   /** A rail turns an arrow off at its end; a carousel that wraps around keeps both on. */
   previousDisabled?: boolean
   nextDisabled?: boolean
@@ -195,6 +208,7 @@ export function CarrouselControls({
       <NavArrow
         ref={previousRef}
         direction="left"
+        className={styles.pillArrow}
         aria-label={previousLabel}
         disabled={previousDisabled}
         onClick={onPrevious}
@@ -209,7 +223,7 @@ export function CarrouselControls({
           pageLabel={pageLabel}
         />
       </div>
-      <NavArrow ref={nextRef} direction="right" aria-label={nextLabel} disabled={nextDisabled} onClick={onNext} />
+      <NavArrow ref={nextRef} direction="right" className={styles.pillArrow} aria-label={nextLabel} disabled={nextDisabled} onClick={onNext} />
     </div>
   )
 }
@@ -249,12 +263,15 @@ export function PagedRail({
   const countPages = Math.max(1, Math.ceil(count / (cardsPerPage === 'fit' ? 1 : cardsPerPage)))
   const [pages, setPages] = useState(countPages)
   const [page, setShownPage] = useState(0)
-  // An arrow hides, or with `controls` turns disabled, at its end of the rail; if it had the keyboard focus, the
+  // An arrow turns disabled at its end of the rail (with `dots` and `controls`); if it had the keyboard focus, the
   // focus moves to the other arrow. Each change of page notes the focus first.
   const noteArrowFocus = useArrowFocusHandoff(previousArrow, nextArrow, `${page}/${pages}`)
+  // A pointer press on an arrow hands no focus over, even on an arrow the keyboard focused before (Chrome keeps
+  // `:focus-visible` there); the next focus the keyboard brings into the rail counts as a key press again.
+  const pointerPress = useRef(false)
   const setPage = useCallback(
     (update: SetStateAction<number>) => {
-      noteArrowFocus()
+      noteArrowFocus(!pointerPress.current)
       setShownPage(update)
     },
     [noteArrowFocus]
@@ -305,6 +322,43 @@ export function PagedRail({
     return () => el.removeEventListener('scroll', onScroll)
   }, [bleed, cardsPerPage, countPages, gap, setPage])
 
+  useEffect(() => {
+    const el = viewport.current
+    if (el == null) return
+    // The browser scrolls a card the keyboard focuses only as far as it takes to show it, which can leave the row
+    // between two pages, an arrow hidden with cards still past it. A card focused from the keyboard brings in its
+    // whole page instead; a pointer's focus leaves the scroll where the hand put it.
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target
+      if (!(target instanceof Element) || !isKeyboardFocus(target)) return
+      const track = el.firstElementChild
+      const card = track == null ? -1 : Array.prototype.findIndex.call(track.children, (child: Element) =>
+        child.contains(target)
+      )
+      if (card < 0) return
+      const width = cardWidth(el)
+      const start = bleed + card * (width + gap)
+      const total = measuredPages(el, cardsPerPage, gap, bleed, countPages)
+      // A row resting on a page keeps it for a card that page already shows whole: the pinned last page overlaps
+      // the one before it, so its first cards also belong to that earlier page.
+      const onPage = Array.from({ length: total }, (_, index) => index).some(
+        (index) => Math.abs(el.scrollLeft - pageOffset(el, index, total, cardsPerPage, gap, bleed)) <= 1
+      )
+      if (onPage && start >= el.scrollLeft - 1 && start + width <= el.scrollLeft + el.clientWidth + 1) return
+      const perShownPage = cardsPerPage === 'fit' ? fittingCards(el, gap, bleed) : cardsPerPage
+      const cardPage = Math.min(total - 1, Math.floor(card / perShownPage))
+      const left = pageOffset(el, cardPage, total, cardsPerPage, gap, bleed)
+      if (Math.abs(el.scrollLeft - left) <= 1) return
+      // A fixed number of cards a page can hold more than the viewport shows: leave the browser's scroll then.
+      if (start < left - 1 || start + width > left + el.clientWidth + 1) return
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      // `focusin` comes before the browser's own focus scroll, which would cancel a smooth scroll started now.
+      requestAnimationFrame(() => el.scrollTo({ left, behavior: reduce ? 'auto' : 'smooth' }))
+    }
+    el.addEventListener('focusin', onFocusIn)
+    return () => el.removeEventListener('focusin', onFocusIn)
+  }, [bleed, cardsPerPage, countPages, gap])
+
   // A new number of cards, not the first, takes the rail back to its first page. With `keepPage` it moves the
   // cards to where the page now starts, the last page when that page is gone: the end of the cards moves with
   // their number, and the last page has to reach it.
@@ -325,6 +379,14 @@ export function PagedRail({
     const target = Math.min(shownPage.current, total - 1)
     el.scrollTo({ left: pageOffset(el, target, total, cardsPerPage, gap, bleed), behavior: 'auto' })
   }, [bleed, cardsPerPage, count, countPages, gap, keepPage, setPage])
+
+  const pressArrow = (event: MouseEvent<HTMLButtonElement>, target: number): void => {
+    pointerPress.current = pressedWith(event) === 'pointer'
+    goTo(target)
+  }
+  const keyboardFocus = (event: ReactFocusEvent<HTMLDivElement>): void => {
+    if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) pointerPress.current = false
+  }
 
   const rowOfCards = (
     <div
@@ -347,7 +409,8 @@ export function PagedRail({
   )
 
   if (pagination != null) {
-    // `dots`: a NavArrow over each edge of the cards, hidden at its end.
+    // `dots`: a NavArrow over each edge of the cards, disabled at its end so both stay in view; a disabled arrow
+    // leaves the Tab order.
     const arrow = (direction: 'left' | 'right') => {
       const previous = direction === 'left'
       return (
@@ -356,13 +419,16 @@ export function PagedRail({
           direction={direction}
           className={previous ? styles.side : `${styles.side} ${styles.sideNext}`}
           aria-label={previous ? previousLabel : nextLabel}
-          hidden={previous ? page === 0 : page === pages - 1}
-          onClick={() => goTo(page + (previous ? -1 : 1))}
+          disabled={previous ? page === 0 : page === pages - 1}
+          onClick={(event) => pressArrow(event, page + (previous ? -1 : 1))}
         />
       )
     }
     return (
-      <div className={[styles.rail, styles.carrousel, className].filter(Boolean).join(' ')}>
+      <div
+        className={[styles.rail, styles.carrousel, pagination === 'reveal' && styles.reveal, className].filter(Boolean).join(' ')}
+        onFocus={keyboardFocus}
+      >
         {/* The cards stay in one place in both modes, so a switch keeps the viewport, its scroll and its listeners. */}
         <div className={styles.stage}>
           {rowOfCards}
@@ -395,8 +461,8 @@ export function PagedRail({
                 pageLabel={pageLabel}
                 previousLabel={previousLabel}
                 nextLabel={nextLabel}
-                onPrevious={() => goTo(page - 1)}
-                onNext={() => goTo(page + 1)}
+                onPrevious={(event) => pressArrow(event, page - 1)}
+                onNext={(event) => pressArrow(event, page + 1)}
                 previousDisabled={page === 0}
                 nextDisabled={page === pages - 1}
                 previousRef={previousArrow}
@@ -418,6 +484,7 @@ export function PagedRail({
       ]
         .filter(Boolean)
         .join(' ')}
+      onFocus={keyboardFocus}
     >
       {rowOfCards}
       {pages > 1 && (
@@ -429,7 +496,7 @@ export function PagedRail({
               className={styles.arrow}
               aria-label={previousLabel}
               hidden={page === 0}
-              onClick={() => goTo(page - 1)}
+              onClick={(event) => pressArrow(event, page - 1)}
             >
               {previousIcon ?? <GeneralLeftArrow size={15} aria-hidden="true" />}
             </button>
@@ -439,7 +506,7 @@ export function PagedRail({
               className={`${styles.arrow} ${styles.next}`}
               aria-label={nextLabel}
               hidden={page === pages - 1}
-              onClick={() => goTo(page + 1)}
+              onClick={(event) => pressArrow(event, page + 1)}
             >
               {nextIcon ?? <GeneralRightArrow size={15} aria-hidden="true" />}
             </button>

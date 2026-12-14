@@ -118,6 +118,7 @@ describe('the operations the HUD reads', () => {
   const line = { contract: '0x' + 'ab'.repeat(20), itemId: '7', quantity: 1 }
   const item = { type: SHOP_EVENT, v: 1, operation: 'a', buyer: BUYER, state: 'succeeded', items: [line] }
   const name = { type: SHOP_EVENT, v: 1, operation: 'n', buyer: BUYER, state: 'succeeded', items: [], name: 'Mojito', mode: 'simulation' }
+  const RESTARTED = '0f0e0d0c-0000-4000-8000-000000000002'
 
   it('reads a NAME as its own variant: the NAME, no items, and its mode', () => {
     expect(parseOperationEvent(name)).toEqual({ v: 1, operation: 'n', buyer: BUYER, state: 'succeeded', items: [], name: 'Mojito', mode: 'simulation' })
@@ -125,6 +126,11 @@ describe('the operations the HUD reads', () => {
     expect(parseOperationEvent({ ...name, mode: 'live', next: 'assignName', txHash: '0xabc' })).toMatchObject({ mode: 'live', next: 'assignName', txHash: '0xabc' })
     expect(parseOperationEvent({ ...name, txHash: null })).toMatchObject({ txHash: null })
     expect(parseOperationEvent({ ...item, next: 'backpack' })).toMatchObject({ next: 'backpack' })
+  })
+
+  it('reads the purchase that carries on one the buyer started again from its dialog, as it ends', () => {
+    for (const state of ['cancelled', 'failed']) expect(parseOperationEvent({ ...item, state, restartedAs: RESTARTED })).toMatchObject({ state, restartedAs: RESTARTED })
+    expect(parseOperationEvent({ ...item, state: 'cancelled' })).not.toHaveProperty('restartedAs')
   })
 
   it.each([
@@ -146,7 +152,12 @@ describe('the operations the HUD reads', () => {
     ['items assigned as a NAME', { ...item, next: 'assignName' }],
     ['items sent to the Backpack before they were bought', { ...item, state: 'pending', next: 'backpack' }],
     ['a cart flag that isn’t true', { ...item, cart: false }],
-    ['a transaction that isn’t text', { ...item, txHash: 7 }]
+    ['a transaction that isn’t text', { ...item, txHash: 7 }],
+    ...['reviewing', 'processing', 'pending', 'succeeded'].map((state): [string, Record<string, unknown>] => [`items carried on by another purchase while ${state}`, { ...item, state, restartedAs: RESTARTED }]),
+    ['items carried on by something that isn’t an operation', { ...item, state: 'cancelled', restartedAs: 'not an id' }],
+    ['items carried on by no text', { ...item, state: 'cancelled', restartedAs: 7 }],
+    ['items carried on by themselves', { ...item, operation: RESTARTED, state: 'cancelled', restartedAs: RESTARTED }],
+    ['a NAME carried on by another purchase', { ...name, state: 'cancelled', restartedAs: RESTARTED }]
   ])('refuses %s', (_, message) => {
     expect(parseOperationEvent(message as Record<string, unknown>)).toBeNull()
   })

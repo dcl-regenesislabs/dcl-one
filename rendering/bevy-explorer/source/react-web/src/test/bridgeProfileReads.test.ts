@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   resolveEquippedSet: vi.fn().mockResolvedValue([]),
   resolveEquippedEmotes: vi.fn().mockResolvedValue([]),
   getUserProfile: vi.fn<(address: string) => Promise<unknown>>(),
+  getCompactProfiles: vi.fn<(addresses: string[]) => Promise<unknown[]>>(),
   getOfficialWallets: undefined as (() => Promise<string[]>) | undefined,
   getJson: vi.fn<(url: string) => Promise<unknown>>()
 }))
@@ -23,7 +24,7 @@ vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ ge
 
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ({ engine: {} }))
 const { startBridge } = await import('../../bridge-scene/src/bridge')
-const { registerProfile } = await import('../../bridge-scene/src/domains/profile')
+const { registerProfile, fetchIdentities } = await import('../../bridge-scene/src/domains/profile')
 
 async function read(request: GetUserProfileRequest): Promise<SceneToPage[]> {
   const sent: SceneToPage[] = []
@@ -42,6 +43,20 @@ beforeEach(() => {
   api.getJson.mockReset()
   api.getPlayer.mockReset().mockReturnValue(null)
   api.getOfficialWallets = undefined
+})
+
+describe('bridge list identities', () => {
+  it("keeps the colour chosen for a claimed name, so a list row shows the name as its owner set it", async () => {
+    api.getCompactProfiles.mockResolvedValue([
+      { pointer: '0xaaa', name: 'Chosen', hasClaimedName: true, nameColor: { r: 0.25, g: 0.92, b: 1 }, thumbnailUrl: 'https://cdn.test/face.png' },
+      { pointer: '0xbbb', name: 'Plain', hasClaimedName: true, nameColor: null, thumbnailUrl: '' }
+    ])
+    const identity = await fetchIdentities(['0xAAA', '0xbbb', '0xccc'])
+    expect(identity('0xAAA')).toEqual({ name: 'Chosen', picture: 'https://cdn.test/face.png', hasClaimedName: true, nameColor: { r: 0.25, g: 0.92, b: 1 } })
+    expect(identity('0xbbb')).toEqual({ name: 'Plain', picture: undefined, hasClaimedName: true })
+    // an address with no profile: its own text, and no colour
+    expect(identity('0xccc')).toEqual({ name: '0xccc', picture: undefined, hasClaimedName: false })
+  })
 })
 
 describe('bridge profile reads', () => {

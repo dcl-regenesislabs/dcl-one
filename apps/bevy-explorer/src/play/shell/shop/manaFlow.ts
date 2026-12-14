@@ -15,6 +15,8 @@ import { reviewCart, type ResolvedLine } from '@dcl/one-ui/apps/shop/checkout/pu
 import type { ApprovalRequest, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import { gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { chainLabel } from '@shop/model/chain'
 import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
@@ -577,9 +579,12 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       handOff: (a) => attempt.handOff(a),
       mayApprove: () => attempt.approving()
     }
+    // What the buyer confirmed: the group's lines at the offers shown. Bound innermost, on the wallet itself: the prompt, the
+    // attempt and the guard all see what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: part.group.key, priced: part.priced }]))
     let provider: Eip1193Provider
     try {
-      provider = svc.manaGuard(attempt.observe(host.prompting(op, wallet, quote.kind)), intent)
+      provider = svc.manaGuard(attempt.observe(host.prompting(op, intentProvider(wallet, confirmed, () => current() && attempt.open()), quote.kind)), intent)
     } catch (e) {
       return refused(e instanceof WalletRefusal ? `${e.message} No MANA was spent.` : cannotPayMana(quote))
     }

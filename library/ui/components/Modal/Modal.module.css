@@ -300,6 +300,11 @@
       );
     }
 
+    /* The full-screen dialog receives initial focus. Its controls keep their keyboard rings. */
+    .root[data-mobile-navigation]:focus-visible {
+      outline: none;
+    }
+
     .root[data-mobile-navigation] > .close {
       display: none;
     }

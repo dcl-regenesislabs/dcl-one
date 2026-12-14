@@ -142,10 +142,11 @@ describe('bridge service URLs', () => {
 
     await req({ kind: 'getNotifications' })
     await req({ kind: 'getCommunityDetail', id: 'some/id' })
+    await req({ kind: 'getCommunityMembers', id: 'some/id', page: 1 })
     for (const url of [
       'https://gateway.example.org/notifications/notifications?limit=50&from=0',
       'https://example.org/mounted/events/api/events?community_id=some%2Fid&list=upcoming',
-      'https://custom.example/social/v2/communities/some%2Fid/members?limit=100',
+      'https://custom.example/social/v2/communities/some%2Fid/members?offset=0&limit=20',
       // the photos are read for the community's places only, so this card (none) reads none
       'https://custom.example/social/v1/communities/some%2Fid/places'
     ]) {

@@ -47,7 +47,7 @@ describe('CategoryFilter', () => {
 })
 
 describe('CategoryFilter with a group picked', () => {
-  it('keeps the group open while its header drops it, and lists the rows it is given after the categories', () => {
+  it('starts with the picked group open, drops and closes it when pressed, and lists the rows it is given last', () => {
     const onSub = vi.fn()
     const onCategory = vi.fn()
     render(
@@ -57,11 +57,16 @@ describe('CategoryFilter with a group picked', () => {
     )
     const head = screen.getByRole('button', { name: 'Head' })
     expect(head).toHaveAttribute('aria-pressed', 'true')
+    expect(head).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Accessories' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: 'Wearables' })).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(head)
     expect(onSub).toHaveBeenCalledWith(null)
-    expect(head).toHaveAttribute('aria-expanded', 'true')
+    expect(head).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Accessories' }))
+    expect(onSub).toHaveBeenLastCalledWith('Accessories')
     expect(screen.getByRole('button', { name: 'Accessories' })).toHaveAttribute('aria-expanded', 'true')
+    expect(onCategory).not.toHaveBeenCalled()
     const rows = within(screen.getByTestId('category-filter'))
       .getAllByRole('button')
       .map((row) => row.textContent)
@@ -69,20 +74,112 @@ describe('CategoryFilter with a group picked', () => {
     expect(rows.indexOf('NAMEs')).toBe(rows.length - 2)
   })
 
-  it('drops only the sub-category when the browsed category is pressed with one picked', () => {
+  it('opens the group of a row picked from outside, as a shared link or Back brings it', () => {
+    const view = render(<CategoryFilter category="wearable" subCategory="Hat" onCategory={() => undefined} onSub={() => undefined} />)
+    expect(screen.getByRole('button', { name: 'Accessories' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Head' })).toHaveAttribute('aria-expanded', 'false')
+    view.rerender(<CategoryFilter category="wearable" subCategory="Hair" onCategory={() => undefined} onSub={() => undefined} />)
+    expect(screen.getByRole('button', { name: 'Head' })).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+describe('CategoryFilter as the Shop opens and closes its categories', () => {
+  it('closes the browsed category when pressed, keeping the filter, and opens it again without picking it twice', () => {
     const onSub = vi.fn()
     const onCategory = vi.fn()
-    render(<CategoryFilter category="wearable" subCategory="Hat" onCategory={onCategory} onSub={onSub} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Wearables' }))
-    expect(onSub).toHaveBeenCalledWith(null)
+    const view = render(<CategoryFilter category="wearable" subCategory="Hat" onCategory={onCategory} onSub={onSub} />)
+    const wearables = screen.getByRole('button', { name: 'Wearables' })
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(wearables)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+    // Another filter changing (a rarity picked) leaves it closed: only the category or sub-category reopens it.
+    view.rerender(<CategoryFilter category="wearable" subCategory="Hat" onCategory={onCategory} onSub={onSub} />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(wearables)
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    expect(onSub).not.toHaveBeenCalled()
     expect(onCategory).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Emotes' }))
+  })
+
+  it('opens the category closed by hand again when Back or a link picks another of its rows', () => {
+    const props = { category: 'wearable', onCategory: () => undefined, onSub: () => undefined }
+    const view = render(<CategoryFilter {...props} subCategory="Hat" />)
+    const wearables = screen.getByRole('button', { name: 'Wearables' })
+    fireEvent.click(wearables)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+    view.rerender(<CategoryFilter {...props} subCategory="Upper Body" />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Upper Body' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Upper Body' }).closest('[inert]')).toBeNull()
+    // A row inside Head or Accessories opens its group as well.
+    fireEvent.click(wearables)
+    view.rerender(<CategoryFilter {...props} subCategory="Hair" />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Head' })).toHaveAttribute('aria-expanded', 'true')
+    // Dropping the row leaves a category closed by hand closed.
+    fireEvent.click(wearables)
+    view.rerender(<CategoryFilter {...props} subCategory={null} />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('picks and opens a closed category when pressed, closing the one that was open', () => {
+    const onCategory = vi.fn()
+    render(<CategoryFilter category="wearable" subCategory={null} onCategory={onCategory} onSub={() => undefined} />)
+    const emotes = screen.getByRole('button', { name: 'Emotes' })
+    expect(emotes).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(emotes)
     expect(onCategory).toHaveBeenCalledWith('emote')
+    expect(emotes).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Wearables' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('goes back to the category pressed while Collections are shown, open', () => {
+    const onCategory = vi.fn()
+    render(<CategoryFilter category="wearable" subCategory={null} collections onCollections={() => undefined} onCategory={onCategory} onSub={() => undefined} />)
+    const wearables = screen.getByRole('button', { name: 'Wearables' })
+    fireEvent.click(wearables)
+    expect(onCategory).toHaveBeenCalledWith('wearable')
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+describe('ShopCatalogueFilters Shop All', () => {
+  const filters = (category: string, onCategory: (key: string) => void) => (
+    <ShopCatalogueFilters
+      category={category}
+      subCategory={null}
+      onCategory={onCategory}
+      onSub={() => undefined}
+      priceMin=""
+      priceMax=""
+      onPriceMin={() => undefined}
+      onPriceMax={() => undefined}
+      rarities={[]}
+      onToggleRarity={() => undefined}
+      status="all"
+      onStatus={() => undefined}
+      smart={false}
+      onSmart={() => undefined}
+    />
+  )
+
+  it('has no chevron and nothing to close, and pressed goes back to every category', () => {
+    const onCategory = vi.fn()
+    const view = render(filters('wearable', onCategory))
+    const shopAll = screen.getByTestId('shop-all')
+    expect(shopAll).toHaveAccessibleName('Shop All')
+    expect(shopAll).not.toHaveAttribute('aria-expanded')
+    expect(shopAll).toHaveAttribute('aria-pressed', 'false')
+    expect(shopAll.querySelector('svg')).toBeNull()
+    fireEvent.click(shopAll)
+    expect(onCategory).toHaveBeenCalledWith('all')
+    view.rerender(filters('all', onCategory))
+    expect(screen.getByTestId('shop-all')).toHaveAttribute('aria-pressed', 'true')
   })
 })
 
 describe('ShopBrowseLayout on a phone', () => {
-  it('keeps its filters mounted, groups open, while closing and reopening its sheet', () => {
+  it('keeps its filters mounted, a group opened by hand still open, while closing and reopening its sheet', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 900px)',
       addEventListener() {},
@@ -98,6 +195,8 @@ describe('ShopBrowseLayout on a phone', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
       rerender(layout(true))
       const head = screen.getByRole('button', { name: 'Head' })
+      expect(head).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(head)
       expect(head).toHaveAttribute('aria-expanded', 'true')
       rerender(layout(false))
       expect(screen.queryByRole('dialog')).toBeNull()

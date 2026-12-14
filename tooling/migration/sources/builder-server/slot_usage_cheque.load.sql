@@ -22,4 +22,5 @@ WITH inserted AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING q.id, pg_temp.builder_slot_usage_cheque_fingerprint(q) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
-SELECT 'slot_usage_cheque', id::text, fingerprint FROM inserted;
+SELECT 'slot_usage_cheque', id::text, fingerprint FROM inserted
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;

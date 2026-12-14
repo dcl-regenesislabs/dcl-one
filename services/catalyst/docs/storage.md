@@ -299,7 +299,7 @@ that realm there, and the replica with `BVIMPOSTERS_BAKE_ENABLED` that holds
 the `imposters-bake` lease bakes it, one tile at a time. A miss is therefore
 baked whichever replica saw it, provided that replica has the same
 `BVIMPOSTERS_BAKE_REALM` as the baker and some replica can hold the lease: a
-replica with `FLEET_JOBS_ENABLED=false` never takes it, and logs a warning
+replica with `FLEET_JOBS_ENABLED=false` and no `FLEET_JOBS_STANDBY` never takes it, and logs a warning
 at startup when it is configured to bake. A lease lost or a shutdown while
 the renderer runs kills the renderer and gives the tile back; once the
 renderer has ended, the baker publishes what it wrote and records the bake

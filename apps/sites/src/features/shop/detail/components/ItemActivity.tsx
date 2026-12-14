@@ -1,7 +1,7 @@
 // The item page's activity (Figma pdp-activity): the listings, owners and offers the item page reads, sorted and paged
 // here and drawn by the library's ShopItemActivity. It takes the place of the item page's resale list and owners
 // table, under the same Marketplace gate.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
@@ -18,9 +18,9 @@ import {
   type ShopOwnerSort,
 } from "@dcl/one-ui";
 import { useProfiles } from "@dcl/one-ui/apps/shop/useShopProfiles";
-import type { Bid } from "@catalyst-api/market/Bid";
 import type { UnifiedListing } from "@shop/discovery/api";
 import { tokenRoute } from "@shop/discovery/lib/routes";
+import { decodeTokenId } from "@shop/detail/lib/token-id";
 import { fetchResaleTokenInfos, type ClassicOrder } from "@shop/detail/api";
 import { fetchBidsByAsset, fetchOwners } from "@shop/market/lib/api";
 import { parseManaWei, type ManaWei } from "@shop/model/money";
@@ -36,7 +36,13 @@ export type ActivityTab = ShopActivityTab;
 
 type Listing = { key: string; tokenId: string; seller: string | null; issuedId: string | null; mana: ManaWei | null; expiresAt: number | null };
 
-const byIssue = (a: { issuedId: string | null }, b: { issuedId: string | null }) => Number(a.issuedId ?? Infinity) - Number(b.issuedId ?? Infinity);
+/** By issue number, lowest first; a listing whose number isn't known goes last. */
+const byIssue = (a: { issuedId: string | null }, b: { issuedId: string | null }) => {
+  if (a.issuedId == null || b.issuedId == null) return a.issuedId == null ? (b.issuedId == null ? 0 : 1) : -1;
+  const x = BigInt(a.issuedId);
+  const y = BigInt(b.issuedId);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 /** By MANA price, `down` for the most expensive first; a listing without a figure goes last either way. */
 const byMana = (down: boolean) => (a: { mana: ManaWei | null }, b: { mana: ManaWei | null }) => {
   if (a.mana == null || b.mana == null) return a.mana == null ? (b.mana == null ? 0 : 1) : -1;
@@ -44,24 +50,40 @@ const byMana = (down: boolean) => (a: { mana: ManaWei | null }, b: { mana: ManaW
   return down ? -order : order;
 };
 
-/** The listings, cheapest first by default: the Marketplace's trades and the classic order book's, as one list. */
-export function activityListings(resales: UnifiedListing[], classic: ClassicOrder[], sort: ShopListingSort): Listing[] {
+/**
+ * A copy's issue number read off its token id: on Polygon every collection is a v2 one, whose token id is the item id
+ * over the issue number. Null elsewhere (an Ethereum collection numbers its tokens on its own), or for a token that
+ * isn't a copy of `itemId`.
+ */
+export function issuedIdFromToken(tokenId: string, itemId: string, network: "polygon" | "ethereum"): string | null {
+  if (network !== "polygon") return null;
+  try {
+    const decoded = decodeTokenId(tokenId);
+    return decoded.itemId === itemId ? decoded.issuedId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The listings, cheapest first by default: the Marketplace's trades and the classic order book's, as one list. `issued`
+ * fills in an issue number a feed didn't send (read off the token, or looked up), so sorting by issue number never
+ * orders copies by numbers it doesn't have.
+ */
+export function activityListings(resales: UnifiedListing[], classic: ClassicOrder[], sort: ShopListingSort, issued: (tokenId: string) => string | null = () => null): Listing[] {
   const rows: Listing[] = [
     ...resales
       .filter((r) => !!r.tokenId)
       // The listing's expiry, once the feed sends it (`expiresAt`); until then the column says nothing for these.
-      .map((r) => ({ key: r.tradeId ?? r.tokenId!, tokenId: r.tokenId!, seller: r.seller ?? null, issuedId: r.issuedId ?? null, mana: parseManaWei(r.manaWei ?? null), expiresAt: (r as { expiresAt?: number | null }).expiresAt ?? null })),
-    ...classic.map((o) => ({ key: `classic-${o.tokenId}`, tokenId: o.tokenId, seller: o.seller, issuedId: o.issuedId ?? null, mana: parseManaWei(o.priceWei), expiresAt: o.expiresAt })),
+      .map((r) => ({ key: r.tradeId ?? r.tokenId!, tokenId: r.tokenId!, seller: r.seller ?? null, issuedId: r.issuedId ?? issued(r.tokenId!), mana: parseManaWei(r.manaWei ?? null), expiresAt: (r as { expiresAt?: number | null }).expiresAt ?? null })),
+    ...classic.map((o) => ({ key: `classic-${o.tokenId}`, tokenId: o.tokenId, seller: o.seller, issuedId: o.issuedId ?? issued(o.tokenId), mana: parseManaWei(o.priceWei), expiresAt: o.expiresAt })),
   ];
   if (sort === "issueNumber") return rows.sort(byIssue);
   return rows.sort(byMana(sort === "mostExpensive"));
 }
 
-/** The open offers, highest first by default. */
-export function activityOffers(bids: Bid[], sort: ShopOfferSort): Bid[] {
-  const price = (b: Bid) => parseManaWei(b.price) ?? (0n as ManaWei);
-  return [...bids].sort((a, b) => (sort === "newest" ? b.createdAt - a.createdAt : price(a) < price(b) ? 1 : price(a) > price(b) ? -1 : 0));
-}
+/** The bids reader's order for each Offers sort: the highest price first, or the newest offer first. */
+export const OFFER_SORT_BY: Record<ShopOfferSort, "most_expensive" | "recently_offered"> = { highest: "most_expensive", newest: "recently_offered" };
 
 /** The router's link for the library's activity pieces. */
 export function ActivityLink({ href, ...props }: ShopCardLinkProps) {
@@ -78,11 +100,20 @@ export function expiresText(expiresAt: number | null | undefined, now: number = 
   return ms <= now ? pdpText("activity.expired") : relativeText(ms, now, { counted: true });
 }
 
-function ListingsPanel({ contractAddress, resales, classic, listingsRead, network, viewer }: Omit<ItemActivityProps, "itemId" | "bidHref" | "tab" | "onTab">) {
+function ListingsPanel({ contractAddress, itemId, resales, classic, listingsRead, network, viewer }: Omit<ItemActivityProps, "bidHref" | "tab" | "onTab">) {
   const [sort, setSort] = useState<ShopListingSort>("cheapest");
   const [page, setPage] = useState(0);
   const navigate = useNavigate();
-  const rows = useMemo(() => activityListings(resales, classic, sort), [resales, classic, sort]);
+  const fromToken = (tokenId: string) => issuedIdFromToken(tokenId, itemId, network);
+  // Sorting by issue number needs every listing's number, not only the shown page's: the ones neither the feeds nor
+  // the token id give are looked up first, and the list waits for them.
+  const unnumbered = sort === "issueNumber" ? activityListings(resales, classic, "cheapest", fromToken).filter((r) => !r.issuedId).map((r) => r.tokenId) : [];
+  const lookup = useShopQuery(unnumbered.length ? ["resale-issues", contractAddress, ...unnumbered] : null, (signal) => fetchResaleTokenInfos(contractAddress, unnumbered, shopReads(signal)), { staleMs: 60_000 });
+  const numbers = lookup.data;
+  const rows = useMemo(() => activityListings(resales, classic, sort, (tokenId) => issuedIdFromToken(tokenId, itemId, network) ?? numbers?.[tokenId]?.issuedId ?? null), [resales, classic, sort, numbers, itemId, network]);
+  const numbering = unnumbered.length > 0 && !numbers;
+  // A number the lookup couldn't read: that copy goes last, and the notice says so.
+  const unread = sort === "issueNumber" && !numbering && rows.some((r) => !r.issuedId);
   // A refetch (or a purchase) can leave fewer pages than the one shown: show the last that still has rows.
   const shownPage = Math.min(page, Math.max(0, Math.ceil(rows.length / ACTIVITY_PAGE) - 1));
   const visible = rows.slice(shownPage * ACTIVITY_PAGE, (shownPage + 1) * ACTIVITY_PAGE);
@@ -104,9 +135,9 @@ function ListingsPanel({ contractAddress, resales, classic, listingsRead, networ
   const profiles = useProfiles(shown.map((r) => r.seller));
   return (
     <ShopActivityListings
-      rows={shown}
-      loaded={listingsRead.loaded}
-      failed={listingsRead.failed}
+      rows={numbering ? [] : shown}
+      loaded={listingsRead.loaded && !numbering}
+      failed={listingsRead.failed ?? (unread ? { onRetry: lookup.refetch, message: pdpText("activity.issuesUnread") } : null)}
       sort={sort}
       onSort={(v) => (setSort(v), setPage(0))}
       page={shownPage}
@@ -154,21 +185,28 @@ function OffersPanel({ contractAddress, itemId, tokenId, network, bidHref }: { c
   const navigate = useNavigate();
   // A token page's offers are that copy's, as its Make an offer bids on it; an item page's, the item's.
   const asset = tokenId ? { contractAddress, tokenId } : { contractAddress, itemId };
-  const q = useShopQuery(["activity-offers", contractAddress.toLowerCase(), tokenId ? `token-${tokenId}` : itemId], () => fetchBidsByAsset(shopClient(), asset, { status: "open" }), { staleMs: 60_000 });
-  const all = useMemo(() => activityOffers(q.data?.results ?? [], sort), [q.data, sort]);
-  // A refetch (a bid cancelled) can leave fewer pages than the one shown: show the last that still has rows.
-  const shownPage = Math.min(page, Math.max(0, Math.ceil(all.length / ACTIVITY_PAGE) - 1));
-  const visible = all.slice(shownPage * ACTIVITY_PAGE, (shownPage + 1) * ACTIVITY_PAGE);
+  // One page at a time, sorted and counted by the server: every open offer is reachable, however many there are (a
+  // single read returns 100 at most). Pages are read at different times and the count can change in between (a bid
+  // cancelled), so a page shown again is read again: its cached answer shows meanwhile.
+  const q = useShopQuery(["activity-offers", contractAddress.toLowerCase(), tokenId ? `token-${tokenId}` : itemId, sort, page], () => fetchBidsByAsset(shopClient(), asset, { status: "open", sortBy: OFFER_SORT_BY[sort], first: ACTIVITY_PAGE, skip: page * ACTIVITY_PAGE }), { staleMs: 0 });
+  const total = q.data?.total ?? 0;
+  const lastPage = Math.max(0, Math.ceil(total / ACTIVITY_PAGE) - 1);
+  // A read that counts fewer pages than the one shown: move to the last that still has rows (placeholders meanwhile).
+  const pastEnd = !!q.data && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) setPage(lastPage);
+  }, [pastEnd, lastPage]);
+  const visible = pastEnd ? [] : (q.data?.results ?? []);
   const profiles = useProfiles(visible.map((b) => b.bidder));
   return (
     <ShopActivityOffers
       rows={visible.map((b) => ({ key: b.id, bidder: b.bidder, mana: parseManaWei(b.price), expires: expiresText(b.expiresAt) }))}
-      loaded={!!q.data}
+      loaded={!!q.data && !pastEnd}
       failed={q.error ? { onRetry: q.refetch } : null}
       sort={sort}
       onSort={(v) => (setSort(v), setPage(0))}
-      page={shownPage}
-      total={all.length}
+      page={Math.min(page, lastPage)}
+      total={total}
       onPage={setPage}
       network={network}
       bidHref={bidHref}
@@ -208,7 +246,7 @@ export default function ItemActivity(props: ItemActivityProps) {
   return (
     <ShopItemActivity id="shop-resales" tab={tab} onTab={props.onTab} tabs={trades ? undefined : OWNERS_ONLY}>
       {tab === "listings" ? (
-        <ListingsPanel contractAddress={props.contractAddress} resales={props.resales} classic={props.classic} listingsRead={props.listingsRead} network={props.network} viewer={props.viewer} />
+        <ListingsPanel contractAddress={props.contractAddress} itemId={props.itemId} resales={props.resales} classic={props.classic} listingsRead={props.listingsRead} network={props.network} viewer={props.viewer} />
       ) : tab === "owners" ? (
         <OwnersPanel contractAddress={props.contractAddress} itemId={props.itemId} />
       ) : (

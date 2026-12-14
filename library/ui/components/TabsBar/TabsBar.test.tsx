@@ -144,6 +144,17 @@ describe('TabsBar', () => {
       expect(picked).toEqual(['emotes', 'wearables', 'emotes'])
     })
 
+    it('falls back to the pill look for plain, which the hud does not draw either', () => {
+      render(
+        <TabsBar appearance="hud" variant="plain" label="Sections">
+          <Tabs appearance="hud" label="One" selected />
+        </TabsBar>
+      )
+      const list = screen.getByRole('tablist')
+      expect(list.className).toMatch(/hudPill/)
+      expect(list.className).not.toMatch(/plain/)
+    })
+
     it('falls back to the pill look for a variant the hud does not draw, and to no label attribute without one', () => {
       render(
         <TabsBar appearance="hud" variant="compact" label="">

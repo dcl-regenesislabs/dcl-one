@@ -20,6 +20,8 @@ export {
   type BlogLinkProps,
   BlogNotFound,
   type BlogNotFoundKind,
+  BlogPreviewRefused,
+  type BlogPreviewRefusal,
   type BlogRouting,
   BlogRoutingProvider,
   BlogSearchForm,
@@ -229,7 +231,6 @@ export { default as catchTheVibeRoustanUrl } from './assets/catch_the_vibe/roust
 export { default as catchTheVibeRoustanVideoUrl } from './assets/catch_the_vibe/roustan.mp4'
 export { default as creatorHubBannerUrl } from './assets/creator-hub-banner.png'
 export { default as dclLogoUrl } from './assets/dcl-logo.svg?url'
-export { default as dclNameUrl } from './assets/dcl_name.svg?url'
 export { default as downloadStepsMacosBraveStep1Url } from './assets/download-steps/macos-brave-step1.webp'
 export { default as downloadStepsMacosChromeStep1Url } from './assets/download-steps/macos-chrome-step1.webp'
 export { default as downloadStepsMacosFirefoxStep1Url } from './assets/download-steps/macos-firefox-step1.webp'

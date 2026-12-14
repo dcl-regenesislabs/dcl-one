@@ -7,7 +7,8 @@ describe('Generated PhysicsCombinedForce ProtoBuf', () => {
     const PhysicsCombinedForce = components.PhysicsCombinedForce(newEngine)
 
     testComponentSerialization(PhysicsCombinedForce, {
-      vector: { x: 5.0, y: -2.5, z: 8.3 }
+      vector: { x: 5.0, y: -2.5, z: 8.3 },
+      physicsVector: { x: 0, y: 12.0, z: -1.5 }
     })
   })
 })

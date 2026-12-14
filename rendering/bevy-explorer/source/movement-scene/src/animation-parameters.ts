@@ -320,6 +320,15 @@ export function animationGrounded(grounded: boolean, onSteepSlope: boolean, stuc
   return (grounded && !onSteepSlope) || stuck;
 }
 
+// What the animation reads of the fall: while a landing's stun waits a tick for a push that launches the avatar first
+// (`pending`, vadvance), the vertical speed it read before (`held`), off the ground and stunned, so the hard landing
+// starts a tick late and a bounce off the landing never plays it; otherwise the model's.
+export function heldFall(
+  pending: boolean, held: number, verticalSpeed: number, grounded: boolean, stunned: boolean,
+): { verticalSpeed: number; grounded: boolean; stunned: boolean } {
+  return pending ? { verticalSpeed: held, grounded: false, stunned: true } : { verticalSpeed, grounded, stunned };
+}
+
 // The animation's IsGliding: the glider is open from the start of its opening until it starts closing.
 export function gliderOpen(prop: GlideProp): boolean {
   return prop === GlideProp.OPENING || prop === GlideProp.GLIDING;

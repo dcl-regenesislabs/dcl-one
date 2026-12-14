@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { CurrencyTips } from '../../components/CurrencyTip/CurrencyTip'
 import type { ShopCardLinkProps } from '../../components/ShopCard/ShopCard'
 import type { ManaWei } from '../../../shop/model/money'
 import {
@@ -89,6 +91,36 @@ describe('ShopActivityListings', () => {
     expect(priced[0]).toHaveTextContent('MANA')
   })
 
+  it("should put a figureless price's note on its text under the currency tips, and on the whole price without them", async () => {
+    const note = 'Priced in MANA at checkout'
+    const priced = () =>
+      screen.getByTestId('activity-listing').querySelector('[data-kind="mana-at-checkout"]')!
+    const { unmount } = listings({ rows: [listing({ mana: null })] })
+    expect(priced()).toHaveAttribute('title', note)
+    expect(within(priced() as HTMLElement).getByText('MANA')).not.toHaveAttribute('title')
+    unmount()
+    render(
+      <CurrencyTips>
+        <ShopActivityListings
+          rows={[listing({ mana: null })]}
+          loaded
+          sort="cheapest"
+          onSort={() => undefined}
+          total={1}
+          network="polygon"
+          {...paging}
+          {...routing}
+        />
+      </CurrencyTips>
+    )
+    const mark = priced().querySelector('svg')!
+    for (let node: Element | null = mark; node; node = node.parentElement)
+      expect(node.hasAttribute('title'), node.tagName).toBe(false)
+    expect(within(priced() as HTMLElement).getByText('MANA')).toHaveAttribute('title', note)
+    await userEvent.hover(mark)
+    expect(screen.getAllByRole('tooltip').map((tip) => tip.textContent)).toEqual(['MANA on Polygon'])
+  })
+
   it('should page only past five listings and say which ones show', () => {
     listings({ total: 5 })
     expect(screen.getByText('Showing 1-5 of 5')).toBeInTheDocument()
@@ -113,6 +145,34 @@ describe('ShopActivityListings', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Some listings could not be loaded.')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('should draw placeholder rows and no summary while its reads have not answered, never "Showing 0-0 of 0"', () => {
+    listings({ rows: [], total: 0, loaded: false })
+    expect(screen.getAllByTestId('activity-placeholder')).toHaveLength(5)
+    expect(screen.queryByText(/Showing/)).toBeNull()
+    expect(screen.getByRole('table', { name: 'Listings' })).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('should read as a table: the column titles, and each value as a cell of its row', () => {
+    listings()
+    const table = screen.getByRole('table', { name: 'Listings' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Seller',
+      'Issue number',
+      'Price',
+      'Expires'
+    ])
+    const row = within(table).getAllByRole('row')[1]
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('# 7')
+    expect(table).not.toHaveAttribute('aria-busy')
+  })
+
+  it("should put the caller's notice over the table, not inside it", () => {
+    listings({ failed: { onRetry: () => undefined, message: 'Some issue numbers could not be loaded.' } })
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Some issue numbers could not be loaded.')
+    expect(alert.closest('[role="table"]')).toBeNull()
   })
 
   it('should say a failed read failed, with a retry, instead of saying no copies are on sale', () => {
@@ -165,6 +225,16 @@ describe('ShopActivityOwners', () => {
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
 
+  it('should draw placeholder rows while the owners have not answered, and read as a table once they have', () => {
+    const view = owners({ loaded: false })
+    expect(screen.getAllByTestId('activity-placeholder')).toHaveLength(5)
+    view.unmount()
+    owners({ rows: [{ key: '1000', owner: SELLER, issuedId: '3', href: '/shop/token/0xc0/1000' }], total: 1 })
+    const table = screen.getByRole('table', { name: 'Owners' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Owner', 'Issue number'])
+    expect(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[1]).toHaveTextContent('# 3')
+  })
+
   it("should link each copy from its owner's row", () => {
     owners({ rows: [{ key: '1000', owner: SELLER, issuedId: '3', href: '/shop/token/0xc0/1000' }], total: 1 })
     const row = screen.getByTestId('activity-owner')
@@ -192,6 +262,27 @@ describe('ShopActivityOffers', () => {
     )
     expect(screen.getByText('There are no offers yet')).toBeInTheDocument()
     expect(screen.getByTestId('activity-make-offer')).toHaveAttribute('href', '/shop/item/0xc0/1/bid')
+  })
+
+  it('should draw placeholder rows under the column titles while the offers have not answered', () => {
+    render(
+      <ShopActivityOffers
+        rows={[]}
+        loaded={false}
+        sort="highest"
+        onSort={() => undefined}
+        total={0}
+        network="polygon"
+        bidHref="/shop/item/0xc0/1/bid"
+        {...paging}
+        {...routing}
+      />
+    )
+    const table = screen.getByRole('table', { name: 'Offers' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Bidder', 'Price', 'Expires'])
+    expect(screen.getAllByTestId('activity-placeholder')).toHaveLength(5)
+    expect(screen.queryByText('There are no offers yet')).toBeNull()
+    expect(screen.queryByText(/Showing/)).toBeNull()
   })
 
   it('should say a refresh failed over the offers it already shows, with a retry', () => {

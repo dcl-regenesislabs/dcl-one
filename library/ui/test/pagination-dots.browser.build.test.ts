@@ -63,6 +63,52 @@ describe('when the default dots render', () => {
   })
 })
 
+describe('when Weekly Rituals clips its slides', () => {
+  it('should keep adjacent idle dot targets reachable at their edges', async () => {
+    await browser.evaluate(`(async () => {
+      for (let n = 0; n < 100 && !document.querySelector('#weekly-rituals [data-spacing]'); n++)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      document.querySelector('#weekly-rituals [data-spacing]').scrollIntoView({ block: 'center' })
+    })()`)
+    const hit = await browser.evaluate<{
+      hits: number[][]
+      widths: number[]
+      x: number
+      y: number
+    }>(`(() => {
+      const buttons = Array.from(document.querySelectorAll('#weekly-rituals [data-spacing] > button'))
+      const centres = buttons.map((button) => {
+        const r = button.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      })
+      const hits = centres.map(({ x, y }) =>
+        [-10, 10].flatMap((dx) => [-11, 11].map((dy) =>
+          buttons.indexOf(document.elementFromPoint(x + dx, y + dy)))))
+      const widths = buttons.map((button) => parseFloat(getComputedStyle(button, '::after').width))
+      return { hits, widths, x: centres[1].x + 10, y: centres[1].y + 11 }
+    })()`)
+    expect(hit.widths).toEqual([50, 24, 24])
+    expect(hit.hits).toEqual([
+      [0, 0, 0, 0],
+      [1, 1, 1, 1],
+      [2, 2, 2, 2]
+    ])
+    for (const type of ['mousePressed', 'mouseReleased'] as const)
+      await browser.session.send('Input.dispatchMouseEvent', {
+        type,
+        x: hit.x,
+        y: hit.y,
+        button: 'left',
+        clickCount: 1
+      })
+    expect(
+      await browser.evaluate(
+        `document.querySelector('#weekly-rituals [aria-current="true"]').ariaLabel`
+      )
+    ).toBe('Go to slide 2')
+  })
+})
+
 describe('when the yellow tone renders', () => {
   it('should fill only the current page with the brand yellow', async () => {
     const row = await dots('yellow')

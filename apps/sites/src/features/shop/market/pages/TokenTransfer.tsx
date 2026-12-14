@@ -8,6 +8,7 @@ import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { relayedTransfer } from "@shop/market/access-rule";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
 import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
@@ -52,8 +53,12 @@ export function TransferForm({ token, blocked = null }: { token: TokenRecord; bl
 
   const submit = () => {
     setConfirming(false);
+    const recipient = to.trim().toLowerCase();
     void write.run(collection ? "Confirm in your wallet (no gas needed)…" : "Confirm the transaction in your wallet…", "Transferred.", async (_progress, review) => {
-      const hash = await transferItem({ provider: provider!, review, contractAddress: token.contractAddress, chainId: token.chainId, tokenId: token.tokenId, to, collection });
+      // The wallet signs this transfer and no other: this item, to the address confirmed here.
+      const confirmed = confirmIntent({ kind: "transfer", account: account ?? "", chainId: token.chainId, contract: token.contractAddress, tokenId: BigInt(token.tokenId), to: recipient });
+      const bound = intentProvider(provider!, confirmed, () => review.live());
+      const hash = await transferItem({ provider: bound, review, contractAddress: token.contractAddress, chainId: token.chainId, tokenId: token.tokenId, to, collection });
       patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "gone" });
       await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });
       return hash;

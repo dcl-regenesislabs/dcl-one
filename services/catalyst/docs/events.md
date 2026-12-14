@@ -230,7 +230,8 @@ a crash repeats neither. Delivery, retries and retention are the outbox's
 Keep event jobs stopped on every target process until imported notification
 identity has been checked and repaired. Keep target `catalyst serve` processes
 stopped, or configure every target process with `FLEET_JOBS_ENABLED=false` during
-the cutover; this stands down all fleet jobs, not only event notifications.
+the cutover; this stands down all fleet jobs, not only event notifications, provided
+`FLEET_JOBS_STANDBY` is unset too.
 Disabling Social writes alone does not establish this prerequisite.
 
 The deployment owner must confirm whether the database previously imported

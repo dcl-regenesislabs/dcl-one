@@ -317,15 +317,21 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     if !config.node.job_leases_enabled {
         tracing::info!("JOB_LEASES_ENABLED=false: fleet jobs run unconditionally in this process");
     }
-    if !config.node.fleet_jobs_enabled {
+    if config.node.fleet_jobs_standby {
+        tracing::info!(
+            comms_cleanup_standby = config.node.comms_cleanup_standby,
+            "FLEET_JOBS_STANDBY=true: this API replica contends for every fleet job lease and runs the jobs it holds"
+        );
+    } else if !config.node.fleet_jobs_enabled {
         tracing::info!(
             comms_cleanup_standby = config.node.comms_cleanup_standby,
             "general fleet jobs stand down on this API replica"
         );
     }
-    let jobs = crate::settings::jobs_from_config(&config, &pool)?.with_standby_jobs(
-        comms::gatekeeper::standby_cleanup_jobs(config.node.comms_cleanup_standby),
-    );
+    let jobs = crate::settings::jobs_from_config(&config, &pool, config.node.runs_fleet_jobs())?
+        .with_standby_jobs(comms::gatekeeper::standby_cleanup_jobs(
+            config.node.comms_cleanup_standby,
+        ));
     let jobs = Arc::new(jobs);
     ops::admin::fleet_jobs::spawn(&jobs, pool.clone());
     content::operator_control::spawn_cache_refresh(&jobs, content.clone());
@@ -1193,7 +1199,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // One process holds every connector socket: the primary mounts /ws, /ws/v4
     // and the routes that read them, and runs the island subscriber that mints
     // for them; an API replica keeps the feed job (/core-status, /about).
-    let primary = config.node.fleet_jobs_enabled;
+    let primary = config.node.connector_primary();
     if primary {
         tracing::info!(
             "FLEET_JOBS_ENABLED=true: this process serves /ws, /ws/v4, the socket-reading connector routes and /cast-presenter-service and runs the island subscriber; run exactly one such process per node"
@@ -1607,8 +1613,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
                     .await
                     .context("connecting the sync pool to DATABASE_URL")?
                 } else {
-                    // FLEET_JOBS_ENABLED=false: the sync job stands down here, so
-                    // it gets no pool of its own.
+                    // The sync job stands down on a plain API replica, so it gets
+                    // no pool of its own.
                     pool.clone()
                 },
                 storage.clone(),

@@ -454,6 +454,8 @@
     letter-spacing: 0.04em;
     border-radius: var(--dcl-radius-full);
     text-transform: uppercase;
+    /* A link draws as the button does. */
+    text-decoration: none;
     white-space: nowrap;
     color: var(--dcl-neutrals-snow);
     transition:
@@ -510,6 +512,14 @@
     font-size: var(--dcl-font-size-button-xl);
     font-weight: 600;
     letter-spacing: 0;
+  }
+  /* the square beside a card's action (a card's link out): the same height, one glyph */
+  :where(.hud)[data-size='cardIcon'] {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: var(--dcl-radius-md);
   }
   :where(.hud)[data-size='cardSm'] {
     width: 100%;

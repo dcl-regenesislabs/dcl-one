@@ -18,7 +18,7 @@ enabled; you rarely need to run it by hand.
 | `--realm <url>` | Realm to serve. Required. |
 | `--position <x,y>` | Parcel to load. Defaults to `0,0`. |
 | `--production` | Production mode; disables preview-only behaviour. |
-| `--tick-hz <n>` | Scene tick rate. Defaults to 30. |
+| `--tick-hz <n>` | Scene tick rate. Defaults to 60. |
 | `--pulse-realm <key>` | Pulse realm to announce verbatim — the key sdk-commands mints for a local preview. Standalone only; an orchestrated engine takes one per scene on `add-scene`. |
 | `--pulse-server <host:port>` | Pulse server to join. Defaults to the production server; a zone deployment passes the zone one. |
 | `--base-domain <domain>` | Deployment domain the backend hosts (comms gatekeeper, worlds, ...) are composed from. Defaults to `decentraland.org`; a zone deployment passes `decentraland.zone`. |

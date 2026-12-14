@@ -563,7 +563,8 @@ pub async fn refresh(pool: &PgPool) -> anyhow::Result<Refreshed> {
 }
 
 /// How often the refresh job runs: as often as the legs drain whose copies
-/// it consumes. A pass with nothing owed reads a few rows and records itself.
+/// it consumes. A pass with nothing owed reads a few rows, and records
+/// itself at most every `trade_listing::HEARTBEAT_EVERY`.
 const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The longest wait between failed refresh passes: the job runner waits
@@ -751,12 +752,16 @@ pub(crate) async fn refresh_at(
     } else if stamp.1.is_some_and(|s| newest > s) && cursor.1.is_some_and(|f| newest <= f) {
         "land"
     } else {
-        // Nothing owed: this version's state stays, and records the pass.
+        // Nothing owed: this version's state stays, and records the pass at
+        // most every [`trade_listing::HEARTBEAT_EVERY`]; a fresher record
+        // matches no row, and a pass that consumed nothing writes nothing.
         sqlx::query(
             "UPDATE shop.land_listing_state SET refreshed_at = timezone('UTC', clock_timestamp()) \
-             WHERE network = 'ethereum' AND version = $1",
+             WHERE network = 'ethereum' AND version = $1 \
+               AND refreshed_at < timezone('UTC', clock_timestamp()) - make_interval(secs => $2)",
         )
         .bind(VERSION)
+        .bind(super::trade_listing::HEARTBEAT_EVERY.as_secs_f64())
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -362,6 +362,14 @@
 .creationsTitle {
   margin-bottom: 26px;
 }
+/* Room under the last row for a hovered card's panel, so the end of the list does not clip it. */
+.creationsCard {
+  padding-bottom: 115px;
+}
+/* The same room where Equipped Items ends the Overview: with the card's 30px and the scroller's 37px, 115px. */
+.equippedCard:last-child {
+  margin-bottom: 48px;
+}
 /* --- Badges tab: the category pills, then a heading over each category's cards --- */
 /* The tab's one card reaches the end of the panel, however few badges it holds. */
 .cardGrow {

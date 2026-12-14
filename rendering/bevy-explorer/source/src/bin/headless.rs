@@ -114,7 +114,7 @@ struct Args {
     #[arg(
         long,
         value_name = "hz",
-        default_value_t = 30,
+        default_value_t = 60,
         value_parser = clap::value_parser!(u32).range(1..), help_heading = HEADLESS
     )]
     tick_hz: u32,

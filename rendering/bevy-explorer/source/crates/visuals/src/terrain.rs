@@ -11,6 +11,7 @@ use bevy::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         MaterialPlugin,
     },
+    platform::collections::HashSet,
     prelude::*,
     render::{
         extract_resource::{ExtractResource, ExtractResourcePlugin},
@@ -40,7 +41,7 @@ use common::{
 use dcl_component::SceneEntityId;
 use ipfs::{ipfs_path::IpfsPath, EntityDefinition};
 use scene_runner::{
-    initialize_scene::ScenePointers,
+    initialize_scene::{PointerResult, ScenePointers},
     update_world::mesh_collider::{ColliderId, GlobalGroundCollider, SceneColliderData},
     vec3_to_parcel,
 };
@@ -85,7 +86,7 @@ impl Plugin for TerrainPlugin {
         app.init_resource::<TerrainTextureWrites>()
             .add_plugins(ExtractResourcePlugin::<TerrainTextureWrites>::default())
             .add_plugins(MaterialPlugin::<TerrainFlatMaterial>::default())
-            .add_systems(Startup, (setup, spawn_ground.in_set(SetupSets::Main)))
+            .add_systems(Startup, (setup, add_ground_assets.in_set(SetupSets::Main)))
             .add_systems(
                 PostUpdate,
                 (
@@ -95,6 +96,7 @@ impl Plugin for TerrainPlugin {
                         .before(PostUpdateSets::ColliderUpdate),
                     update_ground_params.after(TerrainSet),
                     update_collider.in_set(PostUpdateSets::ColliderUpdate),
+                    show_ground.after(TerrainSet).before(follow_player),
                     follow_player.before(TransformSystem::TransformPropagate),
                 ),
             );
@@ -520,16 +522,31 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, surface: Res
     ));
 }
 
-/// unity-explorer skips the landscape for a single-scene realm whose scene opts out. None until
-/// that scene's definition has loaded.
-fn terrain_enabled(realm: &CurrentRealm, definitions: &Assets<EntityDefinition>) -> Option<bool> {
-    let Some([urn]) = realm.config.scenes_urn.as_deref() else {
-        return Some(true);
-    };
-    let Some(hash) = IpfsPath::new_from_urn::<EntityDefinition>(&urn.replace('?', "?=&"))
-        .ok()
-        .and_then(|path| path.context_free_hash().ok().flatten())
-    else {
+/// A realm of one scene has no landscape when that scene sets `landscapeTerrain: false`. The
+/// realm's scenes are the ones its `about` lists and the ones on the parcels it lists. None until
+/// those parcels have resolved and that scene's definition has loaded.
+fn terrain_enabled(
+    realm: &CurrentRealm,
+    pointers: &ScenePointers,
+    definitions: &Assets<EntityDefinition>,
+) -> Option<bool> {
+    let mut scenes = HashSet::new();
+    for urn in realm.config.scenes_urn.iter().flatten() {
+        let Some(hash) = IpfsPath::new_from_urn::<EntityDefinition>(&urn.replace('?', "?=&"))
+            .ok()
+            .and_then(|path| path.context_free_hash().ok().flatten())
+        else {
+            return Some(true);
+        };
+        scenes.insert(hash);
+    }
+    for parcel in realm.config.local_parcels() {
+        if let PointerResult::Exists { hash, .. } = pointers.get(parcel)? {
+            scenes.insert(hash.clone());
+        }
+    }
+    let mut scenes = scenes.into_iter();
+    let (Some(hash), None) = (scenes.next(), scenes.next()) else {
         return Some(true);
     };
     let (_, definition) = definitions
@@ -573,13 +590,14 @@ fn sync(
     }
     let realm_changed = realm.as_ref().is_some_and(|realm| realm.is_changed());
     if realm_changed {
+        // the pointers may still be the previous realm's: the realm lifecycle resets them in the
+        // frame the realm changes, before or after this system
         *enabled = None;
-    }
-    if enabled.is_none()
-        && (realm_changed || definitions.as_ref().is_some_and(|defs| defs.is_changed()))
+    } else if enabled.is_none()
+        && (pointers.is_changed() || definitions.as_ref().is_some_and(|defs| defs.is_changed()))
     {
         if let (Some(realm), Some(definitions)) = (realm, definitions) {
-            *enabled = terrain_enabled(&realm, &definitions);
+            *enabled = terrain_enabled(&realm, &pointers, &definitions);
         }
     }
     // only take the pointers mutably when there is work, so scene-layout change detection on
@@ -985,8 +1003,7 @@ pub(crate) fn ground_aabb() -> Aabb {
     )
 }
 
-fn spawn_ground(
-    mut commands: Commands,
+fn add_ground_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<TerrainFlatMaterial>>,
     textures: Res<LandscapeTextures>,
@@ -1006,17 +1023,31 @@ fn spawn_ground(
             extension: TerrainExtension::new(&textures),
         },
     );
-    commands.spawn((
-        Name::new("Ground"),
-        // follows the player's parcel, see `follow_player`
-        Transform::from_translation(Vec3::new(0., GROUND_Y, 0.)),
-        Visibility::Inherited,
-        ground_aabb(),
-        Ground,
-        Mesh3d(GROUND_MESH.clone()),
-        MeshMaterial3d(GROUND_MATERIAL_FLAT_COLOR),
-        GROUND_RENDERLAYER.clone(),
-    ));
+}
+
+/// The ground exists while the landscape is shown.
+fn show_ground(
+    mut commands: Commands,
+    surface: Res<TerrainSurface>,
+    ground: Query<Entity, With<Ground>>,
+) {
+    if !surface.enabled {
+        for entity in &ground {
+            commands.entity(entity).despawn();
+        }
+    } else if ground.is_empty() {
+        commands.spawn((
+            Name::new("Ground"),
+            // follows the player's parcel, see `follow_player`
+            Transform::from_translation(Vec3::new(0., GROUND_Y, 0.)),
+            Visibility::Inherited,
+            ground_aabb(),
+            Ground,
+            Mesh3d(GROUND_MESH.clone()),
+            MeshMaterial3d(GROUND_MATERIAL_FLAT_COLOR),
+            GROUND_RENDERLAYER.clone(),
+        ));
+    }
 }
 
 fn follow_player(

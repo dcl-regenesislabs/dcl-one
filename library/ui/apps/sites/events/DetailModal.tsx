@@ -16,7 +16,7 @@ import {
   CardActionLink
 } from '../../../components/CardActionButton/CardActionButton'
 import { EventCardHost } from '../../../components/EventCard/EventCard'
-import { Modal } from '../../../components/Modal/Modal'
+import { Modal, type ModalProps } from '../../../components/Modal/Modal'
 import { hostOf } from './cards'
 import type { EventCardCreator, EventCardTime, JumpIn, RemindControl } from './types'
 import { useEventsCopy } from './locale'
@@ -43,6 +43,7 @@ type EventDetailModalProps = {
   mobileNavigation?: boolean
   actions?: ReactNode
   feedback?: ReactNode
+  desktopDetailClose?: ModalProps['desktopDetailClose']
   onClose: () => void
 }
 
@@ -55,6 +56,7 @@ type PlaceDetailModalProps = {
   users?: number
   jumpIn?: JumpIn
   shareUrl: string
+  desktopDetailClose?: ModalProps['desktopDetailClose']
   onClose: () => void
 }
 
@@ -212,6 +214,7 @@ function EventDetailModal(props: EventDetailModalProps) {
       closeLabel={text('Close')}
       mobileBackLabel={props.mobileNavigation ? text('Back to Events') : undefined}
       className={props.mobileNavigation ? styles.page : undefined}
+      desktopDetailClose={props.desktopDetailClose}
       onClose={props.onClose}
       image={
         <Hero
@@ -306,6 +309,7 @@ function PlaceDetailModal(props: PlaceDetailModalProps) {
       closeLabel={text('Close')}
       mobileBackLabel={text('Back to Events')}
       className={styles.page}
+      desktopDetailClose={props.desktopDetailClose}
       onClose={props.onClose}
       image={
         <Hero title={props.title} image={props.image}>

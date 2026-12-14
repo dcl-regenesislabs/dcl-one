@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { Bid } from "@catalyst-api/market/Bid";
 import type { UnifiedListing } from "@shop/discovery/api";
 import type { ClassicOrder } from "@shop/detail/api";
-import { activityListings, activityOffers, expiresText } from "./ItemActivity";
+import { encodeTokenId } from "@shop/detail/lib/token-id";
+import { activityListings, expiresText, issuedIdFromToken } from "./ItemActivity";
 import { relativeText } from "../../land/format";
 
 const MANA = 10n ** 18n;
 const resale = (tokenId: string, mana: bigint | null, issuedId: string): UnifiedListing =>
   ({ tradeId: `t-${tokenId}`, tokenId, issuedId, seller: "0x1", manaWei: mana == null ? null : String(mana * MANA) }) as unknown as UnifiedListing;
 const classic = (tokenId: string, mana: bigint, issuedId: string, expiresAt: number): ClassicOrder => ({ tokenId, issuedId, seller: "0x2", contractAddress: "0xc", priceWei: String(mana * MANA), expiresAt });
-const bid = (id: string, mana: bigint, createdAt: number): Bid => ({ id, bidder: "0x3", price: String(mana * MANA), createdAt, expiresAt: createdAt + 1 }) as unknown as Bid;
 
 describe("when the activity lists an item's listings", () => {
   const resales = [resale("1", 20n, "7"), resale("2", 5n, "3"), resale("3", null, "1")];
@@ -36,15 +35,23 @@ describe("when the activity lists an item's listings", () => {
   });
 });
 
-describe("when the activity lists an item's offers", () => {
-  const bids = [bid("a", 3n, 100), bid("b", 9n, 50), bid("c", 5n, 200)];
+describe("when a listing's issue number isn't in the feeds", () => {
+  const unnumbered = (tokenId: string, mana: bigint) => ({ ...resale(tokenId, mana, "0"), issuedId: null }) as unknown as UnifiedListing;
 
-  it("should put the highest offer first by default", () => {
-    expect(activityOffers(bids, "highest").map((b) => b.id)).toEqual(["b", "c", "a"]);
+  it("should read it off a Polygon token's id, only for a copy of the item shown", () => {
+    expect(issuedIdFromToken(encodeTokenId(7n, 42n), "7", "polygon")).toBe("42");
+    expect(issuedIdFromToken(encodeTokenId(8n, 42n), "7", "polygon")).toBeNull();
+    expect(issuedIdFromToken("not a token", "7", "polygon")).toBeNull();
   });
 
-  it("should put the newest offer first when asked", () => {
-    expect(activityOffers(bids, "newest").map((b) => b.id)).toEqual(["c", "a", "b"]);
+  it("should not read it off an Ethereum token's id, which doesn't carry it", () => {
+    expect(issuedIdFromToken(encodeTokenId(7n, 42n), "7", "ethereum")).toBeNull();
+  });
+
+  it("should sort by the numbers filled in, past what a float holds, with a number still unknown last", () => {
+    const issued: Record<string, string> = { a: "9007199254740993", b: "9007199254740992" };
+    const rows = activityListings([unnumbered("a", 1n), unnumbered("c", 2n), unnumbered("b", 3n)], [], "issueNumber", (id) => issued[id] ?? null);
+    expect(rows.map((l) => l.tokenId)).toEqual(["b", "a", "c"]);
   });
 });
 

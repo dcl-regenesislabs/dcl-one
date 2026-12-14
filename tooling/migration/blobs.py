@@ -31,6 +31,7 @@ import stat
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -241,6 +242,10 @@ class ReadError(Exception):
     """Reading one object failed part-way (timeout, truncated stream); worth a retry."""
 
 
+class TooLarge(Exception):
+    """An object over the size its source reads at most; reported as a failed read, not retried."""
+
+
 def shard(name):
     return hashlib.sha1(name.encode()).hexdigest()[:4]
 
@@ -351,6 +356,85 @@ class S3Source:
         return f's3://{self.bucket}/{self.prefix}'
 
 
+# The largest file the node keeps (`builder.uploaded_contents.size`), and a fixed User-Agent:
+# some CDNs refuse Python's default one.
+MAX_ITEM_FILE_BYTES = 250_000_000
+USER_AGENT = 'dcl-migration'
+
+
+class _HttpBody:
+    """A response body read through `copy_one`: inflated when gzip-encoded, at most `cap` bytes,
+    and a read failure (not a hash mismatch) when the connection drops before its Content-Length."""
+
+    def __init__(self, response, cap):
+        self.response, self.cap, self.size = response, cap, 0
+        headers = getattr(response, 'headers', None) or {}
+        encoding = (headers.get('Content-Encoding') or '').lower()
+        self.body = gzip.GzipFile(fileobj=response) if 'gzip' in encoding else response
+
+    def read(self, n=-1):
+        chunk = self.body.read(n)
+        if not chunk:
+            left = getattr(self.response, 'length', None)
+            if isinstance(left, int) and left > 0:
+                raise ReadError(f'body cut short: {left} of its Content-Length bytes missing')
+        self.size += len(chunk)
+        if self.size > self.cap:
+            raise TooLarge(f'over {self.cap:,} bytes, the largest file the node keeps')
+        return chunk
+
+    def close(self):
+        self.response.close()
+
+
+class HttpSource:
+    """Objects served publicly and unsigned at `<base>/<key>`, such as an S3 website endpoint of
+    the bucket's prefix; no credentials. Answers as `S3Source` does: 404 is absent, 403 is absent
+    only once a probed key read (a public bucket without listing answers 403 for a missing key)."""
+
+    def __init__(self, base, opener=None, cap=MAX_ITEM_FILE_BYTES):
+        parsed = urllib.parse.urlsplit(base)
+        if '@' in parsed.netloc:
+            # Not echoed: it would name the credentials.
+            raise ValueError('the base URL carries a user or password; pass a public URL without credentials')
+        if parsed.query or parsed.fragment:
+            # Not echoed: a query may carry a token.
+            raise ValueError('the base URL carries a query or fragment; pass the URL that ends at the prefix')
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+            raise ValueError(f'{base!r} is not an http(s) base URL')
+        self.base = base.rstrip('/')
+        self.opener = opener or urllib.request.urlopen
+        self.cap = cap
+        self.readable = False
+
+    def open(self, key):
+        url = f'{self.base}/{urllib.parse.quote(key, safe="")}'
+        request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity'})
+        try:
+            response = self.opener(request, timeout=HTTP_TIMEOUT)
+        except urllib.error.HTTPError as e:
+            e.close()
+            if e.code in (404, 410):
+                raise Missing('absent upstream') from e
+            if e.code == 403:
+                if not self.readable:
+                    raise Denied(f'{url}: HTTP 403') from e
+                raise Missing('access denied (absent upstream, or not served publicly)') from e
+            if e.code == 429 or e.code >= 500:
+                raise ReadError(f'HTTP {e.code}') from e
+            raise SourceError(f'{url}: HTTP {e.code}') from e
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+            raise ReadError(f'{type(e).__name__}: {e}') from e
+        length = getattr(response, 'length', None)
+        if isinstance(length, int) and length > self.cap:
+            response.close()
+            raise TooLarge(f'{length:,} bytes: over {self.cap:,} bytes, the largest file the node keeps')
+        return _HttpBody(response, self.cap)
+
+    def describe(self):
+        return self.base + '/'
+
+
 # ── the node's store ────────────────────────────────────────────────────────
 
 class Store:
@@ -445,7 +529,7 @@ def _read_into(source, store, key):
     """One attempt: streams `key` into a staging file; returns (staged path, hasher)."""
     try:
         stream = source.open(key)
-    except (Missing, SourceError, ReadError):
+    except (Missing, SourceError, ReadError, TooLarge):
         raise
     except Exception as e:
         raise ReadError(f'{type(e).__name__}: {e}') from e
@@ -456,6 +540,8 @@ def _read_into(source, store, key):
             while True:
                 try:
                     chunk = stream.read(READ_SIZE)
+                except (ReadError, TooLarge):
+                    raise
                 except Exception as e:
                     raise ReadError(f'{type(e).__name__}: {e}') from e
                 if not chunk:
@@ -486,6 +572,8 @@ def copy_one(source, store, key, *, filename=False):
             break
         except Missing as e:
             return Outcome(key, 'missing', reason=str(e))
+        except TooLarge as e:
+            return Outcome(key, 'failed', reason=str(e))
         except ReadError as e:
             if attempt + 1 == READ_ATTEMPTS:
                 return Outcome(key, 'failed', reason=f'read failed {READ_ATTEMPTS} times: {e}')
@@ -529,6 +617,9 @@ def probe(source, keys, n=PROBE_KEYS, reference=(), n_reference=PROBE_REFERENCE_
             stream = source.open(key)
         except (Missing, Denied, ReadError) as e:
             result.unreadable[key] = str(e)
+            continue
+        except TooLarge:
+            result.readable += 1  # it answered
             continue
         stream.close()
         result.readable += 1

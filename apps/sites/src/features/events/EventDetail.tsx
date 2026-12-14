@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 
-import { EventDetailModal, useEventsCopy, type JumpIn, type RemindControl } from "@dcl/one-ui";
+import { EventDetailModal, useEventsCopy, type JumpIn, type ModalProps, type RemindControl } from "@dcl/one-ui";
 
 import { track } from "@/core/lib/telemetry/track";
 import type { StoryId } from "@/core/lib/telemetry/story-id";
@@ -61,6 +61,7 @@ export function EventDetail({
   reminder,
   profiles,
   mobileNavigation,
+  desktopDetailClose,
   onClose,
 }: {
   profiles: CreatorProfiles;
@@ -72,6 +73,7 @@ export function EventDetail({
   jumpIn: (target: Target) => JumpIn;
   reminder?: Reminder;
   mobileNavigation?: boolean;
+  desktopDetailClose?: ModalProps["desktopDetailClose"];
   onClose: () => void;
 }) {
   const { locale, text } = useEventsCopy();
@@ -116,6 +118,7 @@ export function EventDetail({
       remind={reminder ? remindControl(reminder) : undefined}
       calendarHref={calendarHref(event, share, undefined, locale)}
       shareUrl={share}
+      desktopDetailClose={desktopDetailClose}
       onClose={onClose}
     />
   );

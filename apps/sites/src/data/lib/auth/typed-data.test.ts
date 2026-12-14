@@ -53,7 +53,7 @@ const META_TX = {
     ],
   },
   primaryType: "MetaTransaction",
-  message: { nonce: "0", from: "0x1", functionSignature: "0x00" },
+  message: { nonce: "0", from: "0x1111111111111111111111111111111111111111", functionSignature: "0x00" },
 };
 
 beforeEach(() => {
@@ -114,10 +114,20 @@ describe("the wallet for gifts in the web Explorer", () => {
     message: { nonce: "0", from: sender, functionSignature: transfer },
   };
   const request = { method: "eth_signTypedData_v4", params: [sender, JSON.stringify(typed)] };
-  function signGift() {
-    const provider = playShopWallet().provider(sender)!;
+  // The in-app wallet signs a transfer only through the gift the player confirmed (the guard binds it), never on a
+  // plain request.
+  function signGift(provider = playShopWallet().provider(sender)!) {
     return guardedGiftProvider(provider, { from: sender, to: recipient, tokenId: 1n, chainId: 137, collection, current: () => true }).request(request);
   }
+
+  it("refuses a gift's transfer asked of the in-app wallet directly", async () => {
+    recordSignIn(sender, "managed");
+    setThirdwebSession({ token: "sample-email-session", address: sender });
+    const proxy = vi.fn(async () => new Response(JSON.stringify({ signature: "0x1234" })));
+    vi.stubGlobal("fetch", proxy);
+    await expect(playShopWallet().provider(sender)?.request(request)).rejects.toMatchObject({ code: 4100 });
+    expect(proxy).not.toHaveBeenCalled();
+  });
 
   it("passes a confirmed gift from an email login to its Thirdweb session", async () => {
     recordSignIn(sender, "managed");
@@ -149,7 +159,7 @@ describe("the wallet for gifts in the web Explorer", () => {
     markMagicSession();
     magic.isLoggedIn.mockResolvedValue(live);
     magic.request.mockResolvedValue([account]);
-    await expect(playShopWallet().provider(sender)?.request(request)).rejects.toMatchObject({ code: 4100 });
+    await expect(signGift()).rejects.toMatchObject({ code: 4100 });
     expect(magic.request).not.toHaveBeenCalledWith(request);
     expect(window.ethereum?.request).not.toHaveBeenCalled();
   });
@@ -162,7 +172,7 @@ describe("the wallet for gifts in the web Explorer", () => {
       localStorage.clear();
       return [sender];
     });
-    await expect(playShopWallet().provider(sender)?.request(request)).rejects.toMatchObject({ code: 4100 });
+    await expect(signGift()).rejects.toMatchObject({ code: 4100 });
     expect(magic.request).toHaveBeenCalledOnce();
     expect(window.ethereum?.request).not.toHaveBeenCalled();
   });
@@ -173,7 +183,7 @@ describe("the wallet for gifts in the web Explorer", () => {
     setThirdwebSession({ token: "example", address: sender });
     const emailWallet = playShopWallet().provider(sender)!;
     setThirdwebSession(null);
-    await expect(emailWallet.request(request)).rejects.toMatchObject({ code: 4100 });
+    await expect(signGift(emailWallet)).rejects.toMatchObject({ code: 4100 });
     expect(window.ethereum?.request).not.toHaveBeenCalled();
   });
 });

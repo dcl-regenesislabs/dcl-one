@@ -4,16 +4,15 @@
 import { useEffect, useId, useState } from "react";
 import { useHref, useLinkClickHandler } from "react-router";
 
-import { Button, ShopBuyGuideDialog, ShopOfferStock, ShopSaleTimer, Tooltip } from "@dcl/one-ui";
+import { Button, CurrencyTips, ShopBuyGuideDialog, ShopOfferStock, ShopSaleTimer, Tooltip } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
-import { useCreditsManaSplit } from "@dcl/one-ui/apps/shop/flags";
 import { pdpText } from "@shop/detail/lib/copy";
 import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, formatMana, type ManaWei, type UsdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Eligibility, PaymentMethod, Reason, Session } from "@shop/model/settlement";
 import { optionStateText, outageText } from "@shop/payment/copy";
-import { presentPayment, type MixedPayment, type OptionState, type PaymentOptionView } from "@shop/payment/present";
+import { presentPayment, type OptionState, type PaymentOptionView } from "@shop/payment/present";
 import { SHOP_BASE } from "@shop/route-aliases";
 import ManaGuidance, { type GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { CreditsAmount, ManaAmount } from "../../discovery/components/PriceTag";
@@ -72,7 +71,7 @@ export type PaymentPanelProps = {
   setupUrl?: string;
   revalidation?: GuidanceRevalidation | null;
   onRetry(): void;
-  onBuy(method: PaymentMethod, offer: PurchaseOffer, mixed?: MixedPayment): void;
+  onBuy(method: PaymentMethod, offer: PurchaseOffer): void;
   onAddToCart(method: PaymentMethod | null): void;
   /**
    * Buy now opens the purchase over the page (upstream's BuyModal, signed in): the panel then shows the price, the stock
@@ -133,8 +132,8 @@ export default function PaymentPanel(props: PaymentPanelProps) {
   }, [ctas]);
   const cardClosed = props.cardPurchases === "paused" ? props.cardPurchases : null;
   const groupName = useId();
-  const split = useCreditsManaSplit();
-  const presentation = offer ? presentPayment(offer, session, { creditsBalance: props.creditsBalance, manaBalance: props.manaBalance, split }) : null;
+  // No split here: Credits and MANA together is Buy now's (BuyModal), so the page prices each method whole.
+  const presentation = offer ? presentPayment(offer, session, { creditsBalance: props.creditsBalance, manaBalance: props.manaBalance }) : null;
   const quoteFailed = !offer && (status === "routeMissing" || status === "failed");
   const deferToSignIn = quoteFailed && session.kind === "signedOut" && !!wallet.onSignIn;
   const outage = quoteFailed && !deferToSignIn;
@@ -151,7 +150,6 @@ export default function PaymentPanel(props: PaymentPanelProps) {
   const network = chainId === 1 || chainId === 11_155_111 ? "ethereum" : "polygon";
 
   const [selected, setSelected] = useState<PaymentMethod | null>(primary);
-  const [useMixed, setUseMixed] = useState(false);
   useEffect(() => {
     setSelected((current) => (current && rows.some((r) => r.method === current) ? current : primary));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -188,12 +186,10 @@ export default function PaymentPanel(props: PaymentPanelProps) {
   }
 
   const current = rows.find((r) => r.method === selected) ?? rows[0]!;
-  const mixed = current.method === "mana" ? (rows.find((r) => r.method === "mana")?.view?.mixed ?? null) : null;
-  const splitting = !!mixed && useMixed;
   const manaQuote = presentation?.options.find((o) => o.method === "mana")?.quote;
   const requiredMana = manaQuote?.method === "mana" ? manaQuote.amount : (listing?.mana ?? null);
   const ready = !!offer && current.state.kind === "ready" && !(current.method === "mana" && wallet.accountMismatch);
-  const buyLabel = current.method === "credits" ? t("itemDetail.buyWithCredits") : splitting ? t("itemDetail.buyWithMixed") : t("itemDetail.buyWithMana");
+  const buyLabel = current.method === "credits" ? t("itemDetail.buyWithCredits") : t("itemDetail.buyWithMana");
 
   const stock = props.stock ?? null;
   const inDialog = !!props.onBuyNow;
@@ -236,7 +232,7 @@ export default function PaymentPanel(props: PaymentPanelProps) {
         </Button>
       );
     return (
-      <Button variant="primary" size="lg" className={className} onClick={() => offer && props.onBuy(current.method, offer, splitting ? mixed! : undefined)} disabled={!ready} data-testid={id("buy")}>
+      <Button variant="primary" size="lg" className={className} onClick={() => offer && props.onBuy(current.method, offer)} disabled={!ready} data-testid={id("buy")}>
         {buyLabel}
       </Button>
     );
@@ -255,10 +251,13 @@ export default function PaymentPanel(props: PaymentPanelProps) {
             <span className="shop-pay__caption">{resale ? pdpText("itemDetail.resalePrice") : t("itemDetail.price")}</span>
             <div className="shop-pay__price" data-testid="item-price">
               {current.method === "mana" ? (
-                // Which MANA, on hover and on focus, as the site's top bar names its balances.
+                // Which MANA, on hover and on focus, as the site's top bar names its balances. That tip is the price's own,
+                // so its mark draws none of its own.
                 <Tooltip label={`MANA on ${chainLabel(chainId)}`} side="right" keepInViewport>
                   <span className="shop-pay__manaprice" tabIndex={0} data-testid="price-network" data-network={network}>
-                    <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+                    <CurrencyTips on={false}>
+                      <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+                    </CurrencyTips>
                   </span>
                 </Tooltip>
               ) : (
@@ -316,14 +315,6 @@ export default function PaymentPanel(props: PaymentPanelProps) {
 
       {inDialog ? null : (
         <>
-          {current.method === "mana" && mixed ? (
-            <label className="shop-pay__mixed" data-testid="mixed-payment">
-              <input type="checkbox" checked={useMixed} onChange={(e) => setUseMixed(e.target.checked)} data-testid="pay-mixed" />
-              {t("itemDetail.mixedOption", { credits: t("assetCard.credits", { count: mixed.credits }), mana: formatMana(mixed.manaWei, { group: true }) })}
-            </label>
-          ) : null}
-
-
           {outage ? (
             <div className="shop-pay__outage" role="status" data-testid="payment-outage">
               <p>{status === "routeMissing" ? t("itemDetail.quoteRouteMissing") : t("itemDetail.quoteFailed")}</p>

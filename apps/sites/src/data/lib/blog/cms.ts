@@ -49,10 +49,10 @@ const SEARCH_MAX = 200;
 const CATEGORY_REFRESH_MS = 60_000;
 
 /**
- * Category slugs the static routes `/blog/search` and `/blog/author/*` shadow: a CMS category with
+ * Category slugs the static routes `/blog/search`, `/blog/preview` and `/blog/author/*` shadow: a CMS category with
  * one of these slugs could never be reached, so it is left out of the categories (and logged once).
  */
-export const RESERVED_CATEGORY_SLUGS: ReadonlySet<string> = new Set(["search", "author"]);
+export const RESERVED_CATEGORY_SLUGS: ReadonlySet<string> = new Set(["search", "author", "preview"]);
 const reservedLogged = new Set<string>();
 
 function withoutReserved(categories: BlogCmsCategory[]): BlogCmsCategory[] {

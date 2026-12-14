@@ -444,7 +444,7 @@ export function DateRangeDropdown(picker: (RangeProps | SingleDayProps) & { trig
   return (
     <div ref={root} className={styles.dropdown} data-theme={picker.theme ?? 'dark'} onBlur={(event) => {
       // The focus leaving the dropdown (Tab past its last control) dismisses it as an outside press does.
-      if (open && event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget)) setOpen(false)
+      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
     }} onKeyDown={(event) => {
       if (open && event.key === 'Escape') {
         event.preventDefault()

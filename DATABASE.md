@@ -9410,7 +9410,10 @@ provider. The state holds the event's provider metadata, linked contracts,
 approval, root, resolver, managers and slot counts. A consumption event also
 holds its message hash, quantity, signer and curator. Block time and position
 identify when the receipt was recorded. Exact decimal strings preserve the
-contract's 256-bit counts.
+contract's 256-bit counts. Postgres stores no NUL character in text or
+`jsonb`, so the walk drops NULs from metadata and resolver strings and skips
+an event whose provider id holds one: stripped, such an id would overwrite
+the provider it imitates, and a refused row would stop the walk.
 
 The registry has a small provider catalogue and far more reads than writes.
 The primary key supports rewind by block and the provider version index

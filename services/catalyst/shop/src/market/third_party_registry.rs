@@ -88,6 +88,8 @@ const TOPICS: [B256; 7] = [
 ];
 
 fn refresh_metadata(provider: &mut Provider, raw: String, resolver: String) {
+    // Postgres stores no NUL in text or jsonb; a refused row would stop the walk for good.
+    let (raw, resolver) = (raw.replace('\0', ""), resolver.replace('\0', ""));
     provider.resolver =
         (resolver.starts_with("https://") || resolver.starts_with("http://")).then_some(resolver);
     provider.raw_metadata = raw;
@@ -306,7 +308,11 @@ fn decode(contract: &str, log: &RpcLog) -> anyhow::Result<Event> {
     })
 }
 
+/// An id holding a NUL is skipped rather than stripped: stripped, it would overwrite the provider it imitates.
 fn valid_id(id: &str) -> bool {
+    if id.contains('\0') {
+        return false;
+    }
     let parts = id.split(':').collect::<Vec<_>>();
     matches!(
         parts.as_slice(),
@@ -749,6 +755,39 @@ mod tests {
         assert!(decode(POLYGON.contract, &log).is_err());
         log.address = format!("{MANAGER:#x}");
         assert!(decode(POLYGON.contract, &log).is_err());
+    }
+
+    #[test]
+    fn a_nul_byte_never_reaches_a_stored_provider() {
+        assert!(valid_id(ID));
+        assert!(!valid_id(&format!("{ID}\0")));
+        let mut provider = Provider {
+            id: ID.into(),
+            approved: true,
+            root: None,
+            resolver: None,
+            raw_metadata: String::new(),
+            metadata: None,
+            managers: BTreeSet::new(),
+            programmatic: false,
+            max_items: "0".into(),
+            consumed_slots: "0".into(),
+        };
+        refresh_metadata(
+            &mut provider,
+            "tp:1:Name\0:Description".into(),
+            "https://example.org/\0resolve".into(),
+        );
+        assert_eq!(provider.raw_metadata, "tp:1:Name:Description");
+        assert_eq!(
+            provider.resolver.as_deref(),
+            Some("https://example.org/resolve")
+        );
+        assert!(
+            !serde_json::to_string(&provider)
+                .unwrap()
+                .contains("\\u0000")
+        );
     }
 
     /// Each Polygon chain walks the registry its subgraph config names

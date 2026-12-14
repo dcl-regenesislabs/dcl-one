@@ -5,8 +5,11 @@ use tokio::time::Instant;
 
 #[derive(PartialEq)]
 pub enum Phase {
+    /// Waiting for a lease request or the next pass.
     Idle,
+    /// A lease request is in flight.
     Requesting,
+    /// A solo pass, shared walk or close is in flight.
     Running,
 }
 
@@ -27,6 +30,7 @@ pub struct Slot<A, C, B> {
     pub line: String,
     /// The last request returned without a lease.
     pub stood_by: bool,
+    /// Last known durable position used to find compatible companions.
     pub checkpoint: Option<C>,
     /// A job that reached its target can join a group before its due time.
     pub invitable: bool,
@@ -82,8 +86,11 @@ impl<A, C, B> Slot<A, C, B> {
     }
 
     pub fn begin_attempt(&mut self, fresh: impl FnOnce() -> B) -> B {
-        if let Next::Fallback(budget) = std::mem::replace(&mut self.next, Next::Solo) {
-            self.next = Next::SpendingRemainder;
+        if matches!(self.next, Next::Fallback(_)) {
+            let Next::Fallback(budget) = std::mem::replace(&mut self.next, Next::SpendingRemainder)
+            else {
+                unreachable!()
+            };
             return budget;
         }
         fresh()
@@ -99,7 +106,7 @@ impl<A, C, B> Slot<A, C, B> {
 
     pub fn regroup(&mut self, checkpoint: Option<C>, solo: bool, now: Instant) {
         self.checkpoint = checkpoint;
-        if solo {
+        if solo && matches!(self.next, Next::Shareable) {
             self.next = Next::Solo;
         }
         self.invitable = false;
@@ -125,14 +132,18 @@ mod tests {
         slot.checkpoint = Some(1);
         slot.invitable = true;
         slot.fall_back(0, now);
+        slot.regroup(Some(1), true, now);
         assert!(!slot.invitable);
         assert!(!slot.can_join(&1, now, |_| true));
         assert_eq!(slot.begin_attempt(|| panic!("unexpected refill")), 0);
+        slot.regroup(Some(1), true, now);
         slot.after_alone(false);
         assert!(!slot.can_join(&1, now, |_| true));
         assert_eq!(slot.begin_attempt(|| 10), 10);
         slot.after_alone(false);
         assert!(slot.can_join(&1, now, |_| true));
+        assert_eq!(slot.begin_attempt(|| 10), 10);
+        assert!(!slot.must_walk_alone());
     }
 
     #[test]

@@ -8,6 +8,13 @@ use bevy_kira_audio::AudioSource;
 use futures_channel::oneshot;
 use kira::Frame;
 
+/// No outcome yet means the asset is still loading or the page is copying it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum UploadOutcome {
+    Ready(f64),
+    Failed,
+}
+
 /// Only the page plays these sounds. Release the engine's stereo samples after
 /// the page has its own buffer, unless the asset was replaced in the meantime.
 pub(crate) struct PendingUpload {
@@ -36,19 +43,27 @@ impl PendingUpload {
         &mut self,
         id: AssetId<AudioSource>,
         assets: &mut Assets<AudioSource>,
-        ready: &mut bevy::platform::collections::HashMap<AssetId<AudioSource>, f64>,
+        outcomes: &mut bevy::platform::collections::HashMap<AssetId<AudioSource>, UploadOutcome>,
     ) -> bool {
-        match self.uploaded.try_recv() {
+        let uploaded = match self.uploaded.try_recv() {
             Ok(None) => return true,
-            Err(_) => return false,
-            Ok(Some(())) => {}
+            Err(_) => false,
+            Ok(Some(())) => true,
+        };
+        // A stale failure must not silence a replacement, just as a stale
+        // success must not release its samples.
+        let Some(asset) = assets.get_mut_bypass_change_detection(id) else {
+            return false;
+        };
+        if !self.frames.ptr_eq(&Arc::downgrade(&asset.sound.frames)) {
+            return false;
         }
-        // Emitting Modified here would enqueue another upload of the same sound.
-        if let Some(asset) = assets.get_mut_bypass_change_detection(id) {
-            if self.frames.ptr_eq(&Arc::downgrade(&asset.sound.frames)) {
-                asset.sound.frames = Default::default();
-                ready.insert(id, self.duration);
-            }
+        if uploaded {
+            // Emitting Modified would enqueue another upload of the same sound.
+            asset.sound.frames = Default::default();
+            outcomes.insert(id, UploadOutcome::Ready(self.duration));
+        } else {
+            outcomes.insert(id, UploadOutcome::Failed);
         }
         false
     }
@@ -102,15 +117,15 @@ mod tests {
         let mut assets = Assets::default();
         let handle = assets.add(clip());
         let id = handle.id();
-        let mut ready = Default::default();
+        let mut outcomes = Default::default();
         let (mut upload, tx) = PendingUpload::new(assets.get(id).unwrap());
-        assert!(upload.waiting(id, &mut assets, &mut ready));
+        assert!(upload.waiting(id, &mut assets, &mut outcomes));
         assert_eq!(assets.get(id).unwrap().sound.frames.len(), 48);
-        assert!(ready.is_empty());
+        assert!(outcomes.is_empty());
         tx.send(()).unwrap();
-        assert!(!upload.waiting(id, &mut assets, &mut ready));
+        assert!(!upload.waiting(id, &mut assets, &mut outcomes));
         assert!(assets.get(id).unwrap().sound.frames.is_empty());
-        assert_eq!(ready[&id], 0.001);
+        assert_eq!(outcomes[&id], UploadOutcome::Ready(0.001));
     }
 
     #[test]
@@ -118,22 +133,28 @@ mod tests {
         let mut assets = Assets::default();
         let handle = assets.add(clip());
         let id = handle.id();
-        let mut ready = Default::default();
+        let mut outcomes = Default::default();
         let (mut failed, tx) = PendingUpload::new(assets.get(id).unwrap());
         drop(tx);
-        assert!(!failed.waiting(id, &mut assets, &mut ready));
+        assert!(!failed.waiting(id, &mut assets, &mut outcomes));
         assert_eq!(assets.get(id).unwrap().sound.frames.len(), 48);
+        assert_eq!(outcomes.remove(&id), Some(UploadOutcome::Failed));
+        let (mut cancelled, tx) = PendingUpload::new(assets.get(id).unwrap());
+        assets.insert(id, clip());
+        drop(tx);
+        assert!(!cancelled.waiting(id, &mut assets, &mut outcomes));
+        assert!(outcomes.is_empty());
         let (mut stale, tx) = PendingUpload::new(assets.get(id).unwrap());
         assets.insert(id, clip());
         tx.send(()).unwrap();
-        assert!(!stale.waiting(id, &mut assets, &mut ready));
+        assert!(!stale.waiting(id, &mut assets, &mut outcomes));
         assert_eq!(assets.get(id).unwrap().sound.frames.len(), 48);
-        assert!(ready.is_empty());
+        assert!(outcomes.is_empty());
         let (mut removed, tx) = PendingUpload::new(assets.get(id).unwrap());
         assets.remove(id);
         tx.send(()).unwrap();
-        assert!(!removed.waiting(id, &mut assets, &mut ready));
-        assert!(ready.is_empty());
+        assert!(!removed.waiting(id, &mut assets, &mut outcomes));
+        assert!(outcomes.is_empty());
     }
 
     fn sound(index: u32) -> AssetId<AudioSource> {

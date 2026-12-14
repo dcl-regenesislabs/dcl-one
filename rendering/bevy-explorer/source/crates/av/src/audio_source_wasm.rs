@@ -7,7 +7,7 @@ use ipfs::IpfsAssetServer;
 use scene_runner::{ContainingScene, SceneEntity};
 
 use crate::{
-    audio_buffer_changes::{buffer_changes, BufferChange, PendingUpload},
+    audio_buffer_changes::{buffer_changes, BufferChange, PendingUpload, UploadOutcome},
     audio_host_wasm::{send, AudioCommand, InstanceId},
 };
 
@@ -37,8 +37,8 @@ impl Plugin for AudioSourcePluginImpl {
 /// The engine's view of the page's audio graphs ([`crate::audio_host_wasm`]).
 #[derive(Resource, Default)]
 pub struct WebAudio {
-    /// Sounds the page has been given, with their durations.
-    buffers: HashMap<AssetId<bevy_kira_audio::AudioSource>, f64>,
+    /// Keep failed uploads terminal until a new load or removal for this asset.
+    buffers: HashMap<AssetId<bevy_kira_audio::AudioSource>, UploadOutcome>,
     pending: HashMap<AssetId<bevy_kira_audio::AudioSource>, PendingUpload>,
     graphs: HashMap<Entity, (AssetId<bevy_kira_audio::AudioSource>, AudioGraph)>,
     next_instance: InstanceId,
@@ -57,6 +57,11 @@ impl WebAudio {
                         continue;
                     };
                     if asset.sound.frames.is_empty() {
+                        // A change notification can also follow a successful release.
+                        self.buffers.entry(id).or_insert_with(|| {
+                            warn!("audio {id:?}: empty clip");
+                            UploadOutcome::Failed
+                        });
                         continue;
                     }
                     let frames = asset
@@ -92,11 +97,11 @@ impl WebAudio {
     fn start(
         &mut self,
         id: AssetId<bevy_kira_audio::AudioSource>,
+        duration: f64,
         offset: Option<f32>,
         volume: f32,
         panning: f32,
-    ) -> Option<AudioGraph> {
-        let duration = *self.buffers.get(&id)?;
+    ) -> AudioGraph {
         let instance = self.next_instance;
         self.next_instance += 1;
         let gains = channel_gains(volume, panning);
@@ -107,11 +112,11 @@ impl WebAudio {
             left: gains.left,
             right: gains.right,
         });
-        Some(AudioGraph {
+        AudioGraph {
             instance,
             elapsed_time: 0.0,
             duration,
-        })
+        }
     }
 }
 
@@ -224,14 +229,20 @@ fn manage_audio_sources(
                 existing
             }
             None => {
-                commands.entity(ent).try_insert(Playing);
-
-                let Some(new_instance) =
-                    audio.start(emitter.handle.id(), emitter.seek_time, volume, panning)
-                else {
-                    commands.entity(ent).try_insert(RetryEmitter);
-                    continue;
+                let id = emitter.handle.id();
+                let duration = match audio.buffers.get(&id) {
+                    Some(UploadOutcome::Ready(duration)) => *duration,
+                    Some(UploadOutcome::Failed) => {
+                        commands.entity(ent).try_remove::<Playing>();
+                        continue;
+                    }
+                    None => {
+                        commands.entity(ent).try_insert(RetryEmitter);
+                        continue;
+                    }
                 };
+                commands.entity(ent).try_insert(Playing);
+                let new_instance = audio.start(id, duration, emitter.seek_time, volume, panning);
 
                 &mut audio
                     .graphs

@@ -187,6 +187,50 @@ async fn removing_multiple_txt() {
     };
 }
 
+/// Removing multiple png files should return a single UpdateScene
+#[tokio::test]
+async fn removing_multiple_png() {
+    tokio::select! {
+        _ = runner(
+            &["assets/a.png", "assets/b.png", "assets/c.png"],
+            &[
+                FileModifications::Remove("assets/a.png"),
+                FileModifications::Remove("assets/b.png"),
+                FileModifications::Remove("assets/c.png")
+            ],
+            &[
+                Expectiation::UpdateScene
+            ]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Removing multiple glb files should return a single UpdateModel
+#[tokio::test]
+async fn removing_multiple_glb() {
+    tokio::select! {
+        _ = runner(
+            &["assets/a.glb", "assets/b.glb", "assets/c.glb"],
+            &[
+                FileModifications::Remove("assets/a.glb"),
+                FileModifications::Remove("assets/b.glb"),
+                FileModifications::Remove("assets/c.glb")
+            ],
+            &[
+                Expectiation::UpdateModel("assets/a.glb", UpdateModelType::UmtRemove),
+                Expectiation::UpdateModel("assets/b.glb", UpdateModelType::UmtRemove),
+                Expectiation::UpdateModel("assets/c.glb", UpdateModelType::UmtRemove)
+            ]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
 /// Removing multiple files of varied extensions (glb not included)
 /// should return a single UpdateScene
 #[tokio::test]

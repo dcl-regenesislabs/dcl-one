@@ -43,8 +43,17 @@ export function readProvider(): ChainReader {
 
 /** What `owner` lets `auth`'s spender move of its token now (an allowance's `auth`). */
 export async function readAllowance(auth: ShopAuthorization, owner: string, reader: ChainReader = readProvider()): Promise<bigint> {
-  const data = encodeFunctionData({ abi: ERC20_ABI, functionName: "allowance", args: [owner as Hex, auth.spenderAddress as Hex] });
-  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, data) });
+  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, allowanceData(auth, owner)) });
+}
+
+/** `readAllowance` as of block `block` (the reader's `callAt`): a reader that can't pin a call fails the read. */
+export async function readAllowanceAt(auth: ShopAuthorization, owner: string, reader: ChainReader, block: bigint, signal?: AbortSignal): Promise<bigint> {
+  if (!reader.callAt) throw new Error("This reader can't read as of a block");
+  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.callAt(auth.chainId, auth.contractAddress, allowanceData(auth, owner), block, signal) });
+}
+
+function allowanceData(auth: ShopAuthorization, owner: string): Hex {
+  return encodeFunctionData({ abi: ERC20_ABI, functionName: "allowance", args: [owner as Hex, auth.spenderAddress as Hex] });
 }
 
 export async function getAuthorizationStatus(auth: ShopAuthorization, owner: string, requiredWei?: bigint, reader: ChainReader = readProvider()): Promise<boolean> {

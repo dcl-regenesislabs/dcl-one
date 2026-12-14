@@ -198,6 +198,11 @@ export function createFakeChain(opts: { rate?: bigint; decimals?: number } = {})
       const status = receipts.get(txHash.toLowerCase());
       return status ? { transactionHash: txHash as Hex, status, blockNumber: 1n } : null;
     },
+    // One block, as every receipt: a call pinned to it answers the chain as it is.
+    blockNumber: async () => 1n,
+    callAt(chainId, to, data) {
+      return this.call(chainId, to, data);
+    },
     balance: async () => 10n ** 18n,
     code: async () => "0x",
     transaction: async (_chainId, txHash) => transactions.get(txHash.toLowerCase()) ?? null,

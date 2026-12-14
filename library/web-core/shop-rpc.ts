@@ -38,6 +38,16 @@ export type ChainReader<Chain extends number = number> = {
    */
   minedTransactionCount?(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
   /**
+   * The newest block number the answering node has (`eth_blockNumber`). Optional: a reader without it proves no read is as
+   * recent as a given block.
+   */
+  blockNumber?(chainId: Chain, signal?: AbortSignal): Promise<bigint>;
+  /**
+   * `call` as of block `block` (`eth_call` pinned to that number, never "latest"): a node that doesn't have it yet fails the
+   * read rather than answering older state. Optional, as `blockNumber`.
+   */
+  callAt?(chainId: Chain, to: string, data: Hex, block: bigint, signal?: AbortSignal): Promise<Hex>;
+  /**
    * The chain's finalized block time (unix seconds): what proves a credit can't be spent any more (the CreditsManager
    * refuses one once `block.timestamp >= expiresAt`). Optional: a reader without it proves no expiry, and a split held on
    * one stays held.
@@ -94,6 +104,12 @@ export function createRpcReader<Chain extends number>({ url, fetchImpl: transpor
 
   return {
     call: (chainId, to, data, signal) => rpc<Hex>(chainId, "eth_call", [{ to, data }, "latest"], signal),
+    callAt: (chainId, to, data, block, signal) => rpc<Hex>(chainId, "eth_call", [{ to, data }, `0x${block.toString(16)}`], signal),
+    async blockNumber(chainId, signal) {
+      const block = quantity(await rpc<unknown>(chainId, "eth_blockNumber", [], signal));
+      if (block === null) throw new RpcError("RPC eth_blockNumber answered no block number");
+      return block;
+    },
     async receipt(chainId, txHash, signal) {
       const raw = await rpc<{ transactionHash?: unknown; status?: unknown; blockNumber?: unknown } | null>(chainId, "eth_getTransactionReceipt", [txHash], signal);
       if (!raw) return null;

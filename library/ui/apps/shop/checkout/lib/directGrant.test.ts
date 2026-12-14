@@ -4,7 +4,7 @@
 // sale has spent since).
 
 import { reviewAttempt } from "@shop/model/review";
-import { decodeFunctionData, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionResult, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ERC20_ABI } from "@shop/checkout/chain/abi";
@@ -50,7 +50,10 @@ type Sender = { from: string; nonce: bigint; chainId: number | null };
  * shows it (`shows`, its sender and nonce) until `forget`; `mined` is the account's mined count. `hashes`: what the wallet
  * answers in place of the hash. `sender`: what a nonce read answers in place of the chain (undefined lets the chain
  * answer). `wait: "real"` waits for receipts in real time (200 ms, every 20 ms). `locks` is the browser's Web Locks, shared
- * by every grant of this setup unless another is given.
+ * by every grant of this setup unless another is given. Receipts are in block `state.block`, and none is shown for a
+ * hash in `state.hidden`; the node answering reads says its newest block is `state.head()` (that block unless set). While
+ * `state.stale` is set, an allowance read at "latest" answers that (a node behind the receipt). One pinned to a block
+ * answers `state.at(block)` when set, else the chain as it is. `pins: false` leaves the reader without either.
  */
 function setup(
   opts: {
@@ -65,14 +68,23 @@ function setup(
     hashes?: (hash: Hex) => unknown;
     sender?: (hash: string, call: number) => Promise<Sender | null> | undefined;
     wait?: "real";
+    pins?: false;
   } = {},
 ) {
   const chain = createFakeChain();
   const relay = createFakeRelay({ chain, chainId: CHAIN.ETHEREUM });
   const shown = new Map<string, Sender>();
-  const state = { mined: 0n, shows: true };
-  /** The hashes each receipt and nonce read asked about, in order. */
-  const reads = { receipts: [] as string[], senders: [] as string[] };
+  const state = {
+    mined: 0n,
+    shows: true,
+    block: 1n,
+    hidden: new Set<string>(),
+    head: null as (() => bigint) | null,
+    stale: null as bigint | null,
+    at: null as ((block: bigint) => bigint) | null,
+  };
+  /** The hashes each receipt and nonce read asked about, in order; the blocks each pinned read asked for. */
+  const reads = { receipts: [] as string[], senders: [] as string[], pinned: [] as bigint[] };
   let n = 0;
   const wallet = createFakeWallet({
     chainId: CHAIN.ETHEREUM,
@@ -93,12 +105,22 @@ function setup(
   const fakeReader: ChainReader = {
     call: (chainId, to, data, signal) => {
       if (opts.unreadable?.()) return Promise.reject(new Error("the RPC is down"));
+      if (state.stale !== null && data.startsWith("0xdd62ed3e")) return Promise.resolve(encodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", result: state.stale }));
       return chain.call(chainId, to, data, signal);
     },
-    receipt: (chainId, hash, signal) => {
+    callAt: (chainId, to, data, block, signal) => {
+      reads.pinned.push(block);
+      if (opts.unreadable?.()) return Promise.reject(new Error("the RPC is down"));
+      if (state.at && data.startsWith("0xdd62ed3e")) return Promise.resolve(encodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", result: state.at(block) }));
+      return chain.call(chainId, to, data, signal);
+    },
+    blockNumber: async () => (state.head ? state.head() : state.block),
+    receipt: async (chainId, hash, signal) => {
       reads.receipts.push(hash);
-      if (opts.receiptsUnreadable?.()) return Promise.reject(new Error("the RPC is down"));
-      return chain.receipt(chainId, hash, signal);
+      if (opts.receiptsUnreadable?.()) throw new Error("the RPC is down");
+      if (state.hidden.has(hash.toLowerCase())) return null;
+      const receipt = await chain.receipt(chainId, hash, signal);
+      return receipt && { ...receipt, blockNumber: state.block };
     },
     balance: (chainId, address, signal) => chain.balance(chainId, address, signal),
     code: (chainId, address, signal) => chain.code(chainId, address, signal),
@@ -111,6 +133,11 @@ function setup(
       return state.mined;
     },
   };
+  // A host's reader that can't read as of a block (`pins: false`).
+  if (opts.pins === false) {
+    delete fakeReader.blockNumber;
+    delete fakeReader.callAt;
+  }
   const reader = opts.rpc ? overRpc(fakeReader, opts.rpc) : fakeReader;
   const locks = opts.locks === undefined ? createFakeLocks() : opts.locks;
   let clock = 0;
@@ -184,8 +211,11 @@ async function nodeAnswer(chain: ChainReader, chainId: typeof CHAIN.ETHEREUM, me
   switch (method) {
     case "eth_call": {
       const { to, data } = first as { to: Hex; data: Hex };
-      return chain.call(chainId, to, data);
+      const block = params[1];
+      return block === "latest" ? chain.call(chainId, to, data) : chain.callAt!(chainId, to, data, BigInt(block as string));
     }
+    case "eth_blockNumber":
+      return hex(await chain.blockNumber!(chainId));
     case "eth_getTransactionReceipt": {
       const r = await chain.receipt(chainId, first as Hex);
       return r && { transactionHash: r.transactionHash, status: r.status === "success" ? "0x1" : "0x0", blockNumber: hex(r.blockNumber) };
@@ -523,6 +553,21 @@ describe("a sent one replaced in the wallet", () => {
     s.chain.allowances.set(ALLOWANCE, 0n);
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
+  });
+
+  it("reads the allowance again once its nonce releases it: a speed-up that mined meanwhile is used as it is", async () => {
+    let onCount = () => {};
+    const s = setup({ mines: false, countUnreadable: () => (onCount(), false) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    s.forget();
+    // It mines while the next attempt reads the count, after that attempt read the allowance short.
+    onCount = () => {
+      s.state.mined = 1n;
+      s.chain.allowances.set(ALLOWANCE, CAP);
+    };
+    await s.grant();
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(record()).toBe(null);
   });
 
   it("keeps the nonce the chain shows later, and releases by it once the chain forgot the transaction", async () => {
@@ -957,5 +1002,117 @@ describe("a send the page's own guard refuses before the wallet gets it", () => 
     expect(record()).toBe(null);
     await s.grant();
     expect(amounts(s)).toEqual([0n, CAP]);
+  });
+});
+
+describe("the allowance read once a held approval's receipt settles it", () => {
+  const SHORT = 1n;
+  const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
+
+  /**
+   * A short allowance cleared, then the cap approved, both mined, the cap's receipt not yet shown: held with its hash. The
+   * next try finds that receipt in block 10.
+   */
+  async function heldAfterMinedCap(s: ReturnType<typeof setup>) {
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    s.state.hidden.add(HASH(2));
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: true, leg: "cap" });
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+    s.state.hidden.clear();
+    s.state.block = 10n;
+  }
+
+  it.each([
+    ["the short one it replaced", SHORT],
+    ["zero", 0n],
+  ])("takes no read from a node behind the receipt answering %s: the cap that mined is used, nothing is sent or undone", async (_name, stale) => {
+    const s = setup();
+    await heldAfterMinedCap(s);
+    s.state.stale = stale;
+    s.state.at = (block) => (block >= 10n ? CAP : stale);
+    const heads = [9n, 9n, 10n];
+    s.state.head = () => heads.shift() ?? 10n;
+    // A prompt asked for now would be turned down.
+    s.wallet.next = "reject";
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+    expect(s.reads.pinned).toEqual([10n]);
+    expect(record()).toBe(null);
+  });
+
+  it("sends nothing while no node is as recent as the receipt, keeps the record, and gives up after five reads; a later try decides", async () => {
+    const s = setup();
+    await heldAfterMinedCap(s);
+    s.state.stale = 0n;
+    let heads = 0;
+    s.state.head = () => {
+      heads++;
+      return 9n;
+    };
+    const before = s.now();
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(heads).toBe(5);
+    expect(s.now() - before).toBe(4_000);
+    expect(s.reads.pinned).toEqual([]);
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap", hash: HASH(2) });
+    // After a reload, with a node that caught up.
+    s.state.head = null;
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(record()).toBe(null);
+  });
+
+  it("reads it as of the node's newest block, not the receipt's: one a later sale left short is cleared, then the cap approved", async () => {
+    const s = setup();
+    await heldAfterMinedCap(s);
+    // A sale in block 12 spent the price, leaving what a USD-pegged price didn't need.
+    s.chain.allowances.set(ALLOWANCE, CAP - PRICE);
+    s.state.head = () => 12n;
+    s.state.at = (block) => (block >= 12n ? CAP - PRICE : CAP);
+    await s.grant();
+    expect(s.reads.pinned).toEqual([12n]);
+    expect(amounts(s)).toEqual([0n, CAP, 0n, CAP]);
+  });
+
+  it("reads the node's newest block only as a quantity, and pins the call to it in hex", async () => {
+    const calls: unknown[][] = [];
+    const s = setup({
+      rpc: (method, params) => {
+        if (method === "eth_call" && params[1] !== "latest") calls.push(params);
+        return undefined;
+      },
+    });
+    await heldAfterMinedCap(s);
+    s.state.stale = SHORT;
+    await s.grant();
+    expect(calls.map((params) => params[1])).toEqual(["0xa"]);
+    expect(record()).toBe(null);
+  });
+
+  it("holds it, with nothing sent, when the reader can't read as of a block", async () => {
+    const s = setup({ pins: false });
+    await heldAfterMinedCap(s);
+    s.state.stale = SHORT;
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2) });
+  });
+
+  it.each([
+    ["true", true],
+    ["empty", ""],
+    ["bare", "0x"],
+    ["a number", 10],
+  ])("takes no newest block the node answers %s: nothing is read at it, nothing sent, and the record stays", async (_name, answer) => {
+    const s = setup({ rpc: (method) => (method === "eth_blockNumber" ? answer : undefined) });
+    await heldAfterMinedCap(s);
+    s.state.stale = SHORT;
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(s.reads.pinned).toEqual([]);
+    expect(amounts(s)).toEqual([0n, CAP]);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2) });
   });
 });

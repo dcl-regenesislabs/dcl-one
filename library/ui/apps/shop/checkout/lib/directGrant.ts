@@ -17,6 +17,7 @@ import {
   encodeAuthorizationCall,
   GrantNotRecordedError,
   readAllowance,
+  readAllowanceAt,
   readProvider,
   underGrantLock,
   type AuthorizationContext,
@@ -25,7 +26,7 @@ import {
 
 /**
  * Off the relay's chain an allowance that can't be read is never taken for enough (it may be short): nothing is asked for
- * or sent.
+ * or sent. Nor is one no read showed as recent as a held approval's receipt.
  */
 export class AllowanceUnreadError extends Error {
   constructor() {
@@ -139,6 +140,10 @@ export const DIRECT_GRANT_HOLD_MS = 20 * 60_000;
 export type NonceLookup = { everyMs: number; forMs: number; readMs: number };
 
 const NONCE_LOOKUP: NonceLookup = { everyMs: 1_000, forMs: 30_000, readMs: 5_000 };
+
+/** How many times, and how far apart, the allowance is read for one no older than a settled approval's receipt. */
+const FRESH_READS = 5;
+const FRESH_GAP_MS = 1_000;
 
 /**
  * A direct approval handed to the wallet, and which one (`leg`): `hash` once the wallet answered with one, and `nonce`, the
@@ -269,14 +274,41 @@ function watchNonce(key: string, held: { attempt: string; hash: string }, auth: 
 /**
  * Whether `held`'s transaction can no longer land: its receipt (mined or reverted), or this account's mined nonce past the
  * one it was sent at (a wallet's cancel or speed-up used it). A failed read, a transaction the chain doesn't show, or a
- * nonce it never showed prove nothing: it may still land.
+ * nonce it never showed prove nothing: it may still land (false). Settled, `floor` is the block its receipt is in, which
+ * the allowance read next must be no older than; null when its nonce settled it (no receipt names a block).
  */
-async function directGrantSettled(key: string, held: DirectGrant & { hash: string }, auth: ShopAuthorization, account: string, reader: ChainReader, readMs: number): Promise<boolean> {
-  if (await bounded((s) => reader.receipt(auth.chainId, held.hash, s), readMs)) return true;
+async function directGrantSettled(
+  key: string,
+  held: DirectGrant & { hash: string },
+  auth: ShopAuthorization,
+  account: string,
+  reader: ChainReader,
+  readMs: number,
+): Promise<false | { floor: bigint | null }> {
+  const receipt = await bounded((s) => reader.receipt(auth.chainId, held.hash, s), readMs);
+  if (receipt) return { floor: receipt.blockNumber };
   const nonce = await sentNonce(key, held, auth, account, reader, readMs);
   if (nonce === null || !reader.minedTransactionCount) return false;
   const mined = await bounded((s) => reader.minedTransactionCount!(auth.chainId, account, s), readMs);
-  return mined !== null && mined > nonce;
+  return mined !== null && mined > nonce ? { floor: null } : false;
+}
+
+/**
+ * The allowance as of a block no older than `floor`: the node's newest block is read, and the call pinned to it once it is
+ * at or past `floor`. A node behind the receipt (another one behind the same RPC) answers what that approval replaced, and
+ * however many of them answer alike, none of them is taken. Up to `FRESH_READS` tries, `FRESH_GAP_MS` apart; null when no
+ * read proved that recent, or the reader can't pin a call.
+ */
+async function freshAllowance(auth: ShopAuthorization, account: string, reader: ChainReader, floor: bigint, readMs: number, sleep: (ms: number) => Promise<void>): Promise<bigint | null> {
+  if (!reader.blockNumber || !reader.callAt) return null;
+  for (let read = 0; read < FRESH_READS; read++) {
+    if (read > 0) await sleep(FRESH_GAP_MS);
+    const head = await bounded((s) => reader.blockNumber!(auth.chainId, s), readMs);
+    if (head === null || head < floor) continue;
+    const allowance = await bounded((s) => readAllowanceAt(auth, account, reader, head, s), readMs);
+    if (allowance !== null) return allowance;
+  }
+  return null;
 }
 
 /**
@@ -305,8 +337,10 @@ export type DirectGrantOptions = AuthorizationContext & {
  * Web Locks nothing is sent. Once the wallet holds a prompt it may send it whatever happens here, so each is recorded
  * first, and until its outcome is known no other direct approval to the same spender goes out from this browser
  * (`DirectGrantInFlightError`): only the wallet turning it down, its receipt, or its sender's nonce mined past it
- * (`directGrantSettled`) releases it, never time. Released, the allowance is read again before anything else is decided.
- * A first failure whose outcome isn't known says so (`DirectGrantUnsettledError`). Never retried here.
+ * (`directGrantSettled`) releases it, never time. Released, the allowance is read again before anything else is decided:
+ * after a receipt, only as of a block no older than the receipt's (`freshAllowance`), and with no such read the record
+ * stays and nothing is sent (`AllowanceUnreadError`). A first failure whose outcome isn't known says so
+ * (`DirectGrantUnsettledError`). Never retried here.
  */
 export async function grantDirect(opts: DirectGrantOptions): Promise<void> {
   return asGrantCancelled(async () => {
@@ -333,10 +367,19 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   if (read.state === "held") {
     const held = read.grant;
     if (!held.hash) throw new DirectGrantInFlightError(Date.now() - held.at < DIRECT_GRANT_HOLD_MS ? "prompt" : "unknown", held.leg);
-    if (!(await directGrantSettled(key, { ...held, hash: held.hash }, auth, account, reader, lookup.readMs))) throw new DirectGrantInFlightError("sent", held.leg);
-    clearDirectGrant(key, held.attempt);
-    // It can no longer land, which says nothing of what it, or what replaced it, left: the allowance decides again.
-    current = await allowance();
+    const settled = await directGrantSettled(key, { ...held, hash: held.hash }, auth, account, reader, lookup.readMs);
+    if (!settled) throw new DirectGrantInFlightError("sent", held.leg);
+    // It can no longer land, which says nothing of what it, or what replaced it, left: the allowance decides again. After
+    // a receipt, only as of its block or newer; until such a read, the record stays and nothing is sent.
+    if (settled.floor === null) {
+      clearDirectGrant(key, held.attempt);
+      current = await allowance();
+    } else {
+      const fresh = await freshAllowance(auth, account, reader, settled.floor, lookup.readMs, opts.wait?.sleep ?? ((ms) => defaultSleep(ms)));
+      if (fresh === null) throw new AllowanceUnreadError();
+      clearDirectGrant(key, held.attempt);
+      current = fresh;
+    }
     if (current >= cap) return;
   }
   if (current > 0n) await sendLeg(opts, reader, key, "reset", lookup);

@@ -26,13 +26,26 @@ describe('CloseButton', () => {
     })
   })
 
-  describe.each(['solid', 'filled', 'plain', 'thick'] as const)('when the variant is %s', (variant) => {
-    it('draws one glyph and records the variant', () => {
-      render(<CloseButton variant={variant} />)
-      const button = screen.getByRole('button', { name: 'Close' })
-      expect(button).toHaveAttribute('data-variant', variant)
-      expect(button.querySelectorAll('svg')).toHaveLength(1)
-    })
+  describe.each(['solid', 'filled', 'plain', 'thick'] as const)(
+    'when the variant is %s',
+    (variant) => {
+      it('draws one glyph and records the variant', () => {
+        render(<CloseButton variant={variant} />)
+        const button = screen.getByRole('button', { name: 'Close' })
+        expect(button).toHaveAttribute('data-variant', variant)
+        expect(button.querySelectorAll('svg')).toHaveLength(1)
+      })
+    }
+  )
+
+  it('hides both cover close glyphs from assistive technology', () => {
+    render(<CloseButton variant="filled" appearance="desktop-cover" />)
+    const button = screen.getByRole('button', { name: 'Close' })
+    const glyphs = button.querySelectorAll('svg')
+    expect(glyphs).toHaveLength(2)
+    for (const glyph of glyphs) {
+      expect(glyph).toHaveAttribute('aria-hidden', 'true')
+    }
   })
 
   describe('when the thick look is large', () => {

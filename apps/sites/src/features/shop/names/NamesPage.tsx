@@ -27,7 +27,12 @@ import { takeNameResume } from "./resume";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "./names.css";
 
-export type NamesNavState = { resumeName?: string };
+/**
+ * `resumeName`: a NAME to open the dialog on. `creditsAdded`: the credits page is back from a pack checkout the dialog
+ * started (its order, credited), with the Credits it added; the dialog reopens on Credits added for the NAME it saved.
+ * `creditsFor`: the account those Credits were added to; Credits added shows only while it is the one signed in.
+ */
+export type NamesNavState = { resumeName?: string; creditsAdded?: number; creditsFor?: string };
 
 type Status =
   | { kind: "idle" }
@@ -61,10 +66,16 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
   // The resale link only for a visitor who can buy one: NAME resales settle on Ethereum, web3 only.
   const marketplace = useMarketplace("web3");
   const navResume = (location.state as NamesNavState | null)?.resumeName;
+  const navAdded = (location.state as NamesNavState | null)?.creditsAdded;
+  const navAddedFor = (location.state as NamesNavState | null)?.creditsFor;
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [modalOpen, setModalOpen] = useState(false);
   const [pendingResume, setPendingResume] = useState("");
+  // The Credits a pack checkout for the resumed NAME added, and the account they were added to: the dialog that resume
+  // opens starts on Credits added, and one the buyer opens (Claim) on Confirm. Shown once: DONE or closing the dialog
+  // clears them, so a remount (a session change re-runs the check) opens on Confirm; never for another account.
+  const [addedCredits, setAddedCredits] = useState<{ credits: number; account: string } | null>(null);
   const [banned, setBanned] = useState<Set<string> | null>(null);
   const [retry, setRetry] = useState(0);
   const seam = useOfferSource();
@@ -90,11 +101,19 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
     const rest = params.toString();
     // A stashed top-up NAME is taken either way: one the link or the navigation supersedes must not reopen later.
     const stashed = takeNameResume();
-    const resume = typeof navResume === "string" && nameLabel(navResume) ? navResume : linked !== null && nameLabel(linked) ? linked : stashed;
-    if (navResume || linked !== null) navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true, state: null });
+    const named = typeof navResume === "string" && nameLabel(navResume) ? navResume : linked !== null && nameLabel(linked) ? linked : null;
+    const resume = named ?? stashed;
+    // Credits added only with the NAME their checkout saved: without it (a reload or a Back to this entry, once taken),
+    // nothing opens.
+    const added =
+      !named && stashed && typeof navAdded === "number" && navAdded > 0 && typeof navAddedFor === "string" && navAddedFor
+        ? { credits: navAdded, account: navAddedFor.toLowerCase() }
+        : null;
+    if (navResume || linked !== null || navAdded !== undefined) navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true, state: null });
     if (!resume) return;
     setValue(resume);
     setPendingResume(resume);
+    setAddedCredits(added);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -160,12 +179,19 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
     setModalOpen(true);
   }, [pendingResume, value, status, canClaim, wallet.session.kind]);
 
+  // Credits added for one account is dropped once another signs in, even if the first comes back.
+  const addedForAccount = addedCredits !== null && wallet.account?.toLowerCase() === addedCredits.account ? addedCredits.credits : null;
+  useEffect(() => {
+    if (addedCredits !== null && wallet.account && wallet.account.toLowerCase() !== addedCredits.account) setAddedCredits(null);
+  }, [addedCredits, wallet.account]);
+
   const claim = () => {
     if (!canClaim) return;
     if (wallet.session.kind === "signedOut") {
       wallet.host?.onSignIn?.();
       return;
     }
+    setAddedCredits(null);
     setModalOpen(true);
   };
 
@@ -199,7 +225,20 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
         }
       />
       <ShopNamesWhy />
-      {modalOpen && status.kind === "available" ? <NameBuyModal {...modal} client={modal?.client ?? client} name={value} offer={status.offer} onClose={() => setModalOpen(false)} /> : null}
+      {modalOpen && status.kind === "available" ? (
+        <NameBuyModal
+          {...modal}
+          client={modal?.client ?? client}
+          name={value}
+          offer={status.offer}
+          creditsAdded={addedForAccount ?? undefined}
+          onAddedSeen={() => setAddedCredits(null)}
+          onClose={() => {
+            setAddedCredits(null);
+            setModalOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

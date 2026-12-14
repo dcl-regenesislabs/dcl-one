@@ -120,6 +120,25 @@ describe("the reason each suggested card carries", () => {
     for (const note of notes) expect(note.closest('[data-testid="card"]')).toHaveAttribute("data-note", "true");
   });
 
+  it("keeps each note's room while the rail loads, so the row doesn't grow when the cards land", async () => {
+    let answer: (body: unknown) => void = () => undefined;
+    const client = catalogClient("ok", { "/v3/catalog/suggested": () => new Promise((r) => (answer = r)) });
+    render(
+      <ShopHarness session="web3" client={client} remoteFlags={ON}>
+        <SuggestedForYouRow />
+      </ShopHarness>,
+    );
+    const skeletons = await screen.findAllByTestId("skeleton-card");
+    expect(skeletons.length).toBeGreaterThan(0);
+    // The suggested cell keeps the hover note's room; the skeleton, the room of a note shown at rest.
+    for (const skeleton of skeletons) {
+      expect(skeleton.parentElement).toHaveClass("shop-suggested");
+      expect(skeleton).toHaveAttribute("data-note", "true");
+    }
+    await act(async () => answer({ data: explained, personalized: true, algorithm: "fixture" }));
+    expect(await screen.findAllByTestId("card-note")).toHaveLength(4);
+  });
+
   it("leaves out a trending row, which has no reason to give", async () => {
     rail();
     await screen.findAllByTestId("card-note");

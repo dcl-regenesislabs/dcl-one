@@ -81,8 +81,9 @@ export async function fetchProfile(address: string): Promise<SerializedProfile |
   return await BevyApi.getUserProfile(profileKey(address)).catch(() => undefined)
 }
 
-/** What a list row needs to show a person: their name, face, and claimed-name seal. */
-export type ProfileIdentity = { name: string; picture?: string; hasClaimedName: boolean }
+/** What a list row needs to show a person: their name, face, claimed-name seal, and the colour
+ *  they chose for a claimed name. */
+export type ProfileIdentity = { name: string; picture?: string; hasClaimedName: boolean; nameColor?: { r: number; g: number; b: number } }
 
 /** A profile's compact tier as the engine returns it (`common::profile::CompactProfile`). */
 export type CompactProfile = {
@@ -118,7 +119,8 @@ function identityOf(data: CompactProfile | undefined, address: string): ProfileI
   return {
     name: data != null && data.name !== '' ? data.name : shortAddress(address),
     picture: httpOrUndef(data?.thumbnailUrl),
-    hasClaimedName: data?.hasClaimedName ?? false
+    hasClaimedName: data?.hasClaimedName ?? false,
+    ...(data?.nameColor != null ? { nameColor: { r: data.nameColor.r, g: data.nameColor.g, b: data.nameColor.b } } : {})
   }
 }
 

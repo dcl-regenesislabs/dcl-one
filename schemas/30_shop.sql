@@ -20059,10 +20059,11 @@ CREATE INDEX trade_listing_dirty_network ON shop.trade_listing_dirty (network, k
 
 -- One row per network the listing legs were built for, by the drain's
 -- rebuild: the predicate version and the served chain it built with, when
--- (`built_at`), and the last pass of that drain (`drained_at`). A reader of
--- another version or chain reads the network live; an older drain stands
--- down while a newer version's drain passes, and takes the network over
--- once that drain has gone ten minutes without one (a rollback).
+-- (`built_at`), and the last recorded pass of that drain (`drained_at`; a
+-- pass that changes nothing records itself only once it is a minute old). A
+-- reader of another version or chain reads the network live; an older drain
+-- stands down while a newer version's drain passes, and takes the network
+-- over once that drain has gone ten minutes without one (a rollback).
 CREATE TABLE shop.trade_listing_state (
     network text PRIMARY KEY,
     predicate_version integer NOT NULL,
@@ -20480,9 +20481,10 @@ CREATE INDEX land_listing_removed_generation_idx ON shop.land_listing_removed (g
 -- `shop.land_listing_generation`, so it never goes back); `base_generation`:
 -- the publication that created this state row. A consumer that read at a
 -- generation below `base_generation` reads the whole set again.
--- `refreshed_at`: the last pass of the refresh of this `version`, idle or
--- not. While it is within 10 minutes, an older version's refresh stands
--- down and leaves the journal and this row to it.
+-- `refreshed_at`: the last recorded pass of the refresh of this `version`;
+-- an idle pass records itself only once it is a minute old. While it is
+-- within 10 minutes, an older version's refresh stands down and leaves the
+-- journal and this row to it.
 CREATE TABLE shop.land_listing_state (
     network text PRIMARY KEY,
     version integer NOT NULL,
@@ -20749,7 +20751,8 @@ CREATE INDEX item_offer_token ON shop.item_offer (network_key, contract_address_
 -- expired trade was left out. A publication never moves `cutoff` back.
 -- `generation`: the latest publication that changed a row;
 -- `base_generation`: the publication that created this state row.
--- `refreshed_at`: the last pass of the refresh of this `version`; while it is
+-- `refreshed_at`: the last recorded pass of the refresh of this `version`
+-- (an idle pass records itself only once it is a minute old); while it is
 -- within 10 minutes, an older version's refresh stands down.
 CREATE TABLE shop.item_offer_state (
     singleton boolean PRIMARY KEY DEFAULT true,
@@ -20929,8 +20932,9 @@ REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_i
 CREATE TRIGGER items_item_offer_delete AFTER DELETE ON shop.items
 REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.note_item_offer_items();
 -- The columns the decision reads or a row stores, and nothing else: the
--- item mirror and the indexers rewrite the others (`updated_at`, `owners`,
--- the listing aggregates, `mirrored_at`) on every pass.
+-- item mirror rewrites the others (`updated_at`, `mirrored_at`) on every
+-- pass, and the collections index on every row of a rebuild or of a
+-- collection it folds again from its creation.
 CREATE TRIGGER items_item_offer_update AFTER UPDATE ON shop.items FOR EACH ROW
 WHEN (ROW(OLD.network, OLD.contract_address, OLD.item_id, OLD.name, OLD.image, OLD.rarity, OLD.item_type,
           OLD.category, OLD.body_shapes, OLD.emote_loop, OLD.emote_has_sound, OLD.emote_has_geometry,

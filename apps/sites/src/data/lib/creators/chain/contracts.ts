@@ -374,6 +374,19 @@ export function replacedCreditsManager(chainId: number): string | null {
   return registry && settled && settled !== registry ? registry : null
 }
 
+/** Whether `address` is one of the registry's contracts on `chainId`: the CreditsManager settled through, or the one it replaced, included. */
+export function isRegistryContract(chainId: number, address: string): boolean {
+  const wanted = address.toLowerCase()
+  if (replacedCreditsManager(chainId) === wanted) return true
+  return (Object.keys(REGISTRY) as ContractName[]).some(name => {
+    try {
+      return getContract(name, chainId).address.toLowerCase() === wanted
+    } catch {
+      return false
+    }
+  })
+}
+
 const COLLECTION = { name: 'Decentraland Collection', version: '2', metaTransaction: 'functionSignature' } as const
 const COLLECTION_CHAINS = new Set([POLYGON, AMOY])
 

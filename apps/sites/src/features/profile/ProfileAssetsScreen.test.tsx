@@ -475,7 +475,8 @@ describe("ProfileAssetsScreen", () => {
     });
 
     it("should say there are no assets yet", async () => {
-      expect(await screen.findByText("No assets yet", { selector: "p" })).toBeTruthy();
+      expect((await screen.findByText("No assets yet", { selector: "p" })).getAttribute("aria-hidden")).toBe("true");
+      expect(screen.getAllByRole("status").filter((node) => node.textContent === "No assets yet")).toHaveLength(1);
     });
 
     it("should send the owner to the Shop", async () => {

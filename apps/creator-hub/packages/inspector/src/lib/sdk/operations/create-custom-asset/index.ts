@@ -460,7 +460,7 @@ export function createCustomAsset(engine: IEngine) {
       data: data.data,
     }));
 
-    return { composite, resources };
+    return { composite, resources: Array.from(new Set(resources)) };
   };
 }
 

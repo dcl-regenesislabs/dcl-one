@@ -8,6 +8,7 @@ import { WrongAccountError, isWalletRejection } from '../walletErrors'
 import { TEST_SIGNER, testAccount } from '../test/chain'
 import type { Session } from './auth'
 import { sendContractTransaction } from '.'
+import { managedTypedDataCheck } from '../../auth/managed-typed-data'
 import { managedShopProvider } from '../../auth/shop-wallet'
 
 vi.mock('decentraland-connect', () => ({ getRpcUrls: () => ({ 80002: 'https://rpc.example.com' }) }))
@@ -34,6 +35,8 @@ type Scenario = {
   switchesTo?: string
   wrapsAnswers?: boolean
   relay?: { status: number; body: object }
+  /** The collection factories say they didn't deploy the collection. */
+  unknownCollection?: boolean
 }
 
 /** A wallet on Ethereum signing with the test key and refusing to leave it, a Polygon read node answering the nonce, and the relayer. */
@@ -75,9 +78,17 @@ function world(scenario: Scenario = {}) {
   }
   const relayed: unknown[] = []
   const nodeCalls: Request[] = []
+  const factoryCalls: Request[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit) => {
+      // The node's own RPC, which the in-app wallet asks whether a collection is Decentraland's before it signs for it.
+      if (url.startsWith('/rpc/')) {
+        const body = JSON.parse(init.body as string) as { id: number; method: string; params: unknown[] }
+        factoryCalls.push({ method: body.method, params: body.params })
+        const result = scenario.unknownCollection ? `0x${'0'.repeat(64)}` : `0x${'0'.repeat(63)}1`
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }))
+      }
       if (url === RELAYER) {
         relayed.push(JSON.parse(init.body as string))
         const { status, body } = scenario.relay ?? { status: 200, body: { ok: true, txHash: HASH } }
@@ -90,7 +101,7 @@ function world(scenario: Scenario = {}) {
     })
   )
   const session = { address: TEST_SIGNER, provider: { request } } as unknown as Session
-  return { session, walletLog, relayed, nodeCalls }
+  return { session, walletLog, relayed, nodeCalls, factoryCalls }
 }
 
 async function send(contract: ContractData, method: string, args: unknown[], scenario?: Scenario) {
@@ -276,21 +287,38 @@ describe('when a call goes gasless through the relayer', () => {
     expect(w.relayed).toHaveLength(0)
   })
 
+  const managedSession = (sign: (typedData: unknown) => Promise<string>): Session => ({
+    address: TEST_SIGNER.toLowerCase(),
+    kind: 'managed',
+    // A check of its own, so a collection another test confirmed isn't remembered here.
+    provider: managedShopProvider(TEST_SIGNER, sign, managedTypedDataCheck())
+  })
+
   it('should relay for an email or social account, whose in-app signer only signs typed data', async () => {
-    const { relayed, nodeCalls } = world()
+    const { relayed, nodeCalls, factoryCalls } = world()
     const sign = async (typedData: unknown) => {
       const { types, domain, primaryType, message } = JSON.parse(JSON.stringify(typedData))
       const withoutDomain = Object.fromEntries(Object.entries(types).filter(([name]) => name !== 'EIP712Domain'))
       return testAccount.signTypedData({ types: withoutDomain, domain, primaryType, message })
     }
-    const session: Session = {
-      address: TEST_SIGNER.toLowerCase(),
-      kind: 'managed',
-      provider: managedShopProvider(TEST_SIGNER, sign)
-    }
-    const hash = await sendContractTransaction(session, { contract: transfer[0], method: transfer[1], args: [...transfer[2]] })
+    const hash = await sendContractTransaction(managedSession(sign), { contract: transfer[0], method: transfer[1], args: [...transfer[2]] })
     expect(hash).toBe(HASH)
     expect(nodeCalls.map(({ method }) => method)).toEqual(['eth_getCode', 'eth_call'])
+    // The collection's factory on Amoy confirmed it before the signer saw it.
+    expect(factoryCalls).toEqual([
+      { method: 'eth_call', params: [{ to: getContract('CollectionFactoryV3', 80002).address, data: expect.any(String) }, 'latest'] }
+    ])
     expect(relayed).toHaveLength(1)
+  })
+
+  it("should neither sign nor relay an email account's call to a collection no Decentraland factory deployed", async () => {
+    const { relayed } = world({ unknownCollection: true })
+    const sign = vi.fn(async () => `0x${'1'.repeat(130)}`)
+    const error = await rejection(
+      sendContractTransaction(managedSession(sign), { contract: transfer[0], method: transfer[1], args: [...transfer[2]] })
+    )
+    expect(error).toMatchObject({ message: expect.stringMatching(/Decentraland's contracts/) })
+    expect(sign).not.toHaveBeenCalled()
+    expect(relayed).toHaveLength(0)
   })
 })

@@ -1611,7 +1611,7 @@ fn load_active_entities(
                     0.0,
                     (parcel.y as f32 + 0.5) * -16.0,
                 )),
-                OutOfWorld { spawn_point },
+                OutOfWorld::at_spawn_point(spawn_point),
             )
         };
 
@@ -1636,17 +1636,9 @@ fn load_active_entities(
                 )
             });
         // take local parcel bounds
-        for parcel in current_realm
-            .config
-            .local_scene_parcels
-            .as_ref()
-            .map(|p| p.iter())
-            .unwrap_or_default()
-        {
-            if let Ok(IVec2Arg(parcel)) = IVec2Arg::from_str(parcel) {
-                bounds_min = bounds_min.min(parcel);
-                bounds_max = bounds_max.max(parcel);
-            }
+        for parcel in current_realm.config.local_parcels() {
+            bounds_min = bounds_min.min(parcel);
+            bounds_max = bounds_max.max(parcel);
         }
         pointers.set_realm(bounds_min, bounds_max);
         pointers.reset_terrain(current_realm.config.lists_scenes());

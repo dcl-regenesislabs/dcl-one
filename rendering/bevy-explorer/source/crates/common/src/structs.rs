@@ -2700,13 +2700,19 @@ pub struct EngineMovementControl {
     pub suppress_avatar_physics: HashSet<&'static str>,
     /// Scene-driven `AvatarMovement` is ignored (physics suppressed) until a tick
     /// initiated strictly after this time (engine dispatch clock, `last_sent` secs)
-    /// is received. Set by `movePlayerTo` when it imposes a facing, so the imposed
-    /// orientation survives until the controller scene reads the new transform and
-    /// echoes it back, rather than being clobbered by an in-flight stale tick.
+    /// is received. Set by `movePlayerTo` when it places the player (at once, or at the
+    /// end of a timed move), so no in-flight stale tick moves it from there, the
+    /// controller scene sees the placement as a move without a requested velocity, and
+    /// an imposed orientation survives until the scene reads the new transform and
+    /// echoes it back.
     pub accept_movement_after: f64,
 }
 
 impl EngineMovementControl {
+    /// The [`Self::suppress_avatar_physics`] entry a reload hold ([`Landing::Stay`]) keeps until
+    /// the player lands, so nothing moves the avatar from where it is held.
+    pub const RELOAD_HOLD: &'static str = "reload_hold";
+
     /// Whether anything holds `suppress_avatar_physics`: the engine is moving the avatar itself.
     pub fn avatar_physics_suppressed(&self) -> bool {
         !self.suppress_avatar_physics.is_empty()
@@ -2817,10 +2823,46 @@ pub struct PlayerParcelChanged {
 /// than `scene_runner`) so lower-level crates like `comms` can read it; `scene_runner` re-exports it.
 #[derive(Component, Default, Debug)]
 pub struct OutOfWorld {
-    /// The name of the spawn point of the destination scene to be placed on, compared in
-    /// lowercase. Without one, or when the scene has none of that name, the scene's default spawn
-    /// points are used.
-    pub spawn_point: Option<String>,
+    pub landing: Landing,
+}
+
+impl OutOfWorld {
+    /// A landing on the destination scene's spawn point of this name.
+    pub fn at_spawn_point(spawn_point: Option<String>) -> Self {
+        Self {
+            landing: Landing::SpawnPoint(spawn_point),
+        }
+    }
+
+    /// The name of the spawn point this landing looks for.
+    pub fn spawn_point(&self) -> Option<&String> {
+        match &self.landing {
+            Landing::SpawnPoint(name) => name.as_ref(),
+            Landing::Stay(_) => None,
+        }
+    }
+
+    /// Whether the loading screen covers the wait: an arrival does, a hold in place does not.
+    pub fn shows_loading_screen(&self) -> bool {
+        !matches!(self.landing, Landing::Stay(_))
+    }
+}
+
+/// Where the player is placed once their scene can hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landing {
+    /// On a spawn point of the destination scene: the one of this name, compared in lowercase.
+    /// Without one, or when the scene has none of that name, the scene's default spawn points.
+    SpawnPoint(Option<String>),
+    /// Where a reload of the parcel scene under the player holds them: where they stood when it
+    /// started, or where a move during the hold took them.
+    Stay(Vec3),
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Self::SpawnPoint(None)
+    }
 }
 
 /// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
@@ -2976,7 +3018,7 @@ impl AudioEmitter {
 /// How a positioned sound's gain falls with its distance (metres) to the listener.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rolloff {
-    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds, voices and streams.
+    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds and streams.
     #[default]
     Quadratic,
     /// An avatar's movement sounds: full volume within 1 m, `1 / d` beyond it to 32 m, then a
@@ -3416,6 +3458,13 @@ pub struct Clips {
 #[derive(Component, Default, Debug, Clone, Copy)]
 pub struct ForeignAvatar;
 
+/// On a remote player hidden for being farther than the Max Avatars nearest. The avatar crate keeps
+/// it current; the player's visibility reads it as one more reason to hide, and the player's
+/// whole avatar (body, props, nametag, reactions) goes with it. Scene avatars never carry it: the
+/// setting limits the crowd of other players, not a scene's own content.
+#[derive(Component, Default, Debug, Clone, Copy)]
+pub struct BeyondMaxAvatars;
+
 // used for responses to scenes which require strict monotonic timestamps
 // by convention we use T = the protobuf struct containing the timestamp (e.g. PbPointerEventsResult, PbTriggerAreaResult)
 #[derive(Resource)]
@@ -3518,6 +3567,15 @@ impl ServerConfiguration {
         self.scenes_urn
             .as_ref()
             .is_some_and(|urns| !urns.is_empty())
+    }
+
+    /// The parcels of a project being developed (see [`CurrentRealm::is_local`]).
+    pub fn local_parcels(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.local_scene_parcels
+            .iter()
+            .flatten()
+            .filter_map(|parcel| IVec2Arg::from_str(parcel).ok())
+            .map(|IVec2Arg(parcel)| parcel)
     }
 }
 

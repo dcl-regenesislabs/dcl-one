@@ -7,20 +7,20 @@
   pointer-events: none;
 }
 /* The design's stage (base glow, spotlight, dust, floor and the DCL floor logo), flattened from the Figma
-   ShopLayout background into one 1920×1080 image. Its top 70px sit under the top bar. The engine draws the
-   same image behind the avatar (setStage), so the avatar's window shows no seam. Past 1920px it continues
-   mirrored, which meets it without a seam. */
+   ShopLayout background into one 1920×1080 image, its foot on the canvas's foot: at 16:9 its top 70px sit under the
+   top bar. The engine draws the same image behind the avatar (setStage), so the avatar's window shows no seam. Past
+   1920px it continues mirrored, which meets it without a seam. */
 .backdrop {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  /* On a canvas taller than the design's (a screen narrower than 16:9 scales the HUD by its width), the image would
-     end 1010px down, over a flat colour. The second layer is the same image stretched a hundredfold down and placed so
-     its last rows fill the 600px under it: the stage goes on to the bottom with no edge, the avatar's floor unmoved
-     (the engine draws the first layer's image behind the avatar, so that one keeps its place and size). */
+  /* On a canvas taller than the design's (a screen narrower than 16:9 scales the HUD by its width), the floor stays on
+     the canvas's foot, under the avatar, and the image starts lower than the top bar. The second layer is the same
+     image stretched a hundredfold down and placed so its first rows fill the 600px over it: the stage goes on up to the
+     bar with no edge (the engine draws the first layer's image behind the avatar, so that one keeps its size). */
   background:
-    url('./assets/stage.jpg') 0 -70px / 1920px 1080px no-repeat,
-    url('./assets/stage.jpg') 0 calc(1010px + 600px - 108000px) / 1920px 108000px no-repeat var(--lava-4);
+    url('./assets/stage.jpg') 0 100% / 1920px 1080px no-repeat,
+    url('./assets/stage.jpg') 0 calc(100% + 108000px - 1080px - 600px) / 1920px 108000px no-repeat var(--lava-4);
 }
 .backdrop::after {
   content: '';
@@ -34,7 +34,7 @@
 }
 /* The holiday campaign's night stage: the same stage in the web Shop's night navy, with moonlight banked up from the
    floor and a warm glow under the lights. The engine draws the same file behind the avatar (previewStage's `theme`).
-   Both of the backdrop's layers take it, so a tall canvas's stage goes on to the bottom; under them, the image's last
+   Both of the backdrop's layers take it, so a tall canvas's stage goes on up to the bar; past them, the image's last
    row (its own night, which no token covers). */
 .page[data-theme='holidays'] .backdrop {
   background-image: url('./assets/stage-holidays.jpg'), url('./assets/stage-holidays.jpg');
@@ -57,17 +57,17 @@
   padding-top: 44px;
 }
 /* Lands has no avatar, so no stage to stand it on: the design's ShopLand frame keeps the glow and drops the spotlight,
-   the floor and its logo (assets/land-stage.jpg, flattened from it like stage.jpg), continued down the same way. */
+   the floor and its logo (assets/land-stage.jpg, flattened from it like stage.jpg), continued up the same way. */
 .landBackdrop {
   background:
-    url('./assets/land-stage.jpg') 0 -70px / 1920px 1080px no-repeat,
-    url('./assets/land-stage.jpg') 0 calc(1010px + 600px - 108000px) / 1920px 108000px no-repeat var(--lava-4);
+    url('./assets/land-stage.jpg') 0 100% / 1920px 1080px no-repeat,
+    url('./assets/land-stage.jpg') 0 calc(100% + 108000px - 1080px - 600px) / 1920px 108000px no-repeat var(--lava-4);
 }
-/* With an engine drawing the avatar, its 573×942 window (the design's Avatar slot) is cut out. */
+/* With an engine drawing the avatar, its 573×942 window (the design's Avatar slot, on the canvas's foot) is cut out. */
 .cutout {
   mask:
     linear-gradient(var(--black), var(--black)) 0 0 / 100% 100% no-repeat,
-    linear-gradient(var(--black), var(--black)) 0 68px / 573px 942px no-repeat;
+    linear-gradient(var(--black), var(--black)) 0 100% / 573px 942px no-repeat;
   mask-composite: exclude;
   -webkit-mask-composite: xor;
 }
@@ -100,6 +100,9 @@
 /* The engine draws the avatar's stage only inside the frame short of its rounded corners (`.engineClip`): the strip
    under the avatar's window that it leaves is the page's own backdrop, so no square corner shows through. */
 .inModal .cutout {
+  mask-position:
+    0 0,
+    0 68px;
   mask-size:
     100% 100%,
     573px calc(100% - 68px - var(--r-xl));
@@ -111,10 +114,6 @@
 }
 .inModal .avatarLoading {
   top: 50%;
-}
-/* The same 78px from the stage's foot as in the 942px slot (864px down), whatever the frame's height. */
-.inModal .emoteControls {
-  top: calc(100% - 78px);
 }
 .title {
   margin: 0;
@@ -132,6 +131,25 @@
 }
 .menuWrap {
   position: relative;
+}
+/* A running campaign's scope, as the design's JOLLYDAYS toggle draws it: its name in 16px semibold capitals, 8px
+   before a 40×24 switch. The holiday campaign's name is green and glows. */
+.campaignToggle {
+  --toggle-w: 40px;
+  --toggle-h: 24px;
+  --toggle-pad: 2px;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text);
+}
+.campaignToggleHolidays {
+  color: var(--dcl-system-green);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--dcl-system-green) 30%, transparent);
 }
 .toolBtn {
   width: 150px;
@@ -203,7 +221,8 @@
 
 /* Under the title bar to the canvas's foot: the design's 942px at 16:9, taller on a screen narrower than that (the HUD
    then scales by its width, so the canvas is taller than 1080), where the catalogue goes on down rather than stopping at
-   942px over the backdrop. The avatar's window keeps the design's 942px (the engine draws the stage image behind it). */
+   942px over the backdrop. The avatar's window keeps the design's 942px on the stage's foot, so the avatar always stands
+   on the window's floor: the room a taller canvas adds is over its head (the engine draws the stage image behind it). */
 .stage {
   position: absolute;
   top: 68px;
@@ -214,16 +233,16 @@
 .preview {
   position: absolute;
   left: 0;
-  top: 0;
+  bottom: 0;
   width: 573px;
   height: 942px;
 }
-/* Over the avatar while the Shop's first page loads, where the preview avatar will stand. */
+/* Over the avatar while the Shop's first page loads, where the preview avatar will stand: its window's middle. */
 .avatarLoading {
   position: absolute;
   display: flex;
   left: 287px;
-  top: 471px;
+  top: calc(100% - 471px);
   transform: translate(-50%, -50%);
 }
 
@@ -386,18 +405,14 @@
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 /* With the item panel open, the same 187px columns beside it (four at the design's 1920, as its shop-grid has next to the
-   info panel), the thumb 9px past them and the panel 23px after that, 8px in from the right. */
+   info panel), the thumb 9px past them and the panel 23px after that, 8px in from the right. The panel takes the row's
+   whole height, on the home as in the catalogue (ShopItemPanel). */
 .withPanel .scroller {
   padding-right: 10px;
 }
 .withPanel > aside {
-  margin: 0 8px 0 3px;
-}
-/* Over the home the panel starts lower, level with the carousel's top band, and is that much shorter at most, so its
-   actions stay in the row. */
-.homeBody.withPanel > aside {
-  margin-top: 48px;
-  max-height: calc(100% - 48px);
+  margin-right: 8px;
+  margin-left: 3px;
 }
 /* A NAME's art in the item panel: the dialogs' 150px tile drawn at the panel's 302px image. */
 .resaleArt {
@@ -414,10 +429,11 @@
   overflow-wrap: anywhere;
 }
 
-/* The EMOTE controls sit on the avatar (its 573px slot), 864px down. */
+/* The EMOTE controls sit on the avatar (its 573px slot), 78px over the stage's foot (864px down the 942px window), in
+   the lobby's modal too, whatever its frame's height. */
 .emoteControls {
   position: absolute;
   left: 60px;
-  top: 864px;
+  top: calc(100% - 78px);
   pointer-events: auto;
 }

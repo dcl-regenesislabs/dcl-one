@@ -17,7 +17,7 @@ export function ShopIndexNotice({
   now = Date.now(),
   stamp = false
 }: {
-  freshness: Freshness | null | undefined
+  freshness: Freshness | { kind: 'unavailable'; displayMessage: string } | null | undefined
   what: string
   onRetry?: () => void
   now?: number
@@ -25,8 +25,8 @@ export function ShopIndexNotice({
   stamp?: boolean
 }) {
   if (!freshness) return null
-  if (!needsNotice(freshness)) {
-    if (!stamp || freshness.kind !== 'fresh' || !freshness.asOf) return null
+  if (freshness.kind === 'fresh' && !needsNotice(freshness)) {
+    if (!stamp || !freshness.asOf) return null
     return (
       <p className={styles.index_stamp} data-testid="index-stamp">
         {t('freshness.asOf', { ago: `${coarseDuration(now - freshness.asOf)} ago` })}
@@ -35,7 +35,7 @@ export function ShopIndexNotice({
   }
   let text: string
   if (freshness.kind === 'unavailable') {
-    text = t('freshness.unavailable', { what, reason: freshness.message })
+    text = 'displayMessage' in freshness ? freshness.displayMessage : t('freshness.temporarilyUnavailable', { what })
   } else if (!freshness.complete) {
     text = t('freshness.indexing', { source: freshness.source ?? what })
   } else {

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { CollectiblesPanel } from './collectibles'
+import { ProfileCommunities } from './ProfileCommunities'
 import { PlacesOwnerEmpty, ProfilePlaces } from './ProfilePlaces'
 
 // Vitest runs from library/ui (its config's root), where jsdom gives no file URL for this module.
@@ -10,6 +11,21 @@ const css = (file: string) => readFileSync(join(process.cwd(), 'apps/sites/profi
 const emptyRule = /\n\.empty \{\n {2}margin-top: var\(--dcl-space-48\);\n\}/
 
 describe('when a profile tab with filters has nothing to show', () => {
+  it('announces the owner title once through the existing communities status', () => {
+    const props = { own: true, failed: false, retry: () => {}, exploreHref: '/communities' }
+    const { rerender } = render(<ProfileCommunities {...props} />)
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Loading communities')
+    rerender(<ProfileCommunities {...props} communities={[]} />)
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('No communities yet')
+    expect(screen.getByText('No communities yet', { selector: 'p' })).toHaveAttribute(
+      'aria-hidden',
+      'true'
+    )
+    expect(screen.getByRole('link', { name: 'Explore communities' })).toBeVisible()
+  })
+
   it('should hold the Assets and Photos empty state 48px under the filters', () => {
     render(
       <CollectiblesPanel

@@ -1,4 +1,4 @@
-import { redirect, useLocation, useNavigate, useNavigation } from "react-router";
+import { redirect, useFetcher, useLocation, useNavigate, useNavigation } from "react-router";
 import { useState } from "react";
 
 import { Button, PlaceDetail } from "@dcl/one-ui";
@@ -61,7 +61,7 @@ function signInFirst(): Promise<never> {
 const WORLD_CHAT: SceneChat = { status: "unavailable", messages: [] };
 
 export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
-  const { place, sid, unavailable, travel, livePlayers, scenes, mobile } = loaderData;
+  const { place, sid, unavailable, livePlayers, scenes, mobile } = loaderData;
   const { identity, isConnected } = useAuth();
   const signer = isConnected ? identity : null;
   const { query: viewer, write } = usePlaceViewer(signer, place?.id);
@@ -69,6 +69,10 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
   const navigate = useNavigate();
   const navigation = useNavigation();
   const location = useLocation();
+  const retry = useFetcher<Route.ComponentProps["loaderData"]>({ key: `place-travel:${location.key}` });
+  const travel = retry.data?.place && retry.data.place.id === place?.id
+    ? retry.data.travel
+    : loaderData.travel;
   // A picked scene of a world is where Jump in lands; until one is picked it is the world's own entry.
   const picked = sceneId === null ? undefined : scenes.find((s) => s.entityId === sceneId);
   const jumpHref = picked && place?.world_name ? sceneTravelHref(place.world_name, picked.base, travel?.playBase) : travel?.jumpHref;
@@ -82,8 +86,9 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
 
   function retryTravel() {
     const query = new URLSearchParams(location.search);
-    query.set("retry_travel", "1");
-    void navigate(`${location.pathname}?${query}`, { replace: true, preventScrollReset: true });
+    query.set("retry_travel", "load");
+    // Keep the current detail entry so Back returns to the listing that opened it.
+    void retry.load(`${location.pathname}?${query}`);
   }
 
   function onTravel(placeId: string, launchUrl?: string, error?: string) {
@@ -133,7 +138,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
           notFound={!place}
           livePlayers={livePlayers ?? 0}
           mobile={mobile}
-          onClose={() => navigate("/places")}
+          onClose={() => location.state?.fromPlaces === true ? navigate(-1) : navigate("/places", { replace: true })}
           onCreator={(address) => navigate(`/profile/${address}`)}
           jumpHref={jumpHref}
           chat={chatView}
@@ -148,7 +153,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
             onTravel(place.id, jumpHref, launchError);
             if (!jumpHref) retryTravel();
           }}
-          detailSlot={launchError ? <div role="alert"><p>{launchError}</p><Button variant="secondary" size="md" disabled={navigation.state !== "idle"} onClick={() => { retryTravel(); }}>Retry travel</Button></div> : undefined}
+          detailSlot={launchError ? <div role="alert"><p>{launchError}</p><Button variant="secondary" size="md" disabled={navigation.state !== "idle" || retry.state !== "idle"} onClick={() => { retryTravel(); }}>Retry travel</Button></div> : undefined}
           scenePicker={{
             options: scenes.map((s) => ({ value: s.entityId, label: `${s.title} (${s.base})` })),
             value: sceneId ?? scenes[0]?.entityId ?? "",

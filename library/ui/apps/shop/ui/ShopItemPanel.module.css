@@ -1,15 +1,15 @@
 /* The Shop's item panel (Figma info-panel-marketplace): 382 wide on its rarity's glow, the image on
    top, the details under it and the actions pinned to the bottom. --rarity and --rarity-light come
-   from data-rarity. */
+   from data-rarity. It takes the whole height of the row it stands in, 20px short of its foot as the
+   grid's last row is (the design's 838px at 16:9), whatever the canvas's height. */
 .panel {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
-  align-self: flex-start;
+  align-self: stretch;
   width: 382px;
-  height: 838px;
-  max-height: 100%;
+  margin-bottom: 20px;
   overflow: hidden;
   border-radius: var(--r-lg);
   /* The design's fills, top to bottom: the rarity's glow behind the image, its Light glow along the

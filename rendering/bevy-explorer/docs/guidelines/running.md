@@ -401,7 +401,7 @@ State, in every build:
   `seed <n>` gives the avatar at each position the same look in every session of one build, so
   two runs compare the same crowd; `seed` alone goes back to a new crowd each time.
   `cap <n>` sets Max Avatars for the session only (1 to 1025), past the setting's range (1 to 100), and
-  `cap all` sets no cap, as the player's Unlimited Avatars setting does, so real players and scene avatars hide no demo avatar: either wins
+  `cap all` sets no cap, as the player's Unlimited Avatars setting does, so real players hide no demo avatar: either wins
   over the Max Avatars and Unlimited Avatars settings, which show it disabled while the config file keeps the player's
   values, until `cap` alone goes back to the setting. The reply is JSON: `count`, `built` (demo avatars whose build finished), `shown` (not
   hidden) and `drawn` (a mesh in some view this frame), `cap` (the one in force, `"all"` for none), `sessionCap`

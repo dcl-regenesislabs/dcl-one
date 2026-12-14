@@ -61,6 +61,8 @@
   --black-40: var(--dcl-transparencies-black-40);
   --black-80: rgba(0, 0, 0, 0.8); /* Transparencies/Black 80: an outfit card's hover row */
   --black-30: rgba(0, 0, 0, 0.3);
+  --black-15: rgba(0, 0, 0, 0.15); /* a placeholder row while a list loads (the community card's members) */
+  --blocked-plate: #5e0004; /* a blocked person's button at rest (the community card's member row) */
   --black-50: rgba(0, 0, 0, 0.5);
   --black-90: rgba(0, 0, 0, 0.9); /* the Shop's dialog scrim */
   --black-60: var(--dcl-transparencies-black-60); /* the camera-reel options button */
@@ -213,6 +215,13 @@
      Alphas here are sRGB equivalents of overlays designed for linear-space blending, which reads
      lighter: 50% black ≈ 29%, 40% ≈ 22%, 10% white ≈ 26%. */
   --scrim-head: rgba(0, 0, 0, 0.29);
+  --scrim-25: rgba(0, 0, 0, 0.13); /* 25% black: the Communities left column */
+  --scrim-70: rgba(0, 0, 0, 0.46); /* 70% black: a dark plate while pressed */
+  /* White over the menu backdrop (sRGB level about 0.15): 3% reads as 11%, 5% as 17%. */
+  --wash-3: rgba(255, 255, 255, 0.11); /* 3% white: separators, a dark plate hovered */
+  --wash-5: rgba(255, 255, 255, 0.17); /* 5% white: a clear row hovered */
+  --wash-2: rgba(255, 255, 255, 0.08); /* 2% white: a My Communities row's role plate */
+  --communities-tip-rim: var(--dcl-gradient-cerise); /* the empty My Communities tips' left bar */
   --surface-light: var(--text); /* light buttons, fields, popups */
   --surface-light-press: #c8c8c8;
   --ink-on-light: var(--panel);
@@ -284,7 +293,7 @@
   --loading-key: #ffbe47; /* key names in tip actions */
   --loading-pill-edge: #ba67f1;
 
-  --r-minimap: 18px; /* the minimap's map, as unity-explorer rounds it */
+  --r-minimap: 18px; /* the minimap's map */
   --r-xs: var(--dcl-radius-xs);
   --r-shop-cart-close: 7.5px; /* the Shop cart's close button */
   --r-shop-checkbox: 4px; /* the Shop filters' checkbox (the design system's checkbox, radius/xxs) */

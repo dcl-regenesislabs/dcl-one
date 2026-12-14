@@ -15,9 +15,8 @@ import { sameAsset, type AssetId } from "@shop/model/asset";
 import { isPolygon } from "@shop/model/chain";
 import { parseEvmAddress, shortAddress, sameAddress } from "@shop/model/address";
 import { parseManaWei, parseUsdCents, type ManaWei, type UsdCents } from "@shop/model/money";
-import { offerQuote, offerSettlementKey, type CartListingRef, type PurchaseOffer } from "@shop/model/purchase";
+import { offerQuote, offerSettlementKey, type CartListingRef } from "@shop/model/purchase";
 import type { CartAddInput } from "@shop/cart/store";
-import type { MixedPayment } from "@shop/payment/present";
 import type { PaymentMethod } from "@shop/model/settlement";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { shopPath } from "@shop/route-pages";
@@ -93,7 +92,6 @@ import "./itemdetail.css";
 // The purchase dialogs and the LAND page carry the checkout and LAND code: a visitor needs them only after a buy click
 // or on a LAND token, so they load on demand and the item page hydrates without them.
 const BuyModal = preloadable(() => import("./components/BuyModal"));
-const CombinedBuy = preloadable(() => import("./components/CombinedBuy"));
 const LegacyOrderBuy = preloadable(() => import("./components/LegacyOrderBuy"));
 const LandBranch = preloadable(() => import("./components/LandBranch"));
 
@@ -606,7 +604,9 @@ export default function ItemDetail() {
     });
   };
   const resaleOffer = !isTokenRoute && isResale(current) ? { soldOut: shownMeta?.available === 0, onViewAll: openResales } : null;
-  const similarAllTo = rail.isCollectionOnly ? `${SHOP_BASE}/collection/${contractAddress}` : (categoryHref(current) ?? undefined);
+  // The rail shows items on sale, so its View all opens the same list filtered to what's on sale.
+  const similarAllBase = rail.isCollectionOnly ? `${SHOP_BASE}/collection/${contractAddress}` : categoryHref(current);
+  const similarAllTo = similarAllBase ? `${similarAllBase}${similarAllBase.includes("?") ? "&" : "?"}status=on_sale` : undefined;
 
   const personalExclude = useMemo(() => (pageItemId ? [`${contractAddress}-${pageItemId}`] : undefined), [contractAddress, pageItemId]);
   const cardInput = cartInputFor(current, "item_detail");
@@ -649,7 +649,6 @@ export default function ItemDetail() {
     setBuyingOrder(null);
     readIfOrdered();
   };
-  const [buyingMixed, setBuyingMixed] = useState<{ line: CartAddInput; offer: PurchaseOffer; mixed: MixedPayment; reviewed: string | null } | null>(null);
   // Buy now's dialog (upstream's BuyModal); `resume` when the page is back from the credits top-up it started. The query
   // alone opens nothing: only this tab's record of the purchase this account confirmed does (credits/returns.ts).
   // Its line and offer are kept from when it opened (`line`), or, back from a top-up, from when the page first has them.
@@ -679,7 +678,6 @@ export default function ItemDetail() {
     if (!buysOverPage) return;
     const preload = () => {
       void BuyModal.preload();
-      void CombinedBuy.preload();
       if (isTokenRoute) void LegacyOrderBuy.preload();
     };
     const w = window as IdleWindow;
@@ -753,7 +751,8 @@ export default function ItemDetail() {
   const showCompareAt = saleActive && !!eligibility?.allowed.includes("credits") && current.compareAtCredits != null;
   // Signed in, an item Credits can pay for is bought over the page, as upstream's, in every host today (the Explorer's
   // native shop included, as upstream's web view). A MANA-only resale keeps the payment choice on the page, and so would
-  // a host that installs its own purchase flow (ShopPurchaseProvider, none does yet).
+  // a host that installs its own purchase flow (ShopPurchaseProvider, none does yet). The page offers no split of Credits
+  // and MANA (Buy now's dialog does): MANA chosen on the page goes to the launcher as MANA, priced in full.
   const inPlace = buysInPlace && session.kind !== "signedOut" && !!cartInput && !!eligibility?.allowed.includes("credits");
   const supply = isTokenRoute ? null : (current.available ?? null);
   const maxSupply = MAX_SUPPLY[rarity.toLowerCase()];
@@ -785,12 +784,8 @@ export default function ItemDetail() {
   const params2 = { contractAddress, tokenId: routeTokenId ?? "" };
 
   const orderQuote = offer ? offerQuote(offer, "mana") : null;
-  const onBuy = (method: PaymentMethod, _offer?: unknown, mixed?: MixedPayment) => {
+  const onBuy = (method: PaymentMethod) => {
     if (!cartInput) return;
-    if (mixed && method === "mana" && offer) {
-      setBuyingMixed({ line: cartInput, offer, mixed, reviewed: reviewKey });
-      return;
-    }
     if (legacyOrder && method === "mana" && offer && offerSettlementKey(offer, "mana")?.call.kind === "one") {
       setBuyingOrder({ order: legacyOrder, quoted: orderQuote?.method === "mana" ? orderQuote.amount : null, reviewed: reviewKey });
       return;
@@ -1253,7 +1248,6 @@ export default function ItemDetail() {
       <DialogBoundary
         onClose={() => {
           setBuyNow(null);
-          setBuyingMixed(null);
           // Through the order dialog's own close: an order that went out before the error still has the page read again.
           closeOrderBuy();
         }}
@@ -1273,19 +1267,10 @@ export default function ItemDetail() {
               }
             />
           ) : null}
-          {buyingMixed ? (
-            <CombinedBuy
-              line={buyingMixed.line}
-              offer={buyingMixed.offer}
-              mixed={buyingMixed.mixed}
-              changed={buyingMixed.reviewed !== reviewKey}
-              onClose={() => setBuyingMixed(null)}
-              onDone={() => invalidateShopQueries()}
-            />
-          ) : null}
           {buyingOrder && routeTokenId ? (
             <LegacyOrderBuy
               name={current.name}
+              display={cartInput?.display}
               contractAddress={contractAddress}
               tokenId={routeTokenId}
               order={buyingOrder.order}

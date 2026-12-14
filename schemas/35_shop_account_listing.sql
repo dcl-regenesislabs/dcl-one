@@ -636,6 +636,17 @@ $$;
 
 CREATE FUNCTION shop.account_listing_capture_authz_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- The rows read only these six columns of authz_event
+    -- (account_listing_identities), and this function reads no other: an
+    -- update that leaves them as they were changes no row, so it captures
+    -- nothing, and the transfer-parties repair (from_address, tx_hash) never
+    -- overflows. A block-time repair changes block_time, so it captures.
+    IF TG_OP = 'UPDATE' THEN
+        IF (NEW.token_address, NEW.token_id, NEW.kind, NEW.block_number, NEW.log_index, NEW.block_time)
+           IS NOT DISTINCT FROM (OLD.token_address, OLD.token_id, OLD.kind, OLD.block_number, OLD.log_index, OLD.block_time) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
     IF shop.account_listing_overflowed('ethereum') THEN RETURN NULL; END IF;
     IF TG_OP IN ('UPDATE', 'DELETE') AND OLD.kind = 'transfer' AND OLD.token_id IS NOT NULL THEN
         PERFORM shop.account_listing_capture_keys(ARRAY['token'],

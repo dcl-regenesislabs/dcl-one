@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000
+Subject: mark directional-light shadow casters visible without a new query each frame
+Date: 2026-12-11T13:51:50+00:00
+
+---
+diff --git a/crates/bevy_pbr/src/light/mod.rs b/crates/bevy_pbr/src/light/mod.rs
+index 35988310b2cec8c4c4d344c320a3e9e275e5e851..5634e8df9baa04aca1b3dbafd090f3e00321d87a 100644
+--- a/crates/bevy_pbr/src/light/mod.rs
++++ b/crates/bevy_pbr/src/light/mod.rs
+@@ -846,11 +846,12 @@ pub fn check_dir_light_mesh_visibility(
+     // TODO: use resource to avoid unnecessary memory alloc
+     let mut defer_queue = core::mem::take(defer_visible_entities_queue.deref_mut());
+     commands.queue(move |world: &mut World| {
+-        let mut query = world.query::<&mut ViewVisibility>();
++        // look entities up directly: a query made here would be built again every frame
+         for entities in defer_queue.iter_mut() {
+-            let mut iter = query.iter_many_mut(world, entities.iter());
+-            while let Some(mut view_visibility) = iter.fetch_next() {
+-                view_visibility.set_visible();
++            for entity in entities.iter() {
++                if let Some(mut view_visibility) = world.get_mut::<ViewVisibility>(*entity) {
++                    view_visibility.set_visible();
++                }
+             }
+         }
+     });

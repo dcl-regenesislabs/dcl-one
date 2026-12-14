@@ -384,8 +384,11 @@ fn change_bytes(change: &Change) -> usize {
                         )
                     })
                     .sum::<usize>()
-                // A removal is a quoted string and a separator.
-                + removes.iter().map(|wallet| wallet.len() + 3).sum::<usize>()
+                // A removal is sized like an upsert: its encoding plus the separator.
+                + removes
+                    .iter()
+                    .map(|wallet| serde_json::to_vec(wallet).map_or(wallet.len() + 3, |e| e.len() + 1))
+                    .sum::<usize>()
         }
     }
 }

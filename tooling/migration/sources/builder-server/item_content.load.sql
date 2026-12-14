@@ -64,7 +64,7 @@ WITH written AS (
   RETURNING u.uploaded_by || ':' || u.hash AS id, pg_temp.builder_uploaded_content_fingerprint(u) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'uploaded_content', id, fingerprint FROM written
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;
 
 WITH written AS (
   INSERT INTO builder.uploaded_contents AS u (hash, size, uploaded_by, video)
@@ -77,7 +77,7 @@ WITH written AS (
   RETURNING u.uploaded_by || ':' || u.hash AS id, pg_temp.builder_uploaded_content_fingerprint(u) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'uploaded_content', id, fingerprint FROM written
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;
 
 WITH written AS (
   INSERT INTO builder.item_contents AS c (item_id, file, hash, position, named_by)
@@ -89,4 +89,4 @@ WITH written AS (
   RETURNING c.item_id::text || ':' || c.file AS id, pg_temp.builder_item_content_fingerprint(c) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'item_content', id, fingerprint FROM written
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;

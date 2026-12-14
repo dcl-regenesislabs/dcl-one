@@ -139,12 +139,11 @@ pub fn assemble(
     ));
 
     // ---- render-free plugin set ----
+    // only the client's debug panel reads memory status: a server skips its sampling thread
+    app.init_resource::<common::memory::MemoryStatus>();
     app.add_plugins(FrameCountPlugin)
         .add_plugins(TimePlugin)
-        .add_plugins((
-            crate::memory::MemoryStatusPlugin,
-            crate::gpu_memory::GpuMemoryPlugin,
-        ))
+        .add_plugins(crate::gpu_memory::GpuMemoryPlugin)
         .add_plugins(TransformPlugin)
         .add_plugins(DiagnosticsPlugin)
         .add_plugins(IpfsIoPlugin {

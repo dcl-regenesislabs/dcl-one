@@ -9,7 +9,7 @@ import { PlaceCardActions, type ActionNotice } from "./PlaceCardActions";
 document.body.style.margin = "0";
 
 // A guest's Explore grid, its Share in the last card of the row, and an upcoming event's jump card.
-const cards: PlaceCardData[] = Array.from({ length: 3 }, (_, index) => ({
+const cards: PlaceCardData[] = Array.from({ length: 4 }, (_, index) => ({
   id: `place-${index}`,
   title: `Place ${index + 1}`,
   image: null,

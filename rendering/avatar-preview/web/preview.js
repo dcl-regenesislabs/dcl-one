@@ -136,8 +136,17 @@ const state = {
   // `apply` runs not yet settled: until they have sent their commands the engine still shows the
   // earlier options, so a metrics read would count the earlier item
   applyRuns: 0,
+  // those runs themselves, which a sized capture waits for
+  runs: new Set(),
   // sized screenshots in flight that hold the item view for their capture
   itemShots: 0,
+  // sized screenshots in flight (the engine renders each until its bones are at rest), and an
+  // update that came meanwhile, kept aside: it applies when the last of them ends, so it cannot
+  // reach an image, and the options read until then are the ones the engine shows. A capture
+  // asked while an update is being applied starts once that update's commands are sent
+  captures: 0,
+  heldUpdate: false,
+  heldOverrides: undefined,
   emote: { urn: null, playing: false, paused: false, time: 0, length: 0, hasSound: false },
   // emote events wait for `load`: a host expects the avatar before its animation
   loadSent: false,
@@ -163,7 +172,8 @@ function request(op, extra = {}) {
   // the Unity renderer's answer before the preview has loaded
   if (!state.engineReady) return Promise.reject(new Error('The preview is reloading'));
   // and while an update is being applied; from its commands on, the engine refuses until `load`
-  if (op === 'metrics' && state.applyRuns > 0) return Promise.reject(new Error('The preview is reloading'));
+  // (a held update counts: it is still to be applied)
+  if (op === 'metrics' && (state.applyRuns > 0 || state.heldUpdate)) return Promise.reject(new Error('The preview is reloading'));
   const id = nextId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -229,6 +239,8 @@ function onEngineEvent(json) {
     }
     case 'screenshot':
     case 'metrics':
+    case 'springBones':
+    case 'springBonePoses':
     case 'requestFailed': {
       const pending = state.pending.get(event.id);
       if (!pending) break;
@@ -346,6 +358,16 @@ async function fetchItem(o) {
 
 // --- items that are not on the catalyst: registered with the engine by definition and file urls ---
 const registered = new Map(); // urn -> registration key, so an unchanged item is sent once
+// definition id -> urn of the wearables registered so far: a host names an item by the id it gave
+// it, and an unsaved model file gives the definition `<item id>:<content hashes>`
+const definitionUrns = new Map();
+// spring bone params by the item id the host named (lower case): a definition sent later under
+// that id or an extension of it (a newly picked model file) gets them too
+const springParams = new Map();
+const extendsId = (id, hostId) => {
+  const lower = id.toLowerCase();
+  return lower === hostId || lower.startsWith(`${hostId}:`);
+};
 const dataUrl = (json) => `data:application/json,${encodeURIComponent(JSON.stringify(json))}`;
 
 function registerCollectible(kind, urn, metadata, files) {
@@ -390,6 +412,12 @@ function registerDefinition(def) {
     : { ...def, thumbnail: def.thumbnail || '',
         data: { tags: [], hides: [], replaces: [], ...def.data, representations: toNames(def.data?.representations) } };
   const urn = inlineUrn(def.id, isEmote);
+  if (!isEmote && typeof def.id === 'string') {
+    definitionUrns.set(def.id, urn);
+    for (const [hostId, params] of springParams) {
+      if (extendsId(def.id, hostId)) request('springBones', { urn, params }).catch((e) => console.error(e));
+    }
+  }
   registerCollectible(isEmote ? 'emote' : 'wearable', urn, { ...metadata, id: urn }, files);
   const data = isEmote ? def.emoteDataADR74 : def.data;
   return {
@@ -733,11 +761,11 @@ async function apply() {
     }
   })();
   state.applying = run;
-  try { await run; } catch (e) { console.error(e); send('error', { message: String(e?.message ?? e) }); } finally { state.applyRuns -= 1; }
+  state.runs.add(run);
+  try { await run; } catch (e) { console.error(e); send('error', { message: String(e?.message ?? e) }); } finally { state.applyRuns -= 1; state.runs.delete(run); }
 }
 
 // --- controller ---
-const unsupported = (what) => Promise.reject(new Error(`${what} is not supported by the ${RENDERER} renderer yet`));
 const controller = {
   scene: {
     // a pixel size renders the view off screen at exactly that size; without one, the canvas as it
@@ -749,11 +777,25 @@ const controller = {
       // the visitor last picked: the view switches at once for the capture and back after it, the
       // visitor's turn, zoom and pan put back. Overlapping captures share one switch: the view goes
       // back when the last of them has answered
-      const o = options();
-      const itemShot = sized && !o.mode && !o.type && !!state.solo && !state.locked
-        && (state.view !== 'item' || state.itemShots > 0);
       let held = false;
+      let counted = false;
       try {
+        if (sized) {
+          counted = true;
+          state.captures += 1;
+          // updates already being applied send their outfit and item after their lookups: the
+          // capture starts once all of them have (later updates wait for the capture, as
+          // counted), or after a request's 15 s if a lookup hangs
+          if (state.runs.size > 0) {
+            let timer;
+            const late = new Promise((resolve) => { timer = setTimeout(resolve, 15000); });
+            await Promise.race([Promise.allSettled([...state.runs]), late]);
+            clearTimeout(timer);
+          }
+        }
+        const o = options();
+        const itemShot = sized && !o.mode && !o.type && !!state.solo && !state.locked
+          && (state.view !== 'item' || state.itemShots > 0);
         if (itemShot) {
           held = true;
           if (state.itemShots++ === 0) {
@@ -764,10 +806,22 @@ const controller = {
         const reply = await request('screenshot', sized ? { width, height } : {});
         return `data:image/png;base64,${reply.png}`;
       } finally {
-        // back to the page's view, as an update or a click meanwhile may have set it
-        if (held && --state.itemShots === 0) {
-          command({ op: 'view', item: state.view === 'item', instant: true });
-          command({ op: 'camera', autoRotate: autoRotateFor(options()) });
+        // the capture ends here whatever the view's restore does, or later updates stay held
+        const last = counted && --state.captures === 0;
+        try {
+          // back to the page's view, as an update or a click meanwhile may have set it
+          if (held && --state.itemShots === 0) {
+            command({ op: 'view', item: state.view === 'item', instant: true });
+            command({ op: 'camera', autoRotate: autoRotateFor(options()) });
+          }
+        } finally {
+          // then an update that came during the capture
+          if (last && state.heldUpdate) {
+            state.heldUpdate = false;
+            state.overrides = state.heldOverrides;
+            state.heldOverrides = undefined;
+            apply();
+          }
         }
       }
     },
@@ -816,9 +870,33 @@ const controller = {
     getPlayingSocialEmoteAnimation: async () => null,
   },
   physics: {
-    setSpringBonesParams: () => unsupported('physics.setSpringBonesParams'),
+    // `itemHash` is the item as the host names it: its urn, or the id of a definition it sent,
+    // which a definition carrying an unsaved model file extends as `<id>:<content hashes>`. So the
+    // params go to the item's urn and to that of every definition sent under the id or an
+    // extension of it, the id's case aside, including definitions sent after the call. `params` are
+    // `@dcl/schemas` SpringBoneParams by bone name. The engine puts them in place of the ones the
+    // item declares, on every subject that wears it, now and after a reload, and answers once it
+    // holds them
+    setSpringBonesParams: async (itemHash, params) => {
+      if (typeof itemHash !== 'string' || !itemHash) throw new Error('setSpringBonesParams: no item');
+      if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('setSpringBonesParams: params by bone name');
+      const hostId = itemHash.toLowerCase();
+      // the latest call last, so a replay ends on it
+      if (state.engineReady) { springParams.delete(hostId); springParams.set(hostId, params); }
+      const urns = new Set([inlineUrn(itemHash, false)]);
+      for (const [id, urn] of definitionUrns) {
+        if (extendsId(id, hostId)) urns.add(urn);
+      }
+      await Promise.all([...urns].map((urn) => request('springBones', { urn, params })));
+    },
   },
 };
+
+// `?debug=1`: where each spring chain of the subject in view ends, against the bone it hangs off
+// (metres, one point a chain), for checking that the bones swing
+if (new URL(location.href).searchParams.get('debug') === '1') {
+  window.__preview = { springBonePoses: async () => (await request('springBonePoses')).tips };
+}
 
 // --- the Unity renderer's controls (index.html lays them out) ---
 state.bridgeSound = true;
@@ -924,8 +1002,14 @@ window.addEventListener('message', async (event) => {
   if (data.type === 'update' && data.payload && typeof data.payload.options === 'object') {
     // each update is the host's whole set: a key it leaves out falls back to the URL's value, and a
     // key sent as undefined clears it
-    state.overrides = data.payload.options;
-    apply();
+    // during a sized capture it waits for the capture to end (only the latest one is applied)
+    if (state.captures > 0) {
+      state.heldUpdate = true;
+      state.heldOverrides = data.payload.options;
+    } else {
+      state.overrides = data.payload.options;
+      apply();
+    }
   } else if (data.type === 'bevy_effect' && data.payload && typeof data.payload === 'object') {
     // not part of the preview protocol: web/compare.html tunes the jesus particles with it
     command({ op: 'effect', ...data.payload });

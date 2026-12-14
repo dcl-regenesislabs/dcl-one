@@ -452,7 +452,7 @@ pub async fn quote_line(
     for method in &elig.allowed {
         match quote(&authoritative, *method, rate) {
             Ok(q) => {
-                if let Quote::Mana { amount } = q {
+                if let Quote::Mana { amount, .. } = q {
                     mana_amount = Some(amount);
                 }
                 quotes.push(q);
@@ -770,7 +770,10 @@ mod tests {
         let discounted = ManaWei::new(U256::from(1_500_000_000_000_000_000u128));
         assert_eq!(
             quote(&line, PaymentMethod::Mana, Some(&rate)).unwrap(),
-            Quote::Mana { amount: discounted }
+            Quote::Mana {
+                amount: discounted,
+                usd_cents: Some(crate::types::UsdCents::new(75))
+            }
         );
         assert_eq!(
             settlement_key(&line, PaymentMethod::Mana, Some(&rate)).map(|k| k.call),

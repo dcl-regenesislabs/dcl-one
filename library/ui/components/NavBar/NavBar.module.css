@@ -568,7 +568,12 @@
     border-top: 1px solid var(--dcl-border-subtle);
   }
 
-  .drawerAccount .balances {
+  .drawerBalances,
+  .drawerBalances > .compositionControl {
+    display: contents;
+  }
+
+  .drawerBalances .balances {
     flex-wrap: wrap;
   }
 

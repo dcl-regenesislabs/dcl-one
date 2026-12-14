@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy::log::{debug, error, info};
+use bevy::log::{debug, error, info, warn};
 use common::structs::{GlobalCrdtStateUpdate, SceneJsFile};
 use dcl_js::{
     begin_tick, end_start,
@@ -70,6 +70,17 @@ const MAX_GUEST_STACK_BYTES: usize = 4 * 1024 * 1024;
 // is refused, and what it would have compiled stays interpreted.
 const MAX_JIT_MODULE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JIT_MODULES: usize = 1024;
+// What a guest has had compiled stays in host memory for the scene's life, outside its memory
+// limit: the bytes it may hand over in all, compiled or refused.
+const MAX_JIT_BYTES: usize = 256 * 1024 * 1024;
+
+// Calls whose answer the guest has not taken, each holding host memory outside its limit. A
+// guest with this many has stopped collecting them, and is ended.
+const MAX_OPEN_CALLS: usize = 16_384;
+
+// What the rewrite of one scene's javascript may use, in its own instance.
+const MAX_REWRITE_MEMORY_BYTES: usize = 512 * 1024 * 1024;
+const MAX_REWRITE_TIME: Duration = Duration::from_secs(5);
 
 // How often a running guest is interrupted to check its kill flag.
 const EPOCH_INTERVAL: Duration = Duration::from_millis(100);
@@ -209,6 +220,7 @@ runtime_assets! {
     Guest => "js_guest.wasm",
     Tables => "tables.txt",
     Library => "library.js",
+    SceneRewrite => "scene_rewrite.wasm",
 }
 
 /// What a file of the scene runtime holds, with a name for where it is from.
@@ -290,26 +302,54 @@ pub(crate) fn interpreter() -> Option<Module> {
 }
 
 /// What rewrites a deployed scene's javascript onto the interpreter guest's native core
-/// (`scene-runtime/scene_rewrite`): from the scene runtime's `tables.txt`, what it has learnt
-/// of each SDK, and `library.js`, the library it puts in an SDK's place. Read once for the
-/// process.
-fn rewriter() -> Option<&'static scene_rewrite::Rewriter> {
-    static REWRITER: Lazy<Option<scene_rewrite::Rewriter>> = Lazy::new(|| {
-        let files = runtime(RuntimeAsset::Tables).zip(runtime(RuntimeAsset::Library));
-        let Some(((tables, tables_read), (library, library_read))) = files else {
-            info!("javascript scenes run as they are: there are no tables and library to rewrite them with (`just scene-runtime` builds them)");
+/// (`scene-runtime/scene_rewrite`): its module, `scene_rewrite.wasm`, compiled once for the
+/// process, with `tables.txt`, what it has learnt of each SDK, and `library.js`, the library it
+/// puts in an SDK's place. A scene's bundle is untrusted, so it is parsed inside a wasm instance
+/// of its own, as on web: a bundle that exhausts the parser's stack ends that instance, not the
+/// host.
+struct SceneRewrite {
+    module: Module,
+    tables: std::borrow::Cow<'static, [u8]>,
+    library: std::borrow::Cow<'static, [u8]>,
+}
+
+fn rewriter() -> Option<&'static SceneRewrite> {
+    static REWRITER: Lazy<Option<SceneRewrite>> = Lazy::new(|| {
+        let files = runtime(RuntimeAsset::SceneRewrite)
+            .zip(runtime(RuntimeAsset::Tables))
+            .zip(runtime(RuntimeAsset::Library));
+        let Some((((module_from, module), (tables_from, tables)), (library_from, library))) = files
+        else {
+            // a runtime built before the rewrite was a wasm module has the guest but not this
+            if runtime(RuntimeAsset::Guest).is_some() {
+                warn!("javascript scenes run as they are: the scene runtime has no rewrite with its tables and library, rebuild it with `just scene-runtime`");
+            } else {
+                info!("javascript scenes run as they are: there is no rewrite with its tables and library (`just scene-runtime` builds them)");
+            }
             return None;
         };
-        let text = |from: &str, read: std::io::Result<std::borrow::Cow<'static, [u8]>>| {
-            let bytes = read.map_err(|error| format!("{from}: {error}"))?;
-            String::from_utf8(bytes.into_owned()).map_err(|error| format!("{from}: {error}"))
+        let read = |from: &str, read: std::io::Result<std::borrow::Cow<'static, [u8]>>| {
+            read.map_err(|error| format!("{from}: {error}"))
         };
-        let opened = text(&tables, tables_read).and_then(|tables_text| {
-            scene_rewrite::Rewriter::of(&tables_text, &text(&library, library_read)?)
+        let opened = (|| {
+            let module = Module::new(&ENGINE, read(&module_from, module)?)
+                .map_err(|error| format!("{module_from}: {error:?}"))?;
+            Ok::<_, String>(SceneRewrite {
+                module,
+                tables: read(&tables_from, tables)?,
+                library: read(&library_from, library)?,
+            })
+        })();
+        // tables and library the rewrite refuses are our bug, not a scene's: find out once
+        let opened = opened.and_then(|rewriter| {
+            match rewritten_by(&rewriter, "", MAX_REWRITE_MEMORY_BYTES, MAX_REWRITE_TIME) {
+                Err(Unrewritten::Broken(why) | Unrewritten::Failed(why)) => Err(why),
+                Ok(_) | Err(Unrewritten::Left(_)) => Ok(rewriter),
+            }
         });
         match opened {
             Ok(rewriter) => {
-                info!("javascript scenes are rewritten onto the native core ({tables}, {library})");
+                info!("javascript scenes are rewritten onto the native core ({module_from}, {tables_from}, {library_from})");
                 Some(rewriter)
             }
             Err(e) => {
@@ -319,6 +359,118 @@ fn rewriter() -> Option<&'static scene_rewrite::Rewriter> {
         }
     });
     REWRITER.as_ref()
+}
+
+/// A bundle rewritten: its text, and the SDK builds it was found to be of.
+struct Rewritten {
+    text: String,
+    versions: String,
+}
+
+/// Why a bundle runs as it is.
+#[derive(Debug)]
+enum Unrewritten {
+    /// The rewrite left it: not an SDK it knows.
+    Left(String),
+    /// The rewrite trapped, ran out of memory or time on it: the scene's doing.
+    Failed(String),
+    /// The rewrite could not start with its tables and library: ours.
+    Broken(String),
+}
+
+impl std::fmt::Display for Unrewritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Left(why) | Self::Failed(why) | Self::Broken(why)) = self;
+        f.write_str(why)
+    }
+}
+
+/// Rewrite one bundle in a fresh instance of the rewrite, held to `memory` bytes and `time`.
+/// `Err` says why the bundle is to run as it is: the rewrite left it, failed on it, or could
+/// not start. Wasm runs on
+/// the caller's stack, so call this on a scene thread: one with more stack than the engine's
+/// wasm stack.
+fn rewritten_by(
+    rewrite: &SceneRewrite,
+    bundle: &str,
+    memory: usize,
+    time: Duration,
+) -> Result<Rewritten, Unrewritten> {
+    let mut store = Store::new(
+        &ENGINE,
+        StoreLimitsBuilder::new()
+            .memory_size(memory)
+            .memories(1)
+            .instances(1)
+            .build(),
+    );
+    store.limiter(|limits| limits);
+    let started = Instant::now();
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_callback(move |_| {
+        if started.elapsed() > time {
+            bail!("the rewrite took longer than {time:?}");
+        }
+        Ok(UpdateDeadline::Continue(1))
+    });
+    let why = |error: wasmtime::Error| format!("the rewrite failed: {}", error.root_cause());
+    let broken = |error| Unrewritten::Broken(why(error));
+    let failed = |error| Unrewritten::Failed(why(error));
+    let instance = wasmtime::Instance::new(&mut store, &rewrite.module, &[]).map_err(broken)?;
+    let wasm_memory = instance
+        .get_memory(&mut store, "memory")
+        .ok_or_else(|| Unrewritten::Broken("the rewrite exports no memory".to_owned()))?;
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&mut store, "alloc")
+        .map_err(broken)?;
+    let put = |store: &mut Store<StoreLimits>, bytes: &[u8]| {
+        let len = u32::try_from(bytes.len()).map_err(|_| format_err!("too long"))?;
+        let ptr = alloc.call(&mut *store, len)?;
+        wasm_memory.write(&mut *store, ptr as usize, bytes)?;
+        Ok::<_, wasmtime::Error>((ptr, len))
+    };
+    let text = |store: &mut Store<StoreLimits>, ptr: &str, len: &str| {
+        let ptr = instance
+            .get_typed_func::<(), u32>(&mut *store, ptr)?
+            .call(&mut *store, ())?;
+        let len = instance
+            .get_typed_func::<(), u32>(&mut *store, len)?
+            .call(&mut *store, ())?;
+        let bytes = wasm_memory
+            .data(&*store)
+            .get(range(ptr as i32, len as i32))
+            .ok_or_else(|| format_err!("the rewrite's answer is out of bounds"))?;
+        Ok::<_, wasmtime::Error>(String::from_utf8(bytes.to_vec())?)
+    };
+
+    let (tables, library) = (
+        put(&mut store, &rewrite.tables).map_err(broken)?,
+        put(&mut store, &rewrite.library).map_err(broken)?,
+    );
+    let opened = instance
+        .get_typed_func::<(u32, u32, u32, u32), i32>(&mut store, "open")
+        .and_then(|open| open.call(&mut store, (tables.0, tables.1, library.0, library.1)))
+        .map_err(broken)?;
+    if opened != 0 {
+        let said = text(&mut store, "said_ptr", "said_len").map_err(broken)?;
+        return Err(Unrewritten::Broken(format!(
+            "the rewrite refused its tables and library: {said}"
+        )));
+    }
+    let bundle = put(&mut store, bundle.as_bytes()).map_err(failed)?;
+    let status = instance
+        .get_typed_func::<(u32, u32), i32>(&mut store, "rewrite")
+        .and_then(|rewrite| rewrite.call(&mut store, bundle))
+        .map_err(failed)?;
+    let said = text(&mut store, "said_ptr", "said_len").map_err(failed)?;
+    if status != 0 {
+        return Err(Unrewritten::Left(said));
+    }
+    let versions = text(&mut store, "versions_ptr", "versions_len").map_err(failed)?;
+    Ok(Rewritten {
+        text: said,
+        versions,
+    })
 }
 
 /// A scene's javascript as the interpreter guest is to run it: rewritten onto the native core
@@ -333,22 +485,38 @@ pub(crate) fn for_the_interpreter(
     };
     let (hash, title) = (&scene.hash, &scene.title);
     let start = Instant::now();
-    match rewriter.rewrite(&scene_js.0) {
+    match rewritten_by(
+        rewriter,
+        &scene_js.0,
+        MAX_REWRITE_MEMORY_BYTES,
+        MAX_REWRITE_TIME,
+    ) {
         Ok(rewritten) => {
-            // with the methods of a library it carries that were replaced, as the web host says
-            let mut found = rewritten.versions;
-            found.extend(rewritten.carried);
             info!(
                 "[{hash}] {title}: rewritten onto the native core in {:?}, as sdk {} ({} -> {} bytes)",
                 start.elapsed(),
-                found.join(", "),
+                rewritten.versions,
                 scene_js.0.len(),
                 rewritten.text.len()
             );
             (SceneJsFile(std::sync::Arc::new(rewritten.text)), true)
         }
-        Err(why) => {
+        Err(Unrewritten::Left(why)) => {
             info!("[{hash}] {title}: {why} ({:?})", start.elapsed());
+            (scene_js, false)
+        }
+        Err(Unrewritten::Failed(why)) => {
+            warn!(
+                "[{hash}] {title}: runs as built: {why} ({:?})",
+                start.elapsed()
+            );
+            (scene_js, false)
+        }
+        Err(Unrewritten::Broken(why)) => {
+            error!(
+                "[{hash}] {title}: runs as built: {why} ({:?})",
+                start.elapsed()
+            );
             (scene_js, false)
         }
     }
@@ -410,8 +578,10 @@ struct Host {
     // answers that were ready as their call was made: the guest's once it next looks
     answered: Vec<Event>,
     first_message_sent: bool,
-    // calls whose answer is to be dropped
+    // calls whose answer is to be dropped: always open ones
     cancelled: HashSet<i32>,
+    // calls whose last answer the guest has not taken
+    open: HashSet<i32>,
     // streams that have not ended, which a cancel stops
     streams: HashMap<i32, AbortHandle>,
     last_handle: i32,
@@ -425,12 +595,58 @@ struct Host {
     // dynamic side-module linker & indirect table for the interpreter guest's micro-JIT
     jit_linker: Option<Linker<Host>>,
     jit_table: Option<wasmtime::Table>,
+    // bytes the guest has handed `jit_compile`, and the modules made of them
+    jit_bytes: usize,
+    jit_modules: usize,
+    jit_budget_spent: bool,
 }
 
 impl Host {
-    fn start(&mut self, call: impl Future<Output = Result<Vec<u8>, String>> + 'static) -> i32 {
+    fn new(state: Rc<RefCell<GuestState>>, sampler: Option<Sampler>) -> Self {
+        Host {
+            state,
+            pending: SelectAll::new(),
+            events: VecDeque::new(),
+            answered: Vec::new(),
+            first_message_sent: false,
+            cancelled: HashSet::new(),
+            open: HashSet::new(),
+            streams: HashMap::new(),
+            last_handle: 0,
+            sync_result: Vec::new(),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(MAX_GUEST_MEMORY_BYTES)
+                .table_elements(65_536)
+                // the guest's own memory is the only one: a module it has had compiled
+                // is given that, and one that brings another is not instantiated
+                .memories(1)
+                .instances(1 + MAX_JIT_MODULES)
+                .build(),
+            started: Instant::now(),
+            sampler,
+            noted: None,
+            jit_linker: None,
+            jit_table: None,
+            jit_bytes: 0,
+            jit_modules: 0,
+            jit_budget_spent: false,
+        }
+    }
+
+    fn open_call(&mut self) -> wasmtime::Result<i32> {
+        if self.open.len() >= MAX_OPEN_CALLS {
+            bail!("the scene has {MAX_OPEN_CALLS} calls whose answers it has not taken");
+        }
         self.last_handle += 1;
-        let handle = self.last_handle;
+        self.open.insert(self.last_handle);
+        Ok(self.last_handle)
+    }
+
+    fn start(
+        &mut self,
+        call: impl Future<Output = Result<Vec<u8>, String>> + 'static,
+    ) -> wasmtime::Result<i32> {
+        let handle = self.open_call()?;
         let call = stream::once(async move {
             match call.await {
                 Ok(payload) => Event {
@@ -446,14 +662,16 @@ impl Host {
             }
         });
         self.begin(Box::pin(call));
-        handle
+        Ok(handle)
     }
 
     /// A call that answers as a stream, given its handle: an event per item, then one for its
     /// end, or a single error in place of the rest.
-    fn start_stream(&mut self, call: impl FnOnce(i32) -> guest_api::Items) -> i32 {
-        self.last_handle += 1;
-        let handle = self.last_handle;
+    fn start_stream(
+        &mut self,
+        call: impl FnOnce(i32) -> guest_api::Items,
+    ) -> wasmtime::Result<i32> {
+        let handle = self.open_call()?;
         let items = stream::unfold(Some(call(handle)), move |items| async move {
             let mut items = items?;
             Some(match items.next().await {
@@ -486,7 +704,7 @@ impl Host {
         let (items, abort) = stream::abortable(items);
         self.streams.insert(handle, abort);
         self.begin(Box::pin(items));
-        handle
+        Ok(handle)
     }
 
     // A call starts when it is made, as an op does in the JavaScript runtime: what it asks of
@@ -508,16 +726,23 @@ impl Host {
 
     /// Stop a call's answer reaching the guest: a stream stops where it is, and lets go of
     /// what it holds; a single result is dropped as it arrives.
+    /// A handle that is not open is ignored, so what is kept for cancelled calls is bounded
+    /// by the open ones.
     fn cancel(&mut self, handle: i32) {
+        if !self.open.contains(&handle) {
+            return;
+        }
+        let queued = self.events.len();
         self.events.retain(|event| event.handle != handle);
-        match self.streams.remove(&handle) {
-            Some(stream) => {
-                stream.abort();
-                self.answered.retain(|event| event.handle != handle);
-            }
-            None => {
-                self.cancelled.insert(handle);
-            }
+        if let Some(stream) = self.streams.remove(&handle) {
+            stream.abort();
+            self.answered.retain(|event| event.handle != handle);
+            self.open.remove(&handle);
+        } else if self.events.len() < queued {
+            // its answer was waiting to be taken
+            self.open.remove(&handle);
+        } else {
+            self.cancelled.insert(handle);
         }
     }
 
@@ -536,7 +761,7 @@ impl Host {
 
     // The engine's CRDT messages each carry their own length, so they are handed over
     // concatenated.
-    fn receive(&mut self) -> i32 {
+    fn receive(&mut self) -> wasmtime::Result<i32> {
         self.first_message();
         let state = self.state.clone();
         self.start(async move { Ok(op_crdt_recv_from_renderer(state).await.concat()) })
@@ -548,7 +773,22 @@ impl Host {
         }
         if !self.cancelled.remove(&event.handle) {
             self.events.push_back(event);
+        } else {
+            self.open.remove(&event.handle);
         }
+    }
+
+    /// The next answer, if it fits in `cap` bytes. Its call is no longer open once its last
+    /// answer is taken.
+    fn take_event(&mut self, cap: usize) -> Option<Event> {
+        if self.events.front()?.payload.len() > cap {
+            return None;
+        }
+        let event = self.events.pop_front()?;
+        if event.kind != EVENT_ITEM {
+            self.open.remove(&event.handle);
+        }
+        Some(event)
     }
 
     // Move the answers that were ready as their calls were made onto the event queue.
@@ -608,12 +848,12 @@ fn imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
             let (data, host) = memory(&mut caller)?;
             let request = read(data, ptr, len)?.to_vec();
             let state = host.state.clone();
-            Ok(match guest_api::is_stream(method) {
+            match guest_api::is_stream(method) {
                 true => {
                     host.start_stream(|handle| guest_api::stream(state, handle, method, request))
                 }
                 false => host.start(guest_api::call(state, method, request)),
-            })
+            }
         },
     )?;
     linker.func_wrap(
@@ -659,7 +899,7 @@ fn imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
             let (data, host) = memory(&mut caller)?;
             host.first_message();
             crdt_send_to_renderer(host.state.clone(), read(data, ptr, len)?);
-            Ok(host.receive())
+            host.receive()
         },
     )?;
     linker.func_wrap("dcl", "crdt_recv", |mut caller: Caller<'_, Host>| {
@@ -687,14 +927,9 @@ fn imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
         "event_take",
         |mut caller: Caller<'_, Host>, ptr: i32, cap: i32| -> wasmtime::Result<i32> {
             let (data, host) = memory(&mut caller)?;
-            let fits = host
-                .events
-                .front()
-                .is_some_and(|event| event.payload.len() <= cap as u32 as usize);
-            if !fits {
+            let Some(event) = host.take_event(cap as u32 as usize) else {
                 return Ok(-1);
-            }
-            let event = host.events.pop_front().unwrap();
+            };
             write(data, ptr, &event.payload)?;
             Ok(event.payload.len() as i32)
         },
@@ -776,9 +1011,20 @@ fn engine_imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
         "dcl_engine",
         "jit_compile",
         |mut caller: Caller<'_, Host>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
-            if len as u32 as usize > MAX_JIT_MODULE_BYTES {
+            let len_bytes = len as u32 as usize;
+            let host = caller.data_mut();
+            // the store's instance limit enforces this too; counting here skips compiling a
+            // module that could never be instantiated
+            if len_bytes > MAX_JIT_MODULE_BYTES || host.jit_modules >= MAX_JIT_MODULES {
                 return Ok(-1);
             }
+            if host.jit_bytes + len_bytes > MAX_JIT_BYTES {
+                if !std::mem::replace(&mut host.jit_budget_spent, true) {
+                    warn!("the scene's guest has handed over {MAX_JIT_BYTES} bytes to compile: what it asks for next stays interpreted");
+                }
+                return Ok(-1);
+            }
+            host.jit_bytes += len_bytes;
             let bytes = {
                 let (data, _) = memory(&mut caller)?;
                 read(data, ptr, len)?.to_vec()
@@ -795,6 +1041,7 @@ fn engine_imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
             let Ok(inst) = jit_linker.instantiate(&mut caller, &chunk) else {
                 return Ok(-1);
             };
+            caller.data_mut().jit_modules += 1;
             let Some(f) = inst.get_func(&mut caller, "f") else {
                 return Ok(-1);
             };
@@ -897,33 +1144,7 @@ impl Guest {
             }),
             None => None,
         };
-        let mut store = Store::new(
-            &ENGINE,
-            Host {
-                state,
-                pending: SelectAll::new(),
-                events: VecDeque::new(),
-                answered: Vec::new(),
-                first_message_sent: false,
-                cancelled: HashSet::new(),
-                streams: HashMap::new(),
-                last_handle: 0,
-                sync_result: Vec::new(),
-                limits: StoreLimitsBuilder::new()
-                    .memory_size(MAX_GUEST_MEMORY_BYTES)
-                    .table_elements(65_536)
-                    // the guest's own memory is the only one: a module it has had compiled
-                    // is given that, and one that brings another is not instantiated
-                    .memories(1)
-                    .instances(1 + MAX_JIT_MODULES)
-                    .build(),
-                started: Instant::now(),
-                sampler,
-                noted: None,
-                jit_linker: None,
-                jit_table: None,
-            },
-        );
+        let mut store = Store::new(&ENGINE, Host::new(state, sampler));
         store.limiter(|host| &mut host.limits);
         // A guest that never returns is stopped here: the kill flag is the only way out of
         // running wasm.
@@ -2767,6 +2988,293 @@ mod tests {
                 tries = MAX_JIT_MODULES + 8,
             ),
         ));
+    }
+
+    // What a guest has compiled stays in host memory, so the bytes it may hand over are
+    // bounded in all, whether they compile or not.
+    #[test]
+    fn what_a_guest_hands_over_to_compile_is_bounded_in_all() {
+        const PLAIN: &str = r"\00asm\01\00\00\00\01\04\01\60\00\00\03\02\01\00\07\05\01\01f\00\00\0a\04\01\02\00\0b";
+        let full = MAX_JIT_BYTES / MAX_JIT_MODULE_BYTES - 1;
+        let rest = MAX_JIT_BYTES - full * MAX_JIT_MODULE_BYTES - 31;
+        let wat = format!(
+            r#"(module
+                (import "dcl_engine" "jit_compile" (func $compile (param i32 i32) (result i32)))
+                {EXPORTS}
+                (table (export "__indirect_function_table") 1 funcref)
+                (data (i32.const 1024) "{PLAIN}")
+                (func (export "dcl_on_start") (result i32)
+                    (local $tries i32)
+                    ;; 4 MiB of zeros at 64 KiB, which never compile
+                    (drop (memory.grow (i32.const 65)))
+                    (if (i32.eq (call $compile (i32.const 1024) (i32.const 31)) (i32.const -1))
+                        (then unreachable))
+                    (loop $again
+                        (drop (call $compile (i32.const 65536) (i32.const {MAX_JIT_MODULE_BYTES})))
+                        (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
+                        (br_if $again (i32.lt_u (local.get $tries) (i32.const {full}))))
+                    (drop (call $compile (i32.const 65536) (i32.const {rest})))
+                    (if (i32.ne (call $compile (i32.const 1024) (i32.const 31)) (i32.const -1))
+                        (then unreachable))
+                    (i32.const 0))
+                (func (export "dcl_on_update") (param f64) (result i32) (i32.const 0)))"#
+        );
+        let error = run_code_as(
+            SceneId(bevy::prelude::Entity::from_raw(13)),
+            Code::Interpreter(Module::new(&ENGINE, wat).unwrap()),
+            false,
+        );
+        assert!(error.contains("no renderer interaction"), "{error}");
+    }
+
+    // The web host copies these from this one: each copy has to agree.
+    #[test]
+    fn the_web_host_copies_these_limits_as_they_are() {
+        let web = include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/rendering/bevy-explorer/source/deploy/web/engine/scene_guest.js"
+        ));
+        let copied = |name: &str| -> i64 {
+            let line = web
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("const {name} = ")))
+                .unwrap_or_else(|| panic!("scene_guest.js has no {name}"));
+            line.trim_end_matches(';')
+                .split('*')
+                .map(|factor| factor.trim().parse::<i64>().expect(name))
+                .product()
+        };
+        for (name, here) in [
+            ("ABI_VERSION", i64::from(ABI_VERSION)),
+            ("DONE", i64::from(DONE)),
+            ("WAITING", i64::from(WAITING)),
+            ("SCENE_ERROR", i64::from(SCENE_ERROR)),
+            ("EVENT_RESULT", i64::from(EVENT_RESULT)),
+            ("EVENT_ERROR", i64::from(EVENT_ERROR)),
+            ("EVENT_ITEM", i64::from(EVENT_ITEM)),
+            ("MAX_GUEST_MEMORY_BYTES", MAX_GUEST_MEMORY_BYTES as i64),
+            ("MAX_JIT_MODULE_BYTES", MAX_JIT_MODULE_BYTES as i64),
+            ("MAX_JIT_MODULES", MAX_JIT_MODULES as i64),
+            ("MAX_JIT_BYTES", MAX_JIT_BYTES as i64),
+            ("MAX_OPEN_CALLS", MAX_OPEN_CALLS as i64),
+        ] {
+            assert_eq!(copied(name), here, "{name}");
+        }
+    }
+
+    fn idle_host() -> Host {
+        Host::new(Default::default(), None)
+    }
+
+    // A cancel keeps something only for a call that is open, until its answer arrives.
+    #[test]
+    fn a_cancel_keeps_nothing_past_the_open_calls() {
+        let mut host = idle_host();
+        for handle in -1_000..100_000 {
+            host.cancel(handle);
+        }
+        assert!(host.cancelled.is_empty());
+
+        let (answer, answered) = tokio::sync::oneshot::channel::<Vec<u8>>();
+        let handle = host
+            .start(async move { answered.await.map_err(|e| e.to_string()) })
+            .unwrap();
+        host.cancel(handle);
+        assert!(host.cancelled.contains(&handle));
+        answer.send(vec![1]).unwrap();
+        host.collect_finished();
+        assert!(host.events.is_empty());
+        assert!(host.cancelled.is_empty());
+        assert!(host.open.is_empty());
+    }
+
+    // A call is open until the guest takes its answer; one cancelled while its answer waits
+    // to be taken is closed at once.
+    #[test]
+    fn a_call_is_open_until_its_answer_is_taken() {
+        let mut host = idle_host();
+        let handle = host.start(async { Ok(vec![7]) }).unwrap();
+        host.collect_answered();
+        assert!(host.open.contains(&handle));
+        assert!(host.take_event(0).is_none());
+        assert_eq!(host.take_event(1).unwrap().handle, handle);
+        assert!(host.open.is_empty());
+
+        let handle = host.start(async { Ok(Vec::new()) }).unwrap();
+        host.collect_answered();
+        host.cancel(handle);
+        assert!(host.events.is_empty());
+        assert!(host.open.is_empty());
+        assert!(host.cancelled.is_empty());
+    }
+
+    // A guest that makes calls and never takes their answers is ended before the host holds
+    // more than `MAX_OPEN_CALLS` of them.
+    #[test]
+    fn a_guest_that_never_takes_its_answers_is_ended() {
+        let mut host = idle_host();
+        for _ in 0..MAX_OPEN_CALLS {
+            host.start(std::future::pending()).unwrap();
+        }
+        let refused = host.start(std::future::pending()).unwrap_err();
+        assert!(refused.to_string().contains("not taken"), "{refused}");
+
+        let error = run_guest(&format!(
+            r#"(module
+                (import "dcl" "crdt_recv" (func $recv (result i32)))
+                {EXPORTS}
+                (func (export "dcl_on_start") (result i32)
+                    (loop $again (drop (call $recv)) (br $again))
+                    (i32.const 0))
+                (func (export "dcl_on_update") (param f64) (result i32) (i32.const 0)))"#
+        ));
+        assert!(error.contains("not taken"), "{error}");
+    }
+
+    // Wasm runs on the calling thread's stack: a scene thread's, as there.
+    fn on_a_scene_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    // A module in the rewrite's place: `rewrite` is `body`, and what it says is at `said`.
+    fn rewrite_stand_in(body: &str, said: u32) -> SceneRewrite {
+        rewrite_stand_in_opening(body, said, 0)
+    }
+
+    // The same, with `open` answering `opened`.
+    fn rewrite_stand_in_opening(body: &str, said: u32, opened: i32) -> SceneRewrite {
+        let wat = format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (global $next (mut i32) (i32.const 1024))
+                (data (i32.const 16) "rewritten")
+                (data (i32.const 32) "7.24.2")
+                (func $deep (call $deep))
+                (func (export "alloc") (param $len i32) (result i32)
+                    (local $at i32)
+                    (local.set $at (global.get $next))
+                    (global.set $next (i32.add (global.get $next) (local.get $len)))
+                    (drop (memory.grow (i32.add (i32.shr_u (local.get $len) (i32.const 16)) (i32.const 1))))
+                    (local.get $at))
+                (func (export "open") (param i32 i32 i32 i32) (result i32) (i32.const {opened}))
+                (func (export "rewrite") (param i32 i32) (result i32) {body})
+                (func (export "said_ptr") (result i32) (i32.const {said}))
+                (func (export "said_len") (result i32) (i32.const 9))
+                (func (export "versions_ptr") (result i32) (i32.const 32))
+                (func (export "versions_len") (result i32) (i32.const 6)))"#
+        );
+        SceneRewrite {
+            module: Module::new(&ENGINE, wat).unwrap(),
+            tables: std::borrow::Cow::Borrowed(b"tables"),
+            library: std::borrow::Cow::Borrowed(b"library"),
+        }
+    }
+
+    // A bundle is rewritten in an instance of its own, so whatever the rewrite does with it
+    // ends there: the scene then runs as it was built.
+    #[test]
+    fn a_rewrite_that_fails_leaves_the_bundle_as_built() {
+        let rewrite = |body: &str, said: u32, memory: usize, time: Duration| {
+            let rewrite = rewrite_stand_in(body, said);
+            on_a_scene_thread(move || rewritten_by(&rewrite, "bundle", memory, time))
+        };
+        let (memory, time) = (MAX_REWRITE_MEMORY_BYTES, MAX_REWRITE_TIME);
+
+        let done = rewrite("(i32.const 0)", 16, memory, time).unwrap();
+        assert_eq!(
+            (done.text.as_str(), done.versions.as_str()),
+            ("rewritten", "7.24.2")
+        );
+        let left = rewrite("(i32.const 1)", 16, memory, time).err().unwrap();
+        assert!(
+            matches!(&left, Unrewritten::Left(why) if why == "rewritten"),
+            "{left}"
+        );
+
+        for (body, said, memory, time, why) in [
+            ("unreachable", 16, memory, time, "the rewrite failed"),
+            (
+                "(call $deep) (i32.const 0)",
+                16,
+                memory,
+                time,
+                "the rewrite failed",
+            ),
+            ("(i32.const 0)", 0xffff_fff0, memory, time, "out of bounds"),
+            (
+                "(loop (br 0)) (i32.const 0)",
+                16,
+                memory,
+                Duration::from_millis(300),
+                "took longer",
+            ),
+            (
+                "(if (i32.eq (memory.grow (i32.const 16)) (i32.const -1)) (then unreachable)) (i32.const 0)",
+                16,
+                64 * 1024,
+                time,
+                "the rewrite failed",
+            ),
+        ] {
+            let failed = rewrite(body, said, memory, time).err().unwrap();
+            assert!(
+                matches!(&failed, Unrewritten::Failed(said) if said.contains(why)),
+                "{body}: {failed:?}"
+            );
+        }
+    }
+
+    // Tables and library the rewrite refuses are told apart from a scene it fails on.
+    #[test]
+    fn a_rewrite_that_refuses_its_tables_is_broken() {
+        let rewrite = rewrite_stand_in_opening("(i32.const 0)", 16, 1);
+        let why = on_a_scene_thread(move || {
+            rewritten_by(
+                &rewrite,
+                "bundle",
+                MAX_REWRITE_MEMORY_BYTES,
+                MAX_REWRITE_TIME,
+            )
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(&why, Unrewritten::Broken(said) if said.contains("refused its tables")),
+            "{why:?}"
+        );
+    }
+
+    // The rewrite itself, given bundles nested up to past its parser's stack: each runs as
+    // built, and the host goes on.
+    #[test]
+    #[ignore = "needs the scene runtime built: see scene-runtime/README.md"]
+    fn a_bundle_nested_too_deep_for_the_rewrite_runs_as_built() {
+        let rewrite = rewriter().expect("the scene runtime");
+        for depth in [20_000, 200_000] {
+            let nested = format!(
+                "\"use strict\";\nvar x = {}1{};",
+                "[".repeat(depth),
+                "]".repeat(depth)
+            );
+            let chained = format!("\"use strict\";\nvar x = {}1;", "1+".repeat(depth));
+            for bundle in [nested, chained] {
+                let why = on_a_scene_thread(move || {
+                    rewritten_by(rewrite, &bundle, MAX_REWRITE_MEMORY_BYTES, MAX_REWRITE_TIME)
+                })
+                .err()
+                .unwrap();
+                // deep enough, it is the parser's stack that ends it
+                assert!(
+                    depth < 200_000 || matches!(&why, Unrewritten::Failed(_)),
+                    "{why:?}"
+                );
+            }
+        }
     }
 
     // A scene killed while it starts, as one unloaded is, ends without reporting a failure.

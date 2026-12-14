@@ -508,6 +508,36 @@ fn a_malformed_upsert_still_overrides_the_removal_of_its_wallet() {
 }
 
 #[test]
+fn an_assemblers_drop_warning_is_rate_limited_by_its_own_state() {
+    fn feed(assembler: &mut Assembler, producer: uuid::Uuid, sequence: u64, update: &Update) {
+        let now = std::time::Instant::now();
+        for frame in Frames::new(update, producer, sequence, MAX_FRAME_BYTES).unwrap() {
+            assembler.receive_update(&frame, now);
+        }
+    }
+    let mut bad = member(5);
+    bad.realm = Some("".into());
+    let producer = uuid::Uuid::new_v4();
+    let mut assembler = Assembler::default();
+    feed(
+        &mut assembler,
+        producer,
+        1,
+        &snapshot_update(Snapshot::default()),
+    );
+    assert!(assembler.last_drop_warning.is_none(), "nothing was dropped");
+    let dropping = |other: u32| members_change(vec![bad.clone(), member(other)], vec![]);
+    feed(&mut assembler, producer, 2, &dropping(6));
+    let first = assembler.last_drop_warning;
+    assert!(first.is_some(), "the first drop warns");
+    feed(&mut assembler, producer, 3, &dropping(7));
+    assert_eq!(
+        assembler.last_drop_warning, first,
+        "a second drop inside the interval stays quiet"
+    );
+}
+
+#[test]
 fn dropped_member_records_are_counted_and_the_warning_is_rate_limited() {
     let mut bad = member(5);
     bad.realm = Some("".into());

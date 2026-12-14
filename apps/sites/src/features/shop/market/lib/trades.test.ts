@@ -20,8 +20,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CHAIN } from "@shop/model/chain";
 import { fakeChain, fakeWallet, noWait } from "../testing";
 import { managedShopProvider } from "@/data/lib/auth/shop-wallet";
-import { COLLECTION_V2_ABI, COUPON_MANAGER_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, marketplaceForTrade } from "@shop/market/lib/contracts";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
+import { setIntentMismatchReporter, type IntentMismatchReport } from "@shop/market/lib/intentReports";
+import type { BidIntent, SigningIntent } from "@shop/market/lib/signingIntent";
+import { collectionV2, COLLECTION_V2_ABI, COUPON_MANAGER_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, marketplaceForTrade } from "@shop/market/lib/contracts";
 import { executeMetaTransactionData, MetaTransactionError, metaTransactionTypedData, normalizeV, sendMetaTransaction } from "./metaTx";
+import { signTypedData } from "./tx";
 import {
   cancelTrade,
   createBidTrade,
@@ -34,9 +38,11 @@ import {
   isResaleTrade,
   onChainTrade,
   OFFCHAIN_MARKETPLACE_TYPES,
+  primaryListingUses,
   tradePrice,
   tradeTypedData,
   TRADE_ASSET,
+  usdCentsToUsdWei,
   type Trade,
 } from "./trades";
 
@@ -155,6 +161,41 @@ describe("signing listings and bids", () => {
     expect(isResaleTrade(trade)).toBe(false);
   });
 
+  it("a primary listing is confirmed with the uses it is signed with, when the screen counts none or a fraction left", async () => {
+    const reports: IntentMismatchReport[] = [];
+    setIntentMismatchReporter((report) => reports.push(report));
+    try {
+      const wallet = fakeWallet();
+      const item = { contractAddress: COLLECTION, itemId: "7", chainId: CHAIN.POLYGON };
+      const expiresAtMs = NOW + 1000;
+      const confirmed = (uses: number) =>
+        confirmIntent({
+          kind: "listing",
+          account: wallet.address,
+          chainId: CHAIN.POLYGON,
+          asset: { kind: "item", contract: COLLECTION, itemId: 7n },
+          price: { kind: "usdPegged", wei: BigInt(usdCentsToUsdWei(150)) },
+          beneficiary: wallet.address,
+          uses,
+          expiresAtMs,
+        });
+      // What PrimaryListModal and the bulk import confirm, for a browser wallet: the signed order, and no report.
+      for (const left of [0, 2.5]) {
+        const provider = intentProvider(wallet, confirmed(primaryListingUses(left)), () => true);
+        const trade = await createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider, item, usdCents: 150, uses: left, expiresAtMs }, deps);
+        expect(trade.checks.uses).toBe(primaryListingUses(left));
+      }
+      expect([primaryListingUses(0), primaryListingUses(2.5), primaryListingUses(undefined)]).toEqual([1, 2, 1]);
+      expect(reports).toEqual([]);
+      // The raw count, confirmed as the screen had it, is a mismatch the browser wallet reports.
+      const provider = intentProvider(wallet, confirmed(0), () => true);
+      await createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider, item, usdCents: 150, uses: 0, expiresAtMs }, deps);
+      expect(reports).toEqual([{ intent: "listing", kind: "trade", reason: "uses" }]);
+    } finally {
+      setIntentMismatchReporter(null);
+    }
+  });
+
   it("a bid offers ERC20 MANA for a token or for an item", async () => {
     const wallet = fakeWallet();
     const onToken = await createBidTrade(
@@ -172,17 +213,31 @@ describe("signing listings and bids", () => {
     expect(tradePrice(onItem)).toEqual({ kind: "mana", wei: 10n ** 18n });
   });
 
-  it("a web2 account's in-app signer signs a Polygon bid: the OffChainMarketplace's typed data, for its own account", async () => {
+  it("a web2 account's in-app signer signs a Polygon bid: the OffChainMarketplace's typed data, for its own account, as confirmed", async () => {
     const account = fakeWallet().address;
     const asked: { domain: { name?: string; verifyingContract?: string; salt?: string }; primaryType: string }[] = [];
-    const provider = managedShopProvider(account, async (typed) => {
+    const managed = managedShopProvider(account, async (typed) => {
       asked.push(typed as unknown as (typeof asked)[number]);
       return `0x${"1".repeat(130)}`;
     });
-    const bid = await createBidTrade(
-      { review: reviewAttempt(), provider, asset: { contractAddress: COLLECTION, chainId: CHAIN.POLYGON, tokenId: "42" }, priceWei: 10n ** 18n, expiresAtMs: NOW + 1000 },
-      deps,
-    );
+    const asset = { contractAddress: COLLECTION, chainId: CHAIN.POLYGON, tokenId: "42" } as const;
+    const confirmed: BidIntent = {
+      kind: "bid",
+      account,
+      chainId: CHAIN.POLYGON,
+      asset: { kind: "token", contract: COLLECTION, tokenId: 42n },
+      priceWei: 10n ** 18n,
+      expiresAtMs: NOW + 1000,
+    };
+    // Never on a plain request, and never other terms than the ones confirmed: a higher price, another token.
+    await expect(createBidTrade({ review: reviewAttempt(), provider: managed, asset, priceWei: 10n ** 18n, expiresAtMs: NOW + 1000 }, deps)).rejects.toMatchObject({ code: 4100 });
+    const bound = (intent: BidIntent) => intentProvider(managed, confirmIntent(intent), () => true);
+    await expect(createBidTrade({ review: reviewAttempt(), provider: bound(confirmed), asset, priceWei: 2n * 10n ** 18n, expiresAtMs: NOW + 1000 }, deps)).rejects.toMatchObject({ code: 4100 });
+    await expect(
+      createBidTrade({ review: reviewAttempt(), provider: bound(confirmed), asset: { ...asset, tokenId: "43" }, priceWei: 10n ** 18n, expiresAtMs: NOW + 1000 }, deps),
+    ).rejects.toMatchObject({ code: 4100 });
+    expect(asked).toHaveLength(0);
+    const bid = await createBidTrade({ review: reviewAttempt(), provider: bound(confirmed), asset, priceWei: 10n ** 18n, expiresAtMs: NOW + 1000 }, deps);
     const marketplace = latestOffChainMarketplace(CHAIN.POLYGON);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.primaryType).toBe("Trade");
@@ -191,6 +246,41 @@ describe("signing listings and bids", () => {
     expect(BigInt(asked[0]!.domain.salt!)).toBe(BigInt(CHAIN.POLYGON));
     expect(bid.signer.toLowerCase()).toBe(account.toLowerCase());
     expect(bid.signature).toBe(`0x${"1".repeat(130)}`);
+  });
+
+  it("an in-app signer signs the Shop's listings and transfers as their screens confirm them, and nothing else", async () => {
+    const account = fakeWallet().address;
+    const friend = "0x00000000000000000000000000000000000000f1";
+    const signed: unknown[] = [];
+    // The page-wide contract check is managed-typed-data's own test; here, only the intents decide.
+    const managed = managedShopProvider(
+      account,
+      async (typed) => {
+        signed.push(typed);
+        return `0x${"1".repeat(130)}`;
+      },
+      async () => undefined,
+    );
+    const bound = (intent: SigningIntent) => intentProvider(managed, confirmIntent(intent), () => true);
+    const expiresAtMs = NOW + 1000;
+    const listing = { kind: "listing", account, chainId: CHAIN.POLYGON, beneficiary: account, expiresAtMs } as const;
+    // TokenSell: one token for MANA.
+    const nft = { contractAddress: COLLECTION, tokenId: "1", chainId: CHAIN.POLYGON };
+    const onToken = { ...listing, asset: { kind: "token", contract: COLLECTION, tokenId: 1n }, price: { kind: "mana", wei: 5n * 10n ** 18n }, uses: 1 } as const;
+    await createManaListing({ review: reviewAttempt(), provider: bound(onToken), nft, priceWei: 5n * 10n ** 18n, expiresAtMs }, deps);
+    await expect(createManaListing({ review: reviewAttempt(), provider: bound(onToken), nft, priceWei: 4n * 10n ** 18n, expiresAtMs }, deps)).rejects.toMatchObject({ code: 4100 });
+    // PrimaryListModal and the bulk import: every unit left of an item, priced in USD.
+    const item = { contractAddress: COLLECTION, itemId: "7", chainId: CHAIN.POLYGON };
+    const onItem = { ...listing, asset: { kind: "item", contract: COLLECTION, itemId: 7n }, price: { kind: "usdPegged", wei: BigInt(usdCentsToUsdWei(150)) }, uses: 25 } as const;
+    await createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider: bound(onItem), item, usdCents: 150, uses: 25, expiresAtMs }, deps);
+    await expect(createPrimaryUsdPeggedListing({ review: reviewAttempt(), provider: bound(onItem), item, usdCents: 150, uses: 26, expiresAtMs }, deps)).rejects.toMatchObject({ code: 4100 });
+    // TokenTransfer: the collection's meta-transaction, as sendMetaTransaction signs it.
+    const transfer = { kind: "transfer", account, chainId: CHAIN.POLYGON, contract: COLLECTION, tokenId: 42n, to: friend } as const;
+    const call = (to: string) => encodeFunctionData({ abi: ERC721_ABI, functionName: "transferFrom", args: [account as Hex, to as Hex, 42n] });
+    const metaTx = (to: string) => metaTransactionTypedData(collectionV2(CHAIN.POLYGON, COLLECTION), "collection", account, 3n, call(to));
+    await signTypedData(bound(transfer), account, metaTx(friend), reviewAttempt());
+    await expect(signTypedData(bound(transfer), account, metaTx(COLLECTION), reviewAttempt())).rejects.toMatchObject({ code: 4100 });
+    expect(signed).toHaveLength(3);
   });
 
   it("refuses a zero price and a past expiration before asking the wallet", async () => {

@@ -90,7 +90,7 @@ fn update_loading_scene_dialog(
     template: Query<&DuiEntities>,
     mut text: Query<&mut Text>,
 ) {
-    if wallet.address().is_none() || oow.is_empty() {
+    if wallet.address().is_none() || !oow.iter().any(OutOfWorld::shows_loading_screen) {
         if let Some(ent) = dialog.take() {
             commands.entity(ent).despawn();
         }
@@ -162,7 +162,10 @@ fn update_loading_backdrop(
     mut dialog: Local<Option<Entity>>,
     asset_server: Res<AssetServer>,
 ) {
-    match (oow.is_empty(), dialog.is_some()) {
+    match (
+        !oow.iter().any(OutOfWorld::shows_loading_screen),
+        dialog.is_some(),
+    ) {
         (true, true) => {
             // in world, dialog is showing, remove it
             commands.entity(dialog.take().unwrap()).despawn();
@@ -266,7 +269,9 @@ fn pipe_scene_loading_ui_stream(
 
     // Compute current state
     // held for a lobby, the player waits out-of-world but nothing is loading
-    let visible = wallet.address().is_some() && !oow.is_empty() && world_hold.is_none();
+    let visible = wallet.address().is_some()
+        && oow.iter().any(OutOfWorld::shows_loading_screen)
+        && world_hold.is_none();
 
     let current_state = if let (true, Ok(player)) = (visible, player.single()) {
         let (title, pending_assets) =
@@ -292,5 +297,59 @@ fn pipe_scene_loading_ui_stream(
             let _ = sender.send(current_state.clone());
         }
         *last_state = Some(current_state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::{
+        rpc::RpcStreamSender,
+        structs::{CurrentRealm, Landing, PrimaryUser},
+    };
+    use scene_runner::{
+        initialize_scene::{LiveScenes, PortableScenes, ScenePointers},
+        OutOfWorld,
+    };
+    use system_bridge::{SceneLoadingUi, SystemApi};
+    use wallet::Wallet;
+
+    use super::*;
+
+    fn loading_screen_shown(landing: Landing) -> bool {
+        let mut app = App::new();
+        let mut wallet = Wallet::default();
+        wallet.finalize_as_guest();
+        app.add_event::<SystemApi>()
+            .init_resource::<Time>()
+            .init_resource::<CurrentRealm>()
+            .init_resource::<ScenePointers>()
+            .init_resource::<LiveScenes>()
+            .init_resource::<PortableScenes>()
+            .insert_resource(wallet)
+            .add_systems(Update, pipe_scene_loading_ui_stream);
+        app.world_mut().spawn((
+            PrimaryUser::default(),
+            GlobalTransform::default(),
+            OutOfWorld { landing },
+        ));
+        let (sender, mut receiver) = RpcStreamSender::<SceneLoadingUi>::channel();
+        app.world_mut()
+            .send_event(SystemApi::GetSceneLoadingUiStream(sender));
+
+        app.update();
+
+        receiver.try_recv().unwrap().visible
+    }
+
+    #[test]
+    fn an_arrival_shows_the_loading_screen() {
+        assert!(loading_screen_shown(Landing::SpawnPoint(None)));
+    }
+
+    #[test]
+    fn a_reload_hold_shows_no_loading_screen() {
+        assert!(!loading_screen_shown(Landing::Stay(Vec3::new(
+            8.0, 3.0, -8.0
+        ))));
     }
 }

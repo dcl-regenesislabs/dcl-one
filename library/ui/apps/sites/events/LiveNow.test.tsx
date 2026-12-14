@@ -65,3 +65,12 @@ describe('LiveNow', () => {
     expect(current()).toHaveAccessibleName('Page 2 of 3')
   })
 })
+
+describe('when there are no live events and no fallback place', () => {
+  it('should render no rail, so the keyboard meets no arrows or dots for it', async () => {
+    layout()
+    const { container } = render(<LiveNow cards={[]} />)
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})

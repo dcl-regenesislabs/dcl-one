@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
+import { SitesLocaleContext } from "@dcl/one-ui";
 import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,7 +32,7 @@ describe("ShopCreditsChip", () => {
     it.each([{ isLoading: true }, { isError: true }])("should hide the balance for %o", (result) => {
       balance.mockReturnValue(result);
       render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
-      expect(screen.queryByLabelText(/shop credits/i)).toBeNull();
+      expect(screen.queryByTestId("navbar-credits")).toBeNull();
     });
   });
 
@@ -38,7 +40,7 @@ describe("ShopCreditsChip", () => {
     it("should link the balance to the Shop credits page", () => {
       balance.mockReturnValue({ data: { credits: 12 } });
       render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
-      expect(screen.getByRole("link", { name: "12 shop credits" })).toHaveAttribute("href", "/shop/credits");
+      expect(screen.getByRole("link", { name: "12" })).toHaveAttribute("href", "/shop/credits");
     });
   });
 
@@ -46,12 +48,12 @@ describe("ShopCreditsChip", () => {
     balance.mockReturnValue({ data: { credits: 12 } });
     window.history.replaceState({}, "", "/shop?view=mobile-iap");
     const entry = render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
-    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    expect(screen.getByRole("img", { name: "12" })).toBeVisible();
     entry.unmount();
 
     window.history.pushState({}, "", "/shop/items");
     render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
-    expect(screen.getByLabelText("12 shop credits")).toBeVisible();
+    expect(screen.getByRole("img", { name: "12" })).toBeVisible();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -62,8 +64,27 @@ describe("ShopCreditsChip", () => {
       render(<MemoryRouter><ShopCreditsChip /></MemoryRouter>);
     });
     it("should show the amount without a purchase link", () => {
-      expect(screen.getByLabelText("0 shop credits")).toHaveTextContent("0");
+      expect(screen.getByRole("img", { name: "0" })).toHaveTextContent("0");
       expect(screen.queryByRole("link")).toBeNull();
+    });
+  });
+
+  describe("when keyboard focus reaches the balance in the Spanish in-app purchase view", () => {
+    beforeEach(async () => {
+      window.history.replaceState({}, "", "/?view=mobile-iap");
+      balance.mockReturnValue({ data: { credits: 12 } });
+      render(
+        <MemoryRouter>
+          <SitesLocaleContext.Provider value={{ locale: "es", onSelect: vi.fn() }}>
+            <ShopCreditsChip />
+          </SitesLocaleContext.Provider>
+        </MemoryRouter>,
+      );
+      await userEvent.setup().tab();
+    });
+
+    it("should expose the amount and describe its currency once in Spanish", async () => {
+      expect(await screen.findByRole("img", { name: "12", description: "Créditos" })).toHaveFocus();
     });
   });
 });

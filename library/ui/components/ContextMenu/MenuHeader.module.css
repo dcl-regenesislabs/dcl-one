@@ -115,3 +115,62 @@
 .invite {
   flex: 1;
 }
+
+/* The Explorer's header on another player (addressLook 'line'): the name (16px) and the wallet (14px, white 30 %)
+   centred, each a button that copies itself beside a 16px copy icon, then the host's action. White 30 % has no token. */
+.profileLine {
+  gap: var(--dcl-space-4);
+}
+.profileLine .profileName {
+  height: auto;
+  font-size: 16px;
+}
+.copyName,
+.addressLine {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dcl-space-4);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 2px var(--dcl-space-4);
+  border: 0;
+  border-radius: var(--dcl-radius-sm);
+  background: none;
+  font-family: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+.addressLine {
+  color: rgba(255, 255, 255, 0.5); /* white 30 % in the Explorer's linear-light blending */
+  font-size: 14px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.copyName:hover,
+.copyName:focus-visible,
+.addressLine:hover,
+.addressLine:focus-visible {
+  background: var(--dcl-transparencies-white-10);
+}
+.copyName:focus-visible,
+.addressLine:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+.copiedText {
+  color: var(--dcl-text-primary);
+}
+.lineIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: rgba(255, 255, 255, 0.5); /* as the wallet line */
+}
+.action {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--dcl-space-8);
+}

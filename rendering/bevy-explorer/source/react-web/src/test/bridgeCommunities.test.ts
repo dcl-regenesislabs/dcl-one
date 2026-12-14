@@ -3,7 +3,7 @@
 // the card's place delete, the member menu's actions, the browse grid's pages and the announcements.
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
-import type { CommunityDetailMessage, CommunityPlaceOptionsMessage, PageToScene, SceneToPage } from '@explorer-core/engine/protocol'
+import type { CommunityDetailMessage, CommunityMembersMessage, CommunityPlaceOptionsMessage, PageToScene, SceneToPage } from '@explorer-core/engine/protocol'
 
 let player: { userId: string; isGuest: boolean } | null = null
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ getPlayer: () => player }))
@@ -24,7 +24,7 @@ vi.mock('../../bridge-scene/src/http', () => ({
 vi.mock('../../bridge-scene/src/bevy-api', () => ({ BevyApi: { getCompactProfiles, social: { setCommunityChannels } } }))
 vi.mock('../../bridge-scene/src/system-helpers', () => ({ relay: vi.fn() }))
 vi.mock('../../bridge-scene/src/domains/profile', () => ({
-  fetchIdentities: async () => (address: string) => ({ name: address, hasClaimedName: false })
+  fetchIdentities: async () => (address: string) => ({ name: address, hasClaimedName: false, ...(address === '0xcolour' ? { nameColor: { r: 0.25, g: 0.92, b: 1 } } : {}) })
 }))
 
 const { registerCommunities } = await import('../../bridge-scene/src/domains/communities')
@@ -247,9 +247,13 @@ describe('bridge community card places', () => {
 // member, owner), the member DELETE and the ban POST, then the card's members read again.
 describe('bridge community member actions', () => {
   const member = 'https://socialApi.example/v1/communities/c1/members/0xm'
-  const members = 'https://socialApi.example/v2/communities/c1/members?limit=100'
+  const members = 'https://socialApi.example/v2/communities/c1/members?offset=0&limit=20'
   const memberOf = 'GET https://socialApi.example/v2/communities?onlyMemberOf=true&limit=100&offset=0'
-  const banned = 'GET https://socialApi.example/v2/communities/c1/bans?limit=100&offset=0'
+  const banned = 'GET https://socialApi.example/v2/communities/c1/bans?limit=20&offset=0'
+  const membersOf = (sent: SceneToPage[]): CommunityMembersMessage | undefined => {
+    const m = sent.filter((x) => x.kind === 'communityMembers').at(-1)
+    return m?.kind === 'communityMembers' ? m : undefined
+  }
 
   it.each([
     ['promote', 'PATCH', member, { role: 'moderator' }],
@@ -258,16 +262,91 @@ describe('bridge community member actions', () => {
     ['kick', 'DELETE', member, undefined],
     ['ban', 'POST', `${member}/bans`, undefined]
   ] as const)('%s sends %s and reads the members again', async (action, method, url, body) => {
-    serve({ [`GET ${members}`]: { results: [{ memberAddress: '0xm', role: 'moderator' }] }, [banned]: none, [memberOf]: none })
+    serve({ [`GET ${members}`]: { results: [{ memberAddress: '0xm', role: 'moderator' }], total: 1 }, [banned]: none, [memberOf]: none })
     const h = fakeCtx()
     await h.req({ kind: 'communityMemberAction', id: 'c1', address: '0xm', action })
     expect(signed).toHaveBeenCalledWith(url, method, ...(body != null ? [body] : []))
-    expect(detail(h.sent)?.members).toEqual([{ address: '0xm', name: '0xm', role: 'moderator', picture: undefined, hasClaimedName: false }])
+    expect(membersOf(h.sent)).toEqual({
+      kind: 'communityMembers',
+      id: 'c1',
+      page: 1,
+      members: [{ address: '0xm', name: '0xm', role: 'moderator', picture: undefined, hasClaimedName: false }],
+      total: 1,
+      whole: true
+    })
+    // the card's places, events and photos are not read for a member's change
+    expect(h.sent.some((s) => s.kind === 'communityDetail')).toBe(false)
     expect(h.sent.some((s) => s.kind === 'communityActionFailed')).toBe(false)
   })
 
+  const rawRows = (from: number, count: number): Array<{ memberAddress: string; role: string }> => Array.from({ length: count }, (_, i) => ({ memberAddress: `0x${from + i}`, role: 'member' }))
+  const v2members = 'https://socialApi.example/v2/communities/c1/members'
+
+  it('reads the members a page of 20 at a time, with the total', async () => {
+    serve({
+      [`GET ${v2members}?offset=0&limit=20`]: { results: rawRows(1, 20), total: 45 },
+      [`GET ${v2members}?offset=40&limit=20`]: { results: rawRows(41, 5), total: 45 }
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityMembers', id: 'c1', page: 1 })
+    expect(membersOf(h.sent)).toMatchObject({ id: 'c1', page: 1, total: 45 })
+    expect(membersOf(h.sent)?.members).toHaveLength(20)
+    expect(membersOf(h.sent)?.whole).toBeUndefined()
+    await h.req({ kind: 'getCommunityMembers', id: 'c1', page: 3 })
+    expect(membersOf(h.sent)).toMatchObject({ page: 3, total: 45 })
+    expect(membersOf(h.sent)?.members.map((m) => m.address)).toEqual(['0x41', '0x42', '0x43', '0x44', '0x45'])
+  })
+
+  it("keeps each row's friendship and the colour chosen for a claimed name", async () => {
+    serve({
+      [`GET ${v2members}?offset=0&limit=20`]: {
+        results: [
+          { memberAddress: '0xsent', role: 'member', friendshipStatus: 0 },
+          { memberAddress: '0xreceived', role: 'member', friendshipStatus: 1 },
+          { memberAddress: '0xcanceled', role: 'member', friendshipStatus: 2 },
+          { memberAddress: '0xfriend', role: 'member', friendshipStatus: 3 },
+          { memberAddress: '0xrejected', role: 'member', friendshipStatus: 4 },
+          { memberAddress: '0xdeleted', role: 'member', friendshipStatus: 5 },
+          { memberAddress: '0xblocked', role: 'member', friendshipStatus: 6 },
+          { memberAddress: '0xnone', role: 'member', friendshipStatus: 7 },
+          { memberAddress: '0xblockedby', role: 'member', friendshipStatus: 8 },
+          { memberAddress: '0xcolour', role: 'member' }
+        ],
+        total: 10
+      }
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityMembers', id: 'c1', page: 1 })
+    const rows = membersOf(h.sent)?.members ?? []
+    expect(rows.map((m) => m.friendship)).toEqual(['requested', 'incoming', 'none', 'friend', 'none', 'none', 'blocked', 'none', 'none', undefined])
+    expect(rows.at(-1)?.nameColor).toEqual({ r: 0.25, g: 0.92, b: 1 })
+    expect(rows[0]).not.toHaveProperty('nameColor')
+  })
+
+  it('says a page of members could not be read', async () => {
+    serve({ [`GET ${v2members}?offset=20&limit=20`]: new Error('HTTP 500') })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityMembers', id: 'c1', page: 2 })
+    expect(membersOf(h.sent)).toEqual({ kind: 'communityMembers', id: 'c1', page: 2, members: [], total: 0, failed: true })
+    expect(logged()).toEqual(['[communities] members read failed'])
+  })
+
+  it('after a change reads again every page the card has, 100 rows a read', async () => {
+    serve({
+      [`GET ${v2members}?offset=100&limit=20`]: { results: rawRows(101, 20), total: 300 },
+      [`GET ${v2members}?offset=0&limit=100`]: { results: rawRows(1, 100), total: 300 }
+    })
+    const h = fakeCtx()
+    // the card is on its sixth page: 120 rows
+    await h.req({ kind: 'getCommunityMembers', id: 'c1', page: 6 })
+    await h.req({ kind: 'communityMemberAction', id: 'c1', address: '0x5', action: 'promote' })
+    expect(signed).toHaveBeenCalledWith(`${v2members}?offset=0&limit=100`)
+    expect(membersOf(h.sent)).toMatchObject({ page: 6, total: 300, whole: true })
+    expect(membersOf(h.sent)?.members).toHaveLength(120)
+  })
+
   it('reads the community again after a transfer, since the user is no longer its owner', async () => {
-    serve({ [`GET https://socialApi.example/v2/communities/c1`]: { id: 'c1', name: 'Builders', description: '', membersCount: 2, role: 'moderator' }, [memberOf]: none })
+    serve({ [`GET https://socialApi.example/v2/communities/c1`]: { id: 'c1', name: 'Builders', description: '', membersCount: 2, role: 'moderator' }, [`GET ${members}`]: none, [memberOf]: none })
     const h = fakeCtx()
     await h.req({ kind: 'communityMemberAction', id: 'c1', address: '0xm', action: 'transfer' })
     const card = h.sent.find((s) => s.kind === 'community')
@@ -277,6 +356,7 @@ describe('bridge community member actions', () => {
   it.each(['kick', 'ban'] as const)('reads the community again after a %s, for its member count', async (action) => {
     serve({
       [`GET https://socialApi.example/v2/communities/c1`]: { id: 'c1', name: 'Builders', description: '', membersCount: 1, role: 'owner' },
+      [`GET ${members}`]: none,
       [banned]: none,
       [memberOf]: none
     })
@@ -288,6 +368,7 @@ describe('bridge community member actions', () => {
   })
 
   it('does not read the community again after a promote', async () => {
+    serve({ [`GET ${members}`]: none })
     const h = fakeCtx()
     await h.req({ kind: 'communityMemberAction', id: 'c1', address: '0xm', action: 'promote' })
     expect(h.sent.some((s) => s.kind === 'community')).toBe(false)
@@ -492,7 +573,8 @@ describe('bridge community invites and requests', () => {
     })
     const h = fakeCtx()
     await h.req({ kind: 'getCommunityInvitesCount' })
-    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 7 }])
+    // each managed community's own total too, for its My Communities row
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 7, received: { c8: 5 } }])
     // neither a plain member's community nor a public one (which takes no join requests) is read
     expect(signed.mock.calls.some((c) => /\/(c1|c9)\/requests/.test(String(c[0])))).toBe(false)
   })
@@ -562,8 +644,8 @@ describe('bridge community invites and requests', () => {
   it("answers a member's request, then reads the card's requests and invites again", async () => {
     serve({
       [`PATCH ${s}/v1/communities/c8/requests/r-a`]: {},
-      [`GET ${v2}/c8/requests?type=request_to_join&limit=100&offset=0`]: { results: [{ id: 'r-b', memberAddress: '0xb' }], total: 1 },
-      [`GET ${v2}/c8/requests?type=invite&limit=100&offset=0`]: { results: [], total: 0 },
+      [`GET ${v2}/c8/requests?type=request_to_join&limit=20&offset=0`]: { results: [{ id: 'r-b', memberAddress: '0xb' }], total: 1 },
+      [`GET ${v2}/c8/requests?type=invite&limit=20&offset=0`]: { results: [], total: 0 },
       [invitesRead]: { results: [] },
       [requestsRead]: { results: [] },
       [memberOf]: { results: [], total: 0 }
@@ -576,15 +658,15 @@ describe('bridge community invites and requests', () => {
       { section: 'invites', total: 0, members: [] }
     ])
     // a reject changes no member: the card's members are not read
-    expect(h.sent.some((m) => m.kind === 'communityDetail')).toBe(false)
+    expect(h.sent.some((m) => m.kind === 'communityMembers')).toBe(false)
   })
 
   it("accepting a member's request reads the card's members and the community again", async () => {
     serve({
       [`PATCH ${s}/v1/communities/c8/requests/r-a`]: {},
-      [`GET ${v2}/c8/requests?type=request_to_join&limit=100&offset=0`]: { results: [], total: 0 },
-      [`GET ${v2}/c8/requests?type=invite&limit=100&offset=0`]: { results: [], total: 0 },
-      [`GET ${v2}/c8/members?limit=100`]: { results: [{ memberAddress: '0xa', role: 'member' }] },
+      [`GET ${v2}/c8/requests?type=request_to_join&limit=20&offset=0`]: { results: [], total: 0 },
+      [`GET ${v2}/c8/requests?type=invite&limit=20&offset=0`]: { results: [], total: 0 },
+      [`GET ${v2}/c8/members?offset=0&limit=20`]: { results: [{ memberAddress: '0xa', role: 'member' }], total: 1 },
       [`GET ${v2}/c8`]: raw('c8', { role: 'owner', membersCount: 2 }),
       [invitesRead]: { results: [] },
       [requestsRead]: { results: [] },
@@ -595,15 +677,16 @@ describe('bridge community invites and requests', () => {
     await h.req({ kind: 'getCommunityInvites' })
     await h.req({ kind: 'manageCommunityRequest', id: 'c8', requestId: 'r-a', intention: 'accepted', address: '0xa' })
     // the section has been read, so it is read again
-    expect(h.sent.map((m) => m.kind)).toEqual(['communityInvites', 'communityMemberSection', 'communityMemberSection', 'communityDetail', 'community', 'communityInvites', 'communityRequestSettled'])
-    expect(last(h.sent, 'communityDetail')?.members).toMatchObject([{ address: '0xa' }])
+    expect(h.sent.map((m) => m.kind)).toEqual(['communityInvites', 'communityMemberSection', 'communityMemberSection', 'communityMembers', 'community', 'communityInvites', 'communityRequestSettled'])
+    expect(last(h.sent, 'communityMembers')).toMatchObject({ whole: true, members: [{ address: '0xa' }] })
     expect(last(h.sent, 'community')?.community.membersCount).toBe(2)
   })
 
   it('a ban sends the Banned section again', async () => {
     serve({
       [`POST ${s}/v1/communities/c8/members/0xbad/bans`]: {},
-      [`GET ${v2}/c8/bans?limit=100&offset=0`]: { results: [{ memberAddress: '0xbad' }], total: 1 },
+      [`GET ${v2}/c8/bans?limit=20&offset=0`]: { results: [{ memberAddress: '0xbad' }], total: 1 },
+      [`GET ${v2}/c8/members?offset=0&limit=20`]: none,
       [`GET ${v2}/c8`]: raw('c8', { role: 'owner' }),
       [memberOf]: { results: [], total: 0 }
     })
@@ -616,8 +699,8 @@ describe('bridge community invites and requests', () => {
     serve({
       [`PATCH ${s}/v1/communities/c3/requests/inv1`]: new Error('HTTP 500'),
       [`PATCH ${s}/v1/communities/c8/requests/r`]: new Error('HTTP 500'),
-      [`GET ${v2}/c8/requests?type=request_to_join&limit=100&offset=0`]: none,
-      [`GET ${v2}/c8/requests?type=invite&limit=100&offset=0`]: none
+      [`GET ${v2}/c8/requests?type=request_to_join&limit=20&offset=0`]: none,
+      [`GET ${v2}/c8/requests?type=invite&limit=20&offset=0`]: none
     })
     const h = fakeCtx()
     await h.req({ kind: 'manageCommunityRequest', id: 'c3', requestId: 'inv1', intention: 'rejected' })
@@ -632,22 +715,39 @@ describe('bridge community invites and requests', () => {
 
   it("reads the card's banned members, and unbans one", async () => {
     serve({
-      [`GET ${v2}/c8/bans?limit=100&offset=0`]: { results: [{ communityId: 'c8', memberAddress: '0xbad' }], total: 1 },
+      [`GET ${v2}/c8/bans?limit=20&offset=0`]: { results: [{ communityId: 'c8', memberAddress: '0xbad' }], total: 1 },
       [`DELETE ${s}/v1/communities/c8/members/0xbad/bans`]: {}
     })
     const h = fakeCtx()
-    await h.req({ kind: 'getCommunityMemberSection', id: 'c8', section: 'banned' })
-    expect(last(h.sent, 'communityMemberSection')).toMatchObject({ section: 'banned', total: 1, members: [{ address: '0xbad', requestId: '' }] })
+    await h.req({ kind: 'getCommunityMemberSection', id: 'c8', section: 'banned', page: 1 })
+    expect(last(h.sent, 'communityMemberSection')).toMatchObject({ section: 'banned', page: 1, total: 1, members: [{ address: '0xbad', requestId: '' }] })
+    expect(last(h.sent, 'communityMemberSection')?.whole).toBeUndefined()
     await h.req({ kind: 'unbanCommunityMember', id: 'c8', address: '0xbad' })
     expect(signed).toHaveBeenCalledWith(`${s}/v1/communities/c8/members/0xbad/bans`, 'DELETE')
-    expect(h.sent.at(-1)).toMatchObject({ kind: 'communityMemberSection', section: 'banned' })
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'communityMemberSection', section: 'banned', whole: true })
+  })
+
+  it('reads a further page of a section, and after a change every page the card has', async () => {
+    const banned = (from: number, count: number): Array<{ memberAddress: string }> => Array.from({ length: count }, (_, i) => ({ memberAddress: `0x${from + i}` }))
+    serve({
+      [`GET ${v2}/c8/bans?limit=20&offset=20`]: { results: banned(21, 20), total: 45 },
+      [`GET ${v2}/c8/bans?limit=40&offset=0`]: { results: banned(2, 40), total: 44 },
+      [`DELETE ${s}/v1/communities/c8/members/0x1/bans`]: {}
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityMemberSection', id: 'c8', section: 'banned', page: 2 })
+    expect(last(h.sent, 'communityMemberSection')).toMatchObject({ page: 2, total: 45 })
+    expect(last(h.sent, 'communityMemberSection')?.members.map((m) => m.address).slice(0, 2)).toEqual(['0x21', '0x22'])
+    await h.req({ kind: 'unbanCommunityMember', id: 'c8', address: '0x1' })
+    expect(last(h.sent, 'communityMemberSection')).toMatchObject({ page: 2, total: 44, whole: true })
+    expect(last(h.sent, 'communityMemberSection')?.members).toHaveLength(40)
   })
 
   it('a section that cannot be read says so', async () => {
-    serve({ [`GET ${v2}/c8/requests?type=invite&limit=100&offset=0`]: new Error('HTTP 403') })
+    serve({ [`GET ${v2}/c8/requests?type=invite&limit=20&offset=0`]: new Error('HTTP 403') })
     const h = fakeCtx()
-    await h.req({ kind: 'getCommunityMemberSection', id: 'c8', section: 'invites' })
-    expect(last(h.sent, 'communityMemberSection')).toEqual({ kind: 'communityMemberSection', id: 'c8', section: 'invites', members: [], total: 0, failed: true })
+    await h.req({ kind: 'getCommunityMemberSection', id: 'c8', section: 'invites', page: 1 })
+    expect(last(h.sent, 'communityMemberSection')).toEqual({ kind: 'communityMemberSection', id: 'c8', section: 'invites', page: 1, members: [], total: 0, failed: true })
     expect(logged()).toEqual(['[communities] invites read failed'])
   })
 
@@ -719,12 +819,25 @@ describe('bridge community invites and requests', () => {
     })
     const h = fakeCtx()
     await h.req({ kind: 'getCommunityInvitesCount' })
-    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 3 }])
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 3, received: { c8: 3 } }])
+    expect(logged()).toEqual(['[communities] count read failed'])
+  })
+
+  it("leaves a community whose requests read fails out of the rows' counts", async () => {
+    serve({
+      [`${invitesRead}&limit=1`]: { results: [], total: 0 },
+      [memberOf]: { results: [raw('c8', { role: 'owner', privacy: 'private' }), raw('c9', { role: 'moderator', privacy: 'private' })], total: 2 },
+      [`GET ${v2}/c8/requests?type=request_to_join&limit=1&offset=0`]: new Error('HTTP 500'),
+      [`GET ${v2}/c9/requests?type=request_to_join&limit=1&offset=0`]: { results: [], total: 1 }
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityInvitesCount' })
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 1, received: { c9: 1 } }])
     expect(logged()).toEqual(['[communities] count read failed'])
   })
 
   it('a failed unban is reported, and the Banned section is read again', async () => {
-    serve({ [`DELETE ${s}/v1/communities/c8/members/0xbad/bans`]: new Error('HTTP 500'), [`GET ${v2}/c8/bans?limit=100&offset=0`]: { results: [{ memberAddress: '0xbad' }], total: 1 } })
+    serve({ [`DELETE ${s}/v1/communities/c8/members/0xbad/bans`]: new Error('HTTP 500'), [`GET ${v2}/c8/bans?limit=20&offset=0`]: { results: [{ memberAddress: '0xbad' }], total: 1 } })
     const h = fakeCtx()
     await h.req({ kind: 'unbanCommunityMember', id: 'c8', address: '0xbad' })
     expect(h.sent.map((m) => m.kind)).toEqual(['communityActionFailed', 'communityMemberSection'])

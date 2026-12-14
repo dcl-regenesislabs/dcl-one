@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, createRoutesStub, RouterProvider, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { placesKeys } from "@/data/lib/catalyst/places/discover";
@@ -63,6 +63,38 @@ beforeEach(() => {
   auth.isConnected = false;
 });
 afterEach(cleanup);
+
+it("keeps the Places search through a failed travel retry and a successful one", async () => {
+  const user = userEvent.setup();
+  const detail = { place: PLACE, scenes: [], sid: "sid", unavailable: false, livePlayers: 0, mobile: true };
+  const unavailable = { ...detail, travel: { playBase: "/play/", launchError: "Travel is temporarily unavailable." } };
+  const ready = { ...detail, travel: { playBase: "/play/", jumpHref: "/play/?position=34%2C17" } };
+  const loader = vi.fn().mockResolvedValueOnce(unavailable).mockResolvedValueOnce(ready);
+  function Location() {
+    const location = useLocation();
+    return <output>{location.pathname + location.search}</output>;
+  }
+  const Stub = createRoutesStub([
+    { path: "/places", Component: Location },
+    { id: "place", path: "/places/:id", Component: PlaceDetailRoute, loader },
+  ]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Stub
+        initialEntries={["/places?search=scene", { pathname: `/places/${PLACE_ID}`, state: { fromPlaces: true } }]}
+        hydrationData={{ loaderData: { place: unavailable } }}
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(button("Retry travel"));
+  await waitFor(() => expect(button("Retry travel").hasAttribute("disabled")).toBe(false));
+  expect(screen.getByRole("alert").textContent).toContain("Travel is temporarily unavailable.");
+  await user.click(button("Retry travel"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry travel" })).toBeNull());
+  await user.click(button("Close"));
+  expect(await screen.findByText("/places?search=scene")).toBeTruthy();
+});
 
 it("signed out, the page shows the counts, reads nothing, and a press opens sign-in and goes back", async () => {
   const user = userEvent.setup();

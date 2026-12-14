@@ -280,10 +280,11 @@ jobs:
           fi
           df -h /
       # Nothing is published with UI gallery bytes no key scan read: a successful scan of the head, or of the nearest
-      # ancestor whose scanned artifact holds the same bytes (tooling/ui-gallery-receipt.py).
+      # scanned ancestor that changed a gallery input, holding the same bytes (tooling/ui-gallery-receipt.py).
       - name: Require a key scan of the UI gallery the Sites image ships
         # Every build that can publish: main pushes (through Bevy CI), tags, and manual runs on main asked to publish.
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
+        timeout-minutes: 65
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

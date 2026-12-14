@@ -51,7 +51,6 @@ describe('communities domain', () => {
       id: 'c1',
       places: [],
       events: [],
-      photos: []
     })
     expect(h.session().communities.detail?.id).toBe('c1')
   })
@@ -186,7 +185,7 @@ describe('communities domain', () => {
   it('keeps only the detail of the card asked for last', async () => {
     const h = renderSession()
     await enterAsGuest(h)
-    const detail = (id: string) => ({ kind: 'communityDetail' as const, id, members: [], places: [], events: [], photos: [] })
+    const detail = (id: string) => ({ kind: 'communityDetail' as const, id, members: [], places: [], events: [] })
     act(() => h.session().communities.loadDetail('cB'))
     act(() => h.driver.emit(detail('cA')))
     expect(h.session().communities.detail).toBeNull()

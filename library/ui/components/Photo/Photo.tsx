@@ -11,6 +11,11 @@ export type PhotoProps = {
   privateLabel?: string
   className?: string
   style?: CSSProperties
+  /**
+   * `hud` (not in Figma) is the Explorer HUD's tile: the photo fills its frame, and pointer hover, keyboard focus or
+   * an open menu draw a 4px orange outline over its edge and show a narrow options trigger.
+   */
+  appearance?: 'default' | 'hud'
   /** Viewer activation stays with the host. */
   onOpen?: () => void
   /** Disable viewer activation until the image has loaded. */
@@ -34,6 +39,7 @@ function PhotoContent({
   privateLabel,
   className,
   style,
+  appearance = 'default',
   onOpen,
   waitForImage,
   menu
@@ -42,6 +48,7 @@ function PhotoContent({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const accessibleName = privateLabel ? `${label}, ${privateLabel}` : label
   const ready = status === 'ready'
+  const hud = appearance === 'hud'
 
   useEffect(() => {
     const image = imageRef.current
@@ -51,7 +58,7 @@ function PhotoContent({
 
   const image = (
     <>
-      {status === 'loading' && <Skeleton className={styles.skeleton} />}
+      {status === 'loading' && <Skeleton tone={hud ? 'band' : 'brand'} className={styles.skeleton} />}
       {status === 'error' ? (
         <span className={styles.fallback} aria-hidden="true">
           <GeneralImage size={40} />
@@ -77,6 +84,7 @@ function PhotoContent({
         .filter(Boolean)
         .join(' ')}
       style={style}
+      data-appearance={hud ? 'hud' : undefined}
       aria-busy={status === 'loading'}
     >
       <div className={styles.media}>
@@ -109,7 +117,15 @@ function PhotoContent({
             aria-expanded={menu.expanded ?? false}
             onClick={menu.onClick}
           >
-            <GeneralMenu size={22} aria-hidden="true" />
+            {hud ? (
+              <svg className={styles.dots} viewBox="0 0 13 48" aria-hidden="true" focusable="false">
+                <circle cx="6.5" cy="5.5" r="5.5" />
+                <circle cx="6.5" cy="24" r="5.5" />
+                <circle cx="6.5" cy="42.5" r="5.5" />
+              </svg>
+            ) : (
+              <GeneralMenu size={22} aria-hidden="true" />
+            )}
           </button>
         )}
       </div>

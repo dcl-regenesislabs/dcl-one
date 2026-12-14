@@ -2,15 +2,15 @@ pub(crate) mod diagnostics;
 
 use bevy::{
     ecs::{schedule::ScheduleConfigs, system::ScheduleSystem},
-    math::Vec3Swizzles,
     prelude::*,
 };
 use common::{
+    partition::vec3_to_parcel,
     rpc::{RpcCall, RpcCallEvent, RpcResultSender},
     runtime_analytics::{LoadingEvent, LoadingOrigin},
     structs::{
-        AvatarDynamicState, EngineMovementControl, Landing, PermissionType, PrimaryUser,
-        ReturnedToWorld, SpawnPoint,
+        AvatarDynamicState, EngineMovementControl, Landing, PermissionType, PlayerBounds,
+        PrimaryUser, ReturnedToWorld, SpawnPoint,
     },
 };
 use comms::global_crdt::ForeignPlayer;
@@ -23,6 +23,7 @@ use scene_runner::{
         PARCEL_SIZE,
     },
     load_timing::scene_has_loaded,
+    parcel_to_vec3,
     permissions::Permission,
     renderer_context::RendererSceneContext,
     update_world::mesh_collider::SceneColliderData,
@@ -48,7 +49,9 @@ fn spawn_point_name_too_long() -> String {
 }
 
 /// On the player: the last landing of theirs that looked for a spawn point by name, and whether
-/// its scene had one of that name. The debug panel's Teleport section shows it.
+/// it landed there: false when its scene had none of that name, and when a run held to its parcels
+/// (`--bounds`) gave the spawn point way because it lies off them. The debug panel's Teleport
+/// section shows it.
 #[derive(Component, Debug, PartialEq)]
 pub(crate) struct LastNamedLanding {
     name: String,
@@ -75,6 +78,7 @@ pub fn teleport_player(
     mut realm_target: ResMut<RealmInitialLocation>,
     super_user: Query<(), With<SuperUserScene>>,
     mut loading: EventWriter<LoadingEvent>,
+    bounds: Option<Res<PlayerBounds>>,
 ) {
     let mut actions: Vec<TeleportAction> = Vec::new();
 
@@ -101,6 +105,19 @@ pub fn teleport_player(
         {
             response.send(Err(spawn_point_name_too_long()));
             continue;
+        }
+        // a run held to its parcels (`--bounds`) teleports to none outside them, and to no other
+        // realm, whoever asks (the HUD's bridge scene too): its parcels are this realm's
+        if let Some(bounds) = bounds.as_deref() {
+            let leaves = match (&realm, to) {
+                (Some(_), _) => true,
+                (None, Some(parcel)) => !bounds.holds(parcel),
+                (None, None) => false,
+            };
+            if leaves {
+                response.send(Err(PlayerBounds::HELD.to_owned()));
+                continue;
+            }
         }
         let parcel = to.map(|to| format!("({},{})", to.x, to.y));
         let (ty, detail) = match (&realm, parcel) {
@@ -240,13 +257,27 @@ fn end_landing(
     }
 }
 
+/// The height of the scene's ground under `position`, looking down from 1000 m; 0 without ground.
+fn ground_height(colliders: Option<&mut SceneColliderData>, position: Vec3) -> f32 {
+    let from = Vec3::new(position.x, 1000.0, position.z);
+    1000.0
+        - colliders
+            .and_then(|cd| cd.get_ground(from))
+            .map(|(h, _)| h)
+            .unwrap_or(1000.0)
+}
+
 /// A free spot on the scene's spawn point named `name` (compared in lowercase), or on its default
-/// ones, away from other players, and whether the scene had the named one.
+/// ones, away from other players, and whether it landed there: false when the scene had none of
+/// that name, and when a run held to its parcels (`--bounds`) gave the spawn point way because it
+/// lies off them, for the middle of `parcel`, the parcel landed on (one of them).
 fn spawn_position(
     context: &RendererSceneContext,
-    collider_data: Option<Mut<SceneColliderData>>,
+    mut collider_data: Option<Mut<SceneColliderData>>,
     foreign_players: &Query<&GlobalTransform, With<ForeignPlayer>>,
     name: Option<&str>,
+    bounds: Option<&PlayerBounds>,
+    parcel: IVec2,
 ) -> (Vec3, bool) {
     let other_positions = foreign_players
         .iter()
@@ -261,11 +292,7 @@ fn spawn_position(
         1000.0,
         -rng.gen_range(0.0..PARCEL_SIZE),
     ) + base_position;
-    best_position.y = 1000.0
-        - collider_data
-            .and_then(|mut cd| cd.get_ground(best_position))
-            .map(|(h, _)| h)
-            .unwrap_or(1000.0);
+    best_position.y = ground_height(collider_data.as_deref_mut(), best_position);
     let mut count = 100;
 
     // the spawn point this landing names, when the scene has it; without one, spawn
@@ -280,11 +307,23 @@ fn spawn_position(
         }
         found
     });
-    let spawn_points = match named {
+    let mut spawn_points = match named {
         Some(named) => vec![named],
         None => default_spawn_points(&context.spawn_points),
     };
+    // a run held to its parcels (`--bounds`) never draws a fixed spawn point off them (a scene
+    // larger than the LAND has spawn points elsewhere), so one on them is found however many
+    // are not; a spawn area is drawn from and each spot checked (below)
+    let had_spawn_points = !spawn_points.is_empty();
+    if let Some(bounds) = bounds {
+        spawn_points.retain(|spawn_point| {
+            let (lo, hi) = spawn_point.position.bounding_box();
+            lo != hi || bounds.holds_point(base_position + Vec3::new(lo.x, lo.y, -lo.z))
+        });
+    }
 
+    // whether a spawn spot was taken: in a bounded run, none of a scene's spawn points may fit
+    let mut took_spawn = false;
     if !spawn_points.is_empty() {
         while best_distance < 0.75 && count > 0 {
             let spawn_point = spawn_points.choose(rng).unwrap();
@@ -295,19 +334,39 @@ fn spawn_position(
                     rng.gen_range(aabb.0.y..=aabb.1.y),
                     -rng.gen_range(aabb.0.z..=aabb.1.z),
                 );
+            count -= 1;
+            // a run held to its parcels (`--bounds`) takes only a spot on them
+            if bounds.is_some_and(|bounds| !bounds.holds_point(position)) {
+                continue;
+            }
             let distance = other_positions
                 .iter()
                 .fold(0.75, |d, other| f32::min(d, (position - *other).length()));
             if distance > best_distance {
                 best_distance = distance;
                 best_position = position;
+                took_spawn = true;
             }
-
-            count -= 1;
+        }
+    }
+    // a run held to its parcels (`--bounds`) lands on them: when no spawn spot is on them (they
+    // all lie off them, in a scene larger than the bounded LAND), the landing gives way to the
+    // middle of the parcel landed on, which is one of them; a named spawn point given way is not
+    // reported as used. A body whose centre is on them touches no wall.
+    let mut named_used = named.is_some();
+    if let Some(bounds) = bounds {
+        // the scene's spawn points all lay outside: not the random spot drawn before them
+        let fits = (!had_spawn_points || took_spawn) && bounds.holds_point(best_position);
+        if !fits {
+            let mut inside = parcel_to_vec3(parcel);
+            inside.y = ground_height(collider_data.as_deref_mut(), inside);
+            debug!("{best_position} is outside the bounds, landing at {inside}");
+            best_position = inside;
+            named_used = false;
         }
     }
 
-    (best_position, named.is_some())
+    (best_position, named_used)
 }
 
 /// Keeps a player out of the world until the scene they land in can hold them, then places them.
@@ -333,6 +392,7 @@ pub(crate) fn handle_out_of_world(
     foreign_players: Query<&GlobalTransform, With<ForeignPlayer>>,
     wallet: Res<Wallet>,
     bans: comms::SceneBanGate,
+    bounds: Option<Res<PlayerBounds>>,
     mut returned: EventWriter<LoadingEvent>,
     mut movement_control: ResMut<EngineMovementControl>,
     mut movement_info: ResMut<AvatarMovementInfo>,
@@ -353,14 +413,21 @@ pub(crate) fn handle_out_of_world(
 
     debug!("out of world!");
 
+    let mut parcel = vec3_to_parcel(t.translation);
+    // a run held to its parcels (`--bounds`) lands on them: a landing anywhere else (a `position`
+    // outside them, a realm's spawn, a console teleport with a realm) moves to their first parcel
+    if let Some(bounds) = bounds.as_deref() {
+        if let (false, Some(&first)) = (bounds.holds(parcel), bounds.parcels().first()) {
+            debug!("{parcel} is outside the bounds, landing on {first}");
+            t.translation = parcel_to_vec3(first).with_y(t.translation.y);
+            parcel = first;
+        }
+    }
+
     if wallet.address().is_none() {
         debug!("waiting for connection");
         return;
     }
-
-    let parcel = (t.translation.xz() * Vec2::new(1.0, -1.0) / PARCEL_SIZE)
-        .floor()
-        .as_ivec2();
 
     // the lookup a settling command (`/teleport --wait`) reads too, so both stop on the same parcels
     let hash = match pointers.admitted_hash(parcel, &bans) {
@@ -457,12 +524,16 @@ pub(crate) fn handle_out_of_world(
             );
 
             let (position, found) = match &out_of_world.landing {
-                Landing::Stay(position) => (*position, false),
+                // the held spot as restored above, moved onto the bounds when a bounded run's hold
+                // lay off them (a body may rest a little past the walls, as the backstop allows)
+                Landing::Stay(_) => (t.translation, false),
                 Landing::SpawnPoint(name) => spawn_position(
                     context,
                     maybe_collider_data,
                     &foreign_players,
                     name.as_deref(),
+                    bounds.as_deref(),
+                    parcel,
                 ),
             };
             debug!("chose {position}");
@@ -621,22 +692,35 @@ mod tests {
         spawn_point: Option<&str>,
         scene: Option<(Option<SceneLoading>, Vec<SpawnPoint>)>,
     ) -> (World, Entity) {
+        landing_on(IVec2::ZERO, &[IVec2::ZERO], spawn_point, scene)
+    }
+
+    /// As `landing`, with the player out of world on `parcel` and the scene (based on its first
+    /// parcel) covering `scene_parcels`.
+    fn landing_on(
+        parcel: IVec2,
+        scene_parcels: &[IVec2],
+        spawn_point: Option<&str>,
+        scene: Option<(Option<SceneLoading>, Vec<SpawnPoint>)>,
+    ) -> (World, Entity) {
         let mut world = World::new();
         let mut pointers = ScenePointers::default();
         pointers.set_realm(IVec2::splat(-1), IVec2::splat(1));
         let mut live_scenes = LiveScenes::default();
         match scene {
             None => {
-                pointers.insert(IVec2::ZERO, PointerResult::Nothing);
+                pointers.insert(parcel, PointerResult::Nothing);
             }
             Some((loading, spawn_points)) => {
-                pointers.insert(
-                    IVec2::ZERO,
-                    PointerResult::Exists {
-                        hash: "scene".to_owned(),
-                        urn: None,
-                    },
-                );
+                for scene_parcel in scene_parcels {
+                    pointers.insert(
+                        *scene_parcel,
+                        PointerResult::Exists {
+                            hash: "scene".to_owned(),
+                            urn: None,
+                        },
+                    );
+                }
                 let mut context = RendererSceneContext::new(
                     SceneId::DUMMY,
                     "scene".to_owned(),
@@ -644,8 +728,8 @@ mod tests {
                     false,
                     0,
                     String::new(),
-                    IVec2::ZERO,
-                    HashSet::from_iter([IVec2::ZERO]),
+                    scene_parcels[0],
+                    HashSet::from_iter(scene_parcels.iter().copied()),
                     vec![],
                     Default::default(),
                     spawn_points,
@@ -680,7 +764,7 @@ mod tests {
             .spawn((
                 PrimaryUser::default(),
                 OutOfWorld::at_spawn_point(spawn_point.map(str::to_owned)),
-                Transform::from_xyz(8.0, 0.0, -8.0),
+                Transform::from_translation(parcel_to_vec3(parcel)),
             ))
             .id();
         (world, player)
@@ -746,6 +830,233 @@ mod tests {
     }
 
     #[test]
+    fn a_bounded_run_lands_inside_its_parcels_when_the_spawn_point_is_outside_them() {
+        // a scene on parcels A (0,0, its base) and B (1,0) whose default spawn point is in A, and
+        // a run held to B: the landing asked for B stays on B, at its middle
+        let a_and_b = [IVec2::ZERO, IVec2::X];
+        let (mut world, player) =
+            landing_on(IVec2::X, &a_and_b, None, Some((None, two_spawn_points())));
+        world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+
+        world.run_system_once(handle_out_of_world).unwrap();
+
+        assert!(!world.entity(player).contains::<OutOfWorld>());
+        assert_eq!(
+            world.entity(player).get::<Transform>().unwrap().translation,
+            Vec3::new(24.0, 0.0, -8.0)
+        );
+        assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
+    }
+
+    #[test]
+    fn a_bounded_run_moves_a_landing_off_its_parcels_to_the_first_of_them() {
+        // a boot `position`, a realm's spawn or a console teleport with a realm left the player
+        // on -1,1, outside a run held to B (1,0): the landing moves to B, at its middle, as the
+        // scene's spawn point is in A
+        let a_and_b = [IVec2::ZERO, IVec2::X];
+        let (mut world, player) = landing_on(
+            IVec2::new(-1, 1),
+            &a_and_b,
+            None,
+            Some((None, two_spawn_points())),
+        );
+        world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+
+        world.run_system_once(handle_out_of_world).unwrap();
+
+        assert!(!world.entity(player).contains::<OutOfWorld>());
+        assert_eq!(
+            world.entity(player).get::<Transform>().unwrap().translation,
+            Vec3::new(24.0, 0.0, -8.0)
+        );
+        assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
+    }
+
+    #[test]
+    fn a_bounded_run_keeps_a_spawn_point_inside_its_parcels() {
+        let a_and_b = [IVec2::ZERO, IVec2::X];
+        for bounds in [vec![IVec2::ZERO], a_and_b.to_vec()] {
+            let (mut world, player) = landing_on(
+                IVec2::ZERO,
+                &a_and_b,
+                None,
+                Some((None, two_spawn_points())),
+            );
+            world.insert_resource(PlayerBounds::new(bounds.clone()));
+
+            world.run_system_once(handle_out_of_world).unwrap();
+
+            assert_eq!(
+                world.entity(player).get::<Transform>().unwrap().translation,
+                Vec3::new(1.0, 0.0, -1.0),
+                "{bounds:?}"
+            );
+        }
+        // and a run asked for B whose spawn point is in A keeps it when A is in the bounds too
+        let (mut world, player) =
+            landing_on(IVec2::X, &a_and_b, None, Some((None, two_spawn_points())));
+        world.insert_resource(PlayerBounds::new(a_and_b.to_vec()));
+        world.run_system_once(handle_out_of_world).unwrap();
+        assert_eq!(
+            world.entity(player).get::<Transform>().unwrap().translation,
+            Vec3::new(1.0, 0.0, -1.0)
+        );
+    }
+
+    /// Where a landing on `parcel` puts the player when the scene covers `bounds` (based on its
+    /// first parcel), the run is held to them, and the scene's one spawn point is at x, z.
+    fn bounded_landing(parcel: IVec2, bounds: &[IVec2], x: f32, z: f32) -> Vec3 {
+        let spawn = spawn_points(serde_json::json!([
+            { "name": "Spot", "default": true, "position": { "x": x, "y": 0, "z": z } },
+        ]));
+        let (mut world, player) = landing_on(parcel, bounds, None, Some((None, spawn)));
+        world.insert_resource(PlayerBounds::new(bounds.to_vec()));
+        world.run_system_once(handle_out_of_world).unwrap();
+        world.entity(player).get::<Transform>().unwrap().translation
+    }
+
+    #[test]
+    fn a_bounded_run_lands_on_a_spawn_point_inside_its_parcels_rather_than_another() {
+        // a scene on 0,0 and 1,0 with a default spawn point on each, in a run held to 1,0: the
+        // landing takes 1,0's own spawn point every time, not its middle after picking 0,0's
+        let spawn = spawn_points(serde_json::json!([
+            { "name": "West", "default": true, "position": { "x": 8, "y": 0, "z": 8 } },
+            { "name": "East", "default": true, "position": { "x": 20, "y": 0, "z": 4 } },
+        ]));
+        for _ in 0..16 {
+            let (mut world, player) = landing_on(
+                IVec2::X,
+                &[IVec2::ZERO, IVec2::X],
+                None,
+                Some((None, spawn.clone())),
+            );
+            world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+            world.run_system_once(handle_out_of_world).unwrap();
+            assert_eq!(
+                world.entity(player).get::<Transform>().unwrap().translation,
+                Vec3::new(20.0, 0.0, -4.0)
+            );
+        }
+    }
+
+    #[test]
+    fn a_bounded_run_finds_the_one_spawn_point_inside_its_parcels_among_many_outside() {
+        // 999 default spawn points on 0,0 and one on 1,0, in a run held to 1,0: drawing among all of them, 100
+        // draws would miss the one that fits about nine times in ten
+        let mut points: Vec<serde_json::Value> = (0..999)
+            .map(|n| serde_json::json!({ "name": format!("West{n}"), "default": true, "position": { "x": 8, "y": 0, "z": 8 } }))
+            .collect();
+        points.push(serde_json::json!({ "name": "East", "default": true, "position": { "x": 20, "y": 0, "z": 4 } }));
+        let spawn = spawn_points(serde_json::Value::Array(points));
+        for _ in 0..4 {
+            let (mut world, player) = landing_on(
+                IVec2::X,
+                &[IVec2::ZERO, IVec2::X],
+                None,
+                Some((None, spawn.clone())),
+            );
+            world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+            world.run_system_once(handle_out_of_world).unwrap();
+            assert_eq!(
+                world.entity(player).get::<Transform>().unwrap().translation,
+                Vec3::new(20.0, 0.0, -4.0)
+            );
+        }
+    }
+
+    #[test]
+    fn a_bounded_run_lands_on_its_parcels_when_spawn_areas_off_them_use_up_the_draws() {
+        // 999 default spawn areas over 0,0 (a metre of height each) and one fixed point on 1,0, in a run held to
+        // 1,0: the 100 draws pick an area about nine times in ten, and every spot in one lies off the set, so the
+        // landing takes the fixed point or, when the draws never pick it, the parcel's middle: on the set either way
+        let mut points: Vec<serde_json::Value> = (0..999)
+            .map(|n| serde_json::json!({ "name": format!("West{n}"), "default": true, "position": { "x": 8, "y": [0, 1], "z": 8 } }))
+            .collect();
+        points.push(serde_json::json!({ "name": "East", "default": true, "position": { "x": 20, "y": 0, "z": 4 } }));
+        let spawn = spawn_points(serde_json::Value::Array(points));
+        for _ in 0..4 {
+            let (mut world, player) = landing_on(
+                IVec2::X,
+                &[IVec2::ZERO, IVec2::X],
+                None,
+                Some((None, spawn.clone())),
+            );
+            world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+            world.run_system_once(handle_out_of_world).unwrap();
+            let landed = world.entity(player).get::<Transform>().unwrap().translation;
+            assert!(
+                [Vec3::new(20.0, 0.0, -4.0), Vec3::new(24.0, 0.0, -8.0)].contains(&landed),
+                "{landed}"
+            );
+        }
+        // with no spawn spot on the set at all, areas included, the landing takes the parcel's middle
+        let outside = spawn_points(serde_json::json!([
+            { "name": "West", "default": true, "position": { "x": 8, "y": [0, 1], "z": 8 } },
+        ]));
+        let (mut world, player) = landing_on(
+            IVec2::X,
+            &[IVec2::ZERO, IVec2::X],
+            None,
+            Some((None, outside)),
+        );
+        world.insert_resource(PlayerBounds::new(vec![IVec2::X]));
+        world.run_system_once(handle_out_of_world).unwrap();
+        assert_eq!(
+            world.entity(player).get::<Transform>().unwrap().translation,
+            Vec3::new(24.0, 0.0, -8.0)
+        );
+    }
+
+    #[test]
+    fn a_named_spawn_point_the_bounds_give_way_is_not_reported_as_used() {
+        // "Edge" stands 0.125 m past parcel 0,0's west edge, off the set
+        let spawn = spawn_points(serde_json::json!([
+            { "name": "Lobby", "default": true, "position": { "x": 8, "y": 0, "z": 8 } },
+            { "name": "Edge", "position": { "x": -0.125, "y": 0, "z": 8 } },
+        ]));
+        let (mut world, player) = landing_on(
+            IVec2::ZERO,
+            &[IVec2::ZERO],
+            Some("Edge"),
+            Some((None, spawn.clone())),
+        );
+        world.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+        world.run_system_once(handle_out_of_world).unwrap();
+        assert_eq!(
+            world.entity(player).get::<Transform>().unwrap().translation,
+            Vec3::new(8.0, 0.0, -8.0)
+        );
+        assert_eq!(last_named(&world, player), Some(("Edge", false)));
+
+        // one on the set is used, and reported so
+        let (mut world, player) = landing_on(
+            IVec2::ZERO,
+            &[IVec2::ZERO],
+            Some("Lobby"),
+            Some((None, spawn)),
+        );
+        world.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+        world.run_system_once(handle_out_of_world).unwrap();
+        assert_eq!(last_named(&world, player), Some(("Lobby", true)));
+    }
+
+    #[test]
+    fn a_bounded_run_keeps_a_spawn_point_by_an_edge_with_no_wall() {
+        // parcels 0,0 and 1,0 share the edge at x = 16, which has no wall
+        let landed = bounded_landing(IVec2::ZERO, &[IVec2::ZERO, IVec2::X], 15.9, 8.0);
+        assert_eq!(landed, Vec3::new(15.9, 0.0, -8.0));
+    }
+
+    #[test]
+    fn a_bounded_run_keeps_a_spawn_point_by_an_inner_corner() {
+        // an L of 0,0, 1,0 and 0,1: by the corner at (16, -16), where 1,1 is missing, the walls of
+        // 1,0's north edge and 0,1's east edge cross inside 1,1, clear of this spawn point on 0,0
+        let ell = [IVec2::ZERO, IVec2::X, IVec2::Y];
+        let landed = bounded_landing(IVec2::ZERO, &ell, 15.8, 15.8);
+        assert_eq!(landed, Vec3::new(15.8, 0.0, -15.8));
+    }
+
+    #[test]
     fn a_landing_uses_the_spawn_point_it_names() {
         let (mut world, player) = landing(Some("roof"), Some((None, two_spawn_points())));
 
@@ -758,6 +1069,66 @@ mod tests {
         );
         assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
         assert_eq!(last_named(&world, player), Some(("roof", true)));
+    }
+
+    /// A bounded run (parcel 0,0 only) in a scene over 0,0 and 1,0, the player held by a reload at
+    /// `stood`; the scene waits, then is ready. Returns where they waited and where they landed.
+    fn bounded_reload(stood: Vec3) -> (World, Entity, Vec3, Vec3) {
+        let (mut world, player) = landing_on(
+            IVec2::ZERO,
+            &[IVec2::ZERO, IVec2::X],
+            None,
+            Some((None, vec![])),
+        );
+        world.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+        world.entity_mut(player).insert((
+            OutOfWorld {
+                landing: Landing::Stay(stood),
+            },
+            Transform::from_translation(stood),
+        ));
+        let scene = world.resource::<LiveScenes>().scenes["scene"];
+        world
+            .get_mut::<RendererSceneContext>(scene)
+            .unwrap()
+            .tick_number = 0;
+        world.run_system_once(handle_out_of_world).unwrap();
+        assert!(world.entity(player).contains::<OutOfWorld>());
+        let waited = world.entity(player).get::<Transform>().unwrap().translation;
+        world
+            .get_mut::<RendererSceneContext>(scene)
+            .unwrap()
+            .tick_number = 6;
+        world.run_system_once(handle_out_of_world).unwrap();
+        let landed = world.entity(player).get::<Transform>().unwrap().translation;
+        (world, player, waited, landed)
+    }
+
+    #[test]
+    fn a_bounded_reload_held_at_the_edge_lands_on_the_bounds_once_its_scene_is_ready() {
+        // x = 16 is already parcel 1,0: a body resting at the wall, as the backstop allows
+        let stood = Vec3::new(16.0, 3.0, -8.0);
+        let (world, player, waited, landed) = bounded_reload(stood);
+        let bounds = world.resource::<PlayerBounds>();
+        assert!(!bounds.holds_point(stood));
+        // it waits on the bounds, at the height it was held at
+        assert!(bounds.holds_point(waited), "{waited}");
+        assert_eq!(waited.y, stood.y);
+        // and lands where it waited, not back at the held spot
+        assert!(!world.entity(player).contains::<OutOfWorld>());
+        assert_eq!(landed, waited);
+        assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
+    }
+
+    #[test]
+    fn a_bounded_reload_held_inside_the_bounds_lands_where_the_player_stood() {
+        // inside 0,0, away from its middle, where the bounded landing would put a player it moves
+        let stood = Vec3::new(3.0, 5.0, -12.0);
+        let (world, player, waited, landed) = bounded_reload(stood);
+        assert_eq!(waited, stood);
+        assert!(!world.entity(player).contains::<OutOfWorld>());
+        assert_eq!(landed, stood);
+        assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
     }
 
     #[test]
@@ -1145,6 +1516,11 @@ mod tests {
         super_user: bool,
         spawn_point: String,
     ) -> common::rpc::RpcResultReceiver<Result<(), String>> {
+        scene_teleport_to(app, super_user, IVec2::new(1, 1), None, Some(spawn_point))
+    }
+
+    /// A scene running in `app` on 0,0, as the HUD's bridge scene when `super_user`.
+    fn running_scene(app: &mut App, super_user: bool) -> Entity {
         let context = RendererSceneContext::new(
             SceneId::DUMMY,
             "scene".to_owned(),
@@ -1164,7 +1540,11 @@ mod tests {
             false,
             false,
         );
-        let scene = app.world_mut().spawn(context).id();
+        let mut scene = app.world_mut().spawn(context);
+        if super_user {
+            scene.insert(SuperUserScene);
+        }
+        let scene = scene.id();
         app.insert_resource(StartupScenes {
             scenes: vec![StartupScene {
                 source: String::new(),
@@ -1176,6 +1556,18 @@ mod tests {
                 flagged: false,
             }],
         });
+        scene
+    }
+
+    /// As [`scene_teleport`], to `to` in `realm`.
+    fn scene_teleport_to(
+        app: &mut App,
+        super_user: bool,
+        to: IVec2,
+        realm: Option<&str>,
+        spawn_point: Option<String>,
+    ) -> common::rpc::RpcResultReceiver<Result<(), String>> {
+        let scene = running_scene(app, super_user);
         let (response, answer) = RpcResultSender::channel();
         app.world_mut().send_event(RpcCallEvent {
             origin: RpcOrigin::Scene {
@@ -1183,14 +1575,127 @@ mod tests {
                 hash: "scene".into(),
             },
             call: RpcCall::TeleportPlayer {
-                to: Some(IVec2::new(1, 1)),
-                realm: None,
-                spawn_point: Some(spawn_point),
+                to: Some(to),
+                realm: realm.map(str::to_owned),
+                spawn_point,
                 response,
             },
         });
         app.update();
         answer
+    }
+
+    /// An engine teleport to `to` in `realm`, as the console's, the map's or a deep link's, and
+    /// what it is answered.
+    fn engine_teleport(
+        app: &mut App,
+        to: IVec2,
+        realm: Option<&str>,
+    ) -> common::rpc::RpcResultReceiver<Result<(), String>> {
+        let (response, answer) = RpcResultSender::channel();
+        app.world_mut()
+            .send_event(RpcCallEvent::engine(RpcCall::TeleportPlayer {
+                to: Some(to),
+                realm: realm.map(str::to_owned),
+                spawn_point: None,
+                response,
+            }));
+        app.update();
+        answer
+    }
+
+    #[test]
+    fn a_bounded_run_refuses_a_teleport_off_its_parcels() {
+        let (mut app, player) = teleports();
+        app.insert_resource(PlayerBounds::new(vec![IVec2::ZERO, IVec2::X]));
+
+        // the console's, the map's or a deep link's, and a scene's, the HUD's included
+        let mut answers = vec![engine_teleport(&mut app, IVec2::new(5, 5), None)];
+        for super_user in [false, true] {
+            answers.push(scene_teleport_to(
+                &mut app,
+                super_user,
+                IVec2::new(2, 0),
+                None,
+                None,
+            ));
+        }
+        for mut answer in answers {
+            assert!(matches!(answer.try_recv(), Ok(Err(reason)) if reason == PlayerBounds::HELD));
+        }
+        assert_eq!(landing_spawn_point(&app, player), None);
+        assert!(app
+            .world()
+            .resource::<PermissionManager>()
+            .pending
+            .is_empty());
+        let position = app.world().entity(player).get::<Transform>().unwrap();
+        assert_eq!(position.translation, Vec3::ZERO);
+
+        // one of them lands as asked
+        let mut answer = engine_teleport(&mut app, IVec2::X, None);
+        assert!(matches!(answer.try_recv(), Ok(Ok(()))));
+        assert_eq!(landing_spawn_point(&app, player), Some(None));
+    }
+
+    #[test]
+    fn a_bounded_run_refuses_every_realm_change_a_teleport_asks_for_whoever_asks() {
+        let (mut app, _) = teleports();
+        app.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+
+        let mut answer =
+            scene_teleport_to(&mut app, false, IVec2::ZERO, Some("mana.dcl.eth"), None);
+        assert!(matches!(answer.try_recv(), Ok(Err(reason)) if reason == PlayerBounds::HELD));
+        assert!(app
+            .world()
+            .resource::<PermissionManager>()
+            .pending
+            .is_empty());
+        assert_eq!(realm_changes(&app), 0);
+
+        // the HUD's bridge scene, and the engine (a console teleport), too: the bounds' parcels are
+        // this realm's
+        let mut answer = scene_teleport_to(&mut app, true, IVec2::ZERO, Some("mana.dcl.eth"), None);
+        assert!(matches!(answer.try_recv(), Ok(Err(reason)) if reason == PlayerBounds::HELD));
+        engine_teleport(&mut app, IVec2::ZERO, Some("mana.dcl.eth"));
+        assert_eq!(realm_changes(&app), 0);
+    }
+
+    #[test]
+    fn a_bounded_run_refuses_every_scenes_change_realm_the_huds_too() {
+        let (mut app, _) = teleports();
+        app.add_systems(Update, crate::change_realm);
+        app.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+        let change_realm = |app: &mut App, super_user| {
+            let scene = running_scene(app, super_user);
+            let (response, answer) = RpcResultSender::channel();
+            app.world_mut().send_event(RpcCallEvent {
+                origin: RpcOrigin::Scene {
+                    entity: scene,
+                    hash: "scene".into(),
+                },
+                call: RpcCall::ChangeRealm {
+                    to: "mana.dcl.eth".to_owned(),
+                    message: None,
+                    response,
+                },
+            });
+            app.update();
+            answer
+        };
+
+        let mut answer = change_realm(&mut app, false);
+        assert!(matches!(answer.try_recv(), Ok(Err(reason)) if reason == PlayerBounds::HELD));
+        assert!(app
+            .world()
+            .resource::<PermissionManager>()
+            .pending
+            .is_empty());
+        assert_eq!(realm_changes(&app), 0);
+
+        let mut answer = change_realm(&mut app, true);
+        assert!(matches!(answer.try_recv(), Ok(Err(reason)) if reason == PlayerBounds::HELD));
+        assert_eq!(realm_changes(&app), 0);
     }
 
     // The HUD's bridge scene asks through the scene API: its permission is granted without

@@ -59,6 +59,8 @@ export interface AnchoredMenuProps {
    * later key press is the game's and Chrome would ring the focused entry.
    */
   openedWith?: 'keyboard' | 'pointer'
+  /** The surface's width in px, as `ContextMenu` takes it. Unset, it fits its rows. */
+  width?: number
   'aria-label'?: string
 }
 
@@ -78,6 +80,7 @@ function OpenAnchoredMenu({
   scale: given,
   whileOpen,
   openedWith = 'keyboard',
+  width,
   'aria-label': ariaLabel
 }: Omit<AnchoredMenuProps, 'open'>) {
   const root = useRef<HTMLDivElement>(null)
@@ -170,7 +173,7 @@ function OpenAnchoredMenu({
         }
       }}
     >
-      <ContextMenu items={rows} aria-label={ariaLabel} whileSubmenuOpen={whileOpen} />
+      <ContextMenu items={rows} aria-label={ariaLabel} whileSubmenuOpen={whileOpen} width={width} />
     </div>,
     modal?.portal ?? document.body
   )

@@ -11,7 +11,8 @@
 // through a purchase started again from the dialog, and no longer once it ends without that step or the surface goes.
 // An earlier purchase holding the item, still settling, which the shell shows again, is `busy`, and the operation the shell
 // answers with is followed the same way. For a checkout of several parts, that is the part holding the item, while the
-// checkout's Go to backpack is its last part's: it reaches this surface only when that part is the one answered with.
+// checkout's Go to backpack is said on its last part, naming all its parts (`parts`): it reaches this surface whichever
+// part it follows.
 
 import { onShellMessage, shellRequest } from '@explorer-core/lib/shell'
 import { isShellError, ShellError } from '@explorer-core/lib/shellReply'
@@ -113,9 +114,10 @@ export type ItemPurchaseOpening = 'opened' | 'busy' | 'unavailable'
  *  goes, or the surface opens the next one. `operation` moves to the one that carries the purchase on when it restarts. */
 let followed: { operation: string; stop: () => void } | null = null
 
-/** Whether a HUD surface follows `operation`'s Go to backpack itself (openItemPurchase), so the Shop's page leaves it. */
-export function followedByHud(operation: string): boolean {
-  return followed?.operation === operation
+/** Whether a HUD surface follows `operation`'s Go to backpack itself (openItemPurchase), so the Shop's page leaves it: that
+ *  operation's, or, said on a checkout's last part, one of its `parts` (ShopItemOperation.parts). */
+export function followedByHud(operation: string, parts?: readonly string[]): boolean {
+  return followed != null && (followed.operation === operation || parts?.includes(followed.operation) === true)
 }
 
 /**
@@ -149,9 +151,8 @@ export async function openItemPurchase(
     }
     // An earlier purchase holding the item, still settling: nothing new opened. The shell shows its dialog again, over this
     // surface, and this follows the operation it answered with, as one this BUY opened: the item alone, a cart bought in
-    // one operation, or the part of a checkout of several that holds the item. A checkout of several says Go to backpack
-    // on its last part, so it reaches this surface only when that part is the one answered with (the Shop's page, if
-    // mounted, takes the others'). One already ended is not on screen, and is not followed.
+    // one operation, or the part of a checkout of several that holds the item, whose Go to backpack (said on the last part,
+    // naming every part) is followed too. One already ended is not on screen, and is not followed.
     if ((opened.state === 'processing' || opened.state === 'pending') && onBackpack != null && signal?.aborted !== true) follow(opened.operation, onBackpack, shell, signal)
     return 'busy'
   } catch (e) {
@@ -177,11 +178,15 @@ function follow(operation: string, onBackpack: () => void, shell: SceneShell, si
   }
   const stopListening = shell.listen(SHOP_EVENT, (message) => {
     const event = parseOperationEvent(message)
-    if (event?.operation !== own.operation) return
-    if (event.next === 'backpack') {
+    if (event == null) return
+    // A checkout's Go to backpack, said on its last part, is every part's.
+    if (event.next === 'backpack' && (event.operation === own.operation || event.parts?.includes(own.operation) === true)) {
       own.stop()
       onBackpack()
-    } else if (event.state === 'cancelled' || event.state === 'failed') {
+      return
+    }
+    if (event.operation !== own.operation) return
+    if (event.state === 'cancelled' || event.state === 'failed') {
       if (event.name === undefined && event.restartedAs !== undefined) own.operation = event.restartedAs
       else end()
     }

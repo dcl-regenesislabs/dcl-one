@@ -82,7 +82,7 @@ use common::{
     runtime_analytics::{LoadingEvent, LoadingOrigin, RealmLoadResult},
     sets::RealmLifecycle,
     structs::{
-        server_mode, AppConfig, CommsConfig, CurrentRealm, PreviewMode, PrimaryUser,
+        server_mode, AppConfig, CommsConfig, CurrentRealm, PlayerBounds, PreviewMode, PrimaryUser,
         ServerConfiguration, WorldHold,
     },
     util::TaskCompat,
@@ -893,7 +893,7 @@ pub fn change_realm(
     wallet: Option<Res<Wallet>>,
     prompter: Option<Res<WorldPasswordPrompter>>,
     mut world_secret: ResMut<WorldCommsSecret>,
-    platform_ban: Option<Res<PlatformBanStatus>>,
+    (platform_ban, bounds): (Option<Res<PlatformBanStatus>>, Option<Res<PlayerBounds>>),
     (mut commands, players, mut loading, held_content_server): (
         Commands,
         Query<(Entity, &Transform), With<PrimaryUser>>,
@@ -1020,13 +1020,22 @@ pub fn change_realm(
     }
 
     if !change_realm_requests.is_empty() {
-        if preview_mode.is_preview {
-            const DISABLED: &str = "Changing realm is disabled in preview mode.";
+        // a run held to its parcels (`--bounds`) stays in the realm it started in, whatever asks
+        // (a scene, the HUD's bridge scene, the console, a deep link): its parcels are that realm's,
+        // and its walls stand there. The realm it starts in comes with the app, not as a request.
+        let refused = if preview_mode.is_preview {
+            Some("Changing realm is disabled in preview mode.")
+        } else if bounds.is_some() {
+            Some(PlayerBounds::HELD)
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
             print.write(PrintConsoleLine {
-                line: DISABLED.to_owned(),
+                line: refused.to_owned(),
             });
             for request in change_realm_requests.read() {
-                request.response.send(Err(DISABLED.to_owned()));
+                request.response.send(Err(refused.to_owned()));
             }
             // as for a change that failed: the landing asked for is not kept for a later change
             *target = RealmInitialLocation::None;
@@ -2968,6 +2977,42 @@ mod tests {
             assert!(!app.world().contains_resource::<WorldHold>());
         }
         server.join().unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_bounded_run_refuses_every_realm_change_that_reaches_the_handler() {
+        use super::*;
+
+        // a change sent straight to the handler, past the scene API's and the teleport's own checks
+        let (mut app, _) = realm_change_test_app();
+        app.insert_resource(PlayerBounds::new(vec![IVec2::ZERO]));
+        *app.world_mut().resource_mut::<RealmInitialLocation>() = RealmInitialLocation::Parcel {
+            parcel: IVec2::new(5, 5),
+            spawn_point: None,
+        };
+        let (response, mut result) = RpcResultSender::channel();
+        app.world_mut().send_event(ChangeRealmEvent {
+            new_realm: "https://realm.example".to_owned(),
+            content_server_override: None,
+            response,
+            report: false,
+        });
+        app.update();
+        assert_eq!(
+            result.poll_once().expect("realm reply channel"),
+            Some(Err(PlayerBounds::HELD.to_owned()))
+        );
+        // the landing asked for is not kept, and the realm never changed
+        assert_eq!(
+            *app.world().resource::<RealmInitialLocation>(),
+            RealmInitialLocation::None
+        );
+        assert!(app
+            .world_mut()
+            .resource_mut::<Events<LoadingEvent>>()
+            .drain()
+            .all(|event| !matches!(event, LoadingEvent::RealmRequested { .. })));
     }
 
     /// Sends a change to `realm` and runs the app until it is answered and resolved.

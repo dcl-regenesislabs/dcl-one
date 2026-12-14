@@ -301,6 +301,51 @@ describe('a purchase a HUD surface opens over itself', () => {
     expect([s.listening(), followedByHud(RESTARTED[1])]).toEqual([0, true])
   })
 
+  /** A checkout of two operations: the first holds the item, the last another. */
+  const PART = ['0f0e0d0c-0000-4000-8000-000000000010', '0f0e0d0c-0000-4000-8000-000000000011']
+  const OTHER = ['0f0e0d0c-0000-4000-8000-000000000020', '0f0e0d0c-0000-4000-8000-000000000021']
+  const other = { items: [{ contract: CONTRACT, itemId: '8', quantity: 1 }], cart: true }
+
+  it("sends a checkout's Go to backpack, said on its last part, where the surface says when it follows the part holding the item", async () => {
+    const s = fakeShell()
+    const onBackpack = vi.fn()
+    const opening = openItemPurchase(ITEM, 'pointer', onBackpack, undefined, s.shell)
+    // the shell shows the checkout again, answered with its first part: the one holding the item
+    s.answer({ ...operation('pending', PART[0]), cart: true })
+    expect(await opening).toBe('busy')
+    // that part bought, and the last: not the step yet
+    s.post({ ...operation('succeeded', PART[0]), cart: true })
+    s.post({ ...operation('succeeded', PART[1]), ...other })
+    // another checkout's step is not its own
+    s.post({ ...operation('succeeded', OTHER[1]), ...other, next: 'backpack', parts: OTHER })
+    expect([onBackpack.mock.calls.length, s.listening()]).toEqual([0, 1])
+    s.post({ ...operation('succeeded', PART[1]), ...other, next: 'backpack', parts: PART })
+    s.post({ ...operation('succeeded', PART[1]), ...other, next: 'backpack', parts: PART })
+    expect([onBackpack.mock.calls.length, s.listening()]).toEqual([1, 0])
+    // the Shop's page, if mounted, leaves that step to the surface, and still takes another checkout's
+    expect([followedByHud(PART[1], PART), followedByHud(PART[1]), followedByHud(OTHER[1], OTHER)]).toEqual([true, false, false])
+  })
+
+  it('gives way to the next purchase when the one carrying it on never started (its claim was refused)', async () => {
+    const s = fakeShell()
+    const onBackpack = vi.fn()
+    const opening = openItemPurchase(ITEM, 'pointer', onBackpack, undefined, s.shell)
+    s.answer(operation('reviewing', 'op-hud'))
+    await opening
+    // TRY AGAIN: the purchase ends naming the operation that would carry it on, which the shell then can't claim
+    s.post({ ...operation('cancelled', 'op-hud'), restartedAs: RESTARTED[0] })
+    expect([followedByHud(RESTARTED[0]), s.listening()]).toEqual([true, 1])
+    // BUY again: the new purchase is followed, and its Go to backpack reaches the surface
+    const next = fakeShell()
+    const nextBackpack = vi.fn()
+    const again = openItemPurchase(ITEM, 'pointer', nextBackpack, undefined, next.shell)
+    next.answer(operation('reviewing', 'op-next'))
+    expect(await again).toBe('opened')
+    expect([s.listening(), followedByHud(RESTARTED[0]), followedByHud('op-next')]).toEqual([0, false, true])
+    next.post({ ...operation('succeeded', 'op-next'), next: 'backpack' })
+    expect([onBackpack.mock.calls.length, nextBackpack.mock.calls.length]).toEqual([0, 1])
+  })
+
   it('stops following once the surface goes, and follows nothing for a surface gone before the shell answered', async () => {
     const s = fakeShell()
     const onBackpack = vi.fn()

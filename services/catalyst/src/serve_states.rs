@@ -511,7 +511,10 @@ pub(super) async fn comms_states(
         commit_hash: config.node.commit_hash.clone(),
     });
 
-    let social_directory = Arc::new(social::comms_directory::Directory::new(pool.clone()));
+    let social_directory = Arc::new(
+        social::comms_directory::Directory::new(pool.clone())
+            .with_notifications_cdn_url(config.stored_notification_icon_base().into()),
+    );
     let gatekeeper = comms::gatekeeper::CommsState::new(
         pool.clone(),
         http_client.clone(),
@@ -762,6 +765,8 @@ pub(super) fn social_states(
                     .as_deref()
                     .is_some_and(|endpoint| !endpoint.trim().is_empty()),
             email: notifications::EmailConfig {
+                notifications_cdn_url: config.notifications_cdn_url(),
+                shop_email_assets_url: config.shop_email_assets_url(),
                 sendgrid_api_key: non_empty(&config.social.sendgrid_api_key),
                 api_url: config.social.sendgrid_api_url.clone(),
                 disposable_list_url: config.social.disposable_email_domains_url.clone(),

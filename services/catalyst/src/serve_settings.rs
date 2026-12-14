@@ -110,7 +110,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         trial_mode: config.shop.credits_trial_mode,
         trial_buyers: non_empty(&config.shop.credits_trial_buyers),
         shop_base_url: config.shop.shop_base_url.clone(),
-        notifications_cdn_url: config.social.notifications_cdn_url.clone(),
+        notifications_cdn_url: config.stored_notification_icon_base().into(),
     })
     .context("CREDITS_* / STRIPE_* / CHECKOUT_* configuration")
 }
@@ -222,7 +222,7 @@ pub(super) fn referral_settings(config: &Config) -> communities::referral::Setti
         },
         min_login_days: config.social.referral_min_login_days,
         profile_url: config.social.referral_profile_url.clone(),
-        cdn_url: config.social.notifications_cdn_url.clone(),
+        cdn_url: config.stored_notification_icon_base().into(),
         reward_server_url: config.social.referral_reward_server_url.clone(),
         reward_keys: [
             (
@@ -320,6 +320,24 @@ pub(super) fn generator_confinement(config: &Config) -> Option<Vec<std::path::Pa
 mod tests {
     use super::{builder_settings, comms_settings};
     use crate::config::Config;
+
+    #[test]
+    fn notification_writers_keep_local_icons_relative() {
+        use crate::shared::notifications::DEFAULT_CDN_URL;
+
+        let config = Config::parse_env_for_tests([
+            ("DATABASE_URL", "postgres:///catalyst"),
+            ("PUBLIC_URL", "https://node.example.org"),
+        ])
+        .unwrap();
+        assert_eq!(
+            super::credits_settings(&config)
+                .unwrap()
+                .notifications_cdn_url,
+            DEFAULT_CDN_URL
+        );
+        assert_eq!(super::referral_settings(&config).cdn_url, DEFAULT_CDN_URL);
+    }
 
     #[test]
     fn strict_generators_protect_independent_storage_bindings() {

@@ -28,6 +28,7 @@ use crate::{
     camera_collision::{
         self, CameraCollision, CameraCollisionState, CameraObstacles, CAMERA_RADIUS,
     },
+    camera_look::LookAxes,
     camera_zoom::{pitch_limit, step_level, CameraZoom, ZoomDirection, FOCUS_HEIGHT},
     TRANSITION_TIME,
 };
@@ -99,18 +100,30 @@ pub struct CinematicInitialData {
 
 pub fn update_camera(
     time: Res<Time>,
-    mut camera: Query<(&Transform, &mut PrimaryCamera, &mut CameraZoom), Without<PhotoMode>>,
+    mut camera: Query<(
+        &Transform,
+        &mut PrimaryCamera,
+        &mut CameraZoom,
+        &mut LookAxes,
+        Has<PhotoMode>,
+    )>,
     locks: Res<CursorLocks>,
     mut cinematic_data: Local<Option<CinematicInitialData>>,
     input_manager: InputManager,
     config: Res<AppConfig>,
-    mut smoothed_delta: Local<Vec2>,
 ) {
     let dt = time.delta_secs();
 
-    let Ok((camera_transform, mut options, mut zoom)) = camera.single_mut() else {
+    let Ok((camera_transform, mut options, mut zoom, mut look_axes, photo_mode)) =
+        camera.single_mut()
+    else {
         return;
     };
+    if photo_mode {
+        // a turn under way when photo mode opens does not run on once it closes
+        *look_axes = LookAxes::default();
+        return;
+    }
 
     if !options.initialized {
         let (yaw, pitch, roll) = camera_transform.rotation.to_euler(EulerRot::YXZ);
@@ -149,13 +162,20 @@ pub fn update_camera(
             (initial.base_yaw, initial.base_pitch, initial.base_roll);
     }
 
-    let mut mouse_delta = input_manager.get_analog(CAMERA_SET, InputPriority::Scene) * 10.0;
-    if locks.0.contains(CAMERA_CURSOR_LOCK) {
-        mouse_delta += input_manager.get_analog(POINTER_SET, InputPriority::Scroll);
+    let mut look = Vec2::ZERO;
+    if allow_cam_move {
+        look = input_manager.get_analog(CAMERA_SET, InputPriority::Scene) * 10.0;
+        if locks.0.contains(CAMERA_CURSOR_LOCK) {
+            look += input_manager.get_analog(POINTER_SET, InputPriority::Scroll);
+        }
     }
-    let mouse_delta = config
-        .camera_smoothing
-        .smooth(mouse_delta, &mut smoothed_delta, dt);
+    let turn = look_axes.turn(
+        options.level_in_effect(),
+        look,
+        options.pitch,
+        config.camera_smoothing,
+        dt,
+    );
 
     if allow_cam_move {
         if input_manager.is_down(Action::System(SystemAction::RollLeft), InputPriority::None) {
@@ -173,8 +193,8 @@ pub fn update_camera(
             }
         }
 
-        options.pitch -= mouse_delta.y * options.sensitivity / 1000.0;
-        options.yaw -= mouse_delta.x * options.sensitivity / 1000.0;
+        options.yaw += turn.x;
+        options.pitch += turn.y;
     }
 
     if options.scene_override.is_none() {
@@ -327,12 +347,11 @@ pub(crate) fn update_camera_position(
             rotation * Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll)
         };
         target_fov = cine.fov;
-        if let Some(transition) = cine
-            .transition
-            .as_ref()
-            .and_then(|ct| ct.transition_mode.as_ref())
-        {
-            target_transition = transition.clone();
+        if let Some(transition) = cine.transition.as_ref() {
+            target_transition = transition
+                .transition_mode
+                .clone()
+                .unwrap_or(TransitionMode::Time(0.0));
         }
     } else {
         zoom.tick(

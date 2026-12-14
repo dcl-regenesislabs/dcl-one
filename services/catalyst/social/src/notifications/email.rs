@@ -60,6 +60,8 @@ pub fn make_code() -> String {
 
 #[derive(Clone, Debug, Default)]
 pub struct EmailConfig {
+    pub notifications_cdn_url: String,
+    pub shop_email_assets_url: String,
     pub sendgrid_api_key: Option<String>,
     /// `SENDGRID_API_URL`; empty means no SendGrid.
     pub api_url: String,
@@ -536,8 +538,8 @@ impl EmailSender {
         let Some(unsubscribe) = &self.unsubscribe else {
             return Err(SendFailure::NoSigningKey);
         };
-        let Some(rendered) =
-            templates::render(kind, address, metadata).map_err(SendFailure::Permanent)?
+        let Some(rendered) = templates::render(kind, address, metadata, &self.cfg)
+            .map_err(SendFailure::Permanent)?
         else {
             return Ok(None);
         };
@@ -1173,6 +1175,61 @@ mod tests {
             Err(SendFailure::NotConfigured)
         );
         assert!(!sender().notifications_configured());
+    }
+
+    #[test]
+    fn notification_artwork_comes_from_configuration_at_render_time() {
+        let sender = EmailSender::new(
+            EmailConfig {
+                shop_email_assets_url: "https://images.example.org/email".into(),
+                notifications_cdn_url: "https://images.example.org/icons".into(),
+                ..Default::default()
+            },
+            Outbound::for_tests(),
+        )
+        .with_unsubscribe(Some("test-key"), "https://node.example.org");
+        let render = |kind, metadata: &Json| {
+            sender
+                .notification_data("test@example.org", "0xa", kind, metadata)
+                .unwrap()
+                .unwrap()
+        };
+        let grant = render(
+            "credits_on_demand_granted",
+            &json!({"denomination":"USD","creditsGranted":150,"shopEmailAssets":"https://ignored.example.org"}),
+        );
+        let html = grant["content"].as_str().unwrap();
+        assert_eq!(
+            html.matches("https://images.example.org/email/hero-credits.png")
+                .count(),
+            3
+        );
+        assert!(html.contains("https://images.example.org/email/credit-glyph.png"));
+        assert!(!html.contains("decentraland.org"));
+        let seasonal = render("credits_on_demand_granted", &json!({"creditsGranted":10}));
+        assert_eq!(
+            seasonal["bannerUrl"],
+            "https://images.example.org/email/seasonal-banner.png"
+        );
+        assert!(
+            seasonal["content"]
+                .as_str()
+                .unwrap()
+                .contains("https://images.example.org/email/seasonal-icon.png")
+        );
+        let pending =
+            json!({"image":"https://assets-cdn.decentraland.org/credits/notification-icon.png"});
+        let event = render("events_started", &pending);
+        assert!(
+            event["content"]
+                .as_str()
+                .unwrap()
+                .contains("https://images.example.org/icons/credits/notification-icon.png")
+        );
+        assert_eq!(
+            pending["image"],
+            "https://assets-cdn.decentraland.org/credits/notification-icon.png"
+        );
     }
 
     #[test]

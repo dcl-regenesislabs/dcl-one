@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod auto_graphics;
+mod auto_graphics_stream;
 mod coast;
 mod day_night;
 mod debug_panel;
@@ -115,6 +117,7 @@ impl Plugin for VisualsPlugin {
             .init_resource::<CloudCover>()
             .add_plugins(WireframePlugin::default())
             .add_plugins(DayNightPlugin)
+            .add_plugins(auto_graphics::AutoGraphicsPlugin)
             .add_plugins((landscape, SolidsPlugin))
             .add_systems(
                 Update,

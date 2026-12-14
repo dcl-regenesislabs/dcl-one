@@ -109,9 +109,8 @@ At the protocol level both operations shouldn't be a problem, but `js-sdk-toolch
 Some guidelines and testing before merge:
 
 - The protocol package is uploaded to S3 while developing in a PR. This can be used in the target repositories
-- Testing in the playground: Playground allows us to test by adding query parameters: `https://playground.decentraland.org/?&renderer-branch=**feat/my-new-component**&sdk-branch=**feat/new-component-approach**`
 - Testing locally: you can write an example scene and install the package `@dcl/sdk` uploaded to S3 commented in the PR comments.
-- Testing in the Unity Editor: if you need to test with the editor opened, write the `ws` query parameter in your local or playground test.
+- Testing in the Unity Editor: if you need to test with the editor opened, write the `ws` query parameter in your local test.
 - Start merging when the three PRs are already to merge: first merge the Protocol one, then update the other two with the version @next and merge them at the same time.
 
 ## SDK: New APIs or APIs modifications

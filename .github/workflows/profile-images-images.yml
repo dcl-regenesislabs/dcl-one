@@ -29,6 +29,7 @@ on:
       - '!services/catalyst/docs/**'
       - 'schemas/**'
       - 'apps/sites/public/assets/event-default.webp'
+      - 'library/ui/apps/hud/assets/lobby/default-profile-thumbnail.png'
       - 'apps/dcl-scene-cli/Cargo.toml'
       - 'apps/dcl-scene-cli/src/main.rs'
       - 'library/dcl-*/**'

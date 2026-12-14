@@ -15,6 +15,7 @@ use bevy::{
 use collectibles::{
     urn::CollectibleUrn, wearables::Wearable, CollectibleType, Collectibles, Emote,
 };
+use common::sets::SceneSets;
 use common::structs::{EmoteCommand, EmoteLifecycle, EmoteLifecycleEvent, EmoteMask};
 use dcl_component::proto_components::{
     common::Color3,
@@ -717,7 +718,8 @@ impl Plugin for HostPlugin {
                 crate::spring_bones::apply_spring_bone_params,
                 orbit_input,
                 watch_emote,
-                fit_to_bounds,
+                // Queue each pose before the avatar and its props consume the seek in Update.
+                fit_to_bounds.before(SceneSets::PostLoop),
                 fit_item,
                 track_item_scale,
                 prepare_item,
@@ -726,7 +728,8 @@ impl Plugin for HostPlugin {
                 show_subjects,
                 report_load,
                 send_load,
-                report_emotes,
+                // Read playback after the final rewind.
+                report_emotes.after(SceneSets::PostLoop),
                 crate::spring_bones::track_spring_bones_settling,
                 run_captures,
                 crate::spring_bones::answer_spring_bone_poses,
@@ -1675,19 +1678,14 @@ fn fit_to_bounds(
         state.restore = Some((control.paused, sound.held));
         sound.held = true;
         state.samples = Some(0);
-        state.wait = 2;
         control.paused = true;
         control.seek = Some(0.0);
         return;
     }
 
-    // a seek reaches the skeleton a frame later, and the world transforms the frame after
-    if state.wait > 0 {
-        state.wait -= 1;
-        return;
-    }
-    // the avatar turns about the vertical axis through its root, as the Unity renderer's avatar
-    // does: how far anything reaches from that axis matters whichever way it faces the camera
+    // PostUpdate applied the previous seek and propagated the joint transforms. Measure
+    // that pose before asking for the next one, one pose per frame.
+    // The avatar turns around its root. Track the farthest reach in any direction.
     let axis = surfaces.origin(root);
     let fields = &mut *state;
     let (seen, reach) = (&mut fields.seen, &mut fields.reach);
@@ -1704,7 +1702,6 @@ fn fit_to_bounds(
     let sample = state.samples.unwrap_or(0) + 1;
     if sample < SAMPLES && control.duration > 0.0 {
         state.samples = Some(sample);
-        state.wait = 2;
         control.seek = Some(control.duration * sample as f32 / SAMPLES as f32);
         return;
     }
@@ -2297,8 +2294,6 @@ struct FitState {
     emote_started: bool,
     /// the pose being measured; `None` before measuring starts
     samples: Option<u32>,
-    /// frames left before the pose a seek asked for is in the world transforms
-    wait: u32,
     /// the host's pause and sound hold, given back when measuring ends
     restore: Option<(bool, bool)>,
     seen: Option<(Vec3, Vec3)>,
@@ -2337,7 +2332,6 @@ impl FitState {
         if self.samples.is_some() {
             self.restore = None;
             self.samples = None;
-            self.wait = 0;
             self.seen = None;
             self.reach = 0.0;
             self.changed_at = now;
@@ -2703,7 +2697,6 @@ mod tests {
             changed_at: 1.0,
             loaded: Some(1.0),
             samples: Some(5),
-            wait: 1,
             restore: Some((false, false)),
             seen: Some((Vec3::ZERO, Vec3::ONE)),
             reach: 0.4,

@@ -1501,3 +1501,30 @@ test('an emote urn among several urns is a piece of an outfit, not the previewed
 test('a profile mode shows the profile as it is: nothing requested', async () => {
   assert.deepEqual((await requestedFor('&mode=profile&profile=default1')).requested, []);
 });
+
+test('the Shop profile and URN start together during boot and are reused once the engine starts', async () => {
+  const avatar = Promise.withResolvers();
+  const page = await preview('webgpu', false, null, async () => {}, '&profile=default1&urn=urn:hat',
+    (url) => url.endsWith('/default1') ? avatar.promise : { ok: true, json: async () => [] });
+  const booted = page.boot();
+  assert.equal(page.started(), false);
+  assert.deepEqual(page.fetches.map(([url]) => new URL(url).pathname), [
+    '/lambdas/profiles/default1', '/content/entities/active',
+  ]);
+  avatar.resolve({ ok: true, json: async () => ({ avatars: [{ avatar: { wearables: ['urn:shirt'] } }] }) });
+  await booted;
+  assert.equal(page.fetches.length, 2);
+  assert.deepEqual(page.commands.find(c => c.op === 'outfit').wearables, ['urn:hat', 'urn:shirt']);
+});
+
+test('an update during boot supersedes even a failed initial Shop profile', async () => {
+  const engine = Promise.withResolvers();
+  const page = await preview('webgl2', false, null, () => engine.promise, '&profile=missing&urn=urn:old',
+    (url) => url.endsWith('/missing') ? { ok: false, status: 404 } : { ok: true, json: async () => [] });
+  const booted = page.boot();
+  await page.update({ profile: undefined, urns: ['urn:new'] });
+  engine.resolve();
+  await booted;
+  assert.equal(page.messages.some(m => m.type === 'error'), false);
+  assert.deepEqual(page.commands.filter(c => c.op === 'outfit').map(c => c.wearables), [['urn:new']]);
+});

@@ -23,9 +23,11 @@ async function backend() {
 }
 async function loadModule() {
   const dir = file((await backend()) === 'webgl2' ? 'pkg-gl/' : 'pkg/');
-  const cache = await import(new URL('content_cache.js', dir).href);
+  const [cache, module] = await Promise.all([
+    import(new URL('content_cache.js', dir).href),
+    import(new URL('dcl_avatar_preview.js', dir).href),
+  ]);
   cache.installContentCachePageFunctions();
-  const module = await import(new URL('dcl_avatar_preview.js', dir).href);
   const wasm = new URL('dcl_avatar_preview_bg.wasm', dir);
   try {
     await module.default(wasm);
@@ -540,8 +542,12 @@ async function resolveOutfit(o) {
   let itemEmote = null;
   // looked up first, added after the profile, which replaces the outfit's wearables
   const item = o.contractAddress && (o.itemId || o.tokenId) ? await fetchItem(o) : null;
-  if (o.profile) {
-    const avatar = await fetchProfile(peer, o.profile);
+  const urns = [...(item ? [item.urn] : []), ...(o.urns || [])];
+  const [avatar, described] = await Promise.all([
+    o.profile ? fetchProfile(peer, o.profile) : null,
+    describe(peer, urns),
+  ]);
+  if (avatar) {
     outfit.bodyShape = o.bodyShape || avatar.bodyShape || null;
     // `disableDefaultWearables` leaves the profile's wearables off: only the requested items are
     // worn, on its body and in its colours unless the page names its own (the creators' emote
@@ -553,8 +559,6 @@ async function resolveOutfit(o) {
   }
   // the items go first: the engine keeps the first wearable of each category, and an item takes
   // its category's slot from the profile's, as in the Unity renderer
-  const urns = [...(item ? [item.urn] : []), ...(o.urns || [])];
-  const described = await describe(peer, urns);
   const items = urns.map((urn) => ({ urn, isEmote: false, category: null, bodyShapes: [],
     ...described.get(urn.toLowerCase()), ...(urn === item?.urn && item.category === 'emote' ? { isEmote: true } : {}) }));
   const drafts = await inlineDefinitions(o);
@@ -748,7 +752,7 @@ function cameraCall(cmd) {
   else command(cmd);
 }
 
-async function apply() {
+async function apply(prepared) {
   if (!state.engineReady) return;
   const o = options();
   state.applyRuns += 1;
@@ -756,7 +760,7 @@ async function apply() {
     state.loadSent = false;
     state.heldEvents = [];
     ui.loading(true, o);
-    const { outfit, itemEmote, emoteOwn, solo, locked } = await resolveOutfit(o);
+    const { outfit, itemEmote, emoteOwn, solo, locked } = await (prepared ?? resolveOutfit(o));
     state.itemEmote = itemEmote;
     state.solo = solo;
     state.locked = locked;
@@ -1136,6 +1140,18 @@ window.addEventListener('unhandledrejection', (e) => {
 export async function boot({ canvas, baseDomain = null, log = () => {} } = {}) {
   state.log = log;
   send('ready', null);
+  // A Shop URN only needs network reads. Inline definitions register collectibles with the
+  // engine, so they and the other preview modes still resolve after start.
+  const initial = options();
+  const overrides = state.overrides;
+  let prepared;
+  if (modeOf(initial) === 'marketplace' && initial.urns?.length && !initial.contractAddress &&
+      !initial.urls?.length && !initial.base64s?.length && !initial.blob) {
+    prepared = resolveOutfit(initial);
+    // apply reports the original rejection if this scene survives boot. An update or failed
+    // module can discard it before then.
+    prepared.catch(() => {});
+  }
   try {
     await loadModule();
     start(canvas, baseDomain || baseDomainFor(options()), onEngineEvent, new URLSearchParams(location.search).get('flags'));
@@ -1146,5 +1162,5 @@ export async function boot({ canvas, baseDomain = null, log = () => {} } = {}) {
   // the content is resolved and its commands queued while the engine creates its render device:
   // the engine runs them from its first frame, after it has reported `started`
   state.engineReady = true;
-  await apply();
+  await apply(state.overrides === overrides ? prepared : undefined);
 }

@@ -310,6 +310,46 @@ describe("a stage that asks for Babylon only (the names hero)", () => {
   });
 });
 
+describe("coming back to options seen before", () => {
+  test("drawn, then away to options that failed after a draw: back again it is covered until the new iframe draws", () => {
+    env.device = "lite";
+    env.reason = "mobile";
+    const { change } = stage(OUTFIT, { unavailable: <span data-testid="unavailable" /> });
+    fromBevy({ type: "ready" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+
+    change({ ...OUTFIT, urns: [HAT] });
+    bevyFails();
+    expect(frame()).toBeNull();
+
+    change(OUTFIT);
+    mountsBevy();
+    expect(cover()).not.toBeNull();
+    fromBevy({ type: "ready" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+  });
+
+  test("a content error, then away to options that drew: back again it mounts and tries them once more, covered", () => {
+    const { change } = stage({ ...OUTFIT, urns: [HAT] }, { unavailable: <span data-testid="unavailable" /> });
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "error", payload: { message: "the requested item's model could not be loaded: " + HAT } });
+    expect(frame()).toBeNull();
+
+    change(OUTFIT);
+    fromBevy({ type: "ready" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsBevy();
+    expect(screen.queryByTestId("unavailable")).toBeNull();
+    expect(cover()).not.toBeNull();
+  });
+});
+
 describe("changes", () => {
   test("new items reload the scene in the same iframe, covered again until it draws", () => {
     const { change } = stage();

@@ -636,7 +636,7 @@ describe("talking to the iframe", () => {
     expect(thumb()).toBeNull();
   });
 
-  test("an update goes to the frame in place, and a frame that boots again with nothing changed is not sent one", () => {
+  test("a frame that boots and draws its mount URL's scene is sent no update, and stays in place", () => {
     render(<ItemPreview item={item()} renderer="full" />);
     const win = frame()!.contentWindow!;
     const posted = vi.spyOn(win, "postMessage");

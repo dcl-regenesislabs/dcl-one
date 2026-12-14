@@ -25,8 +25,9 @@ ones can share a read. A **chain walker** fetches and verifies a range
 of blocks. Each projection processes its matching logs. Readers query
 PostgreSQL and can run in other processes.
 
-The network supervisor and chain walker currently live in the
-`catalyst-shop` crate. Their projections also serve other domains.
+Shop runs the network supervisor and owns the projection lifecycle.
+Both solo and grouped passes use the same window reader in
+`catalyst-chain-index`.
 
 For example, suppose Polygon block 108 revokes a committee membership.
 The Committee writer decodes the log and stores it with its position in
@@ -77,19 +78,20 @@ database boxes represent tables in the same PostgreSQL database.
 ```mermaid
 flowchart TB
     subgraph Shop["catalyst-shop"]
-        Supervisor["Network supervisor"] --> Walker["Chain walker and projection adapters"]
+        Supervisor["Network supervisor"] --> Walker["Pass and projection adapters"]
     end
     subgraph Common["catalyst-chain-index"]
         Slots["Scheduling slots"]
         Policy["Scan ranges and budgets"]
-        Source["LogSource"] --> RPC["RPC transport"]
+        Reader["Window verification and log routing"] --> Source["LogSource"]
+        Source --> RPC["RPC transport"]
     end
     Root["catalyst index"] --> Supervisor
     Root --> Land["LAND leased periodic job"]
     Supervisor --> Slots
     Walker --> Policy
     Land --> Policy
-    Walker --> Source
+    Walker --> Reader
     Land --> RPC
     Walker --> ShopDB[("Shop events, cursors and projections")]
     Land --> LandDB[("LAND events, cursor and rights")]
@@ -106,10 +108,15 @@ flowchart TB
   acquisition gets a fresh projection instance. A group can share reads
   only for compatible sources, checkpoints and filters. Membership grants
   no authority over a peer's cursor.
-- The [chain walker](../../services/catalyst/shop/src/market/chain_walk.rs)
-  checks chain identity, verifies the branch, runs projection hooks and
-  coordinates PostgreSQL transactions. The [group walker](../../services/catalyst/shop/src/market/chain_group.rs)
-  routes each member's logs and commits in a fixed order.
+- The [shared window reader](../../services/catalyst/chain-index/src/runtime/walker.rs)
+  checks the requested range, timestamps and branch evidence. The
+  [router](../../services/catalyst/chain-index/src/runtime/routing.rs)
+  combines compatible filters and returns an ordered log batch per member.
+  Neither component writes a cursor.
+- The [solo](../../services/catalyst/shop/src/market/chain_walk.rs) and
+  [grouped](../../services/catalyst/shop/src/market/chain_group.rs) Shop
+  passes choose the target, verify chain identity, recover from branch
+  changes and commit each projection's rows under its ownership fence.
 - [LAND](../../services/catalyst/land-authz/src/indexer.rs) uses its own
   leased job, registry identities, checkpoint recovery, timestamp repair and
   rights fold. It consumes the same range and budget primitives as Shop.
@@ -394,20 +401,11 @@ Request counts alone cannot establish which reads were interchangeable.
 
 ### What could move into the shared runtime
 
-Today `catalyst-chain-index` supplies reusable policies. The network
-supervisor, solo and grouped walkers, `ChainIndex` and event adapters
-still live in Shop. LAND shares range and budget rules and runs its own
-job. Registering a writer with the supervisor currently requires a Shop
-implementation of `ChainIndex`.
-
-A future extraction could start with the supervisor. Shop would supply
-the registrations, lease names and callbacks for running a pass. The
-shared code could handle timing, cancellation and retries. Moving the
-walkers would also require separating range verification and routing
-from Shop's cursor transactions, recovery rules and publication checks.
-Before adopting either change, replay a second domain through the proposed
-interface and verify independent progress, lease handoff and recovery
-without introducing a dependency on Shop tables.
+A shared window reader can serve a domain with its own persistence
+model. Shop still supplies the supervisor, pass lifecycle, `ChainIndex`
+and event adapters. LAND shares range and budget rules and runs its own
+job. A supervisor extraction would need to separate timing and task
+coordination from Shop's lease names, gates and cursor transactions.
 
 ## Migration and consequences
 

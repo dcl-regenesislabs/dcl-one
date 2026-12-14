@@ -238,6 +238,10 @@ export interface ShopItemOperation extends ShopOperationBase {
   cartReceipt?: ShopCartReceipt
   /** The buyer left its success dialog for the Backpack. */
   next?: 'backpack'
+  /** With `next: 'backpack'`, on a checkout of several operations: all of them, in order, this one (its last) included.
+   *  The dialog says Go to backpack for the whole checkout on its last part, so whoever follows another of its parts (the
+   *  passport's BUY, answered with the part holding its item) knows the step is that purchase's too. */
+  parts?: string[]
   /** Ended (cancelled or failed) because the buyer started it again from its dialog (TRY AGAIN, a changed price): the
    *  operation that carries it on, which the dialog shows next. */
   restartedAs?: string
@@ -398,17 +402,26 @@ export function parseOperationRef(params: unknown): string {
   return id
 }
 
+/** A checkout's operations beside its Go to backpack: two or more distinct operation ids, `operation` (its last part) last. */
+function checkoutParts(parts: unknown, operation: string, next: unknown): parts is string[] {
+  if (next !== 'backpack' || !Array.isArray(parts) || parts.length < 2 || parts[parts.length - 1] !== operation) return false
+  // Every slot, a hole too (which every() would skip), is an operation's id.
+  for (const part of parts) if (typeof part !== 'string' || !OPERATION_ID.test(part)) return false
+  return new Set(parts).size === parts.length
+}
+
 /**
  * A shell event (or one of shop.status's operations, given the event's `type`) the HUD can trust the shape
  * of; the source and origin are checked by onShellMessage. Exactly one of two variants, or null:
  * - items: at least one line, no `name` or `mode`, `cart` only as true, `next: 'backpack'` only once
- *   it succeeded, and `restartedAs` (another operation's id) only once it was cancelled or failed;
+ *   it succeeded, `parts` only beside it (two or more distinct operation ids, this one last), and `restartedAs`
+ *   (another operation's id) only once it was cancelled or failed;
  * - a NAME: a valid NAME, `items: []`, no `cart`, an explicit mode, no transaction for a simulation, and
  *   `next` only once it succeeded: `assignName` for a live NAME, `previewName` for a simulated one.
  */
 export function parseOperationEvent(message: Record<string, unknown>): ShopOperation | null {
   if (message.type !== SHOP_EVENT || message.v !== SHOP_PROTOCOL) return null
-  const { operation, buyer, state, items, name, mode, cart, next, txHash, cartReceipt, restartedAs } = message
+  const { operation, buyer, state, items, name, mode, cart, next, txHash, cartReceipt, restartedAs, parts } = message
   if (typeof operation !== 'string' || typeof state !== 'string' || !(OPERATION_STATES as readonly string[]).includes(state)) return null
   if (buyer !== null && (typeof buyer !== 'string' || !ADDRESS.test(buyer))) return null
   if (txHash !== undefined && txHash !== null && typeof txHash !== 'string') return null
@@ -433,6 +446,7 @@ export function parseOperationEvent(message: Record<string, unknown>): ShopOpera
     if (!lines) return null
     if (next !== undefined && !(next === 'backpack' && succeeded)) return null
     if (restartedAs !== undefined && (typeof restartedAs !== 'string' || !OPERATION_ID.test(restartedAs) || restartedAs === operation || (state !== 'cancelled' && state !== 'failed'))) return null
+    if (parts !== undefined && !checkoutParts(parts, operation, next)) return null
     // A mixed checkout's part leaves the cart by its receipt alone, never as a cart purchase too.
     const receipt = cartReceipt === undefined ? undefined : cart === undefined ? parseCartReceipt(cartReceipt, { ...base, items: lines }) : null
     if (receipt === null) return null
@@ -442,10 +456,11 @@ export function parseOperationEvent(message: Record<string, unknown>): ShopOpera
       ...(cart ? { cart: true as const } : {}),
       ...(receipt ? { cartReceipt: receipt } : {}),
       ...(next ? { next: 'backpack' as const } : {}),
+      ...(parts !== undefined ? { parts: [...(parts as string[])] } : {}),
       ...(restartedAs !== undefined ? { restartedAs: restartedAs as string } : {})
     }
   }
-  if (typeof name !== 'string' || !NAME.test(name) || !Array.isArray(items) || items.length !== 0 || cart !== undefined || cartReceipt !== undefined || restartedAs !== undefined || !isNamesMode(mode)) return null
+  if (typeof name !== 'string' || !NAME.test(name) || !Array.isArray(items) || items.length !== 0 || cart !== undefined || cartReceipt !== undefined || restartedAs !== undefined || parts !== undefined || !isNamesMode(mode)) return null
   if (mode === 'simulation' && typeof txHash === 'string') return null
   if (next !== undefined && !(succeeded && ((mode === 'live' && next === 'assignName') || (mode === 'simulation' && next === 'previewName'))) &&
       !(mode === 'live' && state === 'cancelled' && next === 'credits')) return null

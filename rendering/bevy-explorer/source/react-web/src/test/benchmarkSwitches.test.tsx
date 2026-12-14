@@ -79,6 +79,9 @@ describe('what the engine is handed', () => {
     expect(entryEngineOptions(entry('?perfStream=/__perf/b'), true).perfStream).toEqual({ path: '/__perf/b', csv: false })
     // the flag stays false (not absent) when the link does not set it
     expect(entryEngineOptions(entry('?portables=a'), true).launch.autopilot).toBe(false)
+    // `bounds` goes from the HUD-less embed only
+    expect(entryEngineOptions(entry('?bounds=0,0'), false, true).launch.bounds).toBe('0,0')
+    expect('bounds' in entryEngineOptions(entry('?bounds=0,0'), false, false).launch).toBe(false)
   })
 
   it('has no autopilot key and no stream anywhere else', () => {

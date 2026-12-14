@@ -28,7 +28,7 @@ use scene_runner::{
 use tween::{SystemTween, SystemTweenData};
 
 use crate::photo_camera::{
-    Look, PhotoCamera, PhotoCameraInput, PhotoCameraSettings, PhotoModeSource, PhotoPose,
+    PhotoCamera, PhotoCameraInput, PhotoCameraSettings, PhotoModeSource, PhotoPose,
 };
 
 /// The `CursorLocks` entry photo mode holds while its cursor is locked.
@@ -318,20 +318,19 @@ fn move_photo_camera(
     input_manager: InputManager,
     locks: Res<CursorLocks>,
     mut camera: Query<
+        (&mut Transform, &mut Projection, &mut PhotoCamera),
         (
-            &mut Transform,
-            &mut Projection,
-            &mut PhotoCamera,
-            &PrimaryCamera,
+            With<PrimaryCamera>,
+            Without<SystemTween>,
+            Without<PrimaryUser>,
         ),
-        (Without<SystemTween>, Without<PrimaryUser>),
     >,
     player: Query<&GlobalTransform, With<PrimaryUser>>,
     containing_scene: ContainingScene,
     mut scene_colliders: Query<&mut SceneColliderData, Without<GlobalGroundCollider>>,
     mut ground: Query<&mut SceneColliderData, With<GlobalGroundCollider>>,
 ) {
-    let Ok((mut transform, mut projection, mut photo, primary)) = camera.single_mut() else {
+    let Ok((mut transform, mut projection, mut photo)) = camera.single_mut() else {
         return;
     };
     let Ok(player_position) = player.single().map(|gt| gt.translation()) else {
@@ -376,10 +375,6 @@ fn move_photo_camera(
         zoom_held,
         cursor_locked,
     };
-    let look = Look {
-        sensitivity: primary.sensitivity,
-        smoothing: config.camera_smoothing,
-    };
 
     let movement = photo.requested_move(&input, &settings, dt, player_position);
     let length = movement.length();
@@ -406,7 +401,7 @@ fn move_photo_camera(
     if !blocked {
         photo.apply_move(movement);
     }
-    photo.steer(&input, &settings, &look, dt);
+    photo.steer(&input, &settings, config.camera_smoothing, dt);
 
     *transform = photo.follow(&transform, &settings, dt);
     if let Projection::Perspective(perspective) = &mut *projection {

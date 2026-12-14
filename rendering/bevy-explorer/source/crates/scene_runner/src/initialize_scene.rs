@@ -127,10 +127,11 @@ impl Plugin for SceneLifecyclePlugin {
 }
 
 /// The player parcel report, where the plugin runs it. A teleport in `Update` moves the player at
-/// once and defers its `OutOfWorld`: here both are in place, with the frame's movement.
+/// once and defers its `OutOfWorld`: here both are in place, with the frame's movement and a bounded
+/// run's hold (`PlayerHold`), so a player put back on its parcels never reports the parcel it left.
 fn player_parcel_report() -> ScheduleConfigs<ScheduleSystem> {
     report_player_parcel
-        .after(PostUpdateSets::PlayerUpdate)
+        .after(PostUpdateSets::PlayerHold)
         .into_configs()
 }
 

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent_commands;
+mod bounds;
 pub mod explorer_ui;
 mod home;
 mod hud_streams;
@@ -42,7 +43,7 @@ use common::{
     sets::SceneSets,
     structs::{
         server_mode, AvatarDynamicState, CurrentRealm, EngineMovementControl, Landing,
-        PermissionType, PlayerAddress, PlayerTeleported, PreviewCommand, PreviewMode,
+        PermissionType, PlayerAddress, PlayerBounds, PlayerTeleported, PreviewCommand, PreviewMode,
         PrimaryCamera, PrimaryUser, SceneMeta, StartupScene, StartupScenes, ZOrder,
     },
     util::{AsH160, TaskCompat, TaskExt, UrlLoopbackExt},
@@ -149,6 +150,7 @@ impl Plugin for RestrictedActionsPlugin {
             )
                 .in_set(SceneSets::RestrictedActions),
         );
+        app.add_plugins(bounds::BoundsPlugin);
         app.add_plugins(SceneCreditsPlugin);
         app.add_plugins(scene_storage::SceneStoragePlugin);
         app.init_resource::<PendingPortableCommands>();
@@ -273,6 +275,30 @@ fn cancel_active_move(
     commands.entity(entity).remove::<ActivePlayerMove>();
 }
 
+/// The world point a scene's move or walk asks for: its target, in the scene's own coordinates,
+/// over the scene's base parcel, and never under the ground.
+fn scene_move_target(pending: &PendingPlayerMove, base: IVec2) -> Vec3 {
+    let base_offset = (base * IVec2::new(1, -1)).as_vec2().extend(0.0).xzy() * PARCEL_SIZE;
+    let raw_target = match pending {
+        PendingPlayerMove::Move { target, .. } | PendingPlayerMove::Walk { target, .. } => *target,
+    };
+    let target = raw_target + base_offset;
+    target.with_y(target.y.max(0.0))
+}
+
+/// Whether a run held to its parcels (`--bounds`) lets a move or walk end at `target`, so a scene
+/// larger than them cannot move the player off them: a parcel lookup. The walls stand outside them,
+/// so a move that ends on one touches none, and a walk to a part of an estate walled off from the
+/// player's stalls at the wall, as any walk into a wall does. A timed move needs no more: while it
+/// runs it writes only held positions (`bounded_step`), so wherever it ends or is cut short the
+/// player is on the set. No move goes outside the walls' height: under their bottom, or above
+/// `PlayerBounds::MOVE_CEILING`, from where a falling body could clear them (nor to a height that is
+/// not a number).
+fn bounds_allow(bounds: &PlayerBounds, target: Vec3) -> bool {
+    (PlayerBounds::WALL_BOTTOM..=PlayerBounds::MOVE_CEILING).contains(&target.y)
+        && bounds.holds_point(target)
+}
+
 pub fn handle_player_move_requests(
     mut commands: Commands,
     mut events: EventReader<RpcCallEvent>,
@@ -293,6 +319,7 @@ pub fn handle_player_move_requests(
     mut movement_info: ResMut<AvatarMovementInfo>,
     mut teleport_events: EventWriter<PlayerTeleported>,
     time: Res<Time>,
+    bounds: Option<Res<PlayerBounds>>,
 ) {
     // Engine dispatch clock, matching RendererSceneContext::last_sent. Constant
     // within a frame, so a same-frame scene dispatch compares equal (and is treated
@@ -335,12 +362,23 @@ pub fn handle_player_move_requests(
 
         match pending.scene() {
             None => {
-                // Console-sourced: target is already in world space, bypass all checks.
+                // Console-sourced: target is already in world space, bypass all checks but a
+                // run's bounds (`--bounds`), which hold the player whoever moves it
                 let raw_target = match &pending {
                     PendingPlayerMove::Move { target, .. }
                     | PendingPlayerMove::Walk { target, .. } => *target,
                 };
                 let world_target = raw_target.with_y(raw_target.y.max(0.0));
+                if let Some(bounds) = bounds.as_deref() {
+                    if !bounds_allow(bounds, world_target) {
+                        warn!(
+                            "player move request from the engine: {}",
+                            PlayerBounds::HELD
+                        );
+                        pending.send_fail();
+                        continue;
+                    }
+                }
                 apply_player_move(
                     &mut commands,
                     player_entity,
@@ -362,6 +400,23 @@ pub fn handle_player_move_requests(
                     pending.send_fail();
                     continue;
                 }
+                // a move off the bounds is refused before the player is asked to allow it, as a
+                // teleport or a realm change is: the only bounds check on this path, so a scene
+                // that can't be found is refused too. Its target and the bounds can't change while
+                // the prompt is open
+                if let Some(bounds) = bounds.as_deref() {
+                    let held = scenes.get(scene_ent).is_ok_and(|scene| {
+                        bounds_allow(bounds, scene_move_target(&pending, scene.base))
+                    });
+                    if !held {
+                        warn!(
+                            "player move request from {scene_ent:?}: {}",
+                            PlayerBounds::HELD
+                        );
+                        pending.send_fail();
+                        continue;
+                    }
+                }
                 perms.check(PermissionType::MovePlayer, scene_ent, pending, None, false);
             }
         }
@@ -376,17 +431,9 @@ pub fn handle_player_move_requests(
             continue;
         };
 
-        let base_offset =
-            (scene.base * IVec2::new(1, -1)).as_vec2().extend(0.0).xzy() * PARCEL_SIZE;
-
         // Compute world-space target and validate bounds before doing anything else.
         // An invalid request must not cancel the currently active move.
-        let raw_target = match &pending {
-            PendingPlayerMove::Move { target, .. } | PendingPlayerMove::Walk { target, .. } => {
-                *target
-            }
-        };
-        let world_target = (raw_target + base_offset).with_y((raw_target + base_offset).y.max(0.0));
+        let world_target = scene_move_target(&pending, scene.base);
 
         if !containing_scene
             .get_position(world_target)
@@ -592,6 +639,21 @@ fn announce_returned_to_world(
     }
 }
 
+/// Where a timed move from `from` to `target` puts the player at `t` in a run held to its parcels
+/// (`--bounds`), or None to leave the player where it is. The move's target was checked
+/// (`bounds_allow`); each position it writes is held too, whatever the f32 rounding: interpolated so
+/// an axis that doesn't change stays exact, ending on the target itself, and a position off the set
+/// is not written (the player waits on the last held one), so a move cut short at any tick leaves
+/// the player on the set.
+fn bounded_step(bounds: &PlayerBounds, from: Vec3, target: Vec3, t: f32) -> Option<Vec3> {
+    let at = if t >= 1.0 {
+        target
+    } else {
+        from + (target - from) * t
+    };
+    bounds.holds_point(at).then_some(at)
+}
+
 pub fn update_player_move(
     mut commands: Commands,
     mut player: Query<
@@ -608,6 +670,7 @@ pub fn update_player_move(
     time: Res<Time>,
     mut movement_control: ResMut<EngineMovementControl>,
     mut movement_info: ResMut<AvatarMovementInfo>,
+    bounds: Option<Res<PlayerBounds>>,
 ) {
     let Ok((entity, mut transform, mut dynamics, mut active, movement, out_of_world)) =
         player.single_mut()
@@ -656,7 +719,25 @@ pub fn update_player_move(
             }
 
             let t = (active.elapsed / duration).min(1.0);
-            transform.translation = from.lerp(active.target, t);
+            match bounds.as_deref() {
+                None => transform.translation = from.lerp(active.target, t),
+                Some(bounds) => match bounded_step(bounds, *from, active.target, t) {
+                    Some(at) => transform.translation = at,
+                    // the target itself can't be written: the move fails where the player
+                    // stands, rather than report an arrival it never made. A guard: a target
+                    // that passed `bounds_allow` is always written
+                    None if t >= 1.0 => {
+                        active.response.send(false);
+                        release_timed_move(&mut dynamics, &mut movement_control);
+                        commands
+                            .entity(entity)
+                            .try_insert(PlacedByScene)
+                            .remove::<ActivePlayerMove>();
+                        return;
+                    }
+                    None => {}
+                },
+            }
 
             if t >= 1.0 {
                 debug!("player interpolation complete");
@@ -786,6 +867,7 @@ fn change_realm(
     mut perms: Permission<ChangeRealmAction>,
     mut target: ResMut<RealmInitialLocation>,
     super_user: Query<(), With<SuperUserScene>>,
+    bounds: Option<Res<PlayerBounds>>,
 ) {
     for (scene, to, message, response) in
         events.read().filter_map(|ev| match (&ev.origin, &ev.call) {
@@ -800,6 +882,12 @@ fn change_realm(
             _ => None,
         })
     {
+        // a run held to its parcels (`--bounds`) stays in its realm, whoever asks (the HUD's bridge
+        // scene too); the realm change itself refuses any other origin (ipfs)
+        if bounds.is_some() {
+            response.send(Err(PlayerBounds::HELD.to_owned()));
+            continue;
+        }
         perms.check(
             PermissionType::ChangeRealm,
             *scene,
@@ -3776,10 +3864,14 @@ mod signed_fetch_body_tests {
 mod player_move_tests {
     use std::{f32::consts::FRAC_PI_2, time::Duration};
 
+    use bevy::platform::collections::HashSet;
     use bevy::time::{TimePlugin, TimeUpdateStrategy};
-    use common::structs::{AppConfig, PermissionUsed, PrimaryPlayerRes};
+    use common::structs::{AppConfig, PermissionUsed, PermissionValue, PrimaryPlayerRes};
+    use common::structs::{StartupScene, StartupScenes};
+    use dcl_component::transform_and_parent::DclTranslation;
+    use dcl_types::SceneId;
     use scene_runner::{
-        initialize_scene::{LiveScenes, PortableScenes, ScenePointers},
+        initialize_scene::{LiveScenes, PointerResult, PortableScenes, ScenePointers},
         permissions::PermissionManager,
     };
     use user_input::avatar_movement::FromConfig;
@@ -3880,6 +3972,340 @@ mod player_move_tests {
         let primary = app.world().get::<PrimaryCamera>(camera).unwrap();
         assert!((primary.yaw + FRAC_PI_2).abs() < 1e-5, "{}", primary.yaw);
         assert!(primary.pitch.abs() < 1e-5, "{}", primary.pitch);
+    }
+
+    /// [`app`] with a system scene on parcels 0,0 to 2,0 (based on 0,0), the player standing on
+    /// 0,0's middle, and a run held to `bounds`. Returns the app, the player and the scene.
+    fn held_scene(bounds: &[IVec2]) -> (App, Entity, Entity) {
+        let (mut app, player, _camera) = app();
+        let parcels = [IVec2::ZERO, IVec2::X, IVec2::new(2, 0)];
+        let context = RendererSceneContext::new(
+            SceneId::DUMMY,
+            "scene".to_owned(),
+            String::new(),
+            false,
+            0,
+            String::new(),
+            IVec2::ZERO,
+            HashSet::from_iter(parcels),
+            vec![],
+            Default::default(),
+            vec![],
+            Entity::PLACEHOLDER,
+            0.0,
+            false,
+            "",
+            false,
+            false,
+        );
+        let scene = app.world_mut().spawn(context).id();
+        let mut pointers = ScenePointers::default();
+        pointers.set_realm(IVec2::splat(-1), IVec2::new(3, 1));
+        for parcel in parcels {
+            pointers.insert(
+                parcel,
+                PointerResult::Exists {
+                    hash: "scene".to_owned(),
+                    urn: None,
+                },
+            );
+        }
+        app.insert_resource(pointers);
+        app.world_mut()
+            .resource_mut::<LiveScenes>()
+            .scenes
+            .insert("scene".to_owned(), scene);
+        // a system scene's moves need no permission
+        app.insert_resource(StartupScenes {
+            scenes: vec![StartupScene {
+                source: String::new(),
+                super_user: true,
+                preview: false,
+                hot_reload: None,
+                hash: Some("scene".to_owned()),
+                failed: false,
+                flagged: false,
+            }],
+        });
+        app.insert_resource(PlayerBounds::new(bounds.to_vec()));
+        let middle = Vec3::new(8.0, 0.0, -8.0);
+        *app.world_mut().get_mut::<Transform>(player).unwrap() =
+            Transform::from_translation(middle);
+        *app.world_mut().get_mut::<GlobalTransform>(player).unwrap() =
+            GlobalTransform::from_translation(middle);
+        app.update();
+        (app, player, scene)
+    }
+
+    /// The scene's request, in its own coordinates, and the frame that handles it.
+    fn scene_request(app: &mut App, scene: Entity, call: RpcCall) {
+        app.world_mut().send_event(RpcCallEvent {
+            origin: RpcOrigin::Scene {
+                entity: scene,
+                hash: "scene".into(),
+            },
+            call,
+        });
+        app.update();
+    }
+
+    fn scene_move(
+        app: &mut App,
+        scene: Entity,
+        to: [f32; 3],
+        duration: Option<f32>,
+    ) -> Option<bool> {
+        let (response, mut answer) = RpcResultSender::<bool>::channel();
+        scene_request(
+            app,
+            scene,
+            RpcCall::move_player(to, None, None, duration, Some(response)),
+        );
+        answer.poll_once().unwrap()
+    }
+
+    fn scene_walk(app: &mut App, scene: Entity, to: [f32; 3]) -> Option<bool> {
+        let (response, mut answer) = RpcResultSender::<bool>::channel();
+        scene_request(
+            app,
+            scene,
+            RpcCall::WalkPlayer {
+                to: DclTranslation(to).to_bevy_translation(),
+                stop_threshold: 1.0,
+                timeout: None,
+                response,
+            },
+        );
+        answer.poll_once().unwrap()
+    }
+
+    #[test]
+    fn a_scene_larger_than_the_bounds_cannot_move_the_player_off_them() {
+        // held to 0,0 and 2,0: the scene's 1,0 lies between them
+        let (mut app, player, scene) = held_scene(&[IVec2::ZERO, IVec2::new(2, 0)]);
+        let start = Vec3::new(8.0, 0.0, -8.0);
+        let position = |app: &App| app.world().get::<Transform>(player).unwrap().translation;
+
+        // onto 1,0, at once or over time
+        assert_eq!(
+            scene_move(&mut app, scene, [24.0, 0.0, 8.0], None),
+            Some(false)
+        );
+        assert_eq!(
+            scene_move(&mut app, scene, [24.0, 0.0, 8.0], Some(1.0)),
+            Some(false)
+        );
+        // just past 0,0's south edge, at once or walking: off the set, whatever the scene covers
+        assert_eq!(
+            scene_move(&mut app, scene, [8.0, 0.0, -0.2], None),
+            Some(false)
+        );
+        assert_eq!(scene_walk(&mut app, scene, [8.0, 0.0, -0.2]), Some(false));
+        // walking to 1,0
+        assert_eq!(scene_walk(&mut app, scene, [24.0, 0.0, 8.0]), Some(false));
+        assert_eq!(position(&app), start);
+        assert!(app.world().get::<ActivePlayerMove>(player).is_none());
+
+        // right by the south edge, on 0,0: the walls stand outside it, so a move there goes
+        assert_eq!(
+            scene_move(&mut app, scene, [8.0, 0.0, 0.2], None),
+            Some(true)
+        );
+        *app.world_mut().get_mut::<Transform>(player).unwrap() = Transform::from_translation(start);
+        *app.world_mut().get_mut::<GlobalTransform>(player).unwrap() =
+            GlobalTransform::from_translation(start);
+
+        // walking within 0,0 heads off, and a move at once to 2,0 lands there
+        assert_eq!(scene_walk(&mut app, scene, [4.0, 0.0, 4.0]), None);
+        assert!(app.world().get::<ActivePlayerMove>(player).is_some());
+        assert_eq!(
+            scene_move(&mut app, scene, [40.0, 0.0, 8.0], None),
+            Some(true)
+        );
+        assert_eq!(position(&app), Vec3::new(40.0, 0.0, -8.0));
+    }
+
+    #[test]
+    fn a_bounded_timed_move_writes_only_held_positions_at_every_tick() {
+        // only parcel 3,0 held, a move along its west edge: the weighted f32 lerp puts x at 47.999996
+        // at 2/60, on 2,0; the bounded step keeps the unchanged x exact, and holds every tick
+        let bounds = PlayerBounds::new(vec![IVec2::new(3, 0)]);
+        let (from, target) = (Vec3::new(48.0, 0.0, -4.0), Vec3::new(48.0, 0.0, -12.0));
+        assert!(!bounds.holds_point(from.lerp(target, 2.0 / 60.0)));
+        for k in 0..=60 {
+            let at = bounded_step(&bounds, from, target, k as f32 / 60.0).expect("held");
+            assert_eq!(at.x, 48.0, "{k}/60");
+            assert!(bounds.holds_point(at), "{k}/60: {at}");
+        }
+        assert_eq!(bounded_step(&bounds, from, target, 1.0), Some(target));
+        // a position off the set is not written: the player waits on the last held one
+        let off = Vec3::new(40.0, 0.0, -8.0);
+        assert_eq!(bounded_step(&bounds, from, off, 1.0), None);
+    }
+
+    /// An engine-origin (console) timed move of one second to `to` in world space, run to its answer.
+    fn engine_timed_move(app: &mut App, to: Vec3) -> Option<bool> {
+        let (response, mut answer) = RpcResultSender::<bool>::channel();
+        app.world_mut().send_event(RpcCallEvent {
+            origin: RpcOrigin::Engine,
+            call: RpcCall::MovePlayer {
+                to,
+                looking_at: None,
+                camera_rotation: None,
+                duration: Some(1.0),
+                response: Some(response),
+            },
+        });
+        for _ in 0..(2.0 / FRAME) as usize {
+            app.update();
+            if let Some(result) = answer.poll_once().unwrap() {
+                return Some(result);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_bounded_engine_timed_move_answers_as_the_player_ends() {
+        // only 0,0 held: a console move off it is refused before it starts, the player unmoved
+        let (mut app, player, _scene) = held_scene(&[IVec2::ZERO]);
+        let position = |app: &App| app.world().get::<Transform>(player).unwrap().translation;
+        assert_eq!(
+            engine_timed_move(&mut app, Vec3::new(24.0, 0.0, -8.0)),
+            Some(false)
+        );
+        assert_eq!(position(&app), Vec3::new(8.0, 0.0, -8.0));
+        // one to its west edge arrives, and says so
+        let edge = Vec3::new(0.0, 0.0, -8.0);
+        assert_eq!(engine_timed_move(&mut app, edge), Some(true));
+        assert_eq!(position(&app), edge);
+    }
+
+    #[test]
+    fn a_bounded_timed_move_whose_target_cant_be_written_fails_where_the_player_stands() {
+        // a move already under way toward a target off the set (as one started before the bounds
+        // could judge it): it stops on the last held position and answers false
+        let (mut app, player, _scene) = held_scene(&[IVec2::ZERO]);
+        let (response, mut answer) = RpcResultSender::<bool>::channel();
+        let from = Vec3::new(8.0, 0.0, -8.0);
+        app.world_mut().entity_mut(player).insert(ActivePlayerMove {
+            target: Vec3::new(24.0, 0.0, -8.0),
+            elapsed: 0.0,
+            response,
+            kind: PlayerMoveKind::Interpolate {
+                from,
+                duration: 1.0,
+                velocity: Vec3::new(16.0, 0.0, 0.0),
+                arrival_rotation: None,
+            },
+        });
+        let mut result = None;
+        for _ in 0..(2.0 / FRAME) as usize {
+            app.update();
+            if let Some(r) = answer.poll_once().unwrap() {
+                result = Some(r);
+                break;
+            }
+        }
+        assert_eq!(result, Some(false));
+        let at = app.world().get::<Transform>(player).unwrap().translation;
+        assert!(PlayerBounds::new(vec![IVec2::ZERO]).holds_point(at), "{at}");
+        assert!(app.world().get::<ActivePlayerMove>(player).is_none());
+    }
+
+    #[test]
+    fn a_bounded_move_or_walk_needs_only_its_target_parcel() {
+        // held to 0,0 and 2,0, walled apart. A timed move to 2,0 goes: while it runs it writes only
+        // held positions (`bounded_step`), so it ends on the set as a teleport to a held parcel does
+        let (mut app, player, scene) = held_scene(&[IVec2::ZERO, IVec2::new(2, 0)]);
+        assert_ne!(
+            scene_move(&mut app, scene, [40.0, 0.0, 8.0], Some(1.0)),
+            Some(false)
+        );
+        assert!(app.world().get::<ActivePlayerMove>(player).is_some());
+        // a timed move to 1,0, off the set, is refused
+        let (mut app, player, scene) = held_scene(&[IVec2::ZERO, IVec2::new(2, 0)]);
+        assert_eq!(
+            scene_move(&mut app, scene, [24.0, 0.0, 8.0], Some(1.0)),
+            Some(false)
+        );
+        assert!(app.world().get::<ActivePlayerMove>(player).is_none());
+        // a walk to 2,0 heads off and stalls at the wall, as any walk into a wall does
+        let (mut app, player, scene) = held_scene(&[IVec2::ZERO, IVec2::new(2, 0)]);
+        assert_eq!(scene_walk(&mut app, scene, [40.0, 0.0, 8.0]), None);
+        assert!(app.world().get::<ActivePlayerMove>(player).is_some());
+    }
+
+    #[test]
+    fn a_bounded_move_outside_the_walls_height_is_refused() {
+        // over the set, but high enough that a falling body would clear the walls and steer off it
+        for duration in [None, Some(1.0)] {
+            let (mut app, player, scene) = held_scene(&[IVec2::ZERO]);
+            assert_eq!(
+                scene_move(&mut app, scene, [8.0, 20_000.0, 8.0], duration),
+                Some(false),
+                "{duration:?}"
+            );
+            assert!(app.world().get::<ActivePlayerMove>(player).is_none());
+            // high, and still under the walls' top: allowed
+            assert_ne!(
+                scene_move(
+                    &mut app,
+                    scene,
+                    [8.0, PlayerBounds::MOVE_CEILING, 8.0],
+                    duration
+                ),
+                Some(false),
+                "{duration:?}"
+            );
+            // a scene's height under the ground, or none at all, is the ground: still over the set
+            let (mut app, _player, scene) = held_scene(&[IVec2::ZERO]);
+            assert_ne!(
+                scene_move(&mut app, scene, [8.0, f32::NEG_INFINITY, 8.0], duration),
+                Some(false),
+                "{duration:?}"
+            );
+        }
+        // whoever asks, a move is held to the walls' height: none under their bottom, above the
+        // ceiling, or to a height that is not a number, on any kind of move
+        let bounds = PlayerBounds::new(vec![IVec2::ZERO]);
+        let at = Vec3::new(8.0, 0.0, -8.0);
+        for y in [
+            f32::NEG_INFINITY,
+            PlayerBounds::WALL_BOTTOM - 0.01,
+            PlayerBounds::MOVE_CEILING + 0.01,
+            f32::INFINITY,
+            f32::NAN,
+        ] {
+            assert!(!bounds_allow(&bounds, at.with_y(y)), "{y}");
+        }
+        for y in [PlayerBounds::WALL_BOTTOM, 0.0, PlayerBounds::MOVE_CEILING] {
+            assert!(bounds_allow(&bounds, at.with_y(y)), "{y}");
+        }
+    }
+
+    #[test]
+    fn a_move_off_the_bounds_is_refused_before_the_player_is_asked_to_allow_it() {
+        let (mut app, _player, scene) = held_scene(&[IVec2::ZERO, IVec2::new(2, 0)]);
+        // a scene, not a system one, whose moves the player is asked about
+        app.insert_resource(StartupScenes { scenes: vec![] });
+        app.world_mut()
+            .resource_mut::<AppConfig>()
+            .default_permissions
+            .insert(PermissionType::MovePlayer, PermissionValue::Ask);
+        let asked = |app: &App| app.world().resource::<PermissionManager>().pending.len();
+
+        // onto 1,0: refused at once, and nothing is asked
+        assert_eq!(
+            scene_move(&mut app, scene, [24.0, 0.0, 8.0], None),
+            Some(false)
+        );
+        assert_eq!(scene_walk(&mut app, scene, [24.0, 0.0, 8.0]), Some(false));
+        assert_eq!(asked(&app), 0);
+
+        // within 0,0: the player is asked
+        assert_eq!(scene_move(&mut app, scene, [4.0, 0.0, 4.0], None), None);
+        assert_eq!(asked(&app), 1);
     }
 
     #[test]

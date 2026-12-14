@@ -1976,13 +1976,27 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       setTimeout(() => reply({ kind: 'communityNotifications', id: msg.id, subscribed: msg.subscribed }), 200)
       return
     }
+    if (msg.kind === 'getCommunityPhotos') {
+      // 40 photos a day apart, so the tab pages; none for the community the mock user owns, whose
+      // tab shows the owner's empty text
+      const all = msg.id === 'c8' ? [] : Array.from({ length: 40 }, (_, i) => ({
+        id: `ph${i}`,
+        url: `https://picsum.photos/seed/dclph${i}/1200/800`,
+        thumbnailUrl: `https://picsum.photos/seed/dclph${i}/300/300`,
+        isPublic: true,
+        dateTime: String(Math.floor((Date.now() - i * 24 * 60 * 60 * 1000) / 1000))
+      }))
+      reply({ kind: 'communityPhotos', id: msg.id, offset: msg.offset, photos: all.slice(msg.offset, msg.offset + msg.limit), total: all.length })
+      return
+    }
     if (msg.kind === 'getCommunityDetail') {
       const day = 24 * 60 * 60 * 1000
       reply({
         kind: 'communityDetail',
         id: msg.id,
-        // the mock user owns the first, so an owner or moderator can delete it from the card
-        places: [
+        // the mock user owns the first, so an owner or moderator can delete it from the card; Toxic
+        // Events, where the mock user is a member, has none, so its tab shows the members' empty text
+        places: msg.id === 'c5' ? [] : [
           {
             id: 'pl1',
             title: 'Music Festival Main Stage',
@@ -1990,7 +2004,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             positions: '-66,56',
             likeRate: 1,
             isMine: true,
-            detail: { id: 'pl1', title: 'Music Festival Main Stage', description: '', image: 'https://picsum.photos/seed/mfest/420/260', positions: ['-66,56'], base_position: '-66,56', owner: null, like_rate: 1, user_like: true }
+            detail: { id: 'pl1', title: 'Music Festival Main Stage', description: '', image: 'https://picsum.photos/seed/mfest/420/260', positions: ['-66,56'], base_position: '-66,56', owner: null, contact_name: 'Mojito', like_rate: 1, user_like: true }
           },
           {
             id: 'pl2',
@@ -2001,11 +2015,6 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             detail: { id: 'pl2', title: 'Art Week World', description: '', image: 'https://picsum.photos/seed/artweek/420/260', positions: ['0,0'], owner: null, world: true, world_name: 'artweek.dcl.eth', like_rate: 0.5 }
           }
         ].filter((pl) => !(mockRemovedPlaces.get(msg.id)?.has(pl.id) ?? false)),
-        photos: Array.from({ length: 9 }, (_, i) => ({
-          id: `ph${i}`,
-          url: `https://picsum.photos/seed/dclph${i}/600/600`,
-          thumbnail: `https://picsum.photos/seed/dclph${i}/300/300`
-        })),
         events: [
           { id: 'e1', name: 'Watch scary movies with Cult Horror Club', thumbnail: 'https://picsum.photos/seed/horror1/200/120', startsAt: Date.now() + 1 * day },
           { id: 'e2', name: 'Pride Sound Set with Artist X', thumbnail: 'https://picsum.photos/seed/pride/200/120', startsAt: Date.now() + 1 * day + 6 * 60 * 60 * 1000 },

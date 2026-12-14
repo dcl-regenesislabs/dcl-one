@@ -608,6 +608,13 @@ fn add_system_tween(app: &mut App) {
     );
 }
 
+/// The share of a system tween done at `t` of its time: it starts and ends at rest. The player
+/// camera blends between its zoom levels on the same curve.
+pub fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 pub fn update_system_tween(
     mut commands: Commands,
     mut q: Query<(
@@ -646,7 +653,7 @@ pub fn update_system_tween(
                         .remove::<SystemTween>()
                         .remove::<SystemTweenData>();
                 } else {
-                    let ratio = simple_easing::quad_in_out(elapsed / tween.time);
+                    let ratio = ease_in_out(elapsed / tween.time);
                     transform.translation = (1.0 - ratio) * data.start_pos.translation
                         + ratio * tween.target.translation;
                     transform.scale =

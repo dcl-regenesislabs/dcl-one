@@ -940,11 +940,21 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   better than a late answer. A share of the target frame, not a fixed time, keeps the cap the same
   part of the main thread at any frame rate. See [Interaction](interaction.md#scene-raycasts).
 
-- **The player camera's look speed is the engine's own.** The three zoom levels, their orbit
-  rings, fields of view, shoulder offsets and the 0.5 s blend between them are unity-explorer's.
-  The pointer still turns the camera through this engine's sensitivity and smoothing settings, so
-  the vertical travel across an orbit and the easing of a turn differ from unity-explorer's, which
-  runs each level's axes with their own gain, acceleration and deceleration.
+- **The player camera turns at this engine's look speed, through unity-explorer's easing.** Each
+  zoom level eases its yaw and pitch as unity-explorer's axes do: the acceleration and
+  deceleration times are its own, and the speed is kept per second, so a long frame turns by the
+  motion it carried. In first person the pitch eases to 0.87 of its speed over the last tenth of
+  its range, what unity-explorer's slowdown keeps at 60 fps. unity-explorer brakes the speed once a
+  frame there, so it slows more the higher the frame rate; a fixed share slows alike at any. The
+  third-person and drone pitches do not slow: unity-explorer's slow only while a frame moves their
+  0 to 1 axis by more than Cinemachine's damping cutoff, which at 144 fps and above it never does.
+  The mouse, the gamepad stick and the camera keys turn 0.005 radians per input unit after the
+  sensitivity settings. unity-explorer's mouse gain, a tenth of a degree per unit, is not used:
+  what one unit of mouse motion is in each client (raw device counts or accelerated points,
+  physical or logical pixels, the web build's pointer-lock movement) has not been compared, so the
+  same gain may not turn the same. One Pointer sensitivity setting scales both axes, where
+  unity-explorer has a horizontal and a vertical slider. The Camera smoothing setting stays: Smoothed is unity-explorer's easing,
+  Raw turns at once and Drunk keeps its heavy filter.
 - **The camera's field of view does not widen while running.** unity-explorer adds up to 15
   degrees in first and third person while the avatar runs.
 - **The zoom levels have no gamepad D-pad or stick binding.** unity-explorer steps the level with
@@ -1000,9 +1010,6 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   Ctrl+Cmd+F on macOS), always leaves fullscreen. Escape is locked whatever Cancel is bound to, so
   with Cancel moved to another key, that key, the fullscreen key or a held Escape leaves
   fullscreen. A browser that refuses the list of bound keys gets Escape alone locked.
-- **A scene that forces first person on a drone camera keeps the player's aim.** unity-explorer's
-  first-person camera then comes back with the aim it had when the player last left first person.
-  Here the camera has one aim, so first person looks along the heading and pitch the drone had.
 - **A scene camera transition takes at most 60 s.** A virtual camera's `defaultTransition` time,
   or the time its speed gives over the distance, is capped at 60 s; a time or speed of 0, a
   negative or a value that is not a finite number is instant. Unity applies neither. Without the
@@ -1087,6 +1094,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   unity-explorer disables. Jump In treats a photo as taken in a World when the HUD's `worldOfRealm`
   accepts its realm, so hyphenated ENS names and Worlds-server realm URLs count, where
   unity-explorer's test is `^[a-zA-Z0-9.]+\.eth$` and sends those photos to a Genesis City parcel.
+- **The Gallery's photo grid.** A thumbnail fills its cell, shows a 4px orange outline and a 16x41
+  options button on hover, and the Gallery's scroller fades its top and bottom 50px beside a 14px
+  white handle, as unity-explorer's do. Three differences are kept. Keyboard focus draws the same
+  outline and shows the options button, since every HUD control is reachable from the keyboard;
+  unity-explorer's thumbnails answer the pointer only. The options menu's icons are 20px, the icon
+  slot of the shared menu, where unity-explorer's are 22px. Selecting several photos to download or
+  delete, and RETRY for a page that failed to load, exist only here.
 - **The third-person and drone cameras collide with scene geometry.** Each is pulled in front of
   the scene colliders on both `CL_PHYSICS` and `CL_POINTER` and of the terrain, with unity-explorer's
   camera radius, distances and easing times. The layer rule is unity-explorer's, kept so a scene
@@ -1117,10 +1131,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **No camera-to-player dither in photo mode.** unity-explorer keeps fading what stands between the
   camera and the avatar; here the fade showed in the photos, so the dither depth is zero while the
   mode is on and the player camera's depth comes back when it closes.
-- **The photo camera looks through the player camera's input path.** unity-explorer turns it by a
+- **The photo camera looks through the player camera's settings.** unity-explorer turns it by a
   rotation speed times the frame time, which depends on the frame rate and ignores the sensitivity
-  setting; here the pointer delta goes through the player camera's sensitivity and smoothing
-  settings, scaled by 0.17, which matches the Unity feel at 60 fps.
+  setting; here the pointer delta goes through the Pointer sensitivity and Camera smoothing
+  settings and turns at the player camera's look speed scaled by 0.17, which matches the Unity
+  feel at 60 fps. Smoothed is the light filter here, not the player camera's axis easing.
 - **The photo camera's wheel zoom is per line, and a held zoom button zooms per second.**
   unity-explorer scales the scroll delta by 50 everywhere but macOS, per frame; here a wheel line
   (16 pixels of a trackpad's scroll, on every platform including web) zooms as Unity's 60 fps frame

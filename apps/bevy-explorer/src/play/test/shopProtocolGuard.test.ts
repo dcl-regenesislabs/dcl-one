@@ -133,6 +133,16 @@ describe('the operations the HUD reads', () => {
     expect(parseOperationEvent({ ...item, state: 'cancelled' })).not.toHaveProperty('restartedAs')
   })
 
+  /** A checkout of two operations, said Go to backpack on its last part. */
+  const PARTS = ['0f0e0d0c-0000-4000-8000-000000000010', '0f0e0d0c-0000-4000-8000-000000000011']
+  const lastPart = { ...item, operation: PARTS[1], next: 'backpack', parts: PARTS }
+
+  it("reads a checkout's Go to backpack naming its parts, said on its last one", () => {
+    expect(parseOperationEvent(lastPart)).toMatchObject({ operation: PARTS[1], next: 'backpack', parts: PARTS })
+    expect(parseOperationEvent({ ...lastPart, parts: [RESTARTED, ...PARTS] })).toMatchObject({ parts: [RESTARTED, ...PARTS] })
+    expect(parseOperationEvent({ ...item, next: 'backpack' })).not.toHaveProperty('parts')
+  })
+
   it.each([
     ['a NAME with items', { ...name, items: [line] }],
     ['a NAME without its empty items', { ...name, items: undefined }],
@@ -157,7 +167,16 @@ describe('the operations the HUD reads', () => {
     ['items carried on by something that isn’t an operation', { ...item, state: 'cancelled', restartedAs: 'not an id' }],
     ['items carried on by no text', { ...item, state: 'cancelled', restartedAs: 7 }],
     ['items carried on by themselves', { ...item, operation: RESTARTED, state: 'cancelled', restartedAs: RESTARTED }],
-    ['a NAME carried on by another purchase', { ...name, state: 'cancelled', restartedAs: RESTARTED }]
+    ['a NAME carried on by another purchase', { ...name, state: 'cancelled', restartedAs: RESTARTED }],
+    ['parts without a Go to backpack', { ...lastPart, next: undefined }],
+    ['parts before it was bought', { ...lastPart, state: 'pending' }],
+    ['parts of one operation', { ...lastPart, parts: [PARTS[1]] }],
+    ['parts not ending with this one', { ...lastPart, parts: [PARTS[1], PARTS[0]] }],
+    ['parts named twice', { ...lastPart, parts: [PARTS[1], PARTS[1]] }],
+    ['a part that isn’t an operation', { ...lastPart, parts: ['not an id', PARTS[1]] }],
+    ['parts that aren’t a list', { ...lastPart, parts: PARTS[1] }],
+    ['parts with a hole', { ...lastPart, parts: Object.assign(new Array(2), { 1: PARTS[1] }) }],
+    ['a NAME with parts', { ...name, parts: PARTS }]
   ])('refuses %s', (_, message) => {
     expect(parseOperationEvent(message as Record<string, unknown>)).toBeNull()
   })

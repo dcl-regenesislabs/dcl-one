@@ -72,6 +72,8 @@ function setup(
     wait?: "real";
     pins?: false;
     counts?: false;
+    /** What the allowance read at "latest" answers in place of the chain, given the signal it was asked with. */
+    latest?: (signal?: AbortSignal) => Promise<Hex>;
   } = {},
 ) {
   const chain = createFakeChain();
@@ -109,6 +111,7 @@ function setup(
   const fakeReader: ChainReader = {
     call: (chainId, to, data, signal) => {
       if (opts.unreadable?.()) return Promise.reject(new Error("the RPC is down"));
+      if (opts.latest && data.startsWith("0xdd62ed3e")) return opts.latest(signal);
       if (state.stale !== null && data.startsWith("0xdd62ed3e")) return Promise.resolve(encodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", result: state.stale }));
       return chain.call(chainId, to, data, signal);
     },
@@ -1660,5 +1663,39 @@ describe("the newest block this browser saw one of them confirmed at (its floor)
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantRecordError);
     expect(allowanceReads(s)).toBe(0);
     expect(s.sends()).toHaveLength(0);
+  });
+});
+
+describe("a first allowance read that hangs, with no floor yet", () => {
+  it.each([
+    ["ignores its abort", false],
+    ["stops at its abort", true],
+  ])("is no answer once its bound passes, from a node that %s: nothing sent, the lock let go, and a late answer starts nothing", async (_name, stops) => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const answers: ((data: Hex) => void)[] = [];
+    const locks = createFakeLocks();
+    const s = setup({
+      locks,
+      latest: (signal) => {
+        signals.push(signal);
+        return new Promise<Hex>((resolve, reject) => {
+          answers.push(resolve);
+          if (stops) signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      },
+    });
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    // The read was asked with the bound's own signal, aborted once it passed.
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBeNull();
+    expect(locks.held.size).toBe(0);
+    // The node answers late, with nothing approved: nothing restarts.
+    for (const answer of answers) answer(encodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", result: 0n }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBeNull();
   });
 });

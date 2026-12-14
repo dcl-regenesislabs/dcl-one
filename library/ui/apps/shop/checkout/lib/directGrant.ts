@@ -476,10 +476,11 @@ async function releasedAllowance(
  * The allowance as of a block no older than `floor`, once: the node's newest block H, and the allowance as of H once H is
  * at or past `floor`, each read bounded to `readMs`. Null when either can't be read, H is behind `floor`, or the reader
  * can't read as of a block. With no floor (0n: no direct approval of this scope, nor a sale spending it, confirmed in this
- * browser) it is read at "latest", as it always was.
+ * browser) it is read at "latest", as it always was, bounded to `readMs` all the same: a read that hangs is no answer,
+ * never zero nor a short allowance, and holds no lock past it.
  */
 async function allowanceSince(auth: ShopAuthorization, account: string, reader: ChainReader, floor: bigint, readMs: number): Promise<bigint | null> {
-  if (floor === 0n) return readAllowance(auth, account, reader).catch(() => null);
+  if (floor === 0n) return bounded((s) => readAllowance(auth, account, reader, s), readMs);
   if (!reader.blockNumber || !reader.callAt) return null;
   const head = await bounded((s) => reader.blockNumber!(auth.chainId, s), readMs);
   if (head === null || head < floor) return null;

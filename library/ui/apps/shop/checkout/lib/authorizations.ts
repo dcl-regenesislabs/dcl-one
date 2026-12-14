@@ -42,8 +42,8 @@ export function readProvider(): ChainReader {
 }
 
 /** What `owner` lets `auth`'s spender move of its token now (an allowance's `auth`). */
-export async function readAllowance(auth: ShopAuthorization, owner: string, reader: ChainReader = readProvider()): Promise<bigint> {
-  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, allowanceData(auth, owner)) });
+export async function readAllowance(auth: ShopAuthorization, owner: string, reader: ChainReader = readProvider(), signal?: AbortSignal): Promise<bigint> {
+  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, allowanceData(auth, owner), signal) });
 }
 
 /** `readAllowance` as of block `block` (the reader's `callAt`): a reader that can't pin a call fails the read. */

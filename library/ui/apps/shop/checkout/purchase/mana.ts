@@ -77,6 +77,10 @@ export function manaSpenderFor(rail: "mana" | "combined", target: PurchaseTarget
   return { spender: book.collectionStore.address, chainId };
 }
 
+/** How many times, `DIRECT_LOCK_GAP_MS` apart, a sale off the relay's chain asks for its approval's lock (`sendDirect`). */
+const DIRECT_LOCK_TRIES = 5;
+const DIRECT_LOCK_GAP_MS = 50;
+
 /** How many times, about a second apart, a sale off the relay's chain reads its allowance before it takes it for short. */
 const DIRECT_ALLOWANCE_READS = 5;
 const DIRECT_ALLOWANCE_GAP_MS = 1_000;
@@ -120,6 +124,11 @@ function manaAuthorization(chainId: ChainId, spender: string): ShopAuthorization
  * so does a lock another window holds, or none to take (`DirectSaleHeldError`): nothing is sent or marked submitted
  * (`onSigned`). Nothing is granted here. Its receipt's block becomes the scope's floor (`raiseDirectFloor`): a node behind
  * it would answer the allowance it spent.
+ *
+ * A browser may free a released lock a moment late, and the step's approval (`grantDirect`) has just released this one: a
+ * lock found taken is asked for again, never waited on in a queue nor taken from its holder, up to `DIRECT_LOCK_TRIES`
+ * times `DIRECT_LOCK_GAP_MS` apart (a timer's turn each), the review read before each wait and after it. Only taking the
+ * lock is tried again: once it is held, whatever happens under it goes on as it is, and nothing under it runs twice.
  */
 async function sendDirect(
   ctx: RailContext,
@@ -131,22 +140,30 @@ async function sendDirect(
 ): Promise<Hex> {
   const auth = manaAuthorization(chainId, spender);
   let locked = false;
-  try {
-    return await underGrantLock({ provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, locks: ctx.locks, grantLockHeld: ctx.grantLockHeld, review: ctx.review, auth }, async () => {
-      locked = true;
-      await directAllowanceReady(ctx, auth, requiredWei);
-      return send(
-        () => {
-          assertDirectSaleClear(auth, ctx.buyer);
-          onSigned?.();
-        },
-        (receipt) => raiseDirectFloor(auth, ctx.buyer, receipt.blockNumber),
-      );
-    });
-  } catch (e) {
-    if (!locked && e instanceof GrantInProgressElsewhereError) throw new DirectSaleHeldError("busy");
-    if (!locked && e instanceof ExactGrantUnavailableError) throw new DirectSaleHeldError("unlocked");
-    throw e;
+  for (let tried = 1; ; tried++) {
+    try {
+      return await underGrantLock({ provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, locks: ctx.locks, grantLockHeld: ctx.grantLockHeld, review: ctx.review, auth }, async () => {
+        locked = true;
+        await directAllowanceReady(ctx, auth, requiredWei);
+        return send(
+          () => {
+            assertDirectSaleClear(auth, ctx.buyer);
+            onSigned?.();
+          },
+          (receipt) => raiseDirectFloor(auth, ctx.buyer, receipt.blockNumber),
+        );
+      });
+    } catch (e) {
+      if (!locked && e instanceof GrantInProgressElsewhereError) {
+        if (tried >= DIRECT_LOCK_TRIES) throw new DirectSaleHeldError("busy");
+        if (!ctx.review.live()) throw new SaleCancelledError();
+        await defaultSleep(DIRECT_LOCK_GAP_MS);
+        if (!ctx.review.live()) throw new SaleCancelledError();
+        continue;
+      }
+      if (!locked && e instanceof ExactGrantUnavailableError) throw new DirectSaleHeldError("unlocked");
+      throw e;
+    }
   }
 }
 

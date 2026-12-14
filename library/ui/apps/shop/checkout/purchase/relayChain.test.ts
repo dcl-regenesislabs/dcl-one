@@ -6,7 +6,7 @@
 // relay-only Shop) sends nothing, not even the approval. The deployment's own chain keeps its relayed path.
 
 import { reviewAttempt } from "@shop/model/review";
-import { decodeFunctionData, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionResult, type Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CREDITS_MANAGER_ABI, ERC20_ABI, ERC721_ABI, MARKETPLACE_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
@@ -228,6 +228,28 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       };
       return { ...r, reads: () => reads };
     }
+    const LOCK = exactGrantLock(AUTH, BUYER);
+    /**
+     * `r`'s locks, counting each ask for the approval's lock and each refused, and running `onRefused` after a refusal (given
+     * its count, from 1).
+     */
+    function watched(r: { ctx: RailContext }, onRefused: (n: number) => void = () => {}) {
+      const base = r.ctx.locks!;
+      let asks = 0;
+      let refused = 0;
+      r.ctx.locks = {
+        ...base,
+        request: (name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) => {
+          if (name !== LOCK) return base.request(name, options, callback);
+          asks++;
+          return base.request(name, options, (lock) => {
+            if (!lock) onRefused(++refused);
+            return callback(lock);
+          });
+        },
+      } as LockManager;
+      return { asks: () => asks, refused: () => refused };
+    }
 
     it("a clearing this browser holds stops it before the wallet is asked: nothing sent, nor marked submitted", async () => {
       const r = covered();
@@ -332,15 +354,163 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
     });
 
-    it("another window holding its approval's lock stops it before anything is read or sent", async () => {
+    it("another window holding its approval's lock stops it before anything is read or sent, after five asks, never taking it", async () => {
       const r = covered();
-      const release = await webLock(r.ctx.locks, exactGrantLock(AUTH, BUYER));
+      const fake = r.ctx.locks as ReturnType<typeof createFakeLocks>;
+      const release = await webLock(r.ctx.locks, LOCK);
+      const seen = watched(r);
       try {
         await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "busy" });
+        expect(seen.asks()).toBe(5);
+        expect(seen.refused()).toBe(5);
+        expect(fake.held.has(LOCK)).toBe(true);
+        expect(fake.waiting(LOCK)).toBe(0);
       } finally {
         release?.();
       }
       expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("finds its lock again when the browser frees it a moment after the step's approval let it go: one approval, then the sale, confirmed", async () => {
+      const r = rail({ chainId: CHAIN.ETHEREUM });
+      r.ctx.locks = createFakeLocks({ freesAfterMs: 20 });
+      const seen = watched(r);
+      await grantDirect({ auth: AUTH, cap: PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, review: reviewAttempt(), wait: r.ctx.wait, locks: r.ctx.locks });
+      const hash = await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      expect(r.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([ETH_MANA, ETH_MARKET.address.toLowerCase()]);
+      expect(decodeFunctionData({ abi: ERC20_ABI, data: r.wallet.sent[0]!.data }).args).toEqual([expect.stringMatching(new RegExp(ETH_MARKET.address.slice(2), "i")), PRICE]);
+      expect(marketCall(r.wallet.sent[1]!.data)).toBe("accept");
+      expect(r.chain.receipts.get(hash.toLowerCase())).toBe("success");
+      // The step's approval took it once; the sale found it still taken, then took it.
+      expect(seen.refused()).toBeGreaterThan(0);
+      expect(seen.asks()).toBe(seen.refused() + 2);
+    });
+
+    it("stops asking once the purchase is closed during a wait: cancelled, nothing read or sent", async () => {
+      const r = covered();
+      const release = await webLock(r.ctx.locks, LOCK);
+      const review = reviewAttempt();
+      r.ctx.review = review;
+      const seen = watched(r, () => setTimeout(() => review.revoke(), 10));
+      try {
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(SaleCancelledError);
+      } finally {
+        release?.();
+      }
+      expect(seen.asks()).toBe(1);
+      expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("waits for nothing once the purchase is closed before a wait: cancelled at once", async () => {
+      const r = covered();
+      const release = await webLock(r.ctx.locks, LOCK);
+      const review = reviewAttempt();
+      r.ctx.review = review;
+      const seen = watched(r, () => review.revoke());
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const ended = vi.fn();
+        const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE }).catch((e: unknown) => {
+          ended(e);
+        });
+        // No timer runs: a sale that waited before reading the review would still be waiting.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ended).toHaveBeenCalledWith(expect.any(SaleCancelledError));
+        await vi.runAllTimersAsync();
+        await sale;
+      } finally {
+        vi.useRealTimers();
+        release?.();
+      }
+      expect(seen.asks()).toBe(1);
+      expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it.each([
+      ["a clearing it then holds stops the sale before the wallet is asked", "reset"],
+      ["a newer floor it then kept answers no read", "floor"],
+    ])("once it takes the lock another window let go while it waited, what that window did holds: %s", async (_name, did) => {
+      const r = covered();
+      r.ctx.reader = { ...r.ctx.reader, blockNumber: async () => 20n };
+      const release = await webLock(r.ctx.locks, LOCK);
+      watched(r, (n) => {
+        if (n !== 1) return;
+        setTimeout(() => {
+          if (did === "reset") hold("reset");
+          else localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ floor: "30" }));
+          release?.();
+        }, 10);
+      });
+      const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      if (did === "reset") {
+        await expect(sale).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "reset" });
+        expect(r.reads()).toBe(1);
+      } else {
+        await expect(sale).rejects.toBeInstanceOf(SaleAllowanceUnreadError);
+        expect(r.reads()).toBe(0);
+      }
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it.each([
+      ["ignores its abort", false],
+      ["stops at its abort", true],
+    ])("with no floor yet, takes a first read that hangs on a node that %s for no answer once its bound passes: nothing sent, the lock let go, and a late answer starts nothing", async (_name, stops) => {
+      const r = rail({ chainId: CHAIN.ETHEREUM });
+      const fake = r.ctx.locks as ReturnType<typeof createFakeLocks>;
+      const signals: (AbortSignal | undefined)[] = [];
+      const answers: ((data: Hex) => void)[] = [];
+      r.ctx.reader = {
+        ...r.chain,
+        call: (chainId, to, data, signal) => {
+          if (!data.startsWith("0xdd62ed3e")) return r.chain.call(chainId, to, data, signal);
+          signals.push(signal);
+          return new Promise<Hex>((resolve, reject) => {
+            answers.push(resolve);
+            if (stops) signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        },
+      };
+      const onSigned = vi.fn();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned });
+        const ended = expect(sale).rejects.toBeInstanceOf(SaleAllowanceUnreadError);
+        await vi.advanceTimersByTimeAsync(5_000 - 1);
+        // Still within the first read's bound: the lock is held and nothing more is read.
+        expect(signals).toHaveLength(1);
+        expect(fake.held.has(exactGrantLock(AUTH, BUYER))).toBe(true);
+        await vi.advanceTimersByTimeAsync(5 * 5_000);
+        await ended;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(signals).toHaveLength(5);
+      expect(signals.every((signal) => signal instanceof AbortSignal && signal.aborted)).toBe(true);
+      expect(fake.held.size).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+      // The node answers every read late, covering the sale: nothing restarts.
+      for (const answer of answers) answer(encodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", result: PRICE }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+    });
+
+    it("passes on an error from under its lock as it is: never asks again, nor reads or runs the sale twice", async () => {
+      const r = covered();
+      const seen = watched(r);
+      const inside = new GrantInProgressElsewhereError();
+      const onSigned = vi.fn(() => {
+        throw inside;
+      });
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toBe(inside);
+      expect(seen.asks()).toBe(1);
+      expect(onSigned).toHaveBeenCalledTimes(1);
+      expect(r.reads()).toBe(1);
       expect(r.sends()).toHaveLength(0);
     });
 

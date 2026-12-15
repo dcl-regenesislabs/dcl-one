@@ -122,11 +122,14 @@ function Hint({ action, slot }: { action: HoverAction; slot?: Slot }): React.JSX
 export function Pointer({
   hover,
   locked,
-  proximity
+  proximity,
+  reticle = true
 }: {
   hover: HoverAction[]
   locked: boolean
   proximity: ProximityTip[]
+  /** Draw the reticle while locked; off, the prompts keep their locked placement under the centre. */
+  reticle?: boolean
 }): React.JSX.Element | null {
   // Only re-renders while a free-cursor hover is active (see the cursor store above); the coords are
   // read straight from the DOM pointer, so nothing streams over the bridge.
@@ -149,11 +152,12 @@ export function Pointer({
     return () => setCursorNotify(false)
   }, [active, showReticle])
 
-  if (!showReticle && !active && proximity.length === 0) return null
+  const drawReticle = showReticle && reticle
+  if (!drawReticle && !active && proximity.length === 0) return null
 
   return (
     <div className={styles.root} aria-hidden="true">
-      {showReticle && <div data-testid="reticle" className={`${styles.reticle}${active ? ` ${styles.reticleActive}` : ''}`} />}
+      {drawReticle && <div data-testid="reticle" className={`${styles.reticle}${active ? ` ${styles.reticleActive}` : ''}`} />}
       {active &&
         (showReticle ? (
           // Pointer-locked: stack the prompts just below the centre reticle.

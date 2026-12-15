@@ -15324,7 +15324,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "c17432fe1c4aa133ab411161147ab6ccd5753c96790c57fb3b3e03d054b7b7bf"
+      "sha256": "9273cd468ff8a6fa38acaedc04a24dab678a086295e63ccd4acbde8985e947fd"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -18144,7 +18144,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/pointer/Pointer.tsx",
-      "sha256": "b3c63e59b02390ea6062b7d8a5a2d0a3d74112536f26465c55558f2520565641"
+      "sha256": "0df7b731455d506f7cb652e8a167f8d7f6aad49126bb415e8a79c735ca8ad055"
     },
     {
       "path": "library/ui/apps/hud/features/portables/PortablesPopover.module.css",
@@ -19216,7 +19216,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/pointer.test.tsx",
-      "sha256": "a91264e6db8748e84149f2df973c78f2768ae7c1a0b24aeed931a821b0a67699"
+      "sha256": "6f1e371402694f6c6ac644727edbca34c13df95ad57ba2daa516e625e80ceb92"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/previewFocus.test.tsx",

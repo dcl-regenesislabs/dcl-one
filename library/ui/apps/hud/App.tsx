@@ -518,7 +518,8 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   // and no loading overlay in either (a scene reloads on every edit).
   const editorMode = session.editor.mode
   // photo mode shows only its own overlay (and the reticle) over the world; the HideUi key's first
-  // press hides the chrome and keeps the reticle, its prompts and the scene's own UI
+  // press hides the chrome and the reticle and keeps the hover and proximity prompts and the
+  // scene's own UI
   const chrome = !pageOpen && editorMode === 'off' && !session.photoMode.active && !session.hudHidden
   const loadingShown = loadingScreenShown({ phase: session.phase, editorMode, createOpen: session.create.open })
   // the Auto Graphics message shows only in the world with the chrome up and no popup over it (its
@@ -595,6 +596,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
               hover={session.hover}
               locked={session.cursorLocked}
               proximity={session.proximity}
+              reticle={!session.hudHidden}
             />
           )}
           <Chat

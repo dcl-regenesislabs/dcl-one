@@ -87,6 +87,20 @@ describe('Pointer overlay rendering', () => {
     expect(container.firstChild).toBeNull()
   })
 
+  it('keeps the hover and proximity prompts but draws no reticle with the reticle off (HideUi first press)', () => {
+    const hover: HoverAction[] = [{ button: 1, text: 'Open', enabled: true }]
+    const tips: ProximityTip[] = [{ id: 3, x: 120, y: 240, actions: [{ button: 0, text: 'Sit', enabled: true }] }]
+    const { getByText, queryByTestId } = render(<Pointer locked={true} hover={hover} proximity={tips} reticle={false} />)
+    expect(getByText('Open')).toBeTruthy()
+    expect(getByText('Sit')).toBeTruthy()
+    expect(queryByTestId('reticle')).toBeNull()
+  })
+
+  it('renders nothing when locked with the reticle off and no prompts', () => {
+    const { container } = render(<Pointer locked={true} hover={[]} proximity={[]} reticle={false} />)
+    expect(container.firstChild).toBeNull()
+  })
+
   it('shows the player-gated hint (default reason) but no reticle when unlocked', () => {
     const hover: HoverAction[] = [
       { button: 1, text: 'Open', enabled: true },

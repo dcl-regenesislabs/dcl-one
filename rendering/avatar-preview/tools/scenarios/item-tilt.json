@@ -1,0 +1,94 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=perspective&zoom=50&wheelZoom=2&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => c.itemView)"
+    },
+    {
+      "drag": {
+        "from": [
+          0.5,
+          0.3
+        ],
+        "by": [
+          0,
+          77
+        ]
+      }
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +c.tilt.toFixed(2))"
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "waitMs": 2500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "drag": {
+        "from": [
+          0.5,
+          0.2
+        ],
+        "by": [
+          0,
+          300
+        ]
+      }
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +c.tilt.toFixed(3))"
+    }
+  ],
+  "expect": [
+    {
+      "step": 2,
+      "equals": true
+    },
+    {
+      "step": 4,
+      "equals": true
+    },
+    {
+      "step": 7,
+      "equals": 0.31
+    },
+    {
+      "step": 10,
+      "sameAs": 8
+    },
+    {
+      "step": 13,
+      "equals": 0.524
+    }
+  ]
+}

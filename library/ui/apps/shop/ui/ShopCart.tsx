@@ -14,10 +14,9 @@ import plusIcon from '../assets/cart/plus.svg'
 import toastCheck from '../assets/cart/toast-check.svg'
 import trashIcon from '../assets/cart/trash.svg'
 import { CreditsIcon } from './CreditsIcon'
-import { pressedWith, type PressedWith } from './pressedWith'
 import { ShopItemTile } from './ShopItemTile'
 import styles from './ShopCart.module.css'
-import { ScrollThumb } from '@dcl/one-ui'
+import { ScrollThumb, pressedWith, type PressedWith } from '@dcl/one-ui'
 
 export interface ShopCartLine {
   key: string

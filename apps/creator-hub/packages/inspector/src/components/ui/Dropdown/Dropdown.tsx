@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { VscChevronDown as DownArrowIcon } from 'react-icons/vsc';
 import { cx } from '../../../lib/utils/cx';
 import { isMixedValue } from '../utils';
 import { usePopoverPosition } from '../usePopoverPosition';
 import { useContainerSize } from '../../../hooks/useContainerSize';
 import { Label } from '../Label';
 import { Message, MessageType } from '../Message';
+import { ArrowDownIcon } from '../../Icons/Design';
 import { Option } from './Option';
 import { OptionList } from './OptionList';
 import { SelectedOption } from './SelectedOption';
@@ -299,7 +299,9 @@ const Dropdown = React.forwardRef<HTMLInputElement, Props>((props, parentRef) =>
         />
       );
     }
-    return selectedValue ? (
+    // An empty multiple selection shows the placeholder, as an empty single one does.
+    const isEmptySelection = Array.isArray(selectedValue) && selectedValue.length === 0;
+    return selectedValue && !isEmptySelection ? (
       <SelectedOption
         selectedValue={selectedValue}
         minWidth={minWidth}
@@ -371,7 +373,7 @@ const Dropdown = React.forwardRef<HTMLInputElement, Props>((props, parentRef) =>
           : null}
         {isField && (
           <div className="DropIcon">
-            <DownArrowIcon size={ICON_SIZE} />
+            <ArrowDownIcon />
           </div>
         )}
       </div>

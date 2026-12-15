@@ -685,7 +685,7 @@ fn a_batch_without_the_grant_keeps_todays_bytes_and_the_flush_tick() {
         .iter()
         .map(|delta| PlayerStateDeltaTier0 {
             server_tick: FLUSH_TICK,
-            ..*delta
+            ..delta.clone()
         })
         .collect();
     assert_eq!(sampled_deltas(&batches[0], false), flushed);

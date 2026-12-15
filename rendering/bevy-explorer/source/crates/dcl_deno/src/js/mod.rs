@@ -1046,6 +1046,140 @@ mod tests {
         );
     }
 
+    /// An oversized message in a `sendBinary` batch is dropped alone: the call still resolves,
+    /// sends the rest, and subscribes to the bus to receive.
+    #[test]
+    fn send_binary_drops_only_the_oversized_message() {
+        let (mut runtime, _) = create_runtime(false, false, "test-send-binary", Default::default());
+        let op_state = runtime.op_state();
+        {
+            let mut state = op_state.borrow_mut();
+            state.put(context(false));
+            state.put(dcl_types::RpcCalls::default());
+            state.put(dcl_types::SceneResourceCounters::default());
+            state.put(dcl_types::SceneElapsedTime(0.0));
+            state.put(Vec::<dcl_types::SceneLogMessage>::default());
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let script = format!(
+            r#"
+            const big = new Uint8Array({});
+            require('~system/CommunicationsController')
+                .sendBinary({{
+                    data: [new Uint8Array([1]), big, new Uint8Array([2])],
+                    peerData: [{{ address: [], data: [big, new Uint8Array([3])] }}],
+                }})
+                .then((r) => `resolved ${{r.data.length}}`, (e) => `rejected ${{e}}`)
+                .then((s) => globalThis.__outcome = s);
+            "#,
+            dcl_types::MAX_BINARY_MESSAGE_BYTES + 1
+        );
+        runtime.execute_script("<test>", script).unwrap();
+        rt.block_on(runtime.run_event_loop(Default::default()))
+            .unwrap();
+        let outcome = runtime
+            .execute_script("<test>", ascii_str!("String(globalThis.__outcome)"))
+            .unwrap();
+        let outcome = {
+            deno_core::scope!(scope, runtime);
+            deno_core::v8::Local::new(scope, outcome).to_rust_string_lossy(scope)
+        };
+        assert_eq!(outcome, "resolved 0");
+        let calls =
+            std::mem::take(&mut **op_state.borrow_mut().borrow_mut::<dcl_types::RpcCalls>());
+        let mut sent = Vec::new();
+        let mut subscribed = false;
+        for call in calls {
+            match call {
+                common::rpc::RpcCall::SendMessageBus { data, .. } => sent.push(data),
+                common::rpc::RpcCall::SubscribeBinaryBus { .. } => subscribed = true,
+                _ => (),
+            }
+        }
+        let binary = dcl_types::CommsMessageType::Binary as u8;
+        assert_eq!(sent, [vec![binary, 1], vec![binary, 2], vec![binary, 3]]);
+        assert!(subscribed);
+    }
+
+    /// Once the send budget runs out mid-batch, `sendBinary` stops calling the op and counts the
+    /// rest as dropped in one go; it still resolves and receives.
+    #[test]
+    fn send_binary_counts_the_rest_once_the_budget_is_used_up() {
+        let (mut runtime, _) = create_runtime(false, false, "test-send-binary", Default::default());
+        let op_state = runtime.op_state();
+        {
+            let mut state = op_state.borrow_mut();
+            state.put(context(false));
+            state.put(dcl_types::RpcCalls::default());
+            state.put(dcl_types::SceneResourceCounters::default());
+            state.put(dcl_types::SceneElapsedTime(0.0));
+            state.put(Vec::<dcl_types::SceneLogMessage>::default());
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let script = format!(
+            r#"
+            const small = Array.from({{ length: 300 }}, () => new Uint8Array([1]));
+            require('~system/CommunicationsController')
+                .sendBinary({{
+                    data: [],
+                    peerData: [
+                        {{
+                            address: [
+                                '0x1111111111111111111111111111111111111111',
+                                '0x2222222222222222222222222222222222222222',
+                            ],
+                            data: small,
+                        }},
+                        {{ address: [], data: [new Uint8Array({})] }},
+                    ],
+                }})
+                .then((r) => `resolved ${{r.data.length}}`, (e) => `rejected ${{e}}`)
+                .then((s) => globalThis.__outcome = s);
+            "#,
+            dcl_types::MAX_BINARY_MESSAGE_BYTES + 1
+        );
+        runtime.execute_script("<test>", script).unwrap();
+        rt.block_on(runtime.run_event_loop(Default::default()))
+            .unwrap();
+        let outcome = runtime
+            .execute_script("<test>", ascii_str!("String(globalThis.__outcome)"))
+            .unwrap();
+        let outcome = {
+            deno_core::scope!(scope, runtime);
+            deno_core::v8::Local::new(scope, outcome).to_rust_string_lossy(scope)
+        };
+        assert_eq!(outcome, "resolved 0");
+        let state = op_state.borrow();
+        let calls = state.borrow::<dcl_types::RpcCalls>();
+        let sent = calls
+            .iter()
+            .filter(|call| matches!(call, common::rpc::RpcCall::SendMessageBus { .. }))
+            .count();
+        let max = dcl_js::comms::MAX_SEND_MESSAGES_PER_TICK;
+        assert_eq!(sent, max);
+        assert!(calls
+            .iter()
+            .any(|call| matches!(call, common::rpc::RpcCall::SubscribeBinaryBus { .. })));
+        assert_eq!(
+            state
+                .borrow::<dcl_types::SceneResourceCounters>()
+                .comms_msgs_dropped,
+            (601 - max) as u64
+        );
+        // the oversized message after the budget ran out never reached the op
+        let logs = state.borrow::<Vec<dcl_types::SceneLogMessage>>();
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].message.contains("messages this tick"));
+    }
+
     /// The scene bundle shares a realm with the runtime, so anything left on the global
     /// object is scene-reachable -- and `Deno.core.ops` is every op with none of the checks
     /// the `~system/*` wrappers apply. This is the property, not an implementation detail.

@@ -40,6 +40,14 @@ pub(super) fn write_switches(config: &Config) -> shared::writes::Switches {
 /// at start, so the credits configuration and its key files belong to `serve`'s environment only.
 pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits::Settings> {
     let non_empty = Config::non_empty;
+    if config.shop.shop_slack_mode == "live" {
+        anyhow::ensure!(
+            config.node.eth_network.eq_ignore_ascii_case("mainnet")
+                && config.economy.collections_chain_id == 137
+                && config.economy.names_chain_id == 1,
+            "live Shop alerts require mainnet"
+        );
+    }
     shop::credits::Settings::parse(shop::credits::RawSettings {
         goal_flags_source: shop::credits::goals::flags::Source {
             url: config.shop.credits_feature_flags_url.clone(),
@@ -53,6 +61,20 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         admin_writes_require_bound_body: config.shop.credits_admin_writes_require_bound_body,
         captcha_secret: non_empty(&config.shop.credits_captcha_secret),
         captcha_verify_url: config.shop.credits_captcha_verify_url.clone(),
+        activity: shop::credits::activity::Settings::load(
+            &config.shop.shop_slack_mode,
+            config.shop.shop_slack_activated_at,
+            config.shop.shop_slack_window_secs,
+            non_empty(&config.shop.shop_slack_sites_origin),
+            non_empty(&config.shop.shop_slack_activity_channel_id),
+            non_empty(&config.shop.shop_slack_ops_channel_id),
+            config.shop.shop_slack_bot_token.as_deref(),
+            [
+                non_empty(&config.content.eth_rpc_url),
+                non_empty(&config.economy.rpc_endpoint_polygon),
+            ],
+            non_empty(&config.shop.credits_manager_contract),
+        )?,
         alerts_slack_webhook: non_empty(&config.shop.credits_alerts_slack_webhook),
         stripe_secret_key: non_empty(&config.shop.stripe_secret_key),
         stripe_webhook_secret: non_empty(&config.shop.stripe_webhook_secret),
@@ -107,6 +129,14 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         credit_buffer_bps: config.shop.credits_oracle_buffer_bps,
         credits_revoker_key: non_empty(&config.shop.credits_revoker_key),
         credits_external_call_signer_key: non_empty(&config.shop.credits_external_call_signer_key),
+        name_route_recovery: non_empty(&config.shop.credits_name_route_recovery),
+        name_route_across_api_url: config.shop.credits_name_route_across_api_url.clone(),
+        name_route_across_integrator_id: config
+            .shop
+            .credits_name_route_across_integrator_id
+            .clone(),
+        name_route_max_overhead_mana: config.shop.credits_name_route_max_overhead_mana,
+        name_route_rate_tolerance_bps: config.shop.credits_name_route_rate_tolerance_bps,
         trial_mode: config.shop.credits_trial_mode,
         trial_buyers: non_empty(&config.shop.credits_trial_buyers),
         shop_base_url: config.shop.shop_base_url.clone(),

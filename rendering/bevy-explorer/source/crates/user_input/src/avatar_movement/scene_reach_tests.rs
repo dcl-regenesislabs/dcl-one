@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use bevy::ecs::system::RunSystemOnce;
 use common::bounds_calc::scene_regions;
+use dcl_component::proto_components::sdk::components::ColliderLayer;
 use rapier3d_f64::prelude::{ColliderBuilder, Group, InteractionGroups, InteractionTestMode};
 use scene_material::BoundRegion;
 use scene_runner::initialize_scene::{LiveScenes, PointerResult, PortableScenes, ScenePointers};

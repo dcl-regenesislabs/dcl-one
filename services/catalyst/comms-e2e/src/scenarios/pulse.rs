@@ -426,7 +426,7 @@ async fn refusal_codes(ctx: Ctx) -> Result<()> {
                     messages::emote_start(
                         "wave",
                         Some(limits.max_emote_duration_ms.saturating_add(1)),
-                        Some(standing),
+                        Some(standing.clone()),
                         None,
                     ),
                     Channel::Reliable,

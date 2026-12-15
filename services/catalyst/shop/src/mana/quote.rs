@@ -211,6 +211,19 @@ fn settlement_key(
     .and_then(|groups| groups.first().map(|g| g.key))
 }
 
+/// The allowance a sale of `amount` MANA asks for. A USD-pegged trade settles at
+/// the feed's answer in the block that takes it, which can move after this quote:
+/// its approval carries upstream's +2%. The client caps a wallet's own approval
+/// at the same amount (library/shop/checkout/lib/allowance.ts); both are held to
+/// tests/fixtures/shop/mana-allowance-vectors.json.
+pub(crate) fn approval_amount(amount: U256, usd_pegged: bool) -> U256 {
+    if usd_pegged {
+        super::feed_rate::usd_pegged_allowance(amount)
+    } else {
+        amount
+    }
+}
+
 /// The MANA execution block of a line the rule offers MANA for.
 async fn mana_execution(
     resolved: &Resolved,
@@ -222,14 +235,7 @@ async fn mana_execution(
 ) -> ManaExecution {
     let chain: &Chain = &resolved.chain;
     let caller = wallet.unwrap_or(Address::ZERO);
-    // A USD-pegged trade settles at the feed's answer in the block that takes it,
-    // which can move after this quote: its approval carries upstream's +2%.
-    let usd_pegged = crate::policy::priced_in_usd(&resolved.offer);
-    let approve = if usd_pegged {
-        super::feed_rate::usd_pegged_allowance(amount.get())
-    } else {
-        amount.get()
-    };
+    let approve = approval_amount(amount.get(), crate::policy::priced_in_usd(&resolved.offer));
     let call = match &resolved.listing {
         Listing::Store { venue, price } => match (resolved.asset.token, wallet) {
             (crate::types::TokenRef::Item { item_id }, Some(buyer)) => {
@@ -590,6 +596,27 @@ pub type Shared = Arc<super::State>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_approval_amount_matches_the_clients_vectors() {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/services/catalyst/tests/fixtures/shop/mana-allowance-vectors.json"
+        )))
+        .unwrap();
+        let vectors = fixture["vectors"].as_array().unwrap();
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let wei = |key: &str| U256::from_str_radix(v[key].as_str().unwrap(), 10).unwrap();
+            let pegged = v["usdPegged"].as_bool().unwrap();
+            assert_eq!(
+                approval_amount(wei("amount"), pegged),
+                wei("allowance"),
+                "{}",
+                v["name"]
+            );
+        }
+    }
 
     #[test]
     fn a_spot_is_fresh_through_the_snapshot_budget() {

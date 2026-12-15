@@ -1,0 +1,61 @@
+name: Bevy Explorer / Team review
+'on':
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [bevy-team-review]
+  # The review event has an untrusted PR merge ref. Reconcile from the default branch.
+  workflow_run:
+    workflows: [Bevy Explorer / Review changed]
+    types: [completed]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bevy-explorer-team-review
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    name: Reconcile Bevy review assignments
+    if: >-
+      github.repository == 'decentraland/dcl-one' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request_review' &&
+        github.event.workflow_run.head_repository.full_name == github.repository)) &&
+      vars.BEVY_REVIEW_APP_CLIENT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: bevy-team-review
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            ownership.json
+            tooling/bevy-team-review.py
+          sparse-checkout-cone-mode: false
+      - name: Mint the review App token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.BEVY_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BEVY_REVIEW_APP_PRIVATE_KEY }}
+          owner: decentraland
+          repositories: dcl-one
+          permission-organization-projects: read
+          permission-pull-requests: write
+          permission-statuses: write
+      - name: Assign reviewers and publish approval statuses
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BEVY_REVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          BEVY_REVIEW_ASSIGNMENT_KEY: ${{ secrets.BEVY_REVIEW_ASSIGNMENT_KEY }}
+        run: python3 tooling/bevy-team-review.py

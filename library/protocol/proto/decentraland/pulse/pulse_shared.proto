@@ -54,4 +54,55 @@ message PlayerState {
   optional uint32 point_at_x = 16 [(decentraland.common.quantized) = { min: -3000.0, max: 3000.0, bits: 17 }];
   optional uint32 point_at_y = 17 [(decentraland.common.quantized) = { min:     0.0, max:  200.0, bits:  7 }];
   optional uint32 point_at_z = 18 [(decentraland.common.quantized) = { min: -3000.0, max: 3000.0, bits: 17 }];
+
+  // The clip a scene plays on the avatar. Absent: no clip is playing.
+  optional SceneAnimation scene_animation = 19;
+}
+
+// The clip a scene plays on the avatar (scene-driven animation), carried in the player state so an
+// observer starts it with the movement it was played with.
+//
+// A clip or a sound is a file of a scene, named by a key in place of its two hashes. In
+// PlayerStateInput the key is an index the sender registered (SceneContentRegistration); an index
+// the server does not hold, or no `clip`, keeps the clip it holds. An index above every one
+// registered, for the clip or a sound, waits for its registration: the input changes nothing of
+// the animation, and when the registration of the highest index it names arrives while the
+// sender's inputs still name its clip, the server takes it in as a change made when it arrived. From the server the key is an id the server has told the
+// observer (SceneContentKey).
+//
+// A state the server sends carries it only to an observer that set the scene-animation bit of
+// `protocol_features` (1 << 5).
+//
+// In PlayerStateInput: present while a clip plays, absent when none does. A field left out reads as
+// its default: speed 1, no transition, no flags, no lean. `playback_time` and `sounds` are sent only
+// on the input that carries the seek or the sounds; the counts are not sent.
+//
+// In a full state: the clip the server holds, and how many seeks and sets of sounds it has
+// accepted. In a SceneAnimationChange of a PlayerStateDeltaTier0: only what differs from the change
+// before it, with `playback_time` and `sounds` sent with their count; `clip` 0 ends the clip.
+message SceneAnimation {
+  // The key of the clip. From the server, 0: no clip plays any more.
+  optional uint32 clip = 1;
+  // Playback speed, in steps of 1/32.
+  optional uint32 speed = 2 [(decentraland.common.quantized) = { min: 0, max: 7.96875, bits: 8 }];
+  // Seconds, in steps of 0.025.
+  optional uint32 transition_seconds = 3 [(decentraland.common.quantized) = { min: 0, max: 3.175, bits: 7 }];
+  // SceneAnimationFlags.
+  optional uint32 flags = 4;
+  // Render-only lean of the whole avatar, degrees, applied on top of rotation_y. Upright is exact.
+  optional uint32 tilt_pitch = 5 [(decentraland.common.quantized_power) = { max: 90, pow: 1, bits: 8 }];
+  optional uint32 tilt_roll = 6 [(decentraland.common.quantized_power) = { max: 90, pow: 1, bits: 8 }];
+  // A seek into the clip, seconds.
+  optional float playback_time = 7;
+  optional uint32 seek_count = 8;
+  // Sounds the clip triggers, by key.
+  repeated uint32 sounds = 9;
+  optional uint32 sound_count = 10;
+}
+
+enum SceneAnimationFlags {
+  SAF_NONE = 0;
+  SAF_LOOP = 1;
+  // The clip stands in for the idle pose.
+  SAF_IDLE = 2;
 }

@@ -7,6 +7,7 @@ import Spinner from '/@/atoms/Spinner';
 import Text from '/@/atoms/Text';
 import TextField from '/@/atoms/TextField';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { ai, misc } from '#preload';
 
@@ -145,6 +146,7 @@ function AgentConnect({
         {info.available ? (
           info.managedSignIn === true && (
             <Tooltip
+              {...LIGHT_REGULAR_TOOLTIP}
               label={t('modal.app_settings.fields.ai_connect.sign_out_shared', {
                 agent: info.label,
               })}

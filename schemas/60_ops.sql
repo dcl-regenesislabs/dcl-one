@@ -849,6 +849,33 @@ CREATE TABLE credits.usage_settlements (
 -- A credit's settlements (the purchases history's txHash and settled MANA, the reconciler's per-credit sum).
 CREATE INDEX usage_settlements_authorization_idx ON credits.usage_settlements (authorization_id, block_number, log_index);
 
+-- The NAME routes this node co-signed (src/credits/name_route): `call_hash` is
+-- the manager's own identity hash of the custom external call,
+-- `keccak256(abi.encode(sender, chainid, manager, externalCall))`, so a call
+-- that differs in any field is another hash. The relay accepts a `useCredits`
+-- to the NAME executor only for a row of its sender, chain and manager, before
+-- `expires_at`, and once (`relayed_at`). No route body or signature is kept.
+-- The maintenance tick purges rows a day past their expiry.
+CREATE TABLE credits.name_routes (
+    call_hash text NOT NULL,
+    sender text NOT NULL,
+    chain_id bigint NOT NULL,
+    manager text NOT NULL,
+    name text NOT NULL,
+    quote_id text NOT NULL,
+    expires_at timestamp without time zone NOT NULL,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    relayed_at timestamp without time zone,
+    CONSTRAINT name_routes_pkey PRIMARY KEY (call_hash),
+    CONSTRAINT name_routes_call_hash_check CHECK (call_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT name_routes_sender_check CHECK (sender ~ '^0x[0-9a-f]{40}$'),
+    CONSTRAINT name_routes_manager_check CHECK (manager ~ '^0x[0-9a-f]{40}$'),
+    CONSTRAINT name_routes_name_check CHECK (name ~ '^[A-Za-z0-9]{2,15}$')
+);
+
+-- The maintenance tick's purge (expires_at < a day ago, oldest first).
+CREATE INDEX name_routes_expires_idx ON credits.name_routes (expires_at);
+
 -- The revocation outbox: a credit hash to `revokeCredits` on the manager
 -- (docs/shop/CONTRACTS.md: as soon as a credit's first CreditUsed is
 -- indexed, and on a refund), drained by the `credits-revocations` job with
@@ -1555,3 +1582,93 @@ CREATE TRIGGER packs_packs_revision_changed_delete
     AFTER DELETE ON credits.packs
     REFERENCING OLD TABLE AS changed_old
     FOR EACH STATEMENT EXECUTE FUNCTION credits.advance_packs_revision('changed');
+
+-- Shop activity survives a rebuild of any one contributing fold. The
+-- shadow and live ledgers are disjoint, including their activation fences.
+-- Acknowledge suppressed and collapsed facts independently of the
+-- outbound identity. Late webhook commits remain discoverable.
+CREATE TABLE credits.shop_activity_input (
+    live boolean NOT NULL,
+    alert_id bigint NOT NULL,
+    logical_key text,
+    epoch bigint,
+    delivered boolean NOT NULL DEFAULT false,
+    transition bigint,
+    activity_owned boolean NOT NULL DEFAULT true,
+    processed boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (live,alert_id)
+);
+CREATE UNIQUE INDEX shop_activity_input_owner_idx ON credits.shop_activity_input (logical_key)
+    WHERE live AND logical_key IS NOT NULL;
+CREATE INDEX shop_activity_input_due_idx ON credits.shop_activity_input (transition,alert_id)
+    WHERE live AND activity_owned AND NOT processed;
+CREATE TABLE credits.shop_activity_progress (
+    repair_revision text,
+    repair_after text,
+    seek_height bigint,
+    seek_hash text,
+    seek_time bigint,
+    revision text,
+    live boolean NOT NULL,
+    source text NOT NULL,
+    position bigint NOT NULL,
+    PRIMARY KEY (live, source)
+);
+CREATE TABLE credits.shop_activity (
+    epoch bigint NOT NULL DEFAULT 0,
+    saw_sale boolean NOT NULL DEFAULT false,
+    saw_raw boolean NOT NULL DEFAULT false,
+    -- The proof can move to another block without changing a frozen post.
+    canonical jsonb,
+    canonical_time bigint,
+    live boolean NOT NULL,
+    identity text NOT NULL,
+    kind text NOT NULL,
+    occurred bigint NOT NULL,
+    observed bigint NOT NULL,
+    due bigint NOT NULL,
+    data jsonb NOT NULL,
+    state text NOT NULL CHECK(state IN ('pending','reserved','expired','sent','uncertain','shadow','rejected')),
+    batch uuid,
+    slack_ts text,
+    PRIMARY KEY (live,identity)
+);
+CREATE INDEX shop_activity_pending_idx ON credits.shop_activity (live,due,identity) WHERE state='pending';
+CREATE INDEX shop_activity_reserved_idx ON credits.shop_activity (live,occurred) WHERE state='reserved';
+CREATE INDEX shop_activity_expired_headers_idx ON credits.shop_activity (live,epoch,(data->>'network'),(canonical_time/86400),due,identity)
+    WHERE kind='sale' AND state='expired' AND batch IS NULL AND canonical?'pendingHeader';
+CREATE INDEX shop_activity_day_idx ON credits.shop_activity (live,coalesce(canonical_time,occurred));
+CREATE INDEX shop_activity_repair_idx ON credits.shop_activity
+    (live,epoch,(data->>'network'),(coalesce(canonical_time,occurred)/86400),(data->>'hash')) WHERE kind='sale';
+CREATE INDEX shop_activity_receipt_idx ON credits.shop_activity
+    (live,(data->>'network'),(data->>'hash')) WHERE kind='sale';
+CREATE INDEX shop_activity_batch_idx ON credits.shop_activity (batch) WHERE batch IS NOT NULL;
+CREATE INDEX alerts_activity_sent_idx ON credits.alerts (kind,(COALESCE(payload->>'activityKey',payload->>'newest')))
+    WHERE status='sent' AND kind IN ('pack_credited','pack_reversed','repeated_expiry');
+CREATE INDEX alerts_activity_created_idx ON credits.alerts (created_at,id)
+    WHERE kind IN ('pack_credited','pack_reversed','purchase_settled','dispute_won','repeated_expiry','daily_summary');
+
+-- Intake positions and observations commit together. Only a verified
+-- canonical receipt can turn an observation into a dispatch identity.
+CREATE TABLE credits.shop_activity_proof (
+    epoch bigint NOT NULL,
+    live boolean NOT NULL,
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    observed bigint NOT NULL,
+    due bigint NOT NULL,
+    fact jsonb NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+);
+CREATE UNIQUE INDEX shop_activity_proof_target_idx ON credits.shop_activity_proof(live,network,block_number,log_index)
+    WHERE (fact->'facts'->>'unresolved') IS DISTINCT FROM 'true';
+CREATE INDEX shop_activity_proof_due_idx ON credits.shop_activity_proof(live,network,due);
+CREATE INDEX shop_activity_proof_repair_idx ON credits.shop_activity_proof
+    (live,epoch,network,(((fact->>'block_time')::bigint)/86400),(fact->>'tx_hash'))
+    WHERE (fact->'facts'->>'relocation') IS DISTINCT FROM 'true';
+CREATE INDEX shop_activity_proof_tx_idx ON credits.shop_activity_proof
+    (live,epoch,network,(fact->>'tx_hash'));
+CREATE INDEX shop_activity_reversal_source_idx ON credits.stripe_events
+    ((payload->'data'->'object'->>'payment_intent'), received_at, event_id)
+    WHERE type IN ('charge.refunded','charge.dispute.created','charge.dispute.funds_withdrawn');

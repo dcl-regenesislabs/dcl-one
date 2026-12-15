@@ -15,28 +15,28 @@
   width: 100%;
   height: var(--controlHeight-small);
   padding: 0px;
-  background-color: var(--gray-0);
+  background-color: var(--palette-neutral-onyx);
   border-radius: var(--shape-borderRadius);
-  border: 1px solid var(--gray-0);
-  font-size: 13px;
+  /* Transparent at rest so the hover, focus and error borders don't shift the content. */
+  border: 1px solid var(--transparent);
+  font-size: 12px;
 }
 
 .Text.Field .InputContainer.disabled {
-  background-color: var(--disabled-bg-color);
-  border-color: var(--disabled-bg-color);
-  color: var(--gray-0);
+  border-color: var(--transparent);
+  color: var(--palette-whiteTransparent-soft);
 }
 
 .Text.Field .InputContainer.disabled .input {
-  color: var(--gray-0);
+  color: var(--palette-whiteTransparent-soft);
+}
+
+.Text.Field .InputContainer.hovered:not(.focused):not(.error):not(.disabled) {
+  border-color: var(--palette-whiteTransparent-backdrop);
 }
 
 .Text.Field .InputContainer.focused {
   border-color: var(--focus-ring);
-}
-
-.Text.Field .InputContainer.hovered:not(.focused):not(.error) {
-  border-color: var(--base-09);
 }
 
 /* The design keeps one feedback/error border through hover and focus. */
@@ -46,32 +46,49 @@
   border-color: var(--error-main);
 }
 
+/* Padding sits on the input (and on the container beside left or right content) so the
+   whole field stays clickable; each side is 1px short of the spec to make up for the border. */
 .Text.Field .InputContainer .input {
   flex: 1;
-  color: var(--text);
+  min-width: 0;
+  color: var(--palette-neutral-gray4);
   background-color: var(--transparent);
   outline: none;
   border: none;
   align-self: stretch;
-  padding: 0 var(--uid-space-2);
-  font-size: 13px;
+  padding: 0 3px 0 7px;
+  font-size: 12px;
   font-family: var(--font-family);
   font-style: normal;
-  font-weight: 500;
-  line-height: normal;
+  font-weight: 400;
+  line-height: 1.5;
   width: 100%;
+  text-overflow: ellipsis;
+}
+
+.Text.Field .InputContainer.focused .input,
+.Text.Field .InputContainer.error .input {
+  color: var(--palette-neutral-softWhite);
 }
 
 .Text.Field .InputContainer .input::placeholder {
-  color: var(--base-09);
+  color: var(--palette-neutral-gray3);
 }
 
-.Text.Field .InputContainer:has(.LeftContent) {
-  padding: 0px 0px 0px 8px;
+.Text.Field:not(.large) .InputContainer:has(.LeftContent) {
+  padding-left: 7px;
 }
 
-.Text.Field .InputContainer:has(.RightContent) {
-  padding: 0px 8px 0px 0px;
+.Text.Field:not(.large) .InputContainer:has(.LeftContent) .input {
+  padding-left: var(--s-2);
+}
+
+.Text.Field:not(.large) .InputContainer:has(.RightContent) {
+  padding-right: 3px;
+}
+
+.Text.Field:not(.large) .InputContainer:has(.RightContent) .input {
+  padding-right: var(--s-2);
 }
 
 .Text.Field .InputContainer .LeftContent,
@@ -83,11 +100,23 @@
   line-height: normal;
 }
 
+.Text.Field:not(.large) .InputContainer .LeftContent,
+.Text.Field:not(.large) .InputContainer .RightContent {
+  color: var(--palette-neutral-gray2);
+}
+
 .Text.Field .InputContainer .LeftContent .InputLabel,
 .Text.Field .InputContainer .RightContent .InputLabel {
   display: block;
-  color: var(--base-09);
+  color: var(--palette-neutral-gray3);
   flex-shrink: 0;
+}
+
+.Text.Field:not(.large) .InputContainer.disabled .LeftContent,
+.Text.Field:not(.large) .InputContainer.disabled .RightContent,
+.Text.Field:not(.large) .InputContainer.disabled .LeftContent .InputLabel,
+.Text.Field:not(.large) .InputContainer.disabled .RightContent .InputLabel {
+  color: var(--palette-whiteTransparent-soft);
 }
 
 .Text.Field .InputContainer .LeftContent .LeftIcon,
@@ -116,6 +145,7 @@
 
 .Text.Field.large .InputContainer .input {
   padding: 0;
+  line-height: normal;
   color: var(--ui-designer-text);
   font-size: 16px;
   font-weight: 400;

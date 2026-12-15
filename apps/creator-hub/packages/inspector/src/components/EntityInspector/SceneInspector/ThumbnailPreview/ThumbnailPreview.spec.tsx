@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ThumbnailPreview } from './ThumbnailPreview';
+import { ThumbnailInfo, ThumbnailPreview } from './ThumbnailPreview';
 
 const assetUrl = vi.hoisted(() => ({ value: undefined as string | undefined }));
 
@@ -26,13 +26,33 @@ describe('ThumbnailPreview', () => {
     assetUrl.value = undefined;
   });
 
-  describe('when no thumbnail is set', () => {
-    it('should render the guidance tooltip and no image', () => {
-      render(<ThumbnailPreview path="" />);
+  describe('ThumbnailInfo', () => {
+    it('should give the format guidance', () => {
+      render(<ThumbnailInfo dimensions={null} />);
 
-      expect(screen.queryByRole('img')).toBeNull();
       expect(screen.getByTestId('tooltip').textContent).toContain('16:9');
       expect(screen.getByTestId('tooltip').textContent).toContain('1920×1080');
+    });
+
+    it("should add the current image's size when there is one", () => {
+      render(<ThumbnailInfo dimensions={{ width: 1280, height: 720 }} />);
+
+      expect(screen.getByTestId('tooltip').textContent).toContain('This image is 1280 × 720px.');
+    });
+  });
+
+  describe('when no thumbnail is set', () => {
+    it('should render no image and report no size', () => {
+      const onDimensionsChange = vi.fn();
+      render(
+        <ThumbnailPreview
+          path=""
+          onDimensionsChange={onDimensionsChange}
+        />,
+      );
+
+      expect(screen.queryByRole('img')).toBeNull();
+      expect(onDimensionsChange).toHaveBeenLastCalledWith(null);
     });
   });
 
@@ -48,13 +68,26 @@ describe('ThumbnailPreview', () => {
     });
 
     describe('and it is the recommended size', () => {
-      it('should show its dimensions, the crop overlays and no warning', () => {
+      it('should report its dimensions and show the crop overlays and no warning', () => {
+        const onDimensionsChange = vi.fn();
+        const { container } = render(
+          <ThumbnailPreview
+            path="assets/scene/thumbnail.png"
+            onDimensionsChange={onDimensionsChange}
+          />,
+        );
+        loadImage(1920, 1080);
+
+        expect(onDimensionsChange).toHaveBeenLastCalledWith({ width: 1920, height: 1080 });
+        expect(container.querySelectorAll('.ThumbnailCrop')).toHaveLength(2);
+        expect(container.querySelector('.Message.warning')).toBeNull();
+      });
+
+      it('should show no caption under the image', () => {
         const { container } = render(<ThumbnailPreview path="assets/scene/thumbnail.png" />);
         loadImage(1920, 1080);
 
-        expect(screen.getByText('1920 × 1080')).toBeTruthy();
-        expect(container.querySelectorAll('.ThumbnailCrop')).toHaveLength(2);
-        expect(container.querySelector('.Message.warning')).toBeNull();
+        expect(container.querySelector('.ThumbnailPreview')?.textContent).toBe('');
       });
     });
 

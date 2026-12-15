@@ -45,11 +45,12 @@
   color: var(--text-dim);
   font-size: var(--fs-sm);
 }
+/* The Explorer modal's body text (body/md): 16px on 1.5, Text/Secondary on brand. */
 .hint {
-  max-width: 360px;
   margin: 0;
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
 }
 .link {
   padding: 0;
@@ -74,7 +75,9 @@
   overflow-wrap: anywhere;
 }
 .failed {
-  margin: 0 0 16px;
-  color: var(--text-dim);
+  margin: 0;
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
   text-align: center;
 }

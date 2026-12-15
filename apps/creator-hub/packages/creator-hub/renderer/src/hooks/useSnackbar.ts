@@ -31,6 +31,13 @@ export function useSnackbar() {
     [],
   );
 
+  const hold = useCallback(
+    (id: Notification['id']) => () => {
+      dispatch(actions.holdSnackbar(id));
+    },
+    [],
+  );
+
   const push = useCallback(
     (notification: Notification) => {
       dispatch(actions.pushSnackbar(notification));
@@ -56,6 +63,7 @@ export function useSnackbar() {
     ...snackbar,
     close,
     dismiss,
+    hold,
     push,
     pushGeneric,
     pushCustom,

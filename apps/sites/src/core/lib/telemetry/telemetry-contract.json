@@ -1269,7 +1269,8 @@
           "values": [
             "error",
             "ok",
-            "timeout"
+            "timeout",
+            "unavailable"
           ],
           "optional": false
         },
@@ -2029,21 +2030,22 @@
         "reason": {
           "kind": "enum-string",
           "values": [
+            "bevy-default",
             "connection-ok",
             "flag-off",
             "gpu-capability",
             "low-device-memory",
             "optimistic-default",
             "save-data",
-            "slow-connection",
-            "url-override"
+            "slow-connection"
           ],
           "optional": false
         },
         "renderer": {
           "kind": "enum-string",
           "values": [
-            "babylon",
+            "bevy",
+            "none",
             "unity"
           ],
           "optional": false

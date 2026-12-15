@@ -2,8 +2,10 @@ import React, { useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RgbaColorPicker } from 'react-colorful';
 
+import { cx } from '../../../lib/utils/cx';
 import { usePopoverPosition } from '../usePopoverPosition';
 import { TextField } from '../TextField';
+import panelStyles from '../ColorPanel/ColorPanel.module.css';
 import { type Color4, color4ToRgba, color4ToRgbHex, hexToColor4, rgbaToColor4 } from './color';
 
 import './RgbaColorField.css';
@@ -25,7 +27,7 @@ export const RgbaColorField: React.FC<RgbaColorFieldProps> = ({ value, onChange 
     popoverRef: popRef,
     open,
     onDismiss: dismiss,
-    width: 232,
+    width: 193,
   });
 
   const rgba = color4ToRgba(value);
@@ -49,23 +51,25 @@ export const RgbaColorField: React.FC<RgbaColorFieldProps> = ({ value, onChange 
 
   return (
     <div className="RgbaColorField">
-      <button
-        ref={anchorRef}
-        type="button"
-        className="RgbaColorSwatch"
-        onClick={() => setOpen(o => !o)}
-        aria-label="Pick color"
-      >
-        <span
-          className="RgbaColorSwatchFill"
-          style={{ backgroundColor: swatchBg }}
-        />
-      </button>
       <TextField
         className="RgbaColorHex"
         aria-label="Hex color"
-        value={color4ToRgbHex(value)}
+        value={color4ToRgbHex(value).slice(1)}
         onChange={e => commitHex(e.target.value)}
+        leftContent={
+          <button
+            ref={anchorRef}
+            type="button"
+            className="RgbaColorSwatch"
+            onClick={() => setOpen(o => !o)}
+            aria-label="Pick color"
+          >
+            <span
+              className="RgbaColorSwatchFill"
+              style={{ backgroundColor: swatchBg }}
+            />
+          </button>
+        }
       />
       <TextField
         className="RgbaColorAlpha"
@@ -79,7 +83,7 @@ export const RgbaColorField: React.FC<RgbaColorFieldProps> = ({ value, onChange 
         ? createPortal(
             <div
               ref={popRef}
-              className="RgbaColorPopover"
+              className={cx('RgbaColorPopover', panelStyles.panel)}
               style={{ position: 'fixed', top: pos.top, left: pos.left }}
             >
               <RgbaColorPicker

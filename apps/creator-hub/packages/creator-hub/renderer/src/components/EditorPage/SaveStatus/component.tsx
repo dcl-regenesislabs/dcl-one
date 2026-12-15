@@ -1,4 +1,5 @@
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { t } from '/@/modules/store/translation/utils';
 import type { SceneSaveStatus } from '/@/hooks/useSceneSaveStatus';
@@ -31,6 +32,7 @@ export function SaveStatus({ status }: Props) {
         </span>
       ) : (
         <Tooltip
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('editor.header.save_status.saved')}
           side="bottom"
           enterDelay={0}

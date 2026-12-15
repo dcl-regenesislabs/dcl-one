@@ -24,7 +24,6 @@ export type ToastProps = {
   resumeDuration?: number;
   /** Draws the content as an `Alert` with a close button. With no severity the children draw their own surface. */
   severity?: AlertSeverity;
-  variant?: AlertProps['variant'];
   title?: ReactNode;
   icon?: AlertProps['icon'];
   action?: ReactNode;
@@ -49,7 +48,6 @@ export function Toast({
   holdOnWindowBlur = false,
   resumeDuration,
   severity,
-  variant,
   title,
   icon,
   action,
@@ -97,15 +95,46 @@ export function Toast({
     if (!open) return;
     clock.current.left = duration ?? 0;
     run();
-    const onAway = () => setHeld('away', true);
-    const onBack = () => setHeld('away', false);
+    // Focus moving into a frame of this page (the Creator Hub's editor) blurs the window too, though
+    // the window is still the active one. While focus is in a frame the window gets no event when
+    // another app takes over, so the page asks whether it still has focus every second.
+    let check: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const inOwnFrame = () => document.activeElement instanceof HTMLIFrameElement;
+    const watchFrame = () => {
+      setHeld('away', !document.hasFocus());
+      if (!inOwnFrame()) clearInterval(poll);
+    };
+    const startWatchingFrame = () => {
+      clearInterval(poll);
+      poll = setInterval(watchFrame, 1000);
+    };
+    const onAway = () => {
+      clearTimeout(check);
+      // The page knows where focus went only after the blur.
+      check = setTimeout(() => {
+        if (!inOwnFrame()) return setHeld('away', true);
+        startWatchingFrame();
+      }, 0);
+    };
+    const onBack = () => {
+      clearTimeout(check);
+      clearInterval(poll);
+      setHeld('away', false);
+    };
     if (holdOnWindowBlur) {
       window.addEventListener('blur', onAway);
       window.addEventListener('focus', onBack);
+      // A toast that opens while focus is already in a frame, or while another app is active, sees
+      // no blur until the window has been active again.
+      if (inOwnFrame()) startWatchingFrame();
+      else if (!document.hasFocus()) setHeld('away', true);
     }
     return () => {
       clearTimeout(timer.current);
       timer.current = undefined;
+      clearTimeout(check);
+      clearInterval(poll);
       clock.current.away = false;
       window.removeEventListener('blur', onAway);
       window.removeEventListener('focus', onBack);
@@ -145,7 +174,6 @@ export function Toast({
       {severity ? (
         <Alert
           severity={severity}
-          variant={variant}
           title={title}
           icon={icon}
           action={action}

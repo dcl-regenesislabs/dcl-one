@@ -136,7 +136,22 @@ message ClientMessage {
     ApplicationJoin application_join = 12;
     ApplicationLeave application_leave = 13;
     ApplicationSend application_send = 14;
+    SceneContentRegistration scene_content = 15;
   }
+}
+
+// Names a file of a scene, a clip or a sound, that the sender's inputs refer to by `index`
+// (SceneAnimation). Sent reliably, once for each file on a connection.
+//
+// An index is used once: each registration takes the next one, from 1. The server holds the latest
+// 256 of a connection, so registering index N retires index N - 256; a sender that needs a retired
+// file registers it again under a new index. The server holds them until the connection ends,
+// whatever becomes of the sender's avatar. The server accepts 20 registrations a second from a
+// connection, 64 at once, and drops one over that.
+message SceneContentRegistration {
+  uint32 index = 1;
+  string scene_hash = 2;
+  string content_hash = 3;
 }
 
 message ApplicationJoin {

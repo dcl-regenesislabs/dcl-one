@@ -35,6 +35,7 @@ function WeeklyRituals({ title, cards, labels, onCardClick }: WeeklyRitualsProps
           {title}
         </h2>
         <Carousel
+          className={styles.carousel}
           items={cards}
           autoplayDelay={AUTOPLAY_MS}
           getKey={(card) => card.id}

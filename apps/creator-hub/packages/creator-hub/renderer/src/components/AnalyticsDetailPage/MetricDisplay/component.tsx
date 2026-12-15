@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import IconButton from '/@/atoms/IconButton';
 import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { InfoOutlinedIcon } from '/@/atoms/icons-material';
 
@@ -35,14 +36,13 @@ export function MetricDisplay({ label, tooltip, value, unit, color }: Metric) {
           {label}
         </Text>
         <Tooltip
+          {...LIGHT_REGULAR_TOOLTIP}
           label={tooltip}
           side="top"
-          arrow
           portal
           keepInViewport
           snap
           maxWidth={300}
-          tipClassName="MetricTooltip"
         >
           <IconButton
             className="MetricInfo"

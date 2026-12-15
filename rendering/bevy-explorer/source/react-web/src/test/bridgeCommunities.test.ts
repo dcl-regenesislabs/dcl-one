@@ -280,6 +280,32 @@ describe('bridge community card places', () => {
     expect(logged()).toEqual(['[communities] places details failed'])
   })
 
+  // A places read that failed is named, so the card offers to read again instead of showing none.
+  describe('places that could not be read', () => {
+    it('says nothing failed when they were read, none too', async () => {
+      serve({ [`GET ${cardPlaces}`]: { results: [] } })
+      const h = fakeCtx()
+      await h.req({ kind: 'getCommunityDetail', id: 'c1' })
+      expect(detail(h.sent)).toEqual({ kind: 'communityDetail', id: 'c1', places: [] })
+    })
+
+    it('answers failed when the places cannot be read', async () => {
+      serve({ [`GET ${cardPlaces}`]: new Error('HTTP 500') })
+      const h = fakeCtx()
+      await h.req({ kind: 'getCommunityDetail', id: 'c1' })
+      expect(detail(h.sent)).toEqual({ kind: 'communityDetail', id: 'c1', places: [], failed: true })
+      expect(logged()).toEqual(['[communities] places failed'])
+    })
+
+    it('answers failed when the read fails as a whole', async () => {
+      serviceBase.mockRejectedValueOnce(new Error('no realm'))
+      const h = fakeCtx()
+      await h.req({ kind: 'getCommunityDetail', id: 'c1' })
+      expect(detail(h.sent)).toEqual({ kind: 'communityDetail', id: 'c1', places: [], failed: true })
+      expect(logged()).toEqual(['[communities] places failed'])
+    })
+  })
+
   it('deletes a place, then sends the card its places again', async () => {
     serve({ ['DELETE https://socialApi.example/v1/communities/c1/places/land-1']: undefined, [`GET ${cardPlaces}`]: { results: [] } })
     const h = fakeCtx()
@@ -287,6 +313,24 @@ describe('bridge community card places', () => {
     expect(signed).toHaveBeenCalledWith('https://socialApi.example/v1/communities/c1/places/land-1', 'DELETE')
     expect(detail(h.sent)?.id).toBe('c1')
     expect(h.sent.some((s) => s.kind === 'communityActionFailed')).toBe(false)
+  })
+
+  it('names a failed read after a delete, so the card offers to read again', async () => {
+    serve({ ['DELETE https://socialApi.example/v1/communities/c1/places/land-1']: undefined, [`GET ${cardPlaces}`]: new Error('HTTP 500') })
+    const h = fakeCtx()
+    await h.req({ kind: 'removeCommunityPlace', id: 'c1', placeId: 'land-1' })
+    expect(detail(h.sent)).toEqual({ kind: 'communityDetail', id: 'c1', places: [], failed: true })
+    expect(h.sent.some((s) => s.kind === 'communityActionFailed')).toBe(false)
+    expect(logged()).toEqual(['[communities] detail after remove place failed'])
+  })
+
+  it('names a failed read after an update that set the places', async () => {
+    serve({ [`GET ${cardPlaces}`]: new Error('HTTP 500') })
+    const h = fakeCtx()
+    await h.req({ kind: 'updateCommunity', id: 'c1', placeIds: ['land-1'] })
+    expect(h.sent).toContainEqual({ kind: 'communitySaveResult', mode: 'update', id: 'c1' })
+    expect(detail(h.sent)).toEqual({ kind: 'communityDetail', id: 'c1', places: [], failed: true })
+    expect(logged()).toContain('[communities] detail after update failed')
   })
 
   it('says on the card when the delete fails', async () => {
@@ -1035,5 +1079,58 @@ describe('bridge community notifications', () => {
       { kind: 'communityNotifications', id: 'c1', subscribed: false }
     ])
     expect(logged()).toEqual(['[communities] unsubscribeNotifications failed', '[communities] subscribeNotifications failed'])
+  })
+})
+
+describe('bridge community events', () => {
+  const read = (offset: number): string => `GET https://events.example/api/events?community_id=c1&limit=20&offset=${offset}&with_connected_users=true`
+  const events = (sent: SceneToPage[]) => sent.filter((m): m is Extract<SceneToPage, { kind: 'communityEvents' }> => m.kind === 'communityEvents').at(-1)
+
+  it('reads a page signed, with who is there, and sends each event whole with the count', async () => {
+    serve({
+      [read(0)]: {
+        events: [{ id: 'e1', name: 'Open Mic', live: true, attending: true, total_attendees: 4, x: 5, y: 6, connected_addresses: ['0xa'], community_id: 'c1', place_id: 'p1', next_start_at: '2026-01-01T10:00:00.000Z' }, { id: 'e2' }],
+        total: 23
+      }
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityEvents', id: 'c1', page: 1 })
+    expect(events(h.sent)).toMatchObject({ id: 'c1', page: 1, total: 23 })
+    expect(events(h.sent)?.failed).toBeUndefined()
+    expect(events(h.sent)?.events[0]).toMatchObject({ id: 'e1', name: 'Open Mic', live: true, attending: true, total_attendees: 4, x: 5, y: 6, connected_addresses: ['0xa'], community_id: 'c1', place_id: 'p1', next_start_at: '2026-01-01T10:00:00.000Z' })
+    expect(events(h.sent)?.events[1]).toMatchObject({ id: 'e2', name: '', live: false, attending: false, connected_addresses: [], recurrent_dates: [] })
+  })
+
+  it('reads a later page from its offset', async () => {
+    serve({ [read(20)]: { events: [{ id: 'e21' }], total: 21 } })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityEvents', id: 'c1', page: 2 })
+    expect(events(h.sent)).toMatchObject({ page: 2, total: 21, events: [{ id: 'e21' }] })
+  })
+
+  it('keeps the community id to one query value', async () => {
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityEvents', id: 'a&b/c', page: 1 })
+    expect(signed).toHaveBeenCalledWith('https://events.example/api/events?community_id=a%26b%2Fc&limit=20&offset=0&with_connected_users=true')
+    // the stub answers nothing, which is a failed read
+    expect(logged()).toEqual(['[communities] events failed'])
+  })
+
+  it('answers a failed read, or one with no list, as failed', async () => {
+    serve({ [read(0)]: new Error('HTTP 502') })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityEvents', id: 'c1', page: 1 })
+    expect(events(h.sent)).toEqual({ kind: 'communityEvents', id: 'c1', page: 1, events: [], total: 0, failed: true })
+    serve({ [read(0)]: [] })
+    await h.req({ kind: 'getCommunityEvents', id: 'c1', page: 1 })
+    expect(h.sent.filter((m) => m.kind === 'communityEvents')).toHaveLength(2)
+    expect(events(h.sent)?.failed).toBe(true)
+    expect(logged()).toEqual(['[communities] events failed', '[communities] events failed'])
+  })
+
+  it('reads no events with the rest of the card', async () => {
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityDetail', id: 'c1' })
+    expect(signed.mock.calls.some(([url]) => String(url).includes('events.example'))).toBe(false)
   })
 })

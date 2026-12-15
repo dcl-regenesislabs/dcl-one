@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { cx } from '/@/lib/cx';
+import Alert from '/@/atoms/Alert';
 import Checkbox from '/@/atoms/Checkbox';
 import Text from '/@/atoms/Text';
 
@@ -318,15 +319,15 @@ export function Deploy(props: Props) {
             className="publish-warning"
             data-testid="publish-modal-deploy-warning"
           >
-            <div className="content">
-              <div className="Warning" />
-              <div className="message">
-                {t('modal.publish_project.deploy.warning.message_replacing_world_content', {
-                  ul: (child: string) => <ul>{child}</ul>,
-                  li: (child: string) => <li>{child}</li>,
-                })}
-              </div>
-            </div>
+            <Alert
+              severity="warning"
+              className="content"
+            >
+              {t('modal.publish_project.deploy.warning.message_replacing_world_content', {
+                ul: (child: string) => <ul>{child}</ul>,
+                li: (child: string) => <li>{child}</li>,
+              })}
+            </Alert>
             <div className="actions">
               <Checkbox
                 className="dont-show-again"

@@ -1,0 +1,133 @@
+{
+  "query": "mode=builder&bodyShape=urn:decentraland:off-chain:base-avatars:BaseMale&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.find((m) => m.type === 'load' || m.type === 'error'); if (got || Date.now() - start > 60000) done(got ? got.type : 'timeout'); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => (window.__start = c, c.itemView))"
+    },
+    {
+      "drag": {
+        "from": [
+          0.5,
+          0.3
+        ],
+        "by": [
+          0,
+          192
+        ]
+      }
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +(c.pitch - window.__start.pitch).toFixed(3))"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +(c.pitch - window.__start.pitch).toFixed(3))"
+    },
+    {
+      "drag": {
+        "from": [
+          0.5,
+          0.8
+        ],
+        "by": [
+          0,
+          -384
+        ]
+      }
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +(c.pitch - window.__start.pitch).toFixed(3))"
+    },
+    {
+      "drag": {
+        "from": [
+          0.3,
+          0.5
+        ],
+        "by": [
+          96,
+          0
+        ]
+      }
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +(c.alpha - window.__start.alpha).toFixed(2))"
+    },
+    {
+      "update": {
+        "lockBeta": true
+      }
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => (window.__locked = c, true))"
+    },
+    {
+      "drag": {
+        "from": [
+          0.5,
+          0.3
+        ],
+        "by": [
+          0,
+          192
+        ]
+      }
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "probe": "window.__preview.camera().then((c) => +(c.pitch - window.__locked.pitch).toFixed(3))"
+    }
+  ],
+  "expect": [
+    {
+      "step": 0,
+      "equals": "load"
+    },
+    {
+      "step": 2,
+      "equals": false
+    },
+    {
+      "step": 5,
+      "equals": 0.698
+    },
+    {
+      "step": 7,
+      "equals": 0.698
+    },
+    {
+      "step": 10,
+      "equals": -0.175
+    },
+    {
+      "step": 13,
+      "equals": -0.39
+    },
+    {
+      "step": 19,
+      "equals": 0
+    }
+  ]
+}

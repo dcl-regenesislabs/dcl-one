@@ -102,3 +102,15 @@ export function mockEventPlaces(ids: string[]): EventPlace[] {
   }
   return ids.flatMap((id) => (known[id] != null ? [known[id]] : []))
 }
+
+export const MOCK_COMMUNITY_EVENTS_PAGE = 20
+
+/** A page of the events a mock community holds: the week's events that name it, then its own later
+ *  ones. `c1` has more than a page of them and `c8` (the mock user's own) none, for the list's paging and its empty state. */
+export function mockCommunityEvents(id: string, page: number, now: number = Date.now()): { events: EventData[]; total: number } {
+  const own = id === 'c8' ? 0 : id === 'c1' ? 23 : 4
+  const later = Array.from({ length: own }, (_, i) => event(`${id}-ev${i + 1}`, now + (i + 1) * 7 * HOUR, { community_id: id }))
+  const list = [...all(now).filter((e) => e.community_id === id), ...later.map((e) => (reminders.has(e.id) ? { ...e, attending: reminders.get(e.id) === true } : e))]
+  const from = (Math.max(1, page) - 1) * MOCK_COMMUNITY_EVENTS_PAGE
+  return { events: list.slice(from, from + MOCK_COMMUNITY_EVENTS_PAGE), total: list.length }
+}

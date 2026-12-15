@@ -695,13 +695,6 @@ describe('when choosing the transactions relay', () => {
   describe('and the page is served by this deployment, as on localhost or its own domain', () => {
     it("should be the transactions relay of the node behind the page's origin", () => {
       expect(relayUrl()).toBe(`${window.location.origin}/transactions-api/v1`)
-      expect(relayUrl('dcl.example')).toBe(`${window.location.origin}/transactions-api/v1`)
-    })
-  })
-
-  describe('and the page is on a Decentraland host', () => {
-    it("should be that environment's transactions relay", () => {
-      expect(relayUrl('decentraland.zone')).toBe('https://transactions-api.decentraland.zone/v1')
     })
   })
 })

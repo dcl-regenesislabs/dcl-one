@@ -55,11 +55,6 @@ describe("when the root loader reads the node's network", () => {
     return loader({ request: new Request(url), params: {}, context } as never);
   };
 
-  it("should neither ask the node nor hand a network to a page on a Decentraland host", async () => {
-    expect((await loadFrom("https://decentraland.org/create")).nodeNetworkId).toBeUndefined();
-    expect(nodeAbout).not.toHaveBeenCalled();
-  });
-
   it.each(["http://localhost:5212/create", "http://127.0.0.1:5212/create"])(
     "should hand a page on %s the node's lambdas address, its token metadata base, and no network",
     async (url) => {
@@ -79,6 +74,7 @@ describe("when the root loader reads the node's network", () => {
     "https://dcl.live/",
     "https://create.dcl.dev/",
     "https://creators.example.test/create",
+    "https://decentraland.org/create",
   ])("should hand the page the network id of the node's about answer on %s", async (url) => {
     expect((await loadFrom(url)).nodeNetworkId).toBe(11155111);
   });

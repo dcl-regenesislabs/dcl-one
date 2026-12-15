@@ -3,7 +3,7 @@
 
 import { openCommunityModal } from '../communities/CommunityModal'
 import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
-import { COMMUNITY_REQUEST_NOTIFICATIONS } from '@explorer-core/features/communities/notifications'
+import { COMMUNITY_CARD_NOTIFICATIONS } from '@explorer-core/features/communities/notifications'
 import type { AppNotification } from '@explorer-core/engine/protocol'
 import type { ChatState, EngineSession, FriendsState, VoiceChatSession } from '../session/useEngineSession'
 import { helpUrl } from '../session/PlatformBanDialog'
@@ -239,9 +239,10 @@ export function streamTarget(n: AppNotification, voiceChat?: VoiceChatSession, c
   }
 }
 
-/** A community invite or join request notification opens that community's card. */
+/** A community's invite, join request, new announcement, ownership handed over or new event opens
+ *  that community's card. */
 export function communityTarget(n: AppNotification): (() => void) | undefined {
-  if (!COMMUNITY_REQUEST_NOTIFICATIONS.has(n.type)) return undefined
+  if (!COMMUNITY_CARD_NOTIFICATIONS.has(n.type)) return undefined
   const communityId = str(n.metadata, 'communityId')
   if (communityId == null) return undefined
   return () => {

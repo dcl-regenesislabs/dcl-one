@@ -1,0 +1,148 @@
+{
+  "query": "mode=builder&bodyShape=urn:decentraland:off-chain:base-avatars:BaseMale&disableAutoRotate=true&disableDefaultEmotes=true&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__peaks = []; const copy = AudioBuffer.prototype.copyToChannel; AudioBuffer.prototype.copyToChannel = function (src, ch, off) { if (ch === 0) { let peak = 0; for (let i = 0; i < src.length; i++) peak = Math.max(peak, Math.abs(src[i])); window.__peaks.push([performance.now(), peak]); } return copy.call(this, src, ch, off); }; window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "files": [
+        "tooling/creators-e2e/fixtures/files/emote-props.glb",
+        "tooling/creators-e2e/fixtures/files/emote-props.mp3"
+      ],
+      "emote": true,
+      "id": "money"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "call": [
+        "emote",
+        "hasSound"
+      ]
+    },
+    {
+      "waitMs": 6000
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "call": [
+        "emote",
+        "play"
+      ]
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "call": [
+        "emote",
+        "disableSound"
+      ]
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "call": [
+        "emote",
+        "enableSound"
+      ]
+    },
+    {
+      "probe": "(() => { window.__mark = performance.now(); return true; })()"
+    },
+    {
+      "waitMs": 400
+    },
+    {
+      "probe": "Math.max(0, ...window.__peaks.filter((p) => p[0] > window.__mark).map((p) => p[1])) > 0.002"
+    },
+    {
+      "call": [
+        "emote",
+        "stop"
+      ]
+    },
+    {
+      "waitMs": 200
+    },
+    {
+      "probe": "(() => { window.__mark = performance.now(); return true; })()"
+    },
+    {
+      "waitMs": 600
+    },
+    {
+      "probe": "Math.max(0, ...window.__peaks.filter((p) => p[0] > window.__mark).map((p) => p[1])) === 0"
+    },
+    {
+      "waitMs": 6000
+    },
+    {
+      "call": [
+        "emote",
+        "play"
+      ]
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "probe": "(() => { window.__mark = performance.now(); return true; })()"
+    },
+    {
+      "waitMs": 300
+    },
+    {
+      "probe": "Math.max(0, ...window.__peaks.filter((p) => p[0] > window.__mark).map((p) => p[1])) > 0.002"
+    },
+    {
+      "call": [
+        "emote",
+        "stop"
+      ]
+    },
+    {
+      "waitMs": 200
+    },
+    {
+      "probe": "(() => { window.__mark = performance.now(); return true; })()"
+    },
+    {
+      "waitMs": 600
+    },
+    {
+      "probe": "Math.max(0, ...window.__peaks.filter((p) => p[0] > window.__mark).map((p) => p[1])) === 0"
+    }
+  ],
+  "expect": [
+    {
+      "step": 2,
+      "equals": true
+    },
+    {
+      "step": 3,
+      "equals": true
+    },
+    {
+      "step": 13,
+      "equals": true
+    },
+    {
+      "step": 18,
+      "equals": true
+    },
+    {
+      "step": 24,
+      "equals": true
+    },
+    {
+      "step": 29,
+      "equals": true
+    }
+  ]
+}

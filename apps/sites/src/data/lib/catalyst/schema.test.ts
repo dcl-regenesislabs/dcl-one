@@ -7,6 +7,13 @@ vi.mock("@/core/lib/telemetry/track", () => ({ track: vi.fn() }));
 const legacy = { ...fixtures.places.data[0], deployment_id: null };
 
 describe("place API compatibility", () => {
+  it("retains a reported event with no visitors and leaves missing event data unknown", () => {
+    expect(parsePlace({ ...legacy, user_count: 0, live: true, live_event_name: "Encore" })).toMatchObject({
+      user_count: 0, live: true, live_event_name: "Encore",
+    });
+    expect(parsePlace({ ...legacy, user_count: 7, live: undefined })?.live).toBeUndefined();
+  });
+
   it("keeps records from peers that omit the additive ranking field but still rejects malformed ranking flags and other invalid fields", () => {
     const { exclude_from_ranking: _, ...row } = { ...legacy, exclude_from_ranking: false };
     expect(parsePlace(row)?.id).toBe(legacy.id);

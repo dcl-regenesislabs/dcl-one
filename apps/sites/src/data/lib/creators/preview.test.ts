@@ -1,27 +1,20 @@
 // @vitest-environment jsdom
 import './test/setup'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BodyShape, PreviewEmote, type EmoteWithBlobs, type WearableWithBlobs } from '@dcl/schemas'
 import {
   buildPreviewOptions,
   definitionToBase64,
   getPreviewZoom,
   itemToDefinition,
+  isDraftModelFailure,
+  isModelFailure,
   retryWhilePreviewReloads,
+  toEmoteWithBlobs,
   type UnsavedFiles
 } from './preview'
 import { ItemType, type Item } from './items'
 import type { AvatarAttributes } from './avatar'
-
-const page = vi.hoisted(() => ({ onDecentralandHost: false }))
-vi.mock('./config/env', async importOriginal => ({
-  ...(await importOriginal<typeof import('./config/env')>()),
-  isDecentralandHost: () => page.onDecentralandHost
-}))
-
-afterEach(() => {
-  page.onDecentralandHost = false
-})
 
 const wearable: Item = {
   id: 'w1',
@@ -65,6 +58,15 @@ const avatar: AvatarAttributes = {
   baseWearableUrns: ['urn:hair'],
   hasOutfit: true
 }
+
+describe('toEmoteWithBlobs', () => {
+  it('plays the emote once unless asked to loop it', () => {
+    const contents = { 'dance.glb': new Blob(['glb']) }
+    expect(toEmoteWithBlobs(contents).emoteDataADR74.loop).toBe(false)
+    expect(toEmoteWithBlobs(contents, 'draft', { loop: true }).emoteDataADR74.loop).toBe(true)
+    expect(toEmoteWithBlobs(contents, 'draft', { loop: true }).id).toBe('draft')
+  })
+})
 
 describe('itemToDefinition', () => {
   it('resolves every content path to its storage url and keeps the item id', () => {
@@ -235,6 +237,39 @@ describe('retryWhilePreviewReloads', () => {
   })
 })
 
+describe('isDraftModelFailure', () => {
+  it("is true for the Bevy page's error about the draft's own wearable or emote model", () => {
+    expect(
+      isDraftModelFailure(
+        new Error("the requested item's model could not be loaded: urn:decentraland:off-chain:base-avatars:preview-3f2a-B1"),
+        '3f2a-b1'
+      )
+    ).toBe(true)
+    expect(
+      isDraftModelFailure(
+        new Error("the requested emote's model could not be loaded: urn:decentraland:off-chain:base-emotes:preview-draft_1"),
+        'draft_1'
+      )
+    ).toBe(true)
+  })
+
+  it("is false for another draft's model, a failed profile lookup and errors without a message", () => {
+    const other = new Error("the requested item's model could not be loaded: urn:decentraland:off-chain:base-avatars:preview-draft-1")
+    expect(isDraftModelFailure(other, 'draft-2')).toBe(false)
+    expect(isDraftModelFailure(other, 'draft')).toBe(false)
+    expect(isDraftModelFailure(new Error('profile default17: 503 Service Unavailable'), 'draft-1')).toBe(false)
+    expect(isDraftModelFailure(new Error(), 'draft-1')).toBe(false)
+    expect(isDraftModelFailure(undefined, 'draft-1')).toBe(false)
+  })
+
+  it("tells any item's failed model from other errors", () => {
+    expect(
+      isModelFailure(new Error("the requested item's model could not be loaded: urn:decentraland:off-chain:base-avatars:preview-x"))
+    ).toBe(true)
+    expect(isModelFailure(new Error('profile default17: 503 Service Unavailable'))).toBe(false)
+  })
+})
+
 describe('buildPreviewOptions with a draft the node keeps private', () => {
   const draft: Item = { ...wearable, id: 'd1', isPublished: false, isApproved: false }
   const blobs = { 'male/hat.glb': new Blob(['hat']) }
@@ -289,13 +324,6 @@ describe('buildPreviewOptions with a draft the node keeps private', () => {
 
   it('keeps a published item on its storage URL', () => {
     const options = buildPreviewOptions({ kind: 'items', items: [wearable] }, avatar, PreviewEmote.IDLE)
-    expect(atob(options.base64s![0])).toContain(storageUrl)
-  })
-
-  it('keeps the draft on its storage URL on a Decentraland host, whose builder-server serves every file', () => {
-    page.onDecentralandHost = true
-    const options = buildPreviewOptions({ kind: 'items', items: [draft] }, avatar, PreviewEmote.IDLE)
-    expect(options.base64s).toHaveLength(1)
     expect(atob(options.base64s![0])).toContain(storageUrl)
   })
 })

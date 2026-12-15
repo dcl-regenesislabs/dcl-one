@@ -1558,7 +1558,8 @@ impl VariantAsset for Gltf {
 
 /// Reloads from its original each texture or `glb` model whose variant failed to load. A GLB
 /// that never loaded reloads whole; a scene's container retries it (`retry_repaired_gltfs`),
-/// and an avatar waits for it (`bevy_variant_model_reload_pending`).
+/// an avatar waits for it (`bevy_variant_model_reload_pending`), and a glTF mesh collider that
+/// failed on it is built again once it is added (`ColliderBuildFailed`).
 fn fall_back_from_failed_variants<A: VariantAsset>(
     mut failed: EventReader<AssetLoadFailedEvent<A>>,
     ipfs: Res<IpfsResource>,

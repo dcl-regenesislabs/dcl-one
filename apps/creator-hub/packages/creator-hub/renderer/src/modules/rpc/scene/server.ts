@@ -172,6 +172,7 @@ export class SceneRpcServer extends RPC<Method, Params, Result> {
           createGenericNotification(notification.severity, notification.message, {
             duration: notification.duration,
             description: notification.description,
+            scene: project.path,
           }),
         ),
       );

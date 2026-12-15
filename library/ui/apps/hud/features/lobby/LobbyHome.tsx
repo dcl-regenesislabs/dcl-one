@@ -65,6 +65,7 @@ import { offlineTitle, refreshWhere, useFriendLocations, useLanding, usePlaces }
 import { STAGE_BACKDROPS } from './stageBackdrops'
 import styles from './LobbyHome.module.css'
 import type { EngineViewportRegion } from '@explorer-core/engine/protocol'
+import { pressedWith } from '../../lib/pressedWith'
 
 const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
@@ -646,7 +647,7 @@ export function LobbyHome({
           <span className={styles.pillLabel}>Shop</span>
         </BarButton>
         {credits != null && (
-          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(e.detail === 0 ? 'keyboard' : 'pointer')}>
+          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(pressedWith(e))}>
             <img src={creditsIcon} alt="" width={32} height={32} draggable={false} />
             <span className={styles.pillLabel}>{wholeCredits(credits)}</span>
           </BarButton>

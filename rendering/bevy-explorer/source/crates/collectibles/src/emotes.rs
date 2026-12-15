@@ -56,6 +56,63 @@ impl EmoteUrn {
             .filter(|(base, _)| *base == "urn:decentraland:off-chain:scene-emote")
             .map(|(_, emote)| emote)
     }
+
+    /// The scene hash and the file hash a scene emote's urn names: `{scene}-{file}-{loop}`, with
+    /// `-` as the separator. A `b64-<payload>` hash holds one `-` of its own.
+    pub fn scene_emote_hashes(&self) -> Option<(&str, &str)> {
+        /// The next hash and what follows its `-`, `None` when no `-` follows it.
+        fn take_hash(rest: Option<&str>) -> Option<(&str, Option<&str>)> {
+            let rest = rest?;
+            let mut end = rest.find('-').unwrap_or(rest.len());
+            if &rest[..end] == "b64" {
+                let payload = rest.get(end + 1..)?;
+                end += 1 + payload.find('-').unwrap_or(payload.len());
+            }
+            Some((&rest[..end], rest.get(end + 1..)))
+        }
+        let (scene, rest) = take_hash(self.scene_emote())?;
+        let (file, _) = take_hash(rest)?;
+        Some((scene, file))
+    }
+}
+
+#[cfg(test)]
+mod scene_emote_tests {
+    use super::*;
+
+    /// a scene emote's hashes are split at `-`, a `b64-` hash keeping its own
+    #[test]
+    fn a_scene_emotes_hashes_keep_a_b64_hash_whole() {
+        let hashes = |urn: &str| {
+            EmoteUrn::new(urn)
+                .unwrap()
+                .scene_emote_hashes()
+                .map(|(scene, file)| (scene.to_owned(), file.to_owned()))
+        };
+        let owned = |scene: &str, file: &str| Some((scene.to_owned(), file.to_owned()));
+        assert_eq!(
+            hashes("urn:decentraland:off-chain:scene-emote:bafyscene-bafyfile-false"),
+            owned("bafyscene", "bafyfile")
+        );
+        assert_eq!(
+            hashes("urn:decentraland:off-chain:scene-emote:b64-L2hvbWU=-b64-d2F2ZQ==-true"),
+            owned("b64-L2hvbWU=", "b64-d2F2ZQ==")
+        );
+        assert_eq!(
+            hashes("urn:decentraland:off-chain:scene-emote:b64-L2hvbWU=-bafyfile-false"),
+            owned("b64-L2hvbWU=", "bafyfile")
+        );
+        assert_eq!(
+            hashes("urn:decentraland:off-chain:scene-emote:bafyscene"),
+            None
+        );
+        assert_eq!(
+            hashes("urn:decentraland:off-chain:scene-emote:b64-L2hvbWU="),
+            None
+        );
+        assert_eq!(hashes("urn:decentraland:off-chain:scene-emote:b64"), None);
+        assert_eq!(hashes("urn:decentraland:off-chain:base-emotes:wave"), None);
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]

@@ -68,6 +68,15 @@ describe('popup stack', () => {
     expect(await choice).toBeNull()
   })
 
+  it("draws a secondary action as the Explorer modal's secondary-dark button", () => {
+    render(<PopupHost />)
+    act(() => {
+      void showDialog({ title: 'Leave?', actions: [{ id: 'stay', label: 'Stay', variant: 'secondary' }, { id: 'go', label: 'Leave' }] })
+    })
+    expect(screen.getByRole('button', { name: 'Stay' }).getAttribute('data-variant')).toBe('dark')
+    expect(screen.getByRole('button', { name: 'Leave' }).getAttribute('data-variant')).toBe('primary')
+  })
+
   it('backdropClickCloses can be a predicate, re-read on every click (the passport vetoes while editing)', () => {
     render(<PopupHost />)
     let dirty = true

@@ -11,10 +11,9 @@ import { createPortal } from "react-dom";
 import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 
 import type { CartLineDisplay } from "@shop/model/purchase";
-import { DialogAsset, DialogAssetList, DialogHead, DialogShell, ErrorBody, NoFundsBody, ProcessingBody, useDialog } from "./CheckoutDialog";
+import { DialogAsset, DialogAssetList, DialogShell, ErrorBody, NoFundsBody, ProcessingBody, useLeaveHold } from "./CheckoutDialog";
 
 const TEXT = {
-  label: "Check out your cart",
   titleBuy: "Buy Items",
   titleNoFunds: "Buy Credits and Items",
   titleError: "Oops! Something went wrong",
@@ -51,14 +50,13 @@ export default function CartCheckoutModal(props: {
   const close = () => {
     if (!busy) props.onClose();
   };
-  const dialog = useDialog(busy, close);
+  useLeaveHold(busy);
   const packs = useReviewAttempts();
   if (typeof document === "undefined") return null;
   const title = phase.kind === "error" ? TEXT.titleError : phase.kind === "nofunds" ? TEXT.titleNoFunds : TEXT.titleBuy;
   const units = props.lines.reduce((n, l) => n + l.quantity, 0);
   return createPortal(
-    <DialogShell dialog={dialog} label={TEXT.label} testId="cart-checkout" busy={busy} onClose={close} tall={busy} phase={phase.kind}>
-      <DialogHead title={title} balance={{ credits: props.balance }} busy={busy} onClose={close} testId="cart-checkout" />
+    <DialogShell title={title} balance={{ credits: props.balance }} testId="cart-checkout" busy={busy} onClose={close} tall={busy} wide={phase.kind === "nofunds"} phase={phase.kind}>
       {phase.kind === "nofunds" ? (
         <NoFundsBody
           testId="cart-checkout"

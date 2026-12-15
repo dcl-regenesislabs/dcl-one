@@ -12,6 +12,7 @@
 - Tracked documentation must stand alone without local plans or private ledger exports.
 - For tracked documentation, ADRs, agent instructions, comments and PR prose, apply the [public-prose rule](rendering/bevy-explorer/docs/guidelines/contributing.md#public-prose), including its pre-publication search.
 - Make focused edits; preserve other agents' work.
+- When a change alters what a page, component or scene looks like, capture it yourself before you ask a question or finish: one pair of your branch and `main` at the same size for each view, look or window shape it changes, checked to show your change, attached to the question or the PR description. A preview link counts only when it serves your branch. If you cannot render it, say so and what you need; never promise captures later or leave them to someone else, and never ask someone to choose between visual options they cannot see.
 - Top-level tool versions (toolchains and system tools) are pinned in `tooling/versions.toml`, per the [Windows tool versions ADR](docs/adr/2026-12-01-windows-tool-versions.md); library dependencies stay in each workspace's own manifest and lockfile. Consumers still repeat some of these versions; a version change updates those copies in the same change.
 - When a build, test or tool fails because a tool is missing or at the wrong version: on Windows, run `make windoctor`, show the user the install commands it prints, and after the user approves them run `make windoctor-install DEPS=<tool> YES=1`; `YES=1` also runs the commands the wrapper prints for the Visual Studio C++ Build Tools, rustup and rust-script when one is missing; on Linux and macOS, use the Nix development shell (`nix develop`, [development](docs/development.md)).
 - Before merging a PR or enabling auto-merge, follow [PR merge verification](docs/pr-merge-verification.md).
@@ -19,6 +20,10 @@
 For formal verification of LiveKit or networking decisions, or maintenance of
 their proof evidence, use
 [verify-dcl-networking](.claude/skills/verify-dcl-networking/SKILL.md).
+
+Before writing a new Explorer engine feature or mechanism, use
+[engine-design-note](.claude/skills/engine-design-note/SKILL.md); before requesting the engine
+code owner's review, use [engine-pr-ready](.claude/skills/engine-pr-ready/SKILL.md).
 
 For an issue-based review of service availability or recovery across replicas, use
 [service-reliability-reviewer](.claude/skills/service-reliability-reviewer/SKILL.md).
@@ -179,8 +184,9 @@ Code that serves none of these deliverables is removed, not kept for reference:
 - `rendering/bevy-explorer/source` is its own workspace; integration lives in `apps/bevy-explorer`, including the Sites `/play` web host (`src/play`), which Sites compiles.
 - `rendering/avatar-preview` is its own workspace that links named Explorer crates by path and repeats the Explorer's patch table; it builds single-threaded wasm and never copies Explorer code ([ADR](docs/adr/2026-11-05-avatar-preview-renderer.md)).
 - Keep component licenses and pins (`upstream.lock.json`, `abgen-release.lock`, `livekit-release.lock`, `tooling/uuav/ffmpeg-windows.json`).
-- Regenerate `.github/CODEOWNERS` from `ownership.json` with `tooling/owners.py`.
+- Do not edit `.github/CODEOWNERS` (generated from `ownership.json` by `tooling/owners.py`). If new code seems to need an owner, say so in the pull request description and leave the file unchanged.
 - No machine names, private addresses, home paths, personal emails or the operator's domain; deployments supply them via gitignored config.
+- Never set an upstream service URL in an image's environment: a set variable overrides every `NODE_POSTURE` default, so island and journey nodes would call it. When the user asks for a service address to be configurable or settings-only (such as `TRANSLATE_BACKEND_URL`), give it no default in the image, the posture table (`services/catalyst/config/src/posture.rs`, `mirror` included) or the code; leave it empty and document that the operator sets it in the deployment's environment (dcl-one-infra).
 - Never delete the gitignored `credentials` and `data` directories.
 - `/docs` data is `apps/sites/content/docs` (`pnpm gen:docs-content`); media is Git LFS.
 

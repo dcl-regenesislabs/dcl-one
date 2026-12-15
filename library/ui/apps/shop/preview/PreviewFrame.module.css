@@ -22,3 +22,17 @@
     transition: none;
   }
 }
+
+.slot {
+  display: contents;
+}
+
+.parking {
+  position: fixed;
+  inset: 0 auto auto 0;
+  min-width: 64px;
+  min-height: 64px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}

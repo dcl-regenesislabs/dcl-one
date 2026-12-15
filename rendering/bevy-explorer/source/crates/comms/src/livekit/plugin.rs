@@ -12,7 +12,6 @@ use dcl_component::proto_components::kernel::apis::{
 use input_manager::{InputManager, InputPriority};
 use livestream_manager::{livekit_track_url, ActiveTransmitter, LIVEKIT_CURRENT_STREAM};
 use system_bridge::SystemApi;
-use tokio::{sync::mpsc, task::JoinHandle};
 #[cfg(not(target_arch = "wasm32"))]
 use {
     crate::livekit::LivekitAudioManager,
@@ -26,7 +25,6 @@ use {
 #[cfg(feature = "room_debug")]
 use crate::livekit::room_debug::RoomDebugPlugin;
 use crate::{
-    global_crdt::NetworkUpdate,
     livekit::{
         mic::MicPlugin,
         participant::{plugin::LivekitParticipantPlugin, HostingParticipants, LivekitParticipant},
@@ -36,7 +34,7 @@ use crate::{
             plugin::LivekitTrackPlugin, Camera as LivekitSourceCamera, LivekitTrack, Publishing,
             ScreenshareVideo as LivekitSourceScreenshare, Video,
         },
-        ConnectionAvailability, LivekitRuntime, LivekitTransport, StartLivekit,
+        ConnectionAvailability, LivekitTransport, StartLivekit,
     },
     voice_chat::{state::Input as VoiceInput, CallMic, VoiceInputs},
     SceneRoom, Transport, TransportType,
@@ -47,10 +45,6 @@ pub struct LivekitPlugin;
 impl Plugin for LivekitPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<RuntimeAnalytics>();
-        #[cfg(not(target_arch = "wasm32"))]
-        app.init_resource::<PlayerUpdateTasks>();
-        #[cfg(target_arch = "wasm32")]
-        app.init_non_send_resource::<PlayerUpdateTasks>();
         app.init_state::<ConnectionAvailability>();
 
         #[cfg(target_arch = "wasm32")]
@@ -78,14 +72,7 @@ impl Plugin for LivekitPlugin {
         app.add_plugins(LivekitParticipantPlugin);
         app.add_plugins(LivekitTrackPlugin);
 
-        app.add_systems(
-            Update,
-            (
-                reset_identity_policy,
-                start_livekit,
-                verify_player_update_tasks,
-            ),
-        );
+        app.add_systems(Update, (reset_identity_policy, start_livekit));
         // on the web the page plays voice (livekit-client), and the engine worker has no audio
         // output; a headless app plays nothing, so opens no audio device
         #[cfg(not(target_arch = "wasm32"))]
@@ -121,21 +108,6 @@ fn reset_identity_policy(
         *identity = wallet.address();
         availability.set(ConnectionAvailability::Available);
     }
-}
-
-/// Holds [`LivekitRuntime`]s, so on the web it is non-send like them (see `runtime.rs`).
-#[derive(Default, Deref, DerefMut)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(Resource))]
-pub(super) struct PlayerUpdateTasks(Vec<PlayerUpdateTask>);
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) type PlayerUpdateTasksMut<'w> = ResMut<'w, PlayerUpdateTasks>;
-#[cfg(target_arch = "wasm32")]
-pub(super) type PlayerUpdateTasksMut<'w> = NonSendMut<'w, PlayerUpdateTasks>;
-
-pub(super) struct PlayerUpdateTask {
-    pub runtime: LivekitRuntime,
-    pub task: JoinHandle<Result<(), mpsc::error::SendError<NetworkUpdate>>>,
 }
 
 fn start_livekit(
@@ -214,37 +186,6 @@ mod stale_start_tests {
         });
         app.update();
         assert!(app.world().get_entity(owner).is_err());
-    }
-}
-
-fn verify_player_update_tasks(mut player_update_tasks: PlayerUpdateTasksMut) {
-    let mut done = vec![];
-    for (
-        i,
-        PlayerUpdateTask {
-            runtime,
-            ref mut task,
-        },
-    ) in player_update_tasks.iter_mut().enumerate()
-    {
-        if task.is_finished() {
-            done.push(i);
-            let res = runtime.block_on(task);
-            match res {
-                Ok(res) => {
-                    if let Err(err) = res {
-                        debug_panic!("Failed to send PlayerUpdate due to {err}.");
-                    }
-                }
-                Err(err) => {
-                    debug_panic!("Failed to pull PlayerUpdateTask due to '{err}'.");
-                }
-            }
-        }
-    }
-
-    while let Some(i) = done.pop() {
-        player_update_tasks.remove(i);
     }
 }
 

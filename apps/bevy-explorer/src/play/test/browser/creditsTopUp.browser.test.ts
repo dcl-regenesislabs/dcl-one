@@ -37,13 +37,13 @@ type Card = {
 
 async function show(count: number) {
   await evaluate(`window.renderCredits(${count})`);
-  await until(`document.querySelectorAll('[role=dialog] li').length === ${count}`);
+  await until(`document.querySelectorAll('dialog [role=group] li').length === ${count}`);
 }
 
 /** The card, its scroll area and whether the pointer reaches the close-button at its centre. */
 const card = () =>
   evaluate<Card>(`(() => {
-    const dialog = document.querySelector('[role=dialog]');
+    const dialog = document.querySelector('dialog [role=group]');
     const r = dialog.getBoundingClientRect();
     const scroll = dialog.lastElementChild;
     const close = dialog.querySelector('button[aria-label="Close"]');
@@ -82,12 +82,12 @@ describe("the Buy Credits packs in the shell's dialog", () => {
 
     // the wheel over the card scrolls its packs
     await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 960, y: 540, deltaX: 0, deltaY: 4000 });
-    await until(`document.querySelector('[role=dialog]').lastElementChild.scrollTop > 0`);
+    await until(`document.querySelector('dialog [role=group]').lastElementChild.scrollTop > 0`);
     // scrolled to the end, the last pack's price is inside the card and under the pointer, and the close-button stays put
     const last = await evaluate<{ inside: boolean; hit: boolean }>(`(() => {
-      const scroll = document.querySelector('[role=dialog]').lastElementChild;
+      const scroll = document.querySelector('dialog [role=group]').lastElementChild;
       scroll.scrollTop = scroll.scrollHeight;
-      const button = [...document.querySelectorAll('[role=dialog] li button')].at(-1);
+      const button = [...document.querySelectorAll('dialog [role=group] li button')].at(-1);
       const b = button.getBoundingClientRect();
       const s = scroll.getBoundingClientRect();
       const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -97,5 +97,29 @@ describe("the Buy Credits packs in the shell's dialog", () => {
     const scrolled = await card();
     expect(scrolled.closeTop).toBe(opened.closeTop);
     expect(scrolled.closeHit).toBe(true);
+  });
+
+  it("sit in the shared Modal's bare dialog: modal over the page, the 80% black overlay edge to edge and no backdrop of its own", async () => {
+    await show(4);
+    const shell = await evaluate<{ modal: boolean; name: string; backdrop: string; background: string; scrim: string; cover: boolean; focused: string; ring: boolean }>(`(() => {
+      const d = document.querySelector('dialog');
+      const scrim = d.querySelector('[aria-hidden="true"]');
+      const s = scrim.getBoundingClientRect();
+      return {
+        modal: d.matches(':modal'),
+        name: document.getElementById(d.getAttribute('aria-labelledby')).textContent,
+        backdrop: getComputedStyle(d, '::backdrop').backgroundColor,
+        background: getComputedStyle(d).backgroundColor,
+        scrim: getComputedStyle(scrim).backgroundColor,
+        cover: s.left === 0 && s.top === 0 && s.width === innerWidth && s.height === innerHeight,
+        focused: document.activeElement.getAttribute('aria-label') || document.activeElement.textContent,
+        ring: document.activeElement.matches(':focus-visible')
+      };
+    })()`);
+    expect(shell).toMatchObject({ modal: true, name: "Buy Credits", backdrop: "rgba(0, 0, 0, 0)", background: "rgba(0, 0, 0, 0)", cover: true });
+    expect(shell.scrim).toBe("rgba(0, 0, 0, 0.8)");
+    // a pointer opened it in the app's frame (the page opens it quiet): its first focus draws no ring
+    expect(shell.focused).toBe("Close");
+    expect(shell.ring).toBe(false);
   });
 });

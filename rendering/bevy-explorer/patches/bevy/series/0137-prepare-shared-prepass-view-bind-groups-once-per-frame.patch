@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000
+Subject: Prepare shared prepass view bind groups once per frame
+Date: 2026-12-13T21:26:57+00:00
+
+---
+diff --git a/crates/bevy_pbr/src/prepass/mod.rs b/crates/bevy_pbr/src/prepass/mod.rs
+index a4debc2aa8b4d23dff79cdda5a455aefacd75df6..365138467e1d3cbb2dcded51a6a2c6f77470bee7 100644
+--- a/crates/bevy_pbr/src/prepass/mod.rs
++++ b/crates/bevy_pbr/src/prepass/mod.rs
+@@ -123,12 +123,22 @@ where
+             return;
+         };
+ 
++        // All materials use the same view layouts and write the same pair of
++        // bind groups. Only the first material needs to prepare them each frame.
++        if !render_app
++            .world()
++            .contains_resource::<PrepassViewPreparation>()
++        {
++            render_app
++                .insert_resource(PrepassViewPreparation)
++                .init_resource::<PrepassViewBindGroup>()
++                .add_systems(
++                    Render,
++                    prepare_prepass_view_bind_group::<M>.in_set(RenderSet::PrepareBindGroups),
++                );
++        }
++
+         render_app
+-            .add_systems(
+-                Render,
+-                prepare_prepass_view_bind_group::<M>.in_set(RenderSet::PrepareBindGroups),
+-            )
+-            .init_resource::<PrepassViewBindGroup>()
+             .init_resource::<SpecializedMeshPipelines<PrepassPipeline<M>>>()
+             .allow_ambiguous_resource::<SpecializedMeshPipelines<PrepassPipeline<M>>>();
+     }
+@@ -747,6 +757,9 @@ pub fn prepare_previous_view_uniforms(
+     }
+ }
+ 
++#[derive(Resource)]
++struct PrepassViewPreparation;
++
+ #[derive(Default, Resource)]
+ pub struct PrepassViewBindGroup {
+     pub motion_vectors: Option<BindGroup>,

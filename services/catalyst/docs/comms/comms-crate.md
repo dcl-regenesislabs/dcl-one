@@ -28,6 +28,7 @@ separate from the current runtime described here.
 | `pulse` | `catalyst pulse` | avatar sync over ENet UDP (default `:9000`) and WebTransport (`:7743`); islands (`cluster`); the dormant [application relay implementation](../../comms/src/pulse/application_relay/README.md); ban snapshots (`bans`, ETag poll of `GET /bans`); remote flags and per-IP admission (`flags`) |
 | `archipelago` | primary `serve` | `/ws`, authenticated observations, socket registrations and enforcement room assignments |
 | `stats` | every `serve` | complete read-only Pulse statistics snapshots, HTTP projections, `CommsCore` and archive views; uncached enrichment through the existing content pool |
+| `population` | every `serve` | the one in-process view of who is online and where, built from the statistics reader's snapshots: indexes by wallet, realm and parcel, realm classification, Fresh, Stale and Unavailable states |
 | `gatekeeper::admission` | `serve` | scene, server-scene, world (`world_mint`) and island tokens; the Pulse room authority (`relay_authority`) |
 | `gatekeeper::admission::avatar_policy` | `serve` | Live World policy and session-bound password proof for Pulse avatar admission through the moderator-authenticated `/comms-gatekeeper/internal/pulse/avatar-admission/v1` route |
 | `gatekeeper::message_router` | `serve` | the message router's join token, `POST /internal/message-router/token/v1` |
@@ -414,6 +415,34 @@ recoveries) and `pulse_statistics_forced_recoveries_total{reason}` (`backlog` wh
 changes passed 4,096 or 8 MiB, `transfer` when an interrupted, oversized or link-down
 transfer forced a snapshot). The size histograms span 256 B to the 64 MiB transfer cap, so
 `rate(..._sum)` gives bytes per second.
+
+Every `serve` holds one population view (`comms::population`), fed by the statistics reader's
+single subscription to this stream; `archipelago.statistics.population()` reaches it. It keeps
+the members indexed by wallet, by realm and by `(realm, parcel)`, and each snapshot or members
+change swaps in a new immutable state, so a read never sees a mix. Pulse treats realms as
+opaque strings; the view alone classifies them. Genesis is this node's `REALM_NAME`, matched
+exactly. A World is a realm name ending in `.eth`, or a bare name that is the label of a
+`.dcl.eth` World (`WORLDS_REALM_NAME_STRIP_ENS` advertises Worlds that way), named by its
+lower-cased `world_identity` key. Anything else is "other": it counts in the total and in no
+place. Genesis wins a collision: a World whose stripped name equals `REALM_NAME` is
+indistinguishable from Genesis on the wire, so its members count as Genesis, while its
+`.dcl.eth` spelling stays a World; a bare spelling differing from `REALM_NAME` only by case is
+"other". The view says how current it is: `Fresh` when an update was applied in the last 10 s
+(`FRESH_WITHIN`, two checkpoint intervals) and no gap is open, `Stale` while a gap is open or
+the last update is at most 30 s old (`STALE_WITHIN`), `Unavailable` when it is older or nothing
+arrived yet. A gap that outlives the 30 s window is `Unavailable`. Only `View::read()` gives one consistent state; the per-field getters each read on their own. Age is the local receipt
+time, so clock skew cannot matter; `as_of()` reports Pulse's own `taken_at_ms`. A members
+change copies the indexes (O(members), about once a second: Pulse's member pass interval, under the reader's `transfer` lock but not the `visible` lock); islands and discovery
+changes copy nothing, and neither do peer changes (they only refresh the receipt time). A
+checkpoint where no member changed realm or parcel reuses the realm and parcel indexes and
+rebuilds only the wallet table. Series on the serve process: `comms_population_state{state}` (1 for the
+state the view is in, 0 for the other two), `comms_population_age_seconds` (since the last
+applied update; unset before the first), `comms_population_members{realm_class}` (`genesis`,
+`world`, `other` for a stated realm that is neither, `none` for a member that stated no realm yet), `comms_population_gap_total` (gaps opened, once each) and
+`comms_population_rebuild_seconds` (histogram: a full index rebuild from a complete snapshot; a
+checkpoint that moved no one rebuilds only the wallet table and is not recorded). Gauges refresh
+every second. While the view is `Unavailable` the member gauges read 0, and the state series
+says the answer is unknown.
 
 Stats and connector requests use the shared HTTP metrics on the serve process's private `/metrics` endpoint. Readiness reports the `server` check from the listener lifecycle. Serve samples connector diagnostics every 15 seconds. Pulse registers simulation and cluster metrics in its own process. See the [scrape addresses and recording conventions](../../../../docs/adr/2026-11-24-shared-service-metrics.md).
 

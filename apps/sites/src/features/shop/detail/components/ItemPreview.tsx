@@ -2,7 +2,7 @@
 // decentraland.org's Shop embeds; inside the Explorer it is the Explorer's own preview host, fed the worn outfit.
 
 import { useEffect, useState } from "react";
-import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
+import { ItemPreviewSession, PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
 import { useWearerProfile, type WearerProfile } from "../lib/useWearerProfile";
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
@@ -20,6 +20,8 @@ import { fetchEmoteClipUrl } from "../lib/emoteBase64";
 import { useShopQuery } from "@dcl/one-ui";
 import { REMOTE_FLAG, useRemoteFlagState } from "@dcl/one-ui/apps/shop/remote-flags";
 import { NameArt } from "../../names/NameArt";
+
+export { ItemPreviewSession };
 
 // The Explorer draws the preview itself and announces it before it is ready (bevy-host.ts).
 const insideExplorer = () => typeof window !== "undefined" && (!!window.dclAvatarPreview || !!window.dclAvatarPreviewExpected);

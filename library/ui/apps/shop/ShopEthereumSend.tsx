@@ -35,6 +35,12 @@ export type ShopEthereumCompleteSteps =
   | readonly [ShopEthereumDoneStep<'buy' | 'register'>]
   | readonly [ShopEthereumDoneStep<'approve'>, ShopEthereumDoneStep<'buy' | 'register'>]
 
+/**
+ * Why a purchase was stopped before it was sent, as the check before sending found it: the item was `sold`, its listing
+ * ended (`listing-ended`: cancelled or expired) or the NAME was registered first (`name-taken`).
+ */
+export type ShopEthereumRefusal = 'sold' | 'listing-ended' | 'name-taken'
+
 export type ShopEthereumSendState =
   | { kind: 'sending'; steps: readonly ShopEthereumSentStep[] }
   /**
@@ -49,10 +55,12 @@ export type ShopEthereumSendState =
       ethBalance: bigint
     }
   /**
-   * `reverted`: a step reached Ethereum and was turned down; its fee is spent, the MANA isn't. `rejected`: stopped before
-   * anything was sent. `dropped`: another transaction from the account took its place; nothing was charged for it.
+   * `reverted`: a step reached Ethereum and was turned down; its fee is spent, the MANA isn't. `dropped`: another
+   * transaction from the account took its place; nothing was charged for it.
    */
-  | { kind: 'failed'; reason: 'reverted' | 'rejected' | 'dropped'; steps: readonly ShopEthereumSentStep[] }
+  | { kind: 'failed'; reason: 'reverted' | 'dropped'; steps: readonly ShopEthereumSentStep[] }
+  /** Stopped before it was sent: `cause` says why when the check before sending could tell, and nothing more is guessed. */
+  | { kind: 'failed'; reason: 'rejected'; cause?: ShopEthereumRefusal; steps: readonly ShopEthereumSentStep[] }
   /** Ethereum hasn't confirmed it yet, and it can still go through. */
   | { kind: 'unconfirmed' }
   /** Every step went through: the item, bought at `price` (MANA wei), is the account's now. The steps say what each cost. */
@@ -134,11 +142,21 @@ function Explorer({ txUrl }: { txUrl?: string | null }) {
   )
 }
 
+const REFUSED: Record<ShopEthereumRefusal, string> = {
+  sold: 'Someone else bought it first',
+  'listing-ended': 'The listing is no longer available',
+  'name-taken': 'Someone else registered this NAME first'
+}
+
 /** `charged`: a step before it went through, or reached Ethereum, and cost its fee (the steps list says which). */
-function failedLead(reason: 'reverted' | 'rejected' | 'dropped', charged: boolean): string {
-  if (reason === 'reverted') return "The network turned the purchase down (someone may have bought it first). Your MANA wasn't spent."
-  // "for it": the transaction that was dropped. A step before it may have cost its fee.
-  if (reason === 'dropped') return 'Another transaction from your account took its place. Nothing was charged for it.'
+function failedLead(state: Extract<ShopEthereumSendState, { kind: 'failed' }>, charged: boolean): string {
+  if (state.reason !== 'rejected')
+    return state.reason === 'reverted'
+      ? "The network turned the purchase down (someone may have bought it first). Your MANA wasn't spent."
+      : // "for it": the transaction that was dropped. A step before it may have cost its fee.
+        'Another transaction from your account took its place. Nothing was charged for it.'
+  if (state.cause)
+    return charged ? `${REFUSED[state.cause]}, so the rest of your purchase wasn't sent.` : `${REFUSED[state.cause]}, so nothing was sent. Nothing was charged.`
   return charged ? 'The rest of your purchase was stopped before it was sent.' : 'It was stopped before anything was sent. Nothing was charged.'
 }
 
@@ -256,7 +274,7 @@ function Body({ state, txUrl, onConfirmFee, busy, onBuyEth, onMyItems, usd, onCl
       .join(' ')
     return (
       <>
-        <Status art={<Illustration src={illustrationError} />}>{failedLead(state.reason, charged)}</Status>
+        <Status art={<Illustration src={illustrationError} />}>{failedLead(state, charged)}</Status>
         {state.steps.length > 0 ? <Steps steps={state.steps} /> : null}
         <div className={dialog.action}>
           {note ? <p className={dialog.footnote}>{note}</p> : null}

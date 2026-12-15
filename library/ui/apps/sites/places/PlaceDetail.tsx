@@ -1,22 +1,12 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '../../../components/Button/Button'
-import { CardActionButton } from '../../../components/CardActionButton/CardActionButton'
 import { WebSelect } from '../../../components/InputField/InputFieldWebControls'
 import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'
-import { Modal } from '../../../components/Modal/Modal'
-import { Spinner } from '../../../components/Spinner/Spinner'
-import { textClasses } from '../../../text-styles'
-import {
-  GeneralCopy,
-  GeneralDislike,
-  GeneralDislikeFilled,
-  GeneralFavorites,
-  GeneralFavoritesFilled,
-  GeneralLike,
-  GeneralLikeFilled
-} from '../../../foundations/icons'
 import foundationLogo from './foundation.svg'
+import { usePlaceRating } from './PlaceRating'
+import { JumpInModal, placesNumber } from './JumpInModal'
+import { textClasses } from '../../../text-styles'
 import type { PlaceCardCreator } from './cards/types'
 import styles from './PlaceDetail.module.css'
 
@@ -28,6 +18,12 @@ type PlaceDetailData = {
   coords: string
   world?: boolean
   worldName?: string | null
+  live?: boolean
+  liveName?: string | null
+  visits?: number
+  categories?: readonly string[]
+  updatedAt?: string | null
+  parcels?: number
   /** The share of the ratings that are likes, 0 to 100; null while nobody has rated the place. */
   approval?: number | null
   /** How many accounts saved the place. */
@@ -119,116 +115,6 @@ function Avatar({ creator }: { creator: PlaceDetailCreator }) {
   )
 }
 
-/** The shared Jump in: a link to the scene, or a button while there is no link yet (the host retries travel). */
-function JumpIn({
-  href,
-  onClick,
-  size,
-  className
-}: {
-  href?: string
-  onClick?: () => void
-  size: 'xl' | 'md'
-  className?: string
-}) {
-  return href ? (
-    <JumpInCTA size={size} className={className} href={href} onClick={onClick} />
-  ) : (
-    <JumpInCTA size={size} className={className} onClick={onClick} />
-  )
-}
-
-type RatingProps = Pick<
-  PlaceDetailProps,
-  'place' | 'viewer' | 'viewerLoading' | 'onViewerRetry' | 'account' | 'onLike' | 'onFavorite'
->
-/** What the visitor pressed under one account; a field they did not press follows the account's saved state. */
-type OwnRating = { account: string | null; liked?: boolean | null; favorite?: boolean }
-
-const glyph = { focusable: false, 'aria-hidden': true } as const
-
-/**
- * The like, dislike and favorite buttons with the place's counts. A press shows at once and is then saved by the
- * host; a save that fails (signed out included) puts the button back. Without the host's writes there are no buttons.
- */
-function usePlaceRating({
-  place,
-  viewer = null,
-  viewerLoading,
-  onViewerRetry,
-  account = null,
-  onLike,
-  onFavorite
-}: RatingProps): ReactNode {
-  const [own, setOwn] = useState<OwnRating>({ account })
-  if (!place || !onLike || !onFavorite) return null
-  const mine = own.account === account ? own : { account }
-  const liked = mine.liked !== undefined ? mine.liked : (viewer?.liked ?? null)
-  const favorite = mine.favorite ?? viewer?.favorite ?? false
-  const unknown = Boolean(account) && !viewer
-  const loading = unknown && viewerLoading
-  const id = place.id
-  const like = (value: boolean) => {
-    if (unknown) return onViewerRetry?.()
-    const next = liked === value ? null : value
-    setOwn({ ...mine, liked: next })
-    onLike(id, next).catch(() =>
-      setOwn((now) => (now.account === account ? { ...now, liked: mine.liked } : now))
-    )
-  }
-  const save = () => {
-    if (unknown) return onViewerRetry?.()
-    setOwn({ ...mine, favorite: !favorite })
-    onFavorite(id, !favorite).catch(() =>
-      setOwn((now) => (now.account === account ? { ...now, favorite: mine.favorite } : now))
-    )
-  }
-  const favorites = place.favorites ?? 0
-  return (
-    <div
-      className={styles.rating}
-      role="group"
-      aria-label="Rate and save this place"
-      aria-busy={loading || undefined}
-    >
-      <CardActionButton
-        appearance="toggle"
-        size="lg"
-        aria-label="Like"
-        aria-disabled={unknown || undefined}
-        aria-pressed={unknown ? undefined : liked === true}
-        onClick={() => like(true)}
-        icon={liked === true ? <GeneralLikeFilled {...glyph} /> : <GeneralLike {...glyph} />}
-      />
-      <CardActionButton
-        appearance="toggle"
-        size="lg"
-        aria-label="Dislike"
-        aria-disabled={unknown || undefined}
-        aria-pressed={unknown ? undefined : liked === false}
-        onClick={() => like(false)}
-        icon={liked === false ? <GeneralDislikeFilled {...glyph} /> : <GeneralDislike {...glyph} />}
-      />
-      <CardActionButton
-        appearance="toggle"
-        size="lg"
-        aria-label="Favorite"
-        aria-disabled={unknown || undefined}
-        aria-pressed={unknown ? undefined : favorite}
-        onClick={save}
-        icon={favorite ? <GeneralFavoritesFilled {...glyph} /> : <GeneralFavorites {...glyph} />}
-      />
-      {loading && <Spinner size={16} variant="light" label="Loading saved place actions" />}
-      <p className={styles.ratingCounts}>
-        {place.approval != null && <span>{place.approval}% likes</span>}
-        <span>
-          {favorites.toLocaleString('en-US')} {favorites === 1 ? 'favorite' : 'favorites'}
-        </span>
-      </p>
-    </div>
-  )
-}
-
 // A quote or a backslash is escaped and a line break is removed, so the address cannot end the string and add CSS.
 const coverStyle = (cover?: string | null) =>
   cover
@@ -238,139 +124,7 @@ const coverStyle = (cover?: string | null) =>
     : undefined
 
 const noop = () => {}
-
-// The "copied" note of the share button stays for 2 s, the time to read it, then the button shows its label again.
-const COPIED_MS = 2000
-
-function SceneJumpIn({
-  place,
-  creator,
-  livePlayers,
-  jumpHref,
-  onJumpIn,
-  onClose,
-  rating,
-  detailSlot
-}: {
-  place: PlaceDetailData
-  creator?: PlaceDetailCreator
-  livePlayers: number
-  jumpHref?: string
-  onJumpIn?: () => void
-  onClose?: () => void
-  rating?: ReactNode
-  detailSlot?: ReactNode
-}) {
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current)
-    },
-    []
-  )
-  const copyLink = () => {
-    navigator.clipboard
-      ?.writeText(window.location.href)
-      .then(() => {
-        setCopied(true)
-        if (timer.current) clearTimeout(timer.current)
-        timer.current = setTimeout(() => setCopied(false), COPIED_MS)
-      })
-      .catch(() => undefined)
-  }
-  const location = place.world ? place.worldName || undefined : place.coords || undefined
-  return (
-    <Modal
-      layout="scene"
-      pageContent
-      title={place.title}
-      onClose={onClose ?? noop}
-      image={
-        <div className={styles.heroWrap}>
-          <div className={styles.hero} style={coverStyle(place.image)}>
-            <div className={styles.heroFade} />
-            {livePlayers > 0 && (
-              <div className={styles.heroBadges}>
-                <span className={styles.liveBadge}>
-                  <svg
-                    className={styles.badgeIcon}
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    data-testid="SensorsRoundedIcon"
-                  >
-                    <path d="M8.54 8.54c.35.35.37.88.1 1.29C8.24 10.45 8 11.2 8 12c0 .8.24 1.55.64 2.17.27.41.24.95-.11 1.29-.43.43-1.17.4-1.51-.11C6.38 14.4 6 13.24 6 12c0-1.21.36-2.33.97-3.28.36-.54 1.11-.64 1.57-.18m6.92 6.92c.43.43 1.17.4 1.51-.11C17.62 14.4 18 13.24 18 12c0-1.24-.38-2.4-1.03-3.36-.34-.5-1.08-.54-1.51-.11-.35.35-.37.88-.11 1.29.41.63.65 1.38.65 2.18 0 .8-.24 1.55-.64 2.17-.27.41-.24.95.1 1.29M12 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m6.32 8.32c.42.42 1.12.39 1.5-.08C21.18 16.53 22 14.36 22 12s-.82-4.53-2.18-6.24c-.37-.47-1.07-.5-1.5-.08-.36.36-.4.92-.08 1.32 1.1 1.37 1.76 3.11 1.76 5s-.66 3.63-1.76 5c-.32.39-.28.96.08 1.32M5.68 5.68c-.42-.42-1.12-.39-1.5.08C2.82 7.47 2 9.64 2 12s.82 4.53 2.18 6.24c.37.47 1.07.5 1.5.08.36-.36.4-.92.08-1.32C4.66 15.63 4 13.89 4 12s.66-3.63 1.76-5c.32-.39.28-.96-.08-1.32" />
-                  </svg>
-                  Live
-                </span>
-                <span className={styles.countBadge}>
-                  <span className={styles.countDot} />
-                  <svg
-                    className={styles.badgeIcon}
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    data-testid="PermIdentityRoundedIcon"
-                  >
-                    <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4m0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2m0 7c-2.67 0-8 1.34-8 4v2c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-2c0-2.66-5.33-4-8-4m6 5H6v-.99c.2-.72 3.3-2.01 6-2.01s5.8 1.29 6 2z" />
-                  </svg>
-                  {livePlayers}
-                </span>
-              </div>
-            )}
-          </div>
-          <div className={styles.heroText}>
-            <p className={styles.modalTitle} aria-hidden="true">
-              {place.title}
-            </p>
-            <div className={styles.metaRow}>
-              {creator?.name && (
-                <div className={styles.creatorRow}>
-                  <Avatar creator={creator} />
-                  <p className={styles.modalBy}>
-                    By <span className={styles.modalCreatorName}>{creator.name}</span>
-                  </p>
-                </div>
-              )}
-              {location && (
-                <div className={styles.modalLocation}>
-                  <PinGlyph />
-                  {location}
-                </div>
-              )}
-            </div>
-            <div className={styles.ctaRow}>
-              <JumpIn href={jumpHref} onClick={onJumpIn} size="xl" className={styles.modalJump} />
-              <span className={styles.copyWrap}>
-                <Button
-                  iconOnly
-                  variant="outline"
-                  size="lg"
-                  aria-label="Copy link"
-                  onClick={copyLink}
-                >
-                  <GeneralCopy size={20} aria-hidden="true" />
-                </Button>
-                {/* Outside the Button, so the note keeps its own text style instead of the button's. */}
-                <span role="status" className={copied ? styles.copied : styles.visuallyHidden}>
-                  {copied ? 'Copied!' : ''}
-                </span>
-              </span>
-            </div>
-            {rating}
-          </div>
-        </div>
-      }
-    >
-      {detailSlot && <div className={styles.about}>{detailSlot}</div>}
-      {place.description && (
-        <div className={styles.about}>
-          <p className={styles.infoLabel}>What to expect</p>
-          <p className={styles.infoText}>{place.description}</p>
-        </div>
-      )}
-    </Modal>
-  )
-}
+const detailLabels = { close: 'Close', jumpIn: 'Jump in', copied: 'Copied!' }
 
 const formatTime = (timestamp: number) =>
   new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -431,6 +185,9 @@ function SceneChatPanel({
         <h2 className={styles.chatTitle}>In-World Chat</h2>
       </div>
       <div
+        role={empty ? undefined : 'region'}
+        aria-label={empty ? undefined : 'Chat messages'}
+        tabIndex={empty ? undefined : 0}
         className={
           empty ? styles.chatMessages : `${styles.chatMessages} ${styles.chatMessagesList}`
         }
@@ -491,6 +248,14 @@ function SceneWatcher({
       </div>
       <div className={styles.controls}>
         {rating}
+        <div className={styles.ratingCounts}>
+          {place.approval != null && <span aria-label="Like rate">{place.approval}% likes</span>}
+          {place.favorites != null && (
+            <span>
+              Favorites <span aria-label="Favorites">{placesNumber.format(place.favorites)}</span>
+            </span>
+          )}
+        </div>
         <div className={styles.controlButtons}>
           {launched ? (
             <Button variant="inverse" size="md" onClick={() => setLaunched(false)}>
@@ -506,7 +271,11 @@ function SceneWatcher({
               Explore the scene
             </Button>
           )}
-          <JumpIn href={jumpHref} onClick={onJumpIn} size="md" />
+          {jumpHref ? (
+            <JumpInCTA href={jumpHref} onClick={onJumpIn} size="md" />
+          ) : (
+            <JumpInCTA onClick={onJumpIn} size="md" />
+          )}
         </div>
       </div>
     </div>
@@ -539,6 +308,10 @@ function ScenePicker({ options, value, onChange }: ScenePickerProps) {
   )
 }
 
+export function showsLiveScene(mobile: boolean, livePlayers: number, live?: boolean) {
+  return !mobile && livePlayers > 0 && live === true
+}
+
 function PlaceDetail({
   place,
   creator,
@@ -559,7 +332,6 @@ function PlaceDetail({
   onLike,
   onFavorite
 }: PlaceDetailProps) {
-  // One state for both layouts: a press stays when the page changes between the card and the live view.
   const rating = usePlaceRating({
     place,
     viewer,
@@ -582,24 +354,33 @@ function PlaceDetail({
       </div>
     )
   }
-  if (mobile || livePlayers === 0) {
-    return (
-      <div className={styles.page}>
-        <SceneJumpIn
-          place={place}
-          creator={creator}
-          livePlayers={livePlayers}
-          jumpHref={jumpHref}
-          onJumpIn={onJumpIn}
-          onClose={onClose}
-          rating={rating}
-          detailSlot={detailSlot}
-        />
-      </div>
-    )
-  }
   const location = place.world ? place.worldName || '' : place.coords
   const showPicker = scenePicker !== undefined && scenePicker.options.length > 1
+  if (!showsLiveScene(mobile, livePlayers, place.live))
+    return (
+      <div className={styles.page}>
+        <JumpInModal
+          pageContent
+          labels={detailLabels}
+          place={{
+            ...place,
+            image: place.image ?? null,
+            creator,
+            coords: location,
+            jumpHref,
+            users: livePlayers
+          }}
+          onCreator={creatorAddress && onCreator ? () => onCreator(creatorAddress) : undefined}
+          onClose={onClose ?? noop}
+          onJumpIn={onJumpIn}
+          retryTravel={onJumpIn}
+          rating={rating}
+        >
+          {detailSlot}
+          {showPicker && <ScenePicker {...scenePicker} />}
+        </JumpInModal>
+      </div>
+    )
   return (
     <div className={styles.page}>
       <div className={styles.content}>

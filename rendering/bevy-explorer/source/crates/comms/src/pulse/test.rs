@@ -430,7 +430,14 @@ fn join_emits_alias_and_world_movement() {
     approx(movement.position_x, 161.0);
     approx(movement.position_z, 323.0);
     assert!(movement.is_grounded);
-    assert!(movement.scene_driven_animation.is_none());
+    // stated whole: here, that no clip plays
+    assert_eq!(
+        movement.scene_driven_animation,
+        Some(rfc4::SceneDrivenAnimation {
+            scene_hash: Some(String::new()),
+            ..Default::default()
+        })
+    );
 }
 
 #[test]
@@ -1676,7 +1683,7 @@ fn buffered_delta_is_discarded_when_a_full_state_has_passed_it() {
     decoder.handle(delta(SUBJECT, 7, 8, 1700, 5.0));
     let movement = only_movement(decoder.handle(player_state_full(9, 1800, 6.0)));
     approx(movement.position_x, 166.0);
-    assert!(movement.position_precision.is_none());
+    assert!(movement.position_precision.is_some());
     assert!(decoder.pending_resync.is_empty());
     assert!(decoder.handle(player_state_full(7, 1600, 3.0)).is_empty());
     approx(
@@ -1709,7 +1716,7 @@ fn buffered_delta_preserves_a_teleport_and_its_new_realm() {
     approx(movement.position_x, 165.0);
     let precision = movement
         .position_precision
-        .expect("replayed delta precision");
+        .expect("a Pulse position's precision");
     assert_eq!(precision.x, 16.0 / 255.0 * 0.5);
     assert_eq!(precision.y, 200.0 / 8191.0 * 0.5);
     assert_eq!(precision.z, 16.0 / 255.0 * 0.5);
@@ -1737,7 +1744,7 @@ fn buffered_delta_is_discarded_when_a_teleport_passes_its_destination() {
     );
     let movement = only_movement(events);
     approx(movement.position_x, 164.0);
-    assert!(movement.position_precision.is_none());
+    assert!(movement.position_precision.is_some());
     assert!(decoder.pending_resync.is_empty());
     approx(
         only_movement(decoder.handle(bare_delta(9, 10, 1900))).position_x,
@@ -2098,4 +2105,952 @@ fn an_emote_start_before_the_join_does_not_lower_the_delta_lifetime_floor() {
         only_movement(decoder.handle(delta(SUBJECT, 0, 2, 10100, 11.0))).position_x,
         171.0,
     );
+}
+
+/// The ids the server names the scene's files by.
+const WALK: u32 = 7;
+const RUN: u32 = 8;
+const STEP: u32 = 9;
+
+fn key(id: u32, content: &str) -> pulse::ServerMessage {
+    server_msg(pulse::server_message::Message::SceneContentKey(
+        pulse::SceneContentKey {
+            id,
+            scene_hash: "scene".into(),
+            content_hash: content.into(),
+        },
+    ))
+}
+
+/// The server registers no file with an empty hash or one over 512 bytes, so a key with one is
+/// not held.
+#[test]
+fn a_key_with_a_hash_no_sender_can_register_is_not_held() {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle(key(WALK, &"w".repeat(513)));
+    decoder.handle(key(RUN, ""));
+    assert!(decoder.scene_content.is_empty());
+    decoder.handle(key(WALK, &"w".repeat(512)));
+    assert!(decoder.scene_content.contains_key(&WALK));
+}
+
+/// A decoder holding the subject, told the keys of the scene's files.
+fn decoder_with_keys() -> PulseDecoder {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    for (id, content) in [(WALK, "walk"), (RUN, "run"), (STEP, "step")] {
+        assert!(decoder.handle(key(id, content)).is_empty());
+    }
+    decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0)));
+    decoder
+}
+
+fn walk_clip() -> pulse::SceneAnimation {
+    use pulse::SceneAnimation as A;
+    A {
+        clip: Some(WALK),
+        speed: Some(A::speed_quantized(1.0)),
+        transition_seconds: Some(A::transition_seconds_quantized(0.2)),
+        flags: Some(pulse::SceneAnimationFlags::SafLoop as u32),
+        tilt_pitch: Some(A::tilt_pitch_quantized(0.0)),
+        tilt_roll: Some(A::tilt_roll_quantized(5.0)),
+        ..Default::default()
+    }
+}
+
+/// What a delta to `sequence` changes in the animation, and nothing else.
+fn animation_delta(sequence: u32, change: pulse::SceneAnimation) -> pulse::ServerMessage {
+    server_msg(pulse::server_message::Message::PlayerStateDelta(
+        pulse::PlayerStateDeltaTier0 {
+            subject_id: SUBJECT,
+            baseline_seq: sequence - 1,
+            new_seq: sequence,
+            server_tick: 1000 + sequence * 100,
+            scene_animation_changes: vec![pulse::SceneAnimationChange {
+                animation: Some(change),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ))
+}
+
+fn movements(events: Vec<PulseEvent>) -> Vec<(f64, rfc4::Movement)> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            PulseEvent::Movement {
+                movement,
+                timestamp,
+                ..
+            } => Some((timestamp, *movement)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn rider(events: Vec<PulseEvent>) -> Option<rfc4::SceneDrivenAnimation> {
+    only_movement(events).scene_driven_animation
+}
+
+/// The rider a clip comes in as, with no seek or sounds. The numbers are the wire's steps.
+fn walk_rider() -> rfc4::SceneDrivenAnimation {
+    walk_clip_rider("walk")
+}
+
+fn walk_clip_rider(content: &str) -> rfc4::SceneDrivenAnimation {
+    let clip = walk_clip();
+    rfc4::SceneDrivenAnimation {
+        scene_hash: Some("scene".into()),
+        content_hash: Some(content.into()),
+        speed: clip.speed_dequantized(),
+        transition_seconds: clip.transition_seconds_dequantized(),
+        r#loop: Some(true),
+        idle: Some(false),
+        tilt_pitch: clip.tilt_pitch_dequantized(),
+        tilt_roll: clip.tilt_roll_dequantized(),
+        ..Default::default()
+    }
+}
+
+/// the wire's steps keep the values that matter exact: speed 1, an upright avatar
+#[test]
+fn the_animation_codes_keep_one_and_zero_exact() {
+    let rider = walk_rider();
+    assert_eq!(rider.speed, Some(1.0));
+    assert_eq!(rider.tilt_pitch, Some(0.0));
+    approx(rider.transition_seconds.unwrap(), 0.2);
+    assert!((rider.tilt_roll.unwrap() - 5.0).abs() < 0.4);
+}
+
+/// every change a delta lists becomes a movement: one made on the way at its own tick and pose,
+/// the one made with the delta's state on the delta's movement
+#[test]
+fn a_delta_listing_several_changes_emits_a_movement_for_each() {
+    let mut decoder = decoder_with_keys();
+
+    use pulse::SceneAnimationChange as Change;
+    let on_the_way = Change {
+        age_ms: 150,
+        animation: Some(walk_clip()),
+        // the subject's own parcel
+        parcel_index: None,
+        position_x: Some(Change::position_x_quantized(4.0)),
+        position_y: Some(Change::position_y_quantized(2.0)),
+        position_z: Some(Change::position_z_quantized(3.0)),
+        velocity_x: Some(Change::velocity_x_quantized(0.0)),
+        velocity_y: Some(Change::velocity_y_quantized(0.0)),
+        velocity_z: Some(Change::velocity_z_quantized(0.0)),
+        rotation_y: Some(Change::rotation_y_quantized(0.0)),
+    };
+    let arrived = Change {
+        animation: Some(pulse::SceneAnimation {
+            clip: Some(RUN),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let events = decoder.handle(server_msg(
+        pulse::server_message::Message::PlayerStateDelta(pulse::PlayerStateDeltaTier0 {
+            subject_id: SUBJECT,
+            baseline_seq: 5,
+            new_seq: 8,
+            server_tick: 2000,
+            scene_animation_changes: vec![on_the_way, arrived],
+            ..Default::default()
+        }),
+    ));
+    let movements = movements(events);
+    let [(early_at, early), (late_at, late)] = movements.as_slice() else {
+        panic!("{movements:?}");
+    };
+    approx((*early_at) as f32, 1.85);
+    approx((*late_at) as f32, 2.0);
+    approx(early.position_x - late.position_x, 3.0);
+    assert_eq!(early.scene_driven_animation, Some(walk_rider()));
+    assert_eq!(late.scene_driven_animation, Some(walk_clip_rider("run")));
+}
+
+#[test]
+fn a_delta_brings_the_whole_clip_and_its_seek_and_sounds_once() {
+    let mut decoder = decoder_with_keys();
+
+    assert_eq!(
+        rider(decoder.handle(animation_delta(6, walk_clip()))),
+        Some(walk_rider())
+    );
+
+    // only the speed changed; the rider restates the clip
+    let faster = rider(decoder.handle(animation_delta(
+        7,
+        pulse::SceneAnimation {
+            speed: Some(pulse::SceneAnimation::speed_quantized(2.0)),
+            ..Default::default()
+        },
+    )));
+    assert_eq!(
+        faster,
+        Some(rfc4::SceneDrivenAnimation {
+            speed: Some(2.0),
+            ..walk_rider()
+        })
+    );
+
+    let seek_and_step = rider(decoder.handle(animation_delta(
+        8,
+        pulse::SceneAnimation {
+            playback_time: Some(0.5),
+            seek_count: Some(1),
+            sounds: vec![STEP],
+            sound_count: Some(1),
+            ..Default::default()
+        },
+    )))
+    .unwrap();
+    assert_eq!(seek_and_step.playback_time, Some(0.5));
+    assert_eq!(seek_and_step.sound_content_hashes, ["step"]);
+
+    // a delta that leaves the animation alone carries no rider
+    assert_eq!(rider(decoder.handle(delta(SUBJECT, 8, 9, 2000, 4.0))), None);
+
+    assert_eq!(
+        rider(decoder.handle(animation_delta(
+            10,
+            pulse::SceneAnimation {
+                clip: Some(0),
+                ..Default::default()
+            },
+        ))),
+        Some(rfc4::SceneDrivenAnimation {
+            scene_hash: Some(String::new()),
+            ..Default::default()
+        })
+    );
+}
+
+/// a delta can outrun the key of a file it names: the change waits, and goes out when the key
+/// arrives, at the server tick and the pose it was made at
+#[test]
+fn a_change_waits_for_the_key_of_its_clip() {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0)));
+
+    // seq 6: the clip changes, its key not here yet
+    assert_eq!(rider(decoder.handle(animation_delta(6, walk_clip()))), None);
+    // seq 7: the subject moves on; the waiting change still does not go out, nor one behind it
+    let moved = movements(decoder.handle(delta(SUBJECT, 6, 7, 1750, 9.0)));
+    assert!(matches!(moved.as_slice(), [(_, m)] if m.scene_driven_animation.is_none()));
+    let faster = pulse::SceneAnimation {
+        speed: Some(pulse::SceneAnimation::speed_quantized(2.0)),
+        ..Default::default()
+    };
+    assert_eq!(rider(decoder.handle(animation_delta(8, faster))), None);
+
+    assert!(decoder.handle(key(RUN, "run")).is_empty(), "another file");
+    let released = movements(decoder.handle(key(WALK, "walk")));
+    let [(first_at, first), (second_at, second)] = released.as_slice() else {
+        panic!("{released:?}");
+    };
+    approx((*first_at) as f32, 1.6);
+    approx((*second_at) as f32, 1.8);
+    // where the subject was when it made each change
+    approx(second.position_x - first.position_x, 8.0);
+    assert_eq!(first.scene_driven_animation, Some(walk_rider()));
+    assert_eq!(
+        second.scene_driven_animation,
+        Some(rfc4::SceneDrivenAnimation {
+            speed: Some(2.0),
+            ..walk_rider()
+        })
+    );
+    // nothing is left waiting
+    assert!(decoder.handle(key(STEP, "step")).is_empty());
+}
+
+/// a delta that fills the gap before a held one lists a change that came with its own state: the
+/// held delta takes the subject past that state, so the change goes out as a movement of its own,
+/// at that state's tick and pose, and not on the held delta's movement
+#[test]
+fn a_change_before_a_held_delta_keeps_its_own_state() {
+    let mut decoder = decoder_with_keys();
+    let held = movements(decoder.handle(delta(SUBJECT, 6, 7, 1700, 9.0)));
+    assert!(held.is_empty(), "{held:?}");
+
+    let released = movements(decoder.handle(animation_delta(6, walk_clip())));
+    let [(change_at, change), (state_at, state)] = released.as_slice() else {
+        panic!("{released:?}");
+    };
+    approx((*change_at) as f32, 1.6);
+    approx((*state_at) as f32, 1.7);
+    approx(state.position_x - change.position_x, 8.0);
+    assert_eq!(change.scene_driven_animation, Some(walk_rider()));
+    assert_eq!(state.scene_driven_animation, None);
+}
+
+/// a change that can play supersedes an earlier one still waiting for the key of another file:
+/// the earlier one is dropped, and its key releases nothing when it arrives
+#[test]
+fn a_change_that_can_play_supersedes_one_waiting_for_another_key() {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    assert!(decoder.handle(key(RUN, "run")).is_empty());
+    decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0)));
+
+    use pulse::SceneAnimationChange as Change;
+    let waiting = Change {
+        age_ms: 150,
+        animation: Some(walk_clip()),
+        position_x: Some(Change::position_x_quantized(4.0)),
+        position_y: Some(Change::position_y_quantized(2.0)),
+        position_z: Some(Change::position_z_quantized(3.0)),
+        ..Default::default()
+    };
+    let playable = Change {
+        animation: Some(pulse::SceneAnimation {
+            clip: Some(RUN),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let events = decoder.handle(server_msg(
+        pulse::server_message::Message::PlayerStateDelta(pulse::PlayerStateDeltaTier0 {
+            subject_id: SUBJECT,
+            baseline_seq: 5,
+            new_seq: 8,
+            server_tick: 2000,
+            scene_animation_changes: vec![waiting, playable],
+            ..Default::default()
+        }),
+    ));
+    assert_eq!(rider(events), Some(walk_clip_rider("run")));
+    assert!(decoder.handle(key(WALK, "walk")).is_empty());
+}
+
+#[test]
+fn a_full_state_brings_the_clip_only_when_it_changed_and_never_its_seek_or_sounds() {
+    let full = |sequence: u32, anim: pulse::SceneAnimation| {
+        server_msg(pulse::server_message::Message::PlayerStateFull(
+            pulse::PlayerStateFull {
+                subject_id: SUBJECT,
+                sequence,
+                server_tick: 1000 + sequence * 100,
+                state: Some(pulse::PlayerState {
+                    scene_animation: Some(anim),
+                    ..player_state((1.0, 2.0, 3.0), 0)
+                }),
+            },
+        ))
+    };
+    let with_counts = pulse::SceneAnimation {
+        seek_count: Some(3),
+        sound_count: Some(2),
+        ..walk_clip()
+    };
+
+    let mut decoder = decoder_with_keys();
+    assert_eq!(
+        rider(decoder.handle(full(6, with_counts.clone()))),
+        Some(walk_rider())
+    );
+    assert_eq!(rider(decoder.handle(full(7, with_counts))), None);
+    let run = pulse::SceneAnimation {
+        clip: Some(RUN),
+        ..walk_clip()
+    };
+    assert_eq!(
+        rider(decoder.handle(full(8, run))),
+        Some(walk_clip_rider("run"))
+    );
+}
+
+/// an outgoing rider names its clip and sounds by index, registering each file once
+#[test]
+fn an_outgoing_rider_registers_its_files_once_and_names_them_by_index() {
+    let mut indices = SceneContentIndices::default();
+    let seek_and_step = rfc4::SceneDrivenAnimation {
+        playback_time: Some(0.5),
+        sound_content_hashes: vec!["step".into()],
+        ..walk_rider()
+    };
+    let sent = scene_animation_input(&seek_and_step, &mut indices, 0.0).unwrap();
+    assert_eq!(
+        sent,
+        pulse::SceneAnimation {
+            clip: Some(1),
+            playback_time: Some(0.5),
+            sounds: vec![2],
+            // left out: the server reads speed 1 and no pitch
+            speed: None,
+            tilt_pitch: None,
+            ..walk_clip()
+        }
+    );
+    let registered: Vec<_> = indices
+        .take_unsent()
+        .into_iter()
+        .map(|r| (r.index, r.scene_hash, r.content_hash))
+        .collect();
+    assert_eq!(
+        registered,
+        [
+            (1, "scene".to_string(), "walk".to_string()),
+            (2, "scene".to_string(), "step".to_string()),
+        ]
+    );
+
+    // the same clip again: the same index, nothing to register
+    let again = scene_animation_input(&walk_rider(), &mut indices, 0.0).unwrap();
+    assert_eq!(again.clip, Some(1));
+    assert!(indices.take_unsent().is_empty());
+
+    // a clip at every default is its index alone
+    let plain = rfc4::SceneDrivenAnimation {
+        scene_hash: Some("scene".into()),
+        content_hash: Some("walk".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        scene_animation_input(&plain, &mut indices, 0.0),
+        Some(pulse::SceneAnimation {
+            clip: Some(1),
+            ..Default::default()
+        })
+    );
+
+    let clear = rfc4::SceneDrivenAnimation {
+        scene_hash: Some(String::new()),
+        ..Default::default()
+    };
+    assert_eq!(scene_animation_input(&clear, &mut indices, 0.0), None);
+}
+
+/// a seek the server would refuse, and a file it would refuse to register, are not sent: either
+/// would end the sender's session
+#[test]
+fn a_seek_or_file_the_server_would_refuse_is_left_out() {
+    let mut indices = SceneContentIndices::default();
+    for seek in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let rider = rfc4::SceneDrivenAnimation {
+            playback_time: Some(seek),
+            ..walk_rider()
+        };
+        let sent = scene_animation_input(&rider, &mut indices, 0.0).unwrap();
+        assert_eq!(sent.playback_time, None, "{seek}");
+    }
+
+    let long = "x".repeat(513);
+    let unnameable_clip = rfc4::SceneDrivenAnimation {
+        content_hash: Some(long.clone()),
+        ..walk_rider()
+    };
+    assert_eq!(
+        scene_animation_input(&unnameable_clip, &mut indices, 0.0),
+        None
+    );
+    let unnameable_sound = rfc4::SceneDrivenAnimation {
+        sound_content_hashes: vec![long, "step".into()],
+        ..walk_rider()
+    };
+    let sent = scene_animation_input(&unnameable_sound, &mut indices, 0.0).unwrap();
+    assert_eq!(sent.sounds.len(), 1);
+    assert!(indices
+        .take_unsent()
+        .iter()
+        .all(|r| r.content_hash.len() <= 512));
+}
+
+/// the server drops a registration over its budget, so new files are registered at a pace well
+/// inside it: one that has to wait is not named, and is registered once the pace allows
+#[test]
+fn registrations_are_paced_and_a_waiting_clip_goes_out_unnamed() {
+    let mut indices = SceneContentIndices::default();
+    let rider = |n: usize| rfc4::SceneDrivenAnimation {
+        content_hash: Some(format!("clip-{n}")),
+        ..walk_rider()
+    };
+    let named = (0..40)
+        .filter(|n| {
+            scene_animation_input(&rider(*n), &mut indices, 0.0)
+                .unwrap()
+                .clip
+                .is_some()
+        })
+        .count();
+    assert_eq!(named, 16, "the burst");
+    assert_eq!(indices.take_unsent().len(), 16);
+
+    // the last one waited: half a second later it is registered
+    let later = scene_animation_input(&rider(39), &mut indices, 0.5).unwrap();
+    assert_eq!(later.clip, Some(17));
+}
+
+/// an index is never given to another file: one the server is about to retire is registered again
+/// under a new index, and a registration that was not sent is made again
+#[test]
+fn a_retired_or_unsent_file_is_registered_again_under_a_new_index() {
+    let mut indices = SceneContentIndices::default();
+    // far enough apart that the pace never holds a registration back
+    let mut now = 0.0;
+    let mut index_of = |indices: &mut SceneContentIndices, content: &str| {
+        now += 1.0;
+        indices.index_of("scene", content, now).unwrap()
+    };
+    assert_eq!(index_of(&mut indices, "walk"), 1);
+    // an index is named until it is 16 short of retiring
+    let held = SceneContentIndices::CAPACITY - 16;
+    for n in 0..held - 1 {
+        index_of(&mut indices, &format!("clip-{n}"));
+    }
+    assert_eq!(index_of(&mut indices, "walk"), 1, "still held");
+    assert_eq!(index_of(&mut indices, "one-more"), held + 1);
+    assert_eq!(index_of(&mut indices, "walk"), held + 2, "about to retire");
+    indices.take_unsent();
+
+    assert_eq!(index_of(&mut indices, "late"), held + 3);
+    let unsent = indices.take_unsent();
+    indices.forget(unsent);
+    assert_eq!(index_of(&mut indices, "late"), held + 4);
+    assert_eq!(indices.take_unsent().len(), 1);
+}
+
+/// a full state can outrun the key of the clip it names: the clip plays when the key arrives, at
+/// the tick and the pose of that state
+#[test]
+fn a_clip_joined_ahead_of_its_key_plays_when_the_key_arrives() {
+    let pulse::server_message::Message::PlayerJoined(mut join) = joined(5, (1.0, 2.0, 3.0), 0)
+    else {
+        unreachable!()
+    };
+    let state = join.state.as_mut().and_then(|full| full.state.as_mut());
+    state.unwrap().scene_animation = Some(walk_clip());
+
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    let join = pulse::server_message::Message::PlayerJoined(join);
+    let joined = only_movement(decoder.handle(server_msg(join)));
+    assert_eq!(joined.scene_driven_animation, None);
+
+    let released = movements(decoder.handle(key(WALK, "walk")));
+    let [(at, movement)] = released.as_slice() else {
+        panic!("{released:?}");
+    };
+    approx((*at) as f32, 1.0);
+    approx(movement.position_x, joined.position_x);
+    assert_eq!(movement.scene_driven_animation, Some(walk_rider()));
+}
+
+/// the server counts a client as holding only the latest keys it sent: the older ones give way
+/// here too, but for the key of a clip a subject still plays, which the server sends again only
+/// before a new state that names it
+#[test]
+fn the_oldest_keys_give_way_but_for_a_clip_still_played() {
+    let mut decoder = decoder_with_keys();
+    assert_eq!(
+        rider(decoder.handle(animation_delta(6, walk_clip()))),
+        Some(walk_rider())
+    );
+    for id in (100..).take(MAX_SCENE_CONTENT_TOLD) {
+        assert!(decoder.handle(key(id, "other")).is_empty());
+    }
+    assert_eq!(decoder.scene_content.len(), MAX_SCENE_CONTENT_TOLD + 1);
+
+    // the clip the subject plays still resolves
+    let faster = pulse::SceneAnimation {
+        speed: Some(pulse::SceneAnimation::speed_quantized(2.0)),
+        ..Default::default()
+    };
+    assert_eq!(
+        rider(decoder.handle(animation_delta(7, faster))),
+        Some(rfc4::SceneDrivenAnimation {
+            speed: Some(2.0),
+            ..walk_rider()
+        })
+    );
+    // one nothing named is gone, and comes back with its key
+    let run = pulse::SceneAnimation {
+        clip: Some(RUN),
+        ..Default::default()
+    };
+    assert_eq!(rider(decoder.handle(animation_delta(8, run))), None);
+    let released = movements(decoder.handle(key(RUN, "run")));
+    assert!(
+        matches!(released.as_slice(), [(_, m)] if m.scene_driven_animation.as_ref().and_then(|a| a.content_hash.as_deref()) == Some("run")),
+        "{released:?}"
+    );
+    // the walk clip is no longer played, so the next key lets it go
+    assert!(decoder.handle(key(5000, "other")).is_empty());
+    assert!(!decoder.scene_content.contains_key(&WALK));
+}
+
+/// an age no server sends cannot step the connection's clock across the tick rollover
+#[test]
+fn an_impossible_change_age_leaves_the_clock_alone() {
+    let mut decoder = decoder_with_keys();
+    let aged = server_msg(pulse::server_message::Message::PlayerStateDelta(
+        pulse::PlayerStateDeltaTier0 {
+            subject_id: SUBJECT,
+            baseline_seq: 5,
+            new_seq: 6,
+            server_tick: 1600,
+            scene_animation_changes: vec![pulse::SceneAnimationChange {
+                age_ms: 0x8000_0000 + 1000,
+                animation: Some(walk_clip()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ));
+    decoder.handle(aged);
+    let moved = movements(decoder.handle(delta(SUBJECT, 6, 7, 1750, 9.0)));
+    let [(at, _)] = moved.as_slice() else {
+        panic!("{moved:?}");
+    };
+    approx((*at) as f32, 1.75);
+}
+
+/// updates merged into one rider keep an earlier seek only for the clip it was made on
+#[test]
+fn a_merged_rider_keeps_a_seek_only_for_the_same_clip() {
+    let seeked = rfc4::SceneDrivenAnimation {
+        playback_time: Some(0.5),
+        sound_content_hashes: vec!["a".into()],
+        ..walk_rider()
+    };
+    let same = merge_riders(seeked.clone(), walk_rider());
+    assert_eq!(same.playback_time, Some(0.5));
+
+    let other = merge_riders(seeked, walk_clip_rider("run"));
+    assert_eq!(other.playback_time, None);
+    assert_eq!(other.sound_content_hashes, ["a"]);
+}
+
+/// The receipt of the one movement in `events`.
+fn only_receipt(events: &[PulseEvent]) -> PulseReceipt {
+    let receipts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            PulseEvent::Movement { receipt, .. } => Some(*receipt),
+            _ => None,
+        })
+        .collect();
+    let [receipt] = receipts.as_slice() else {
+        panic!("expected exactly one Movement: {events:?}")
+    };
+    *receipt
+}
+
+/// A delta that answers a `Resync`, a gap's or a probe's, left the server reliably and late, so
+/// its arrival says nothing about the regular stream; the deltas around it are regular.
+#[test]
+fn a_delta_answering_a_resync_is_marked_as_its_reply() {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0)));
+    let kind_and_seq = |events: Vec<PulseEvent>| {
+        let receipt = only_receipt(&events);
+        (receipt.kind, receipt.seq)
+    };
+
+    let events = decoder.handle(delta(SUBJECT, 5, 6, 1100, 4.0));
+    assert_eq!(kind_and_seq(events), (PulseSampleKind::Delta, 6));
+
+    // a gap, and the reply to its resync
+    let events = decoder.handle(delta(SUBJECT, 7, 8, 1300, 5.0));
+    assert!(is_one_resync(&events, SUBJECT, 6), "{events:?}");
+    let events = decoder.handle(delta(SUBJECT, 6, 9, 1400, 6.0));
+    assert_eq!(kind_and_seq(events), (PulseSampleKind::ResyncReply, 9));
+    let events = decoder.handle(delta(SUBJECT, 9, 10, 1500, 7.0));
+    assert_eq!(kind_and_seq(events), (PulseSampleKind::Delta, 10));
+
+    // a probe, and its reply
+    let probed = Instant::now() + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 10, probed).is_some());
+    let events = reliably(&mut decoder, delta(SUBJECT, 10, 11, 1600, 8.0), probed);
+    assert_eq!(kind_and_seq(events), (PulseSampleKind::ResyncReply, 11));
+    let events = decoder.handle(delta(SUBJECT, 11, 12, 1700, 9.0));
+    assert_eq!(kind_and_seq(events), (PulseSampleKind::Delta, 12));
+}
+
+/// A subject that was really still gets the probe answered with its current state at the sequence
+/// held. That answer settles the probe, so the delta of its next start is a regular one.
+#[test]
+fn a_probe_answered_with_the_state_held_leaves_the_next_delta_regular() {
+    let now = Instant::now();
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle_at(server_msg(joined(5, (1.0, 2.0, 3.0), 0)), now);
+
+    let probed = now + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 5, probed).is_some());
+    let events = decoder.handle_at(player_state_full(5, 1100, 1.0), probed);
+    assert!(events.is_empty(), "{events:?}");
+
+    let at = probed + Duration::from_secs(1);
+    let receipt = only_receipt(&decoder.handle_at(delta(SUBJECT, 5, 6, 1200, 4.0), at));
+    assert_eq!((receipt.kind, receipt.seq), (PulseSampleKind::Delta, 6));
+}
+
+/// A probe's reply comes within the window a gap's request waits; a delta later than that is the
+/// subject moving again, whatever became of the probe.
+#[test]
+fn a_delta_long_after_a_probe_is_regular() {
+    let now = Instant::now();
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle_at(server_msg(joined(5, (1.0, 2.0, 3.0), 0)), now);
+
+    let probed = now + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 5, probed).is_some());
+    let at = probed + PROBE_REPLY_WINDOW + Duration::from_millis(1);
+    let receipt = only_receipt(&reliably(&mut decoder, delta(SUBJECT, 5, 6, 1200, 4.0), at));
+    assert_eq!(receipt.kind, PulseSampleKind::Delta);
+
+    // inside the window it is the reply
+    let probed = at + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 6, probed).is_some());
+    let reply_at = probed + PROBE_REPLY_WINDOW;
+    let receipt = only_receipt(&reliably(
+        &mut decoder,
+        delta(SUBJECT, 6, 7, 1300, 5.0),
+        reply_at,
+    ));
+    assert_eq!(receipt.kind, PulseSampleKind::ResyncReply);
+}
+
+/// The subject's own regular delta, late for it alone, can arrive after its probe went and before
+/// the reply. It came as a datagram, in the regular stream, so it stays regular and feeds the
+/// clock floor and the delay statistics; the reply comes reliably.
+#[test]
+fn a_regular_delta_arriving_after_a_probe_is_no_reply() {
+    let now = Instant::now();
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle_at(server_msg(joined(5, (1.0, 2.0, 3.0), 0)), now);
+
+    let probed = now + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 5, probed).is_some());
+    let late = probed + Duration::from_millis(50);
+    let receipt = only_receipt(&decoder.handle_at(delta(SUBJECT, 5, 6, 1200, 4.0), late));
+    assert_eq!((receipt.kind, receipt.seq), (PulseSampleKind::Delta, 6));
+
+    let probed = late + LINK_SILENCE_HOLD;
+    assert!(send_probe(&mut decoder, 6, probed).is_some());
+    let reply = reliably(&mut decoder, delta(SUBJECT, 6, 7, 1300, 5.0), probed);
+    let receipt = only_receipt(&reply);
+    assert_eq!(
+        (receipt.kind, receipt.seq),
+        (PulseSampleKind::ResyncReply, 7)
+    );
+}
+
+/// `message` handled at `at`, read off the reliable stream as a resync's answer is.
+fn reliably(
+    decoder: &mut PulseDecoder,
+    message: pulse::ServerMessage,
+    at: Instant,
+) -> Vec<PulseEvent> {
+    decoder.handle_received(message, at, at, true)
+}
+
+/// A probe asks once and leaves nothing to retry: `retry_resyncs` keeps only subjects with a
+/// state still missing, and asserts as much.
+#[test]
+fn a_probe_sends_one_resync_and_schedules_no_retry() {
+    let now = Instant::now();
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle_at(server_msg(joined(5, (1.0, 2.0, 3.0), 0)), now);
+
+    let probed = now + LINK_SILENCE_HOLD;
+    assert_eq!(
+        send_probe(&mut decoder, 5, probed),
+        Some(pulse::ResyncRequest {
+            subject_id: SUBJECT,
+            known_seq: 5,
+        })
+    );
+    assert!(decoder.pending_resync.is_empty());
+    for seconds in [1, 5, 60] {
+        let events = decoder.retry_resyncs(now + Duration::from_secs(seconds));
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    // nothing for a wallet not held, nor beside a gap's own request
+    let later = probed + Duration::from_secs(10);
+    assert_eq!(decoder.probe_at(Address::repeat_byte(0x09), 5, later), None);
+    let events = decoder.handle_at(delta(SUBJECT, 7, 8, 1300, 5.0), probed);
+    assert!(is_one_resync(&events, SUBJECT, 5), "{events:?}");
+    assert_eq!(decoder.probe_at(wallet(), 5, later), None);
+}
+
+/// A gap's request out for a subject never probed keeps the probe back: its answer brings the
+/// state either way.
+#[test]
+fn a_gap_request_out_holds_back_the_probe_of_a_subject_never_probed() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    let events = decoder.handle_at(delta(SUBJECT, 7, 8, 1300, 5.0), at(0.1));
+    assert!(is_one_resync(&events, SUBJECT, 5), "{events:?}");
+
+    assert_eq!(decoder.probe_at(wallet(), 5, at(5.0)), None);
+}
+
+/// [`PulseDecoder::probe_at`] for `wallet()` at `seq` and `at`, recorded as sent when it goes.
+fn send_probe(decoder: &mut PulseDecoder, seq: u32, at: Instant) -> Option<pulse::ResyncRequest> {
+    let request = decoder.probe_at(wallet(), seq, at)?;
+    decoder.probe_sent(request.subject_id, at);
+    Some(request)
+}
+
+/// Another subject in view, whose messages keep the connection from silence.
+const OTHER_SUBJECT: u32 = 43;
+
+/// The decoder with `wallet()` at sequence 5 and [`OTHER_SUBJECT`] at 1, both joined at `now`.
+fn decoder_with_two(now: Instant) -> PulseDecoder {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    decoder.handle_at(server_msg(joined(5, (1.0, 2.0, 3.0), 0)), now);
+    decoder.handle_at(
+        server_msg(joined_in_realm(
+            OTHER_SUBJECT,
+            "0x0000000000000000000000000000000000000002",
+            "",
+            (4.0, 2.0, 3.0),
+        )),
+        now,
+    );
+    decoder
+}
+
+/// The probe of a silence goes once, and nothing counts until it was sent; the next silence of
+/// the subject is probed a second after the last probe at the earliest.
+#[test]
+fn a_silence_is_probed_once_and_a_subject_at_most_once_a_second() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    decoder.handle_at(delta(OTHER_SUBJECT, 1, 2, 1100, 4.0), at(0.1));
+
+    // asked for and not sent: asked for again
+    assert!(decoder.probe_at(wallet(), 5, at(0.3)).is_some());
+    assert!(send_probe(&mut decoder, 5, at(0.3)).is_some());
+    assert_eq!(decoder.probe_at(wallet(), 5, at(5.0)), None);
+
+    // a new silence half a second later waits for the second to pass
+    decoder.handle_at(delta(SUBJECT, 5, 6, 1500, 5.0), at(0.5));
+    decoder.handle_at(delta(OTHER_SUBJECT, 2, 3, 1600, 4.0), at(0.6));
+    assert_eq!(decoder.probe_at(wallet(), 6, at(0.9)), None);
+    assert!(decoder.probe_at(wallet(), 6, at(1.3)).is_some());
+}
+
+/// A probe raised from a state a newer one has since replaced is dropped: the newer state ended
+/// that silence.
+#[test]
+fn a_probe_from_a_replaced_state_is_dropped() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    decoder.handle_at(delta(SUBJECT, 5, 6, 1100, 5.0), at(0.1));
+    decoder.handle_at(delta(OTHER_SUBJECT, 1, 2, 1200, 4.0), at(0.2));
+    assert_eq!(decoder.probe_at(wallet(), 5, at(0.5)), None);
+    assert!(decoder.probe_at(wallet(), 6, at(0.5)).is_some());
+}
+
+/// While nothing at all has come in since a subject's newest state, its silence may be the
+/// connection stalling, and its probe waits: a message of any kind from anyone since lets it go,
+/// and so does a silence of the whole connection past [`LINK_SILENCE_HOLD`].
+#[test]
+fn a_probe_waits_while_the_whole_connection_is_silent() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    decoder.handle_at(delta(SUBJECT, 5, 6, 1100, 5.0), at(0.1));
+
+    assert_eq!(decoder.probe_at(wallet(), 6, at(0.5)), None);
+    let held = 0.1 + LINK_SILENCE_HOLD.as_secs_f64();
+    assert_eq!(decoder.probe_at(wallet(), 6, at(held - 0.01)), None);
+    assert!(decoder.probe_at(wallet(), 6, at(held)).is_some());
+
+    // the other subject's profile version is news on the connection
+    decoder.handle_at(
+        server_msg(
+            pulse::server_message::Message::PlayerProfileVersionAnnounced(
+                pulse::PlayerProfileVersionsAnnounced {
+                    subject_id: OTHER_SUBJECT,
+                    version: 4,
+                },
+            ),
+        ),
+        at(0.55),
+    );
+    assert!(decoder.probe_at(wallet(), 6, at(0.6)).is_some());
+}
+
+/// A newer full state is the subject's newest state as a delta is: the whole connection silent
+/// since holds its probe back.
+#[test]
+fn a_probe_waits_while_the_whole_connection_is_silent_after_a_full_state() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    decoder.handle_at(player_state_full(6, 1100, 5.0), at(0.1));
+
+    assert_eq!(decoder.probe_at(wallet(), 6, at(0.5)), None);
+    let held = 0.1 + LINK_SILENCE_HOLD.as_secs_f64();
+    assert!(decoder.probe_at(wallet(), 6, at(held)).is_some());
+}
+
+/// A stall holds every delta back and lets them through at once. A probe made during it would be
+/// answered from the sequence before them and ask again from the sequence they reached; none
+/// goes, and the burst brings no request.
+#[test]
+fn a_stalled_connection_is_not_probed_and_its_burst_asks_for_nothing() {
+    let now = Instant::now();
+    let at = |secs: f64| now + Duration::from_secs_f64(secs);
+    let mut decoder = decoder_with_two(now);
+    decoder.handle_at(delta(SUBJECT, 5, 6, 1100, 5.0), at(0.1));
+    decoder.handle_at(delta(OTHER_SUBJECT, 1, 2, 1100, 4.0), at(0.1));
+
+    // half a second of nothing from anyone
+    assert_eq!(decoder.probe_at(wallet(), 6, at(0.45)), None);
+    let mut events = Vec::new();
+    for seq in 7..12 {
+        let tick = 1100 + 100 * (seq - 6);
+        events.extend(decoder.handle_at(delta(SUBJECT, seq - 1, seq, tick, 5.0), at(0.6)));
+        events
+            .extend(decoder.handle_at(delta(OTHER_SUBJECT, seq - 5, seq - 4, tick, 4.0), at(0.6)));
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, PulseEvent::Resync(_))),
+        "{events:?}"
+    );
+    assert!(decoder.pending_resync.is_empty());
+}
+
+/// A receipt's time reads on the scale of `Time<Real>::elapsed`, which starts at the first update,
+/// not at the clock's creation: an app that takes seconds to build must not have every state read
+/// that much later than it was.
+#[test]
+fn a_receipt_reads_on_the_real_clocks_elapsed_scale() {
+    let startup = Instant::now();
+    let mut real = bevy::time::Time::<bevy::time::Real>::new(startup);
+    real.update_with_instant(startup + Duration::from_secs(3));
+    real.update_with_instant(startup + Duration::from_millis(3500));
+    let receipt = PulseReceipt {
+        kind: PulseSampleKind::Delta,
+        seq: 1,
+        clock_epoch: 0,
+        received_at: startup + Duration::from_millis(3400),
+    };
+    assert_eq!(real.elapsed_secs_f64(), 0.5);
+    assert!((receipt.received_secs(&real) - 0.4).abs() < 1e-9);
+}
+
+/// Every new connection follows a reset, and its server ticks are not comparable with the last
+/// one's: the states it brings carry a new clock epoch, shared by all of them.
+#[test]
+fn a_reset_starts_a_new_clock_epoch() {
+    let mut decoder = PulseDecoder::new(PulseParcelGrid::default());
+    let before = only_receipt(&decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0))));
+
+    decoder.reset();
+
+    let rejoined = only_receipt(&decoder.handle(server_msg(joined(5, (1.0, 2.0, 3.0), 0))));
+    let next = only_receipt(&decoder.handle(delta(SUBJECT, 5, 6, 1100, 4.0)));
+    assert_ne!(rejoined.clock_epoch, before.clock_epoch);
+    assert_eq!(next.clock_epoch, rejoined.clock_epoch);
 }

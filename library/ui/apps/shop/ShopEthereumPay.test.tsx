@@ -252,7 +252,7 @@ describe('ShopEthereumReview', () => {
     expect(box).toHaveTextContent('Network feeabout 0.0012 ETHup to 0.0038 · Authorize MANA + Buy')
     // The balances after it read as one more sum to check, so the confirmation leaves them out.
     expect(box).not.toHaveTextContent('After this purchase')
-    expect(box).toHaveTextContent('Authorize MANA: lets the Marketplace take the 120 MANA (once).')
+    expect(box).toHaveTextContent('Authorize MANA: lets the Marketplace spend the 120 MANA.')
     expect(box).toHaveTextContent('Buy: the LAND comes to your account.')
     expect(box).toHaveTextContent('confirming here sends both from your email account.')
     expect(box).not.toHaveTextContent('≈')
@@ -293,8 +293,25 @@ describe('ShopEthereumReview', () => {
     render(review({ price: 120_005n * 10n ** 15n }))
     const box = screen.getByTestId('ethereum-review')
     expect(screen.getByText('Price').nextElementSibling).toHaveTextContent('120.005 MANA')
-    expect(box).toHaveTextContent('take the 120.005 MANA')
+    expect(box).toHaveTextContent('spend the 120.005 MANA')
     expect(box).not.toHaveTextContent('120.01')
+  })
+
+  it('should name the most the approve step lets the spender spend when it authorizes more than the price', () => {
+    // A price set in USD: the approve step authorizes its cap, and the line says so beside the spender.
+    render(review({ approve: 125n * MANA }))
+    const box = screen.getByTestId('ethereum-review')
+    expect(box).toHaveTextContent('Authorize MANA: lets the Marketplace spend up to 125 MANA.')
+    expect(box).toHaveTextContent('Price120 MANA')
+    // An authorization is not used up once: spending 120 of 125 leaves 5 authorized, so it never says "once".
+    expect(box.textContent).not.toMatch(/\bonce\b/i)
+  })
+
+  it('should name the price in the approve step when it authorizes exactly the price', () => {
+    render(review({ approve: 120n * MANA }))
+    const box = screen.getByTestId('ethereum-review')
+    expect(box).toHaveTextContent('Authorize MANA: lets the Marketplace spend the 120 MANA.')
+    expect(box.textContent).not.toMatch(/\bonce\b/i)
   })
 
   it('should list the figures as terms and name their MANA for a screen reader', () => {
@@ -444,6 +461,36 @@ describe('ShopEthereumSend', () => {
     const send = screen.getByTestId('ethereum-send')
     expect(send).toHaveTextContent('Nothing was charged.')
     expect(send).not.toHaveTextContent('the fee is paid')
+  })
+
+  it.each([
+    ['sold', 'Someone else bought it first'],
+    ['listing-ended', 'The listing is no longer available'],
+    ['name-taken', 'Someone else registered this NAME first']
+  ] as const)('should say why it was stopped before anything was sent when the check found it %s', (cause, lead) => {
+    render(<ShopEthereumSend state={{ kind: 'failed', reason: 'rejected', cause, steps: [] }} onClose={noop} />)
+    expect(screen.getByTestId('ethereum-send')).toHaveTextContent(`${lead}, so nothing was sent. Nothing was charged.`)
+  })
+
+  it('should say why the rest was stopped after a paid approval, without saying nothing was charged', () => {
+    render(
+      <ShopEthereumSend
+        state={{
+          kind: 'failed',
+          reason: 'rejected',
+          cause: 'sold',
+          steps: [
+            { step: 'approve', state: 'confirmed', fee: micro(800) },
+            { step: 'buy', state: 'waiting' }
+          ]
+        }}
+        onClose={noop}
+      />
+    )
+    const send = screen.getByTestId('ethereum-send')
+    expect(send).toHaveTextContent("Someone else bought it first, so the rest of your purchase wasn't sent.")
+    expect(send).not.toHaveTextContent('Nothing was charged')
+    expect(send).toHaveTextContent('The approval stays: a new try skips it.')
   })
 
   it('should not confirm the new fee twice while it is being sent', () => {

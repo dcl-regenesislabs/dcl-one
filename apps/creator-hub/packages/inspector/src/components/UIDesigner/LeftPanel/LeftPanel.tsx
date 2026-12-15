@@ -1,8 +1,8 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { AiOutlineSearch as SearchIcon } from 'react-icons/ai';
-import { IoAddOutline } from 'react-icons/io5';
 import { VscClose as ClearIcon } from 'react-icons/vsc';
+import { GeneralAdd } from '@dcl/one-ui';
 
 import { analytics, Event } from '../../../lib/logic/analytics';
 import { useAppSelector } from '../../../redux/hooks';
@@ -113,7 +113,7 @@ const LeftPanel: React.FC = () => {
                     title="New GUI"
                   >
                     {guiRipple}
-                    <IoAddOutline aria-hidden="true" />
+                    <GeneralAdd aria-hidden="true" />
                   </button>
                 </div>
                 <CodeRootsList filter={search} />
@@ -144,7 +144,7 @@ const LeftPanel: React.FC = () => {
                     title="Add widget"
                   >
                     {nodeRipple}
-                    <IoAddOutline aria-hidden="true" />
+                    <GeneralAdd aria-hidden="true" />
                   </button>
                 </div>
                 <NodeTree filter={search} />

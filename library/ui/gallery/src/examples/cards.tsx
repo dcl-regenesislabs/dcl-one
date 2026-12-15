@@ -28,8 +28,10 @@ import {
   GeneralReminderOn,
   JumpInCTA,
   MenusShare,
+  Modal,
   Photo,
   PlaceCard,
+  PlaceDetailPanel,
   ProfilePic,
   ShopCard,
   ShopCardFavorite,
@@ -176,6 +178,38 @@ function EventExample({
 }
 
 const eventWidth = { width: 340, maxWidth: '100%' }
+
+function PlaceDetailPreview() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Open place details</Button>
+      <Modal
+        open={open}
+        layout="detail"
+        title="Genesis Plaza"
+        className={layout.placeDetails}
+        mobileBackLabel="Back to gallery"
+        onClose={() => setOpen(false)}
+        image={
+          <PlaceDetailPanel
+            title="Genesis Plaza"
+            image={covers.plaza}
+            description="Welcome to Genesis Plaza."
+            location="0,0"
+            online={2}
+            parcels={4}
+            categoryIds={['social']}
+            favorites="12"
+            likeRate="98%"
+            visits="813"
+            travel={<JumpInCTA href="#genesis" label="Jump in" />}
+          />
+        }
+      />
+    </>
+  )
+}
 
 const attendees = Object.entries(people).map(([id, person]) => ({
   id,
@@ -659,6 +693,13 @@ export const cardEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'PlaceDetailPanel',
+    group: 'Cards',
+    summary: 'A place’s live activity, actions and destination.',
+    components: ['PlaceDetailPanel'],
+    examples: [{ id: 'details', title: 'Place details', render: () => <PlaceDetailPreview /> }]
+  },
+  {
     name: 'PlaceCard',
     group: 'Cards',
     summary: 'A place in the Explore grid or the Live Now rail.',
@@ -918,8 +959,8 @@ export const cardEntries: GalleryEntry[] = [
       },
       {
         id: 'tile',
-        title: 'Tile: a profile grid, its ribbon, price and actions under the lifted card',
-        note: 'Point at a card, or tab to its actions: one with a price or actions lifts over its neighbours. The last has neither and stays put.',
+        title: 'Tile: a profile grid, the price under the rarity tag and the actions on hover',
+        note: 'Point at a card, or tab to its actions: they take the place of the tag and the price. The last has none and does not answer the pointer.',
         render: () => (
           <div className={layout.shopTiles}>
             <ShopCard
@@ -927,23 +968,19 @@ export const cardEntries: GalleryEntry[] = [
               name="Swing this way"
               image={covers.emote}
               rarity="epic"
-              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
-              ribbon="On sale"
+              categoryIcon={<BackpackUpperBody size={20} aria-hidden="true" />}
               price={<ShopCardPrice kind="credits" coin amount="13" />}
               headingLevel={3}
               actions={
                 <>
-                  <Button appearance="hud" size="card">
-                    Buy
-                  </Button>
+                  <Button size="sm">Buy</Button>
                   <Button
-                    appearance="hud"
-                    variant="secondary"
-                    size="cardIcon"
+                    variant="secondaryLight"
+                    size="sm"
                     href="#item"
                     aria-label="Open Swing this way on the web"
                   >
-                    <GeneralExternalLink size={20} aria-hidden="true" />
+                    <GeneralExternalLink size={16} aria-hidden="true" />
                   </Button>
                 </>
               }
@@ -953,12 +990,16 @@ export const cardEntries: GalleryEntry[] = [
               name="Golden gloves"
               image={covers.wearable}
               rarity="legendary"
-              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
+              categoryIcon={<BackpackUpperBody size={20} aria-hidden="true" />}
               headingLevel={3}
               actions={
-                <Button appearance="hud" variant="secondary" size="card" href="#item">
+                <Button
+                  variant="secondaryLight"
+                  size="sm"
+                  href="#item"
+                  endIcon={<GeneralExternalLink aria-hidden="true" />}
+                >
                   View
-                  <GeneralExternalLink size={20} aria-hidden="true" />
                 </Button>
               }
             />
@@ -967,7 +1008,7 @@ export const cardEntries: GalleryEntry[] = [
               name="Plain gloves"
               image={covers.wearable}
               rarity="base"
-              categoryIcon={<BackpackUpperBody size={16} aria-hidden="true" />}
+              categoryIcon={<BackpackUpperBody size={20} aria-hidden="true" />}
               headingLevel={3}
             />
           </div>

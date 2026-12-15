@@ -40,6 +40,8 @@ use dcl_component::{
 use dcl_types::interface::CrdtType;
 use scene_runner::{renderer_context::RendererSceneContext, ContainerEntity, ContainingScene};
 
+use crate::animate::{local_scene_of, LocalSceneEmote};
+
 /// Transitions one avatar may hold behind a start whose loop flag is still loading. Past this the
 /// start goes out with the flag it was triggered with rather than delaying the rest any longer.
 const MAX_PENDING: usize = 16;
@@ -127,6 +129,7 @@ fn flush_emote_reports(
         Option<&ForeignPlayer>,
         Option<&PrimaryUser>,
         Option<&ContainerEntity>,
+        Option<&LocalSceneEmote>,
     )>,
     mut emotes: CollectibleManager<Emote>,
     mut scenes: Query<&mut RendererSceneContext>,
@@ -136,7 +139,7 @@ fn flush_emote_reports(
 ) {
     let now = time.elapsed_secs_f64();
 
-    for (avatar, mut queue, foreign, primary, container) in queues.iter_mut() {
+    for (avatar, mut queue, foreign, primary, container, local_emote) in queues.iter_mut() {
         if queue.pending.is_empty() && queue.reported.is_none() {
             continue;
         }
@@ -156,14 +159,37 @@ fn flush_emote_reports(
                     .collect::<Vec<_>>();
                 (targets, foreign.scene_id)
             }
-            (None, Some(_), _) => (
-                containing_scene
-                    .get_area(avatar, PLAYER_COLLIDER_RADIUS)
-                    .into_iter()
-                    .filter(|scene| scenes.get(*scene).is_ok())
-                    .collect(),
-                SceneEntityId::PLAYER,
-            ),
+            // A local dev server's scene emote names its files by their paths: while its start
+            // has not gone out to other players, only the scene it came from hears it. A scene
+            // told of one that has hears it end, though the player no longer plays it.
+            (None, Some(_), _) => {
+                let starting = queue
+                    .pending
+                    .iter()
+                    .filter_map(|transition| match transition {
+                        EmoteLifecycle::Started { urn, .. } => Some(urn),
+                        _ => None,
+                    });
+                let starting = unsent_local_scenes(starting, local_emote);
+                let reported = queue.reported.as_ref().map(|(urn, ..)| urn);
+                let reported = unsent_local_scenes(reported, local_emote);
+                let hears = |held: &[String], hash: &str| {
+                    held.is_empty() || held.iter().any(|held| held == hash)
+                };
+                (
+                    containing_scene
+                        .get_area(avatar, PLAYER_COLLIDER_RADIUS)
+                        .into_iter()
+                        .filter(|scene| {
+                            scenes.get(*scene).is_ok_and(|ctx| {
+                                hears(&starting, &ctx.hash)
+                                    && (queue.told.contains(scene) || hears(&reported, &ctx.hash))
+                            })
+                        })
+                        .collect(),
+                    SceneEntityId::PLAYER,
+                )
+            }
             (None, None, Some(container)) => (vec![container.root], container.container_id),
             // e.g. the backpack preview avatar: no scene to tell
             _ => (Vec::new(), SceneEntityId::ROOT),
@@ -187,6 +213,23 @@ fn flush_emote_reports(
         );
         queue.heard(&targets);
     }
+}
+
+/// The scenes of the local dev server scene emotes among `urns` whose start has not gone out to
+/// other players ([`LocalSceneEmote`]).
+fn unsent_local_scenes<'a>(
+    urns: impl IntoIterator<Item = &'a String>,
+    local_emote: Option<&LocalSceneEmote>,
+) -> Vec<String> {
+    urns.into_iter()
+        .filter(|urn| {
+            local_emote.is_none_or(|local_emote| !local_emote.sent || local_emote.urn != **urn)
+        })
+        .filter_map(|urn| {
+            let urn = EmoteUrn::new_quiet(urn).ok()?;
+            local_scene_of(&urn).map(str::to_owned)
+        })
+        .collect()
 }
 
 fn write_entry(
@@ -571,5 +614,30 @@ mod tests {
             ]
         );
         assert_eq!(queue.reported, Some((CACHED.to_owned(), false, FULL)));
+    }
+
+    /// a local dev server's scene emote names its scene until its start went out to other players;
+    /// any other emote does not
+    #[test]
+    fn a_local_scene_emote_is_held_to_its_scene_until_its_start_went_out() {
+        const LOCAL_SCENE: &str = "b64-L2hvbWUvZGV2L3NjZW5lLW1hY2hpbmU=";
+        let local =
+            format!("urn:decentraland:off-chain:scene-emote:{LOCAL_SCENE}-b64-d2F2ZQ==-true");
+        let deployed = "urn:decentraland:off-chain:scene-emote:bafyscene-bafyfile-true";
+
+        let urns = [CACHED.to_owned(), deployed.to_owned(), local.clone()];
+        assert_eq!(unsent_local_scenes(&urns, None), vec![LOCAL_SCENE]);
+        let asked = LocalSceneEmote {
+            urn: local,
+            id: 1,
+            sent: false,
+        };
+        assert_eq!(unsent_local_scenes(&urns, Some(&asked)), vec![LOCAL_SCENE]);
+        let sent = LocalSceneEmote {
+            sent: true,
+            ..asked
+        };
+        assert!(unsent_local_scenes(&urns, Some(&sent)).is_empty());
+        assert!(unsent_local_scenes(&urns[..2], None).is_empty());
     }
 }

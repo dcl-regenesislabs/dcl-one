@@ -12872,16 +12872,19 @@ async fn pack_authority_lock_timeout_releases_backend_and_restores_pool_limits()
     .expect("pack read must free its backend before the table lock is released")
     .unwrap();
     assert_eq!(after, before);
-    let transaction_open: bool =
-        sqlx::query_scalar("SELECT xact_start IS NOT NULL FROM pg_stat_activity WHERE pid = $1")
-            .bind(before.0)
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-    assert!(
-        !transaction_open,
-        "pack authority transaction must be closed"
-    );
+    // A single pg_stat_activity read has intermittently shown an open
+    // transaction after the settings check. Keep the table locked while
+    // waiting for this backend to be idle, including after a rollback.
+    wait_until("pack authority backend must be idle", || async {
+        sqlx::query_scalar(
+            "SELECT state = 'idle' AND backend_xid IS NULL FROM pg_stat_activity WHERE pid = $1",
+        )
+        .bind(before.0)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    })
+    .await;
     blocker.rollback().await.unwrap();
     assert!(credits.get_pack("missing-offer").await.unwrap().is_none());
     let after_success: (i32, String, String) = sqlx::query_as(settings_sql)
@@ -12903,7 +12906,7 @@ async fn credits_attach_the_maintenance_tick_and_no_fulfilment_or_escrow_job() {
     };
     let state = test_state(pool, StateCfg::default());
     let jobs = crate::jobs::Jobs::new();
-    state.spawn_jobs(&jobs);
+    state.spawn_jobs(&jobs).await;
     let names: Vec<String> = jobs.report().into_iter().map(|j| j.name).collect();
     assert!(
         names.iter().any(|n| n == super::maintenance::JOB_NAME),

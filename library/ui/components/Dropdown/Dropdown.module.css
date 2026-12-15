@@ -371,6 +371,17 @@
     height: 16px;
     margin-inline-start: calc(var(--dcl-space-4) - var(--dcl-space-8));
     fill: currentColor;
+    transition: transform 140ms ease;
+  }
+
+  .control[aria-expanded='true'] .secondaryChevron {
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .secondaryChevron {
+      transition: none;
+    }
   }
 
   .root[data-variant='secondary'] .list {
@@ -803,6 +814,10 @@
     display: flex;
     width: 100%;
     gap: var(--dcl-space-8);
+  }
+  /* The info mark follows the title, 8px after it, as the field's Title row draws it. */
+  .root[data-variant='white'] .header {
+    justify-content: flex-start;
   }
   .root[data-variant='white'] .label {
     line-height: 1.5;

@@ -103,7 +103,6 @@ describe('when choosing the catalyst peer', () => {
 
     it("should be the node behind the page's origin, which serves content and lambdas at its root", () => {
       expect(peerUrl()).toBe(window.location.origin)
-      expect(peerUrl('dcl.example')).toBe(window.location.origin)
     })
 
     it('should be the public node base the page names', () => {
@@ -111,15 +110,9 @@ describe('when choosing the catalyst peer', () => {
       expect(peerUrl()).toBe('https://node.example')
     })
 
-    it.each(['dcl.dev', 'dcl.live'])('should be the node on a %s page', host => {
+    it.each(['dcl.dev', 'dcl.live', 'decentraland.org'])('should be the node base %s names, whatever the page host', host => {
       ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = `https://${host}`
-      expect(peerUrl(host)).toBe(`https://${host}`)
-    })
-  })
-
-  describe('and the page is on a Decentraland host', () => {
-    it("should be that environment's peer", () => {
-      expect(peerUrl('decentraland.zone')).toBe('https://peer.decentraland.zone')
+      expect(peerUrl()).toBe(`https://${host}`)
     })
   })
 })
@@ -134,7 +127,6 @@ describe('when choosing the base URI of minted items', () => {
 
     it("should be the token metadata route of the node behind the page's origin", () => {
       expect(erc721BaseUri()).toBe(`${window.location.origin}${ERC721_PATH}`)
-      expect(erc721BaseUri('dcl.example')).toBe(`${window.location.origin}${ERC721_PATH}`)
     })
 
     it('should be the token metadata route of the public node base the page names', () => {
@@ -142,15 +134,9 @@ describe('when choosing the base URI of minted items', () => {
       expect(erc721BaseUri()).toBe(`https://node.example${ERC721_PATH}`)
     })
 
-    it.each(['dcl.dev', 'dcl.live'])("should be the node's token metadata route on a %s page", host => {
+    it.each(['dcl.dev', 'dcl.live', 'decentraland.org'])("should be the token metadata route of the node base %s names, whatever the page host", host => {
       ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = `https://${host}`
-      expect(erc721BaseUri(host)).toBe(`https://${host}${ERC721_PATH}`)
-    })
-  })
-
-  describe('and the page is on a Decentraland host', () => {
-    it("should be that environment's base URI", () => {
-      expect(erc721BaseUri('decentraland.zone')).toBe(`https://peer.decentraland.zone${ERC721_PATH}`)
+      expect(erc721BaseUri()).toBe(`https://${host}${ERC721_PATH}`)
     })
   })
 
@@ -167,17 +153,12 @@ describe('when choosing the base URI of minted items', () => {
     it("should be the token metadata route under that address, not under the page's own host", () => {
       ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = 'https://create.dcl.live'
       publish('https://node.example.org/lambdas')
-      expect(erc721BaseUri('create.dcl.live')).toBe(`https://node.example.org${ERC721_PATH}`)
+      expect(erc721BaseUri()).toBe(`https://node.example.org${ERC721_PATH}`)
     })
 
     it('should not double the separator when the address ends in one', () => {
       publish('https://node.example.org/lambdas/')
-      expect(erc721BaseUri('create.dcl.live')).toBe(`https://node.example.org${ERC721_PATH}`)
-    })
-
-    it("should still be the environment's base URI on a Decentraland host", () => {
-      publish('https://node.example.org/lambdas')
-      expect(erc721BaseUri('decentraland.zone')).toBe(`https://peer.decentraland.zone${ERC721_PATH}`)
+      expect(erc721BaseUri()).toBe(`https://node.example.org${ERC721_PATH}`)
     })
   })
 })

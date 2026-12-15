@@ -9,6 +9,7 @@
 pub mod admin;
 pub mod content_quality;
 pub mod derive;
+pub mod derive_control;
 pub mod destinations;
 pub mod handlers;
 pub mod ingestion_notices;

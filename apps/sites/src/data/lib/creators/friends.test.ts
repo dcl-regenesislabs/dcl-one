@@ -45,7 +45,7 @@ describe('fetchFriends', () => {
 
     const friends = await fetchFriends(address)
 
-    expect(createSocialClientV2).toHaveBeenCalledWith('wss://rpc-social-service-ea.decentraland.zone')
+    expect(createSocialClientV2).toHaveBeenCalledWith(`${window.location.origin.replace(/^http/, 'ws')}/social-rpc`)
     expect(client.connect).toHaveBeenCalledWith(
       expect.objectContaining({ authChain: expect.arrayContaining([expect.objectContaining({ type: 'SIGNER', payload: address })]) })
     )

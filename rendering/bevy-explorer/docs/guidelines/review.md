@@ -7,6 +7,7 @@ patches under `patches/`. The web HUD under `source/react-web/` is reviewed agai
 
 Each rule below names the guideline it rests on. Read the guidelines from the head of `main`,
 not from the PR branch: a branch cut before a rule landed is still reviewed against it.
+An automated reviewer runs these rules as [the review procedure](review-procedure.md) describes.
 
 ## What a review covers
 
@@ -16,15 +17,34 @@ not from the PR branch: a branch cut before a rule landed is still reviewed agai
 3. **Correctness.** Bugs, races, leaks, ordering, platform behaviour. For every value whose
    behaviour the PR changes (a diagnostic, component, event, stream or setting), list everything
    in the workspace that reads it, not only the readers in the diff, and check that each still
-   holds.
+   holds. Readers include those that reach the value through an accessor: follow every method
+   that returns or forwards it, and the callers of those in turn, until each path ends where the
+   value is used (compared, joined, sent, rendered or stored). List each reader with its
+   behaviour before and after; "nothing else reads it" needs that list behind it.
 4. **The rules on this page.** Work through every rule against the diff; do not sample. A rule
    with no hit is not reported.
-5. **Consolidation.** Check every new path against what already exists. See R3.
+5. **Consolidation.** Check every new path against what already exists, by the search R3
+   describes. Always include an **Existing paths checked** section: one row per new item, the
+   searches run at the merge base, and the existing path found or "none found". A review without
+   that section does not approve. A row where an existing path fits is a P1 finding, not a
+   suggestion, except the P2 cases R3 lists.
 6. **Structural changes.** Always include a section listing each top-level structural change and
    whether the PR justifies it. See R17.
 7. **Earlier review rounds.** On a re-review, check that each earlier finding, the bot's included,
    was fixed or answered. One left without either is a finding at its original severity. Then
    review the whole PR again, not only the commits since the last round.
+8. **Design note.** When the description or its linked issue holds an accepted
+   [design note](../../../../.claude/skills/engine-design-note/SKILL.md), check the change
+   against it: an existing path it names that the code does not use, a new item it does not
+   list, or a behaviour or out-of-scope item it contradicts is a P1 finding unless the note
+   was updated first. A PR without a note is reviewed as usual; its absence is not a finding.
+9. **Behaviour changes.** Report this section first, before any walkthrough of the code. List
+   every change a player can see as before → after. For each, say what triggers it, what that
+   trigger actually measures (read the definition of any flag or state it reuses), and what the
+   player can do when it fires. Every new gate, hold, timeout or dialog the player cannot
+   dismiss gets a worst-case line: what the player sees when everything it waits on fails.
+   Judge whether each change should exist, not only whether it is built right; say the PR does
+   what it claims only after this section.
 
 The description's account of where the risk lies is a claim to check, not the bounds of the
 review. State what was built or run and what was only read. Leave mergeability checks and merge-conflict
@@ -55,6 +75,8 @@ plumbing the problem didn't mention, independently useful diagnostics, tooling, 
 unrelated behaviour are separate PRs. One feature delivered end to end is one problem, and
 tooling that measured the change may stay with it. Intermediate states that build but cannot be
 exercised are not reviewable on their own. [Scope](contributing.md#scope)
+A related change that rides along is P2: name it, do not block on it. It is P1 only when it is
+larger than the change the PR is for, or changes behaviour in another subsystem.
 
 **R2. Nothing the change doesn't require · P2.** No reordering, restyling, renamed locals,
 tidied neighbours or unrelated `rustfmt` reflows. Remove what no longer changes behaviour:
@@ -72,6 +94,35 @@ finding whatever the PR's size; ask for it to be folded into the existing path. 
 merge or sort over entities composes with the system that already does it
 (`ActivePlayerComponent`). A small helper repeated where no shared one exists yet is P2.
 [The diff](contributing.md#the-diff), [explicit updates](code-style.md#explicit-updates-over-clever-ordering)
+
+Reading the diff does not settle R3; search the workspace at the merge base:
+
+- List every new item: types, fields, systems, console commands, launch options, page params,
+  HUD bridge messages, constants, predicates and HTTP routes or clients.
+- For each, `git grep` its name, the words of its job ("parcel", "retry", "hold", "budget",
+  "token bucket", "denied") and the data it reads or writes, across `source/` and
+  `source/react-web/`.
+- Read the existing readers and writers of that data. A rule decided in Rust and again in the
+  HUD, or twice in Rust, is a duplicate even when the two copies agree today.
+- Check the kinds of piece in [reuse examples](reuse-examples.md), the duplicates this engine
+  has already had.
+- The fix folds the new piece into the existing one. Moving the existing callers onto the new
+  piece is the fix only when the PR removes the old one.
+- Two places that decide the same fact are a P1 duplicate however small, because they drift: a
+  constant restated, a predicate re-derived, a counter kept beside the value it counts.
+- Search what the engine's dependencies and generated code already give as well: a Bevy facility
+  (diagnostics, states, events, asset loading), a derive (`serde`), a generated accessor (`prost`
+  getters), a protocol or SDK type. A hand-written version of one is a duplicate.
+- A value the caller already holds is passed in. Parsing, querying or deriving it again in the
+  callee is a duplicate.
+- When the review is given the other pull requests on the same files, read them. One that is
+  open or recently merged and already solves, models or contradicts the same thing is named in
+  the finding, and the PR builds on it.
+- A duplicate finding names the existing piece by path and item. "May duplicate" without one is
+  an unfinished search, not a finding.
+- Repeated test scaffolding (a child-process runner, a fixture builder) is P2.
+- A duplicate confined to an offline tool (a capture or bake binary, a script under
+  `tooling/`) that changes nothing the client does is P2.
 
 ### Security and untrusted input
 
@@ -190,7 +241,7 @@ public module or item, and say whether the PR justifies it. An unexplained one i
 - The lock is edited by hand. Unrelated version flips from a re-resolve are rejected even when
   CI is green. A dependency nothing uses is removed with its lock entry.
 - Third-party dependencies are hoisted to `[workspace.dependencies]`.
-- A public item with no caller outside its crate is private.
+- A public item with no caller outside its crate is private. On its own this is P2.
 - No `test-support` or other test-only cargo features in this workspace: a test-only feature can
   change production types or paths under feature unification. Shared test setup goes in a
   dev-only crate, as `pipeline_test` does. The root `AGENTS.md` rule asking for `test-support`

@@ -236,6 +236,7 @@
         "/library/ui/",
         "/library/web-core/",
         "/tooling/creators-e2e/",
+        "/tooling/ui-control-ceiling.json",
         "/tooling/ui-kit-ceiling.json",
         "/tooling/ui-token-floor.json"
       ]

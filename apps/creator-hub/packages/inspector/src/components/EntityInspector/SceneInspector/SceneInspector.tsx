@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { EditorDetails, GeneralLayout, GeneralSecondaryBarSettingsOutline } from '@dcl/one-ui';
 
 import { useComponentInput } from '../../../hooks/sdk/useComponentInput';
 import { useHasComponent } from '../../../hooks/sdk/useHasComponent';
@@ -43,7 +44,8 @@ import {
   validateThumbnailPath,
 } from './utils';
 import { SceneInfoInput } from './SceneInfoInput';
-import { ThumbnailPreview } from './ThumbnailPreview';
+import { ThumbnailInfo, ThumbnailPreview } from './ThumbnailPreview';
+import type { ThumbnailDimensions } from './utils';
 
 import './SceneInspector.css';
 
@@ -125,6 +127,7 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
     Scene,
   );
   const [rejectedThumbnail, setRejectedThumbnail] = useState<string | null>(null);
+  const [thumbnailDimensions, setThumbnailDimensions] = useState<ThumbnailDimensions | null>(null);
 
   const handleSkyboxAutoChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -222,8 +225,15 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
             active={selectedSceneInspectorTab === SceneInspectorTab.DETAILS}
             onClick={() => handleSelectTab(SceneInspectorTab.DETAILS)}
           >
-            <i className="TabIcon details-icon" />
-            &nbsp;Details
+            {/* The library glyph sits small in its 24px box; crop to the lines so
+                it reads at the size of the other tab icons. */}
+            <EditorDetails
+              className="TabIcon"
+              size={14}
+              viewBox="6.5 6.5 11 11"
+              aria-hidden
+            />
+            Details
           </Tab>
         )}
         {hiddenSceneInspectorTabs[SceneInspectorTab.LAYOUT] ? null : (
@@ -231,8 +241,12 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
             active={selectedSceneInspectorTab === SceneInspectorTab.LAYOUT}
             onClick={() => handleSelectTab(SceneInspectorTab.LAYOUT)}
           >
-            <i className="TabIcon layout-icon" />
-            &nbsp;Layout
+            <GeneralLayout
+              className="TabIcon"
+              size={14}
+              aria-hidden
+            />
+            Layout
           </Tab>
         )}
         {hiddenSceneInspectorTabs[SceneInspectorTab.SETTINGS] ? null : (
@@ -240,8 +254,12 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
             active={selectedSceneInspectorTab === SceneInspectorTab.SETTINGS}
             onClick={() => handleSelectTab(SceneInspectorTab.SETTINGS)}
           >
-            <i className="TabIcon cog-icon" />
-            &nbsp;Settings
+            <GeneralSecondaryBarSettingsOutline
+              className="TabIcon"
+              size={14}
+              aria-hidden
+            />
+            Settings
           </Tab>
         )}
       </Tabs>
@@ -260,14 +278,21 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
             <FileUploadField
               {...thumbnailProps}
               onChange={undefined}
-              label="Thumbnail"
+              label={
+                <>
+                  Thumbnail <ThumbnailInfo dimensions={thumbnailDimensions} />
+                </>
+              }
               accept={ACCEPTED_FILE_TYPES['image']}
               options={imageOptions}
               onDrop={handleThumbnailChange}
               isValidFile={isImage}
               validateFile={validateThumbnailFile}
             />
-            <ThumbnailPreview path={(thumbnailProps.value as unknown as string) ?? ''} />
+            <ThumbnailPreview
+              path={(thumbnailProps.value as unknown as string) ?? ''}
+              onDimensionsChange={setThumbnailDimensions}
+            />
           </div>
           <Modal
             isOpen={rejectedThumbnail !== null}

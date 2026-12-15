@@ -99,9 +99,15 @@ type DefaultLook = (
       trailingIcon?: never
       startIcon?: never
       endIcon?: never
+      labelStyle?: never
     }
 ) & {
   appearance?: 'default'
+  /**
+   * `plain` keeps a label someone wrote (a link's title, a name) as written, in body/sm-strong, with 20px icons
+   * at `md`: Figma's `button` with its label overridden, as a profile's link buttons draw it. `caps` by default.
+   */
+  labelStyle?: 'caps' | 'plain'
   size?: 'xl' | 'lg' | 'md' | 'sm'
   /** Responsive uses the mobile dimensions below 768px or with a coarse primary pointer. */
   viewport?: 'desktop' | 'mobile' | 'responsive'
@@ -337,6 +343,7 @@ function DefaultButton(props: DefaultProps) {
     tooltip,
     forceState,
     className,
+    labelStyle,
     contentLayout = 'intrinsic',
     disabled = false,
     ...native
@@ -388,6 +395,7 @@ function DefaultButton(props: DefaultProps) {
     'data-round': (compact && round) || undefined,
     'data-square': (compact && square) || undefined,
     'data-icon-size': (compact && iconSize) || undefined,
+    'data-label-style': labelStyle === 'plain' ? 'plain' : undefined,
     'data-force-state': forceState,
     'aria-busy': loading || native['aria-busy'],
     'aria-disabled': unavailable || native['aria-disabled']

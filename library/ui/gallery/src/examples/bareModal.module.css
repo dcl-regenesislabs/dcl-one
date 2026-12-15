@@ -1,0 +1,55 @@
+/* The bare Modal example: the caller's 80% black scrim (Figma's Explorer modal overlay) and the Explorer modal card's
+   content, laid out as the design's explorer-modal: a centred heading/3 title, the body/md text in the secondary ink
+   on brand, and two equal buttons 24px apart under a 10px gap (stacked, the main one first, on a phone). */
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 80%);
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--dcl-space-16);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dcl-space-32);
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--dcl-font-size-heading-3);
+  line-height: 1.25;
+}
+
+.text {
+  margin: 0;
+  color: var(--dcl-text-secondary-on-brand);
+}
+
+.buttons {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--dcl-space-24);
+  align-self: stretch;
+  padding-top: 10px;
+}
+
+@media (max-width: 639.98px) {
+  .buttons {
+    grid-auto-flow: row;
+  }
+
+  .main {
+    order: -1;
+  }
+}

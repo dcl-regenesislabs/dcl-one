@@ -15,8 +15,8 @@ use camera::update_cursor_lock;
 use common::{
     sets::{PostUpdateSets, SceneSets},
     structs::{
-        CursorLocks, EngineMovementControl, PhotoMode, PlayerModifiers, PrimaryCamera, PrimaryUser,
-        PRIMARY_AVATAR_LIGHT_LAYER_INDEX,
+        CursorLocks, EngineMovementControl, HidePlayerAvatar, PhotoMode, PlayerModifiers,
+        PrimaryCamera, PrimaryUser, PRIMARY_AVATAR_LIGHT_LAYER_INDEX,
     },
 };
 use console::DoAddConsoleCommand;
@@ -82,17 +82,18 @@ fn manage_player_visibility(
             &mut Propagate<RenderLayers>,
             Has<OutOfWorld>,
             &PlayerModifiers,
+            Has<HidePlayerAvatar>,
         ),
         With<PrimaryUser>,
     >,
 ) {
     if let (
         Ok((cam_transform, photo_mode)),
-        Ok((player_transform, mut vis, mut layers, is_oow, modifiers)),
+        Ok((player_transform, mut vis, mut layers, is_oow, modifiers, debug_hidden)),
     ) = (camera.single(), player.single_mut())
     {
         #[allow(clippy::collapsible_else_if)]
-        if is_oow || modifiers.hide {
+        if is_oow || modifiers.hide || debug_hidden {
             if *vis != Visibility::Hidden {
                 *vis = Visibility::Hidden;
             }
@@ -197,5 +198,43 @@ pub(crate) fn jump_cmd(mut input: ConsoleCommand<JumpCommand>, mut user: Query<&
             "jump height: {}, running jump height: {}",
             command.jump_height, command.run_jump_height
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// A debug tool's hide keeps the player's avatar hidden while the player's visibility is set
+    /// every frame, and the avatar shows again once the hide is gone.
+    #[test]
+    fn a_debug_hidden_avatar_stays_hidden() {
+        let mut world = World::new();
+        world.spawn((
+            PrimaryCamera::default(),
+            GlobalTransform::from_xyz(0.0, 2.0, 5.0),
+        ));
+        let player = world
+            .spawn((
+                PrimaryUser::default(),
+                GlobalTransform::default(),
+                Visibility::Inherited,
+                Propagate(RenderLayers::default()),
+                PlayerModifiers::default(),
+                HidePlayerAvatar,
+            ))
+            .id();
+        for _ in 0..2 {
+            world.run_system_once(manage_player_visibility).unwrap();
+            assert_eq!(world.get::<Visibility>(player), Some(&Visibility::Hidden));
+        }
+        world.entity_mut(player).remove::<HidePlayerAvatar>();
+        world.run_system_once(manage_player_visibility).unwrap();
+        assert_eq!(
+            world.get::<Visibility>(player),
+            Some(&Visibility::Inherited)
+        );
     }
 }

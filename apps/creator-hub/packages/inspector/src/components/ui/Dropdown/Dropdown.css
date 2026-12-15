@@ -18,13 +18,16 @@
   align-items: center;
   position: relative;
   height: var(--controlHeight-small);
-  background: var(--gray-0);
+  background: var(--palette-neutral-onyx);
   border-radius: var(--shape-borderRadius);
-  border: 1px solid var(--gray-0);
-  padding: 0 var(--uid-space-2);
-  gap: 4px;
+  /* Transparent at rest so the hover, focus and error borders don't shift the content. */
+  border: 1px solid var(--transparent);
+  /* The spec's 8px side padding, less the border. */
+  padding: 0 7px;
+  gap: var(--s-2);
   cursor: pointer;
   width: 100%;
+  color: var(--palette-neutral-gray4);
 }
 
 .Dropdown .DropdownContainer:focus-visible {
@@ -33,37 +36,44 @@
 }
 
 .Dropdown.Field .DropdownContainer:hover {
-  border-color: var(--base-09);
+  border-color: var(--palette-whiteTransparent-backdrop);
 }
 
 .Dropdown.Field .DropdownContainer.focused {
-  border-color: var(--base-01);
+  border-color: var(--focus-ring);
+  color: var(--palette-neutral-softWhite);
 }
 
 .Dropdown.Field .DropdownContainer.disabled {
-  background: var(--disabled-bg-color);
-  border-color: var(--disabled-bg-color);
-  color: var(--gray-0);
+  border-color: var(--transparent);
+  color: var(--palette-whiteTransparent-soft);
   cursor: default;
   pointer-events: none;
 }
 
 .Dropdown.Field .DropdownContainer.error {
   border-color: var(--error-main);
+  color: var(--palette-neutral-softWhite);
 }
 
 .Dropdown.Field .DropdownContainer .DropIcon {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   line-height: normal;
-  height: 16px;
-  width: 16px;
+  height: 10px;
+  width: 10px;
+  color: var(--palette-neutral-gray3);
+}
+
+.Dropdown.Field .DropdownContainer.disabled .DropIcon {
+  color: var(--palette-whiteTransparent-soft);
 }
 
 .Dropdown.Field .DropdownContainer .DropIcon svg {
-  height: 16px;
-  width: 16px;
+  height: 10px;
+  width: 10px;
 }
 
 .Dropdown.Field .DropdownContainer .DropdownSelectedValue {

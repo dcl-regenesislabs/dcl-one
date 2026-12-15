@@ -68,4 +68,8 @@ pub enum PostUpdateSets {
     /// `CameraLook` with scenes' settings over it: after every writer of a look, and after
     /// `CameraUpdate`, which starts the camera's moves.
     PostProcessing,
+    /// The local player's frame as it goes out to other players, after bevy's
+    /// `TransformPropagate`: `broadcast_position` and the player's teleports read this frame's
+    /// final pose. Not chained after the variants above, which run before the propagation.
+    Broadcast,
 }

@@ -104,7 +104,8 @@ token or an operator role, is listed as not capturable.
 
 Local routes with no production counterpart on this host, not captured:
 `PATCH /v1/communities/{id}/posts/{postId}`, `/v1/friends`,
-`/v1/friends/{peer}/messages`, `/v1/admin/communities[...]`,
+`/v1/friends/{peer}/messages`, `GET /v1/users/{address}/friend-count` (signed;
+`{ data: { total } }`, the total of that user's `/v2/friends`, for the Explorer's passport), `/v1/admin/communities[...]`,
 `/social/communities/{id}/raw-thumbnail.png`, `/federation/communities/*`.
 
 ### The social RPC's HTTP twins (#504-#507)

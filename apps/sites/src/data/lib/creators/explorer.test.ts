@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import './test/setup'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { config } from './config'
 import {
   buildCollectionPreviewDeepLink,
   launchCollectionPreview,
@@ -64,7 +63,7 @@ describe('launchCollectionPreview', () => {
     const done = previewCollection('col-1')
     await vi.runAllTimersAsync()
     await expect(done).resolves.toBe(false)
-    expect(openExternal).toHaveBeenCalledWith(config.get('DOWNLOAD_URL'))
+    expect(openExternal).toHaveBeenCalledWith('/download')
   })
 
   it('does not open the download page once the desktop client took over', async () => {

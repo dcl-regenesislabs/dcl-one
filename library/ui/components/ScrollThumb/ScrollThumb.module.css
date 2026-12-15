@@ -54,6 +54,18 @@
   border-color: var(--dcl-transparencies-white-40);
   border-radius: var(--dcl-radius-full);
 }
+/* Figma's dark Scrollbar at size=md: 12px, rimmed in White 60. */
+.dark[data-size='md']:not(.x),
+.dark[data-size='md']:not(.x) .thumb {
+  width: var(--dcl-space-12);
+}
+.dark[data-size='md'].x,
+.dark[data-size='md'].x .thumb {
+  height: var(--dcl-space-12);
+}
+.dark[data-size='md'] .thumb {
+  border-color: var(--dcl-transparencies-white-60);
+}
 .solid,
 .solid .thumb {
   width: var(--scroll-thumb-w, 14px);

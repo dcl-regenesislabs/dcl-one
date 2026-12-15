@@ -224,7 +224,7 @@ mod tests {
         /// bookkeeping, so remote players join as they do on the wire: through a Pulse transport.
         struct Crowd {
             app: App,
-            sender: tokio::sync::mpsc::Sender<NetworkUpdate>,
+            sender: tokio::sync::mpsc::UnboundedSender<NetworkUpdate>,
             pulse: Entity,
             livekit: Entity,
         }
@@ -279,7 +279,7 @@ mod tests {
 
             fn send(&self, transport_id: Entity, address: u8, message: PlayerMessage) {
                 self.sender
-                    .try_send(
+                    .send(
                         PlayerUpdate {
                             transport_id,
                             address: Address::repeat_byte(address),
@@ -371,7 +371,7 @@ mod tests {
             crowd.send(crowd.livekit, 1, PlayerMessage::Joined);
             crowd
                 .sender
-                .try_send(NetworkUpdate::PlayerLeft {
+                .send(NetworkUpdate::PlayerLeft {
                     transport_id: crowd.pulse,
                     address: Address::repeat_byte(1),
                 })

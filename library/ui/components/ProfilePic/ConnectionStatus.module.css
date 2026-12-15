@@ -17,6 +17,14 @@
     background: var(--dcl-brand-yellow);
   }
 
+  /* Before a name: 12px across, its 1.5px Snow rim inside that, whatever box sizing the host resets to. The
+     12px and 1.5px have no tokens. */
+  .root[data-variant='name'] {
+    --connection-status-size: 12px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--dcl-neutrals-snow);
+  }
+
   @media (forced-colors: active) {
     .root {
       forced-color-adjust: none;

@@ -9,50 +9,45 @@
 .Checkbox.Field .InputContainer {
   display: flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 18px;
 }
 
+/* The design's editor-checkbox: a 14px box with a White 40 edge and a Snow tick when checked, a
+   round White 10 halo on hover, and Graffito when blocked. */
 .Checkbox.Field .InputContainer input[type="checkbox"] {
   -webkit-appearance: none;
   appearance: none;
   outline: none;
-  width: 20px;
-  height: 20px;
+  position: relative;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
-  border-radius: 5px;
-  margin-right: 8px;
+  border-radius: 4px;
+  margin: 0 6px 0 0;
   border: 1px solid var(--palette-whiteTransparent-blurry);
   background-color: var(--transparent);
   cursor: pointer;
 }
 
-.Checkbox.Field .InputContainer input[type="checkbox"]:checked,
-.Checkbox.Field .InputContainer input[type="checkbox"]:indeterminate {
-  position: relative;
-  background-color: var(--primary-main);
-  border-color: var(--primary-main);
-}
-
 .Checkbox.Field .InputContainer input[type="checkbox"]:checked::before {
   content: "";
   position: absolute;
-  left: 3px;
-  top: 4px;
-  width: 12px;
-  height: 10px;
-  background-color: var(--base-20);
-  mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 10"><path d="M0.9 5.2 4.4 9.1 10.9 0.9" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')
-    center / 12px 10px no-repeat;
+  inset: -1px;
+  background-color: var(--palette-neutral-softWhite);
+  mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M9.95861 3.75635C10.2036 3.45739 10.6446 3.41369 10.9437 3.6586C11.2426 3.90357 11.2863 4.34461 11.0414 4.64366L6.45519 10.2437C6.32787 10.399 6.13982 10.492 5.93908 10.4993C5.73838 10.5066 5.54411 10.4276 5.40587 10.2819L2.99211 7.73623C2.7261 7.45572 2.73759 7.01241 3.01808 6.74639C3.29861 6.48037 3.74191 6.49252 4.00793 6.77305L5.87482 8.7418L9.95861 3.75635Z"/></svg>')
+    center / 14px 14px no-repeat;
 }
 
 .Checkbox.Field .InputContainer input[type="checkbox"]:indeterminate::before {
   content: "";
   position: absolute;
-  left: 4px;
-  top: 8px;
-  width: 10px;
+  left: 2.5px;
+  top: 5px;
+  width: 7px;
   height: 2px;
-  background-color: var(--base-20);
+  border-radius: 1px;
+  background-color: var(--palette-neutral-softWhite);
 }
 
 .Checkbox.Field .InputContainer input[type="checkbox"]:focus-visible {
@@ -60,73 +55,41 @@
   outline-offset: 2px;
 }
 
-:where(.Checkbox.Field .InputContainer:not(.error):not(.disabled)) input[type="checkbox"]:hover {
-  box-shadow: 0 0 0 6px var(--palette-whiteTransparent-subtle);
+/* The hover halo: a 22px circle (the box plus 30% on each side) behind the box. */
+.Checkbox.Field .InputContainer input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background-color: var(--transparent);
+  pointer-events: none;
 }
 
 :where(.Checkbox.Field .InputContainer:not(.error):not(.disabled))
-  input[type="checkbox"]:is(:checked, :indeterminate):hover {
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary-main) 20%, transparent);
+  input[type="checkbox"]:hover::after {
+  background-color: var(--white-10);
 }
 
 .Checkbox.Field .InputContainer.disabled input[type="checkbox"] {
-  background: var(--transparent);
-  border-color: var(--palette-whiteTransparent-soft);
+  border-color: var(--palette-neutral-gray1);
+  cursor: default;
 }
 
-.Checkbox.Field .InputContainer.disabled input[type="checkbox"]:is(:checked, :indeterminate) {
-  background-color: var(--base-12);
-  border-color: var(--base-12);
+.Checkbox.Field
+  .InputContainer.disabled
+  input[type="checkbox"]:is(:checked, :indeterminate)::before {
+  background-color: var(--palette-neutral-gray1);
 }
 
 .Checkbox.Field .InputContainer.error input[type="checkbox"] {
   border-color: var(--error-main);
 }
 
-.Checkbox.Field:is(.secondary, .tertiary)
-  .InputContainer
-  input[type="checkbox"]:is(:checked, :indeterminate) {
-  background-color: var(--transparent);
-  border-color: var(--palette-whiteTransparent-blurry);
-}
-
+/* secondary: the tick in the brand colour. tertiary draws as the default. */
 .Checkbox.Field.secondary
-  .InputContainer
+  .InputContainer:not(.disabled)
   input[type="checkbox"]:is(:checked, :indeterminate)::before {
   background-color: var(--primary-main);
-}
-
-.Checkbox.Field.tertiary
-  .InputContainer
-  input[type="checkbox"]:is(:checked, :indeterminate)::before {
-  background-color: var(--ui-designer-text);
-}
-
-:where(.Checkbox.Field.tertiary .InputContainer:not(.error):not(.disabled))
-  input[type="checkbox"]:is(:checked, :indeterminate):hover {
-  box-shadow: 0 0 0 6px var(--palette-whiteTransparent-subtle);
-}
-
-.Checkbox.Field:is(.secondary, .tertiary)
-  .InputContainer.disabled
-  input[type="checkbox"]:is(:checked, :indeterminate) {
-  border-color: var(--palette-whiteTransparent-soft);
-}
-
-.Checkbox.Field.secondary
-  .InputContainer.disabled
-  input[type="checkbox"]:is(:checked, :indeterminate)::before {
-  background-color: var(--base-09);
-}
-
-.Checkbox.Field.tertiary
-  .InputContainer.disabled
-  input[type="checkbox"]:is(:checked, :indeterminate)::before {
-  background-color: var(--ui-designer-text-muted);
-}
-
-.Checkbox.Field:is(.secondary, .tertiary) .InputContainer.error input[type="checkbox"] {
-  border-color: var(--error-main);
 }
 
 .Checkbox.Field .InputContainer .Label {
@@ -134,5 +97,5 @@
 }
 
 .Checkbox.Field .InputContainer.disabled .Label {
-  color: var(--base-09);
+  color: var(--palette-whiteTransparent-soft);
 }

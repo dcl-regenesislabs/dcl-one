@@ -75,7 +75,15 @@ function NotificationRow({
   const { title, body, image, fitImage } = summarize(n)
   const eventBadge = eventEntryBadge(n.type)
   if (eventBadge) {
-    return <EventEntry variant="explorer" badge={eventBadge} title={title} description={body} time={ago(n.timestamp)} image={image} unread={!n.read} />
+    const entry = <EventEntry variant="explorer" badge={eventBadge} title={title} description={body} time={ago(n.timestamp)} image={image} unread={!n.read} />
+    // a community's new event opens that community's card
+    const onOpenCommunity = communityTarget(n)
+    if (onOpenCommunity == null) return entry
+    return (
+      <div className={styles.clickable} role="button" tabIndex={0} onClick={onOpenCommunity} onKeyDown={(e) => { if (e.key === 'Enter') onOpenCommunity() }}>
+        {entry}
+      </div>
+    )
   }
   const onOpen = friendshipTarget(n, friends) ?? tipTarget(n) ?? giftTarget(n) ?? rewardTarget(n) ?? referralTarget(n) ?? streamTarget(n, voiceChat, chat) ?? communityTarget(n) ?? banTarget(n, platformBan, openExternalUrl)
   return (

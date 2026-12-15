@@ -8,6 +8,7 @@ import Slider from '/@/atoms/Slider';
 import Text from '/@/atoms/Text';
 import Toggle from '/@/atoms/Toggle';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import {
   DEFAULT_OPTIMIZE_OPTIONS,
@@ -40,9 +41,9 @@ const DOCS_URL = 'https://docs.decentraland.org/creator/optimize-models';
 function InfoTip({ tip }: { tip: string }) {
   return (
     <Tooltip
+      {...LIGHT_REGULAR_TOOLTIP}
       label={tip}
       side="top"
-      arrow
       portal
       keepInViewport
       maxWidth={300}

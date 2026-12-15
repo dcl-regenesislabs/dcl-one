@@ -1,26 +1,59 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
 
-/* Not in Figma: the Explorer HUD's dialog card and its parts. The purple gradient, the card's shadow and 18px
-   corners, its white inks, its 10px control corners and its 46px buttons have no token. The card sets no box
-   model: its host does (the HUD's page reset; the `/play` shell has none, and its dialogs are sized for that). */
+/* The Explorer HUD's dialog card and its parts. Every card wears the surface of Figma's explorer-modal (DCL ONE Design
+   System, the Explorer modal): Brand/Purple Dark under two radial glows of the mythic pink, 30% off the top-right
+   corner and 42% under the bottom edge, sized to the card, with 24px corners and no border or shadow. The HUD look's
+   28px padding, its white inks, its 10px control corners and its 46px buttons are not in Figma and have no token. The
+   card sets no box model: its host does (the HUD's page reset; the `/play` shell has none, and its dialogs are sized
+   for that). */
 @layer dcl.components {
   .card {
     /* Capped against the host's box, not the viewport: viewport units ignore an ancestor's scale, so a card capped
        in dvh would be taller than a scaled screen. Taller content scrolls inside the card. */
     max-height: calc(100% - 40px);
     overflow-y: auto;
-    background: linear-gradient(160deg, #3a1660 0%, #25103f 55%, #1a0c2e 100%);
-    border: 1px solid var(--dcl-transparencies-white-10);
+    background:
+      radial-gradient(
+        62% 45% at 92% -12%,
+        color-mix(in srgb, var(--dcl-rarities-mythic) 30%, transparent) 0%,
+        transparent 100%
+      ),
+      radial-gradient(
+        85% 30% at 50% 112%,
+        color-mix(in srgb, var(--dcl-rarities-mythic) 42%, transparent) 0%,
+        transparent 100%
+      ),
+      var(--dcl-bg-surface-brand);
+    border: 0;
     outline: none;
-    border-radius: 18px;
+    border-radius: var(--dcl-radius-xl);
     padding: 28px;
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
     color: var(--dcl-neutrals-snow);
     max-width: 100%;
   }
   .card:focus,
   .card:focus-visible {
     outline: none;
+  }
+
+  /* Figma explorer-modal's size (no-title-bar, desktop and portrait): 600px wide (min 600, max 800), 48px above and
+     below, 64px at the sides; below 640px 358px wide with 48px all round. */
+  .card[data-look='explorer'] {
+    box-sizing: border-box;
+    width: 600px;
+    min-width: min(600px, 100%);
+    max-width: min(800px, 100%);
+    padding: var(--dcl-space-48) var(--dcl-space-64);
+    color: var(--dcl-text-primary);
+  }
+
+  @media (max-width: 639.98px) {
+    .card[data-look='explorer'] {
+      width: 358px;
+      min-width: 0;
+      max-width: 100%;
+      padding: var(--dcl-space-48);
+    }
   }
 
   /* ---- ModalShell ---- */
@@ -88,9 +121,12 @@
     margin-top: 6px;
     font-size: 14px;
     line-height: 1.4;
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--dcl-text-secondary-on-brand);
   }
-  .close,
+  /* The close button is the shared CloseButton's `thick` (general/close-thick, Figma's modal close). */
+  .close {
+    flex: 0 0 auto;
+  }
   .back {
     flex: 0 0 auto;
     display: inline-flex;
@@ -106,11 +142,9 @@
     cursor: pointer;
     opacity: 0.7;
   }
-  .close:hover,
   .back:hover {
     opacity: 1;
   }
-  .close:focus-visible,
   .back:focus-visible {
     outline: 2px solid var(--dcl-brand-orange);
     outline-offset: 2px;

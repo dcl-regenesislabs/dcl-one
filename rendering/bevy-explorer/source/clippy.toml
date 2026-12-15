@@ -1,0 +1,11 @@
+# Engine HTTP clients start from `platform::http_client_builder`; tests and dev-only tools allow the lint.
+disallowed-methods = [
+  { path = "reqwest::Client::new", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::Client::builder", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::get", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::blocking::Client::new", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::blocking::Client::builder", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::blocking::ClientBuilder::new", reason = "build HTTP clients from platform::http_client_builder" },
+  { path = "reqwest::blocking::get", reason = "build HTTP clients from platform::http_client_builder" },
+]

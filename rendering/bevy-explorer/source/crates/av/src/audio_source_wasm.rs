@@ -24,7 +24,7 @@ impl Plugin for AudioSourcePluginImpl {
                 play_system_audio,
                 |mut ctx: ResMut<WebAudio>,
                  asset_events: EventReader<AssetEvent<bevy_kira_audio::AudioSource>>,
-                 assets: Res<Assets<bevy_kira_audio::AudioSource>>| {
+                 assets: ResMut<Assets<bevy_kira_audio::AudioSource>>| {
                     ctx.tick(asset_events, assets);
                 },
             )
@@ -37,7 +37,7 @@ impl Plugin for AudioSourcePluginImpl {
 /// The engine's view of the page's audio graphs ([`crate::audio_host_wasm`]).
 #[derive(Resource, Default)]
 pub struct WebAudio {
-    /// Sounds the page has been given, with their durations.
+    /// Clip durations in seconds. Zero marks an empty clip that needs no playback.
     buffers: HashMap<AssetId<bevy_kira_audio::AudioSource>, f64>,
     graphs: HashMap<Entity, (AssetId<bevy_kira_audio::AudioSource>, AudioGraph)>,
     next_instance: InstanceId,
@@ -47,14 +47,22 @@ impl WebAudio {
     fn tick(
         &mut self,
         mut asset_events: EventReader<AssetEvent<bevy_kira_audio::AudioSource>>,
-        assets: Res<Assets<bevy_kira_audio::AudioSource>>,
+        mut assets: ResMut<Assets<bevy_kira_audio::AudioSource>>,
     ) {
         for (id, change) in buffer_changes(asset_events.read()) {
             match change {
                 BufferChange::Load => {
-                    let Some(asset) = assets.get(id) else {
+                    let Some(asset) = assets
+                        .bypass_change_detection()
+                        .get_mut_bypass_change_detection(id)
+                    else {
                         continue;
                     };
+                    if asset.sound.frames.is_empty() {
+                        // A repeated event after upload must keep the original duration.
+                        self.buffers.entry(id).or_insert(0.0);
+                        continue;
+                    }
                     let frames = asset
                         .sound
                         .frames
@@ -64,6 +72,8 @@ impl WebAudio {
                     let sample_rate = asset.sound.sample_rate as f32;
                     self.buffers
                         .insert(id, frames.len() as f64 / sample_rate as f64);
+                    // The queued command owns the mono samples needed for playback.
+                    asset.sound.frames = Default::default();
                     send(AudioCommand::LoadBuffer {
                         id,
                         sample_rate,
@@ -183,7 +193,7 @@ fn manage_audio_sources(
         let existing = match prev_instances.remove(&ent) {
             Some((id, instance)) => {
                 if id == emitter.handle.id()
-                    && !(emitter.is_changed() && emitter.seek_time.is_some())
+                    && !(emitter.is_changed() && emitter.seek)
                     && (emitter.r#loop || instance.elapsed_time < instance.duration)
                 {
                     // reuse existing only if same source AND still playing
@@ -214,6 +224,10 @@ fn manage_audio_sources(
                 existing
             }
             None => {
+                if audio.buffers.get(&emitter.handle.id()) == Some(&0.0) {
+                    commands.entity(ent).try_remove::<Playing>();
+                    continue;
+                }
                 commands.entity(ent).try_insert(Playing);
 
                 let Some(new_instance) =

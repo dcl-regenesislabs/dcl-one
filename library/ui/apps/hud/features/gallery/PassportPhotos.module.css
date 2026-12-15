@@ -4,6 +4,15 @@
   display: flex;
   flex-direction: column;
 }
+/* The passport's rimmed handle, in the margin right of the photos where the other tabs draw theirs. */
+.thumb {
+  right: -25px;
+}
+.thumb > span {
+  background: transparent;
+  border-width: 1.5px;
+  border-radius: 7px;
+}
 .center {
   display: flex;
   align-items: center;

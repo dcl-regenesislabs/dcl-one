@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { VscEllipsis as EllipsisIcon } from 'react-icons/vsc';
+import { GeneralMenu } from '@dcl/one-ui';
 import { cx } from '../../../lib/utils/cx';
 import { Button } from '../../Button';
 import { Option } from '../../ui/Dropdown/Option';
@@ -64,9 +64,15 @@ export const MoreOptionsMenu = ({
         variant="secondary"
         size="sm"
         className="MoreOptionsButton"
+        aria-label="More options"
         onClick={handleShowMoreOptions}
       >
-        {icon ?? <EllipsisIcon size={16} />}
+        {icon ?? (
+          <GeneralMenu
+            size={16}
+            aria-hidden
+          />
+        )}
       </Button>
       {showMoreOptions &&
         createPortal(

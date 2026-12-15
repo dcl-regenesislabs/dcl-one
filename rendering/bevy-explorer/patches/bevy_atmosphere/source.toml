@@ -8,6 +8,6 @@ license    = "MIT OR Apache-2.0"
 paths      = ["."]
 exclude    = [".github"]
 base_tree  = "3b2cc014d3d367980dc4c24cb1024d452fc9c52e"
-tree       = "68206e52bed0829544bb3439d8345708e0013ee6"
-rev        = "2983bf4300c7b0fcfeaef445d19665cd93fb1353"
+tree       = "aafc95956acb1a6b11b26ee611817c0f0d0da0da"
+rev        = "840ab0ad6112bcf6f05b18c289a120d8d3c3ff0d"
 nix_hash   = "sha256-ODATsWOBC5qfcYCYCZgp/Nc2sgBQplY1rdbVVqbe+DY="

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { skipToken, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 
 import type { AuthIdentity } from "@/data/lib/auth/types";
@@ -18,6 +18,12 @@ import {
 } from "@/data/lib/catalyst/places/discover";
 
 import { creatorBatches, type CreatorProfiles } from "./cards";
+
+const subscribeHydration = () => () => {};
+
+export function usePlacesHydrated(): boolean {
+  return useSyncExternalStore(subscribeHydration, () => true, () => false);
+}
 
 /** The Explore all grid, page by page. */
 export function useBrowsePlaces(filters: BrowseFilters, enabled: boolean) {

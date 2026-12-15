@@ -29,8 +29,8 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::pacing::DiscreteEventPacer;
 use super::transport::{
-    collapse_inputs, FrameKind, PulseDisconnect, PulseDriverChannels, PulseFrame, PulseReliability,
-    PulseStatus, PulseTransportConfig, UplinkSnapshot,
+    collapse_inputs, FrameKind, PulseDisconnect, PulseDriverChannels, PulseFrame, PulseInbound,
+    PulseReliability, PulseStatus, PulseTransportConfig, UplinkSnapshot,
 };
 
 /// Channels in server order: RELIABLE=0, UNRELIABLE_SEQUENCED=1, UNRELIABLE_UNSEQUENCED=2
@@ -242,7 +242,7 @@ fn pick_address(addrs: impl IntoIterator<Item = SocketAddr>) -> Option<SocketAdd
 /// room is not an option: the thread would service nothing meanwhile, and the server drops a peer
 /// that stops acknowledging within seconds.
 struct Backlog {
-    held: VecDeque<Vec<u8>>,
+    held: VecDeque<PulseInbound>,
     /// The bytes of the messages in `held`.
     held_bytes: usize,
     max_messages: usize,
@@ -263,42 +263,44 @@ impl Backlog {
         }
     }
 
-    /// Hand `bytes` over, or, when the queue is full, hold it (reliable) or drop it (unreliable).
-    /// A reliable message never overtakes one already held, and is not held past either cap.
+    /// Hand `inbound` over, or, when the queue is full, hold it (reliable) or drop it
+    /// (unreliable). A reliable message never overtakes one already held, and is not held past
+    /// either cap. A held message keeps the time it was read.
     fn deliver(
         &mut self,
-        tx: &mpsc::Sender<Vec<u8>>,
-        bytes: Vec<u8>,
+        tx: &mpsc::Sender<PulseInbound>,
+        inbound: PulseInbound,
         reliable: bool,
     ) -> Result<(), BacklogFull> {
         if !reliable {
             // Superseded by the next one anyway.
-            let _ = tx.try_send(bytes);
+            let _ = tx.try_send(inbound);
             return Ok(());
         }
-        let bytes = if self.held.is_empty() {
-            match tx.try_send(bytes) {
-                Err(TrySendError::Full(bytes)) => bytes,
+        let inbound = if self.held.is_empty() {
+            match tx.try_send(inbound) {
+                Err(TrySendError::Full(inbound)) => inbound,
                 // Handed over, or the link is gone and the driver is about to stop.
                 _ => return Ok(()),
             }
         } else {
-            bytes
+            inbound
         };
-        if self.held.len() >= self.max_messages || self.held_bytes + bytes.len() > self.max_bytes {
+        let len = inbound.bytes.len();
+        if self.held.len() >= self.max_messages || self.held_bytes + len > self.max_bytes {
             return Err(BacklogFull);
         }
-        self.held_bytes += bytes.len();
-        self.held.push_back(bytes);
+        self.held_bytes += len;
+        self.held.push_back(inbound);
         Ok(())
     }
 
     /// Hand over what is held, in order, while there is room.
-    fn flush(&mut self, tx: &mpsc::Sender<Vec<u8>>) {
-        while let Some(bytes) = self.held.pop_front() {
-            let len = bytes.len();
-            if let Err(TrySendError::Full(bytes)) = tx.try_send(bytes) {
-                self.held.push_front(bytes);
+    fn flush(&mut self, tx: &mpsc::Sender<PulseInbound>) {
+        while let Some(inbound) = self.held.pop_front() {
+            let len = inbound.bytes.len();
+            if let Err(TrySendError::Full(inbound)) = tx.try_send(inbound) {
+                self.held.push_front(inbound);
                 break;
             }
             self.held_bytes -= len;
@@ -655,9 +657,14 @@ async fn drive(
                     // (nothing routes without a live routing entity). So a reliable packet is held
                     // for room rather than dropped while the main thread stalls, and this thread
                     // goes on servicing ENet meanwhile. Unreliable ones are superseded anyway.
-                    let bytes = packet.data().to_vec();
+                    // Stamped here, in the pass that read it off the socket: this thread is not
+                    // held up by the engine's frames, so the stamp is the arrival time.
                     let reliable = channel_id == CHANNEL_RELIABLE;
-                    if backlog.deliver(&channels.inbound, bytes, reliable).is_err() {
+                    let inbound = PulseInbound::now(packet.data().to_vec(), reliable);
+                    if backlog
+                        .deliver(&channels.inbound, inbound, reliable)
+                        .is_err()
+                    {
                         return abandon(
                             &mut host,
                             peer,

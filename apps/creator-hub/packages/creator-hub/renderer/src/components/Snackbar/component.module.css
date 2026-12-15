@@ -5,20 +5,22 @@
   background-color: rgba(0, 0, 0, 0.5);
 }
 
-/* Each notice has a fixed place over the bottom edge; the host only gives the layer. */
-.slot {
-  position: fixed;
+/* The notices stack 60px over the bottom edge, centred, the newest at the bottom, 8px apart: a notice
+   that wraps to more lines pushes the older ones up instead of covering them. Three classes: the host's
+   placement rules weigh a class and an attribute. */
+.stack.stack.stack {
   right: 8px;
+  bottom: 60px;
   left: 8px;
-  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  max-width: none;
+  transform: none;
 }
 
-@media (min-width: 600px) {
-  .slot {
-    right: auto;
-    left: 50%;
-    transform: translateX(-50%);
-  }
+.slot {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
 }

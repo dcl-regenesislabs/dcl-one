@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AiOutlinePlus as AddIcon } from 'react-icons/ai';
-import { MdOutlineDriveFileRenameOutline as RenameIcon } from 'react-icons/md';
-import { VscChevronDown as ChevronDownIcon, VscTrash as TrashIcon } from 'react-icons/vsc';
 
 import { type Entity } from '@dcl/ecs';
+import { EditorHexagon, GeneralAdd, GeneralDelete, GeneralEdit } from '@dcl/one-ui';
 
 import { type WithSdkProps, withSdk } from '../../../hoc/withSdk';
 import { useChange } from '../../../hooks/sdk/useChange';
@@ -16,7 +14,6 @@ import { useAppSelector } from '../../../redux/hooks';
 import { selectCustomAssets } from '../../../redux/app';
 
 import { Edit as EditInput } from '../../Tree/Edit';
-import { Block } from '../../Block';
 import CustomAssetIcon from '../../Icons/CustomAsset';
 import { Dropdown } from '../../ui';
 
@@ -391,11 +388,30 @@ export default React.memo(
       await sdk.operations.dispatch();
     }, [entity, sdk]);
 
+    const showAddComponent =
+      componentOptions.some(option => !option.header) && (!isRoot(entity) || entity === PLAYER);
+    const showTypeIcon = !isRoot(entity) && entity !== PLAYER && entity !== CAMERA;
+
     return (
       <div className="EntityHeader">
         <div className="TitleWrapper">
+          {showTypeIcon ? (
+            <span
+              className="TypeIcon"
+              aria-hidden
+            >
+              {instanceOf ? (
+                <CustomAssetIcon />
+              ) : (
+                // The glyph sits in the middle of a 24px box; crop the box so it fills 16px.
+                <EditorHexagon
+                  size={16}
+                  viewBox="5 5 14 14"
+                />
+              )}
+            </span>
+          ) : null}
           <div className="Title">
-            {instanceOf && <CustomAssetIcon />}
             {!editMode ? (
               <>{label}</>
             ) : typeof label === 'string' ? (
@@ -410,32 +426,28 @@ export default React.memo(
             ) : null}
           </div>
           <div className="RightContent">
-            {componentOptions.some(option => !option.header) &&
-            (!isRoot(entity) || entity === PLAYER) ? (
-              <Dropdown
-                className="AddComponent"
-                menuAlign="right"
-                options={componentOptions}
-                trigger={
-                  <div className="AddComponentTrigger">
-                    <AddIcon />
-                    <ChevronDownIcon />
-                  </div>
-                }
-              />
-            ) : null}
             {!isRoot(entity) ? (
               <MoreOptionsMenu
                 className="EntityHeaderMenu"
                 options={[
                   {
                     label: 'Rename Entity',
-                    leftIcon: <RenameIcon />,
+                    leftIcon: (
+                      <GeneralEdit
+                        size="1em"
+                        aria-hidden
+                      />
+                    ),
                     onClick: () => enterEditMode(),
                   },
                   {
                     label: 'Delete Entity',
-                    leftIcon: <TrashIcon />,
+                    leftIcon: (
+                      <GeneralDelete
+                        size="1em"
+                        aria-hidden
+                      />
+                    ),
                     onClick: () => void handleRemoveEntity(),
                   },
                 ]}
@@ -443,20 +455,35 @@ export default React.memo(
             ) : null}
           </div>
         </div>
-        {!isRoot(entity) && (
-          <Block className="componentInfo">
-            {instanceOf && (
-              <div className="customItemContainer">
-                <span>Instance of:</span>
-                <span className="Chip">
-                  <CustomAssetIcon />
-                  {instanceOf}
-                </span>
-              </div>
-            )}
-            <TagsInspector entities={[entity]} />
-          </Block>
-        )}
+        {!isRoot(entity) && instanceOf ? (
+          <div className="customItemContainer">
+            <span className="InstanceLabel">Instance of:</span>
+            <span className="Chip">
+              <CustomAssetIcon />
+              <span className="ChipName">{instanceOf}</span>
+            </span>
+          </div>
+        ) : null}
+        {showAddComponent ? (
+          <div className="AddComponentRow">
+            <Dropdown
+              className="AddComponent"
+              aria-label="Add component"
+              menuAlign="right"
+              options={componentOptions}
+              trigger={
+                <div className="AddComponentTrigger">
+                  <GeneralAdd
+                    size={12}
+                    aria-hidden
+                  />
+                  <span>Add Component</span>
+                </div>
+              }
+            />
+          </div>
+        ) : null}
+        {!isRoot(entity) && <TagsInspector entities={[entity]} />}
       </div>
     );
   }),

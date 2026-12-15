@@ -4,14 +4,15 @@
 
 import { MaskIcon, ScrollThumb, Skeleton, Spinner, Switch } from '@dcl/one-ui'
 import { useEffect, useRef, useState } from 'react'
-import { ControlButton } from '../../design'
+import { ControlButton, topPopupOrder } from '../../design'
 import { useWindowKeyDown } from '../../lib/useWindowKeyDown'
 import { track } from '@explorer-core/lib/analytics'
 import { photoTime } from '../session/useEngineSession'
 import { useOptionalSession } from '../session/SessionContext'
 import type { GalleryPhoto, GalleryPhotoMeta, Wearable } from '@explorer-core/engine/protocol'
 import type { ChatUser } from '../chat/ProfileCardPresentation'
-import { copyReelLink, downloadReel, photoDate, shareReelToX, type PhotoPlace } from './reelActions'
+import { copyReelLink, downloadReel, photoDate, placeReelToasts, shareReelToX, viewerToastPlace, type PhotoPlace } from './reelActions'
+import { infoPanelKeptOpen, keepInfoPanelOpen } from './photoInfoPanel'
 import { PhotoPersonRow } from './PhotoPersonRow'
 import shareIcon from '../../assets/camera-reel/share-x.png'
 import linkIcon from '../../assets/camera-reel/copy-link.png'
@@ -65,7 +66,12 @@ export function PhotoDetail({
   const openExternalUrl = useOptionalSession()?.openExternalUrl
   const hasPrev = index > 0
   const hasNext = index < photos.length - 1
-  const [panelOpen, setPanelOpen] = useState(true)
+  const [panelOpen, setPanelOpen] = useState(infoPanelKeptOpen)
+  useEffect(() => keepInfoPanelOpen(panelOpen), [panelOpen])
+  // The viewer's notices show over the photo, which the open info panel makes narrower, while no other popup
+  // is over it. The viewer mounts as the top popup.
+  const [popup] = useState(topPopupOrder)
+  useEffect(() => placeReelToasts(viewerToastPlace(panelOpen), popup), [panelOpen, popup])
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   // Optimistic: reverts if the service refuses the write.
   const [publicChoice, setPublicChoice] = useState<{ id: string; isPublic: boolean; turn: number } | null>(null)

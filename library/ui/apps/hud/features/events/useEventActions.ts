@@ -18,7 +18,8 @@ export interface EventActions {
   jumpIn: (event: EventData) => boolean
   shareOnX: (event: EventLinkSource) => void
   copyLink: (event: EventLinkSource) => void
-  createEvent: (fromHeader: boolean) => void
+  /** Open the site's new-event form; with `communityId`, for an event that community holds. */
+  createEvent: (fromHeader: boolean, communityId?: string) => void
 }
 
 const openUrl = (url: string): void => {
@@ -66,8 +67,8 @@ export function useEventActions(): EventActions {
           track('event_link_copied', eventAnalytics(event))
         }, failed)
       },
-      createEvent: (fromHeader) => {
-        openUrl(createEventUrl())
+      createEvent: (fromHeader, communityId) => {
+        openUrl(createEventUrl(communityId))
         track('event_creation_opened', { from_header_button: fromHeader })
       }
     }),

@@ -307,8 +307,6 @@ const AssetContainer: React.FC<AssetContainerProps> = ({ value, onAddToFilesyste
         hideOnScroll={false}
         position={namePosition}
         hoverable={false}
-        className="AssetNameTooltip"
-        arrow
       />
       {isSmartItem && (
         <SmartItemTooltip

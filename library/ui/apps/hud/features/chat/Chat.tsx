@@ -9,10 +9,11 @@ import type { ChatLine, ChatState, Conversation } from '../session/useEngineSess
 import type { DmUserState, MessageReaction, NearbyMember } from '@explorer-core/engine/protocol'
 import { Avatar, ControlButton, Translate, VerifiedBadge } from '../../design'
 import { EmojiPicker, useCloseEmojiPanelOnOutsidePress } from './EmojiPicker'
+import { CharRing } from './CharRing'
 import { EmojiButton } from './EmojiButton'
 import { ReactionLane } from './ReactionLane'
 import { EmojiSuggestList, emojiSuggestionAt, moveSelection, tokenAtCaret } from './EmojiSuggestList'
-import { ChatMenuOpen, ConversationMenu, MENU_LAYER } from './ConversationMenu'
+import { ConversationMenu, MENU_LAYER, SetChatMenuOpen } from './ConversationMenu'
 import { HeartIcon } from './ChatIcons'
 import { MessageMenu } from './MessageMenu'
 import { ConversationRail } from './ConversationRail'
@@ -161,29 +162,6 @@ function formatDay(ts: number): string {
   const month = d.toLocaleDateString('en-US', { month: 'short' })
   const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `, ${d.getFullYear()}`
   return `${weekday}, ${d.getDate()} ${month}${year}`
-}
-
-function CharRing({ len }: { len: number }): React.JSX.Element {
-  const pct = Math.min(1, len / MAX_LEN)
-  const r = 9
-  const circ = 2 * Math.PI * r
-  const color = pct >= 0.8 ? 'var(--brand)' : pct >= 0.5 ? 'var(--counter-half)' : 'var(--green)'
-  return (
-    <svg className={styles.ring} width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-      <circle cx="11" cy="11" r={r} fill="none" stroke="var(--ink-65)" strokeWidth="2" />
-      <circle
-        cx="11"
-        cy="11"
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="2"
-        strokeDasharray={circ}
-        strokeDashoffset={circ * (1 - pct)}
-        transform="rotate(-90 11 11)"
-      />
-    </svg>
-  )
 }
 
 export function DaySeparator({ ts }: { ts: number }): React.JSX.Element {
@@ -706,10 +684,13 @@ export function Chat({
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   // Focus anywhere in the panel (a title bar button, the members list, the options menu) keeps the
-  // chat active, as the input's does: only a click outside lets go of it.
+  // chat active, as the input's does, until the focus is elsewhere: a click outside, or the close
+  // of a menu the pointer opened, which leaves no focus in the chat.
   const [within, setWithin] = useState(false)
-  // So does an open options menu, which holds no focus when the pointer opened it.
-  const [menuOpen, setMenuOpen] = useState(false)
+  // So does an open menu (the conversation's options, the community title's), which holds no focus
+  // when the pointer opened it: how many are open, since the keyboard can open both at once.
+  const [menusOpen, setMenusOpen] = useState(0)
+  const setMenuOpen = useCallback((opened: boolean) => setMenusOpen((n) => Math.max(0, n + (opened ? 1 : -1))), [])
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
@@ -737,7 +718,7 @@ export function Chat({
   // A profile card opened from the chat keeps it active, so the view under the card stays put.
   const [cardOpen, setCardOpen] = useState(false)
   const cardSeq = useRef(0)
-  const active = open && (hovered || focused || within || menuOpen || picker || cardOpen || reacting != null)
+  const active = open && (hovered || focused || within || menusOpen > 0 || picker || cardOpen || reacting != null)
   const bare = !active // collapsed or idle-open → borderless translucent input only
   // `within` is where the focus is, read from the document, not kept from focus and blur events: a
   // focused control that unmounts (the members list's Back, a menu entry that closes its menu, a
@@ -1204,7 +1185,7 @@ export function Chat({
   if (hidden) return null
 
   return (
-    <ChatMenuOpen.Provider value={setMenuOpen}>
+    <SetChatMenuOpen.Provider value={setMenuOpen}>
     <div
       ref={setRoot}
       className={`${styles.root} ${open ? styles.open : ''} ${active ? styles.active : ''} ${focused ? styles.focused : ''} ${active && showMembers ? styles.membersOpen : ''} ${hasRail ? styles.withRail : ''}`.trim()}
@@ -1412,7 +1393,7 @@ export function Chat({
           onKeyDown={onKeyDown}
         />
         )}
-        {focused && draft.length > 0 && <CharRing len={draft.length} />}
+        {focused && draft.length > 0 && <CharRing className={styles.ring} len={draft.length} max={MAX_LEN} />}
         {!bare && blockedState == null && (
           <EmojiButton ref={emojiRef} className={styles.emojiBtn} open={picker} onToggle={toggleEmoji} />
         )}
@@ -1491,6 +1472,6 @@ export function Chat({
     {/* beside the panel, not in it: the panel clips what it paints, and reactions rise out of it.
         Next after it, so a panel opened over the chat is over its reactions too. */}
     <ReactionLane subscribe={chat.onReaction} anchor={heartRef} />
-    </ChatMenuOpen.Provider>
+    </SetChatMenuOpen.Provider>
   )
 }

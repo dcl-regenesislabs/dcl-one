@@ -118,6 +118,11 @@ pub struct PlayerModifiers {
     pub locomotion_scenes: Vec<Entity>,
 }
 
+/// On the primary player: a debug tool hides its avatar, as a scene's avatar modifier area does.
+/// `user_input` reads it with the player's other visibility.
+#[derive(Component, Debug, Default)]
+pub struct HidePlayerAvatar;
+
 #[derive(Clone, Debug)]
 pub struct ActiveAvatarArea {
     pub entity: Entity,
@@ -184,8 +189,13 @@ pub struct AttachPoints {
 }
 
 impl AttachPoints {
+    /// Bone anchors' rest transform before they are parented to their bone.
+    fn bone_rest_transform() -> Transform {
+        Transform::from_rotation(Quat::from_rotation_y(PI))
+    }
+
     pub fn new(commands: &mut Commands) -> Self {
-        let inverted_transform = Transform::from_rotation(Quat::from_rotation_y(PI));
+        let inverted_transform = Self::bone_rest_transform();
         let default_visibility = Visibility::default();
         let default_bundle = (inverted_transform, default_visibility);
         Self {
@@ -229,6 +239,48 @@ impl AttachPoints {
             right_foot: commands.spawn(default_bundle).id(),
             right_toe_base: commands.spawn(default_bundle).id(),
         }
+    }
+
+    /// Anchors for a player without a body: [`Self::new`]'s anchors, with each bone anchor raised
+    /// on the root's vertical axis to about its height over the feet on a standing avatar.
+    pub fn new_without_body(commands: &mut Commands) -> Self {
+        let points = Self::new(commands);
+        for (bone, height) in points.standing_bone_heights() {
+            commands.entity(bone).insert(Transform {
+                translation: Vec3::Y * height,
+                ..Self::bone_rest_transform()
+            });
+        }
+        points
+    }
+
+    fn standing_bone_heights(&self) -> [(Entity, f32); 24] {
+        [
+            (self.head, 1.65),
+            (self.neck, 1.5),
+            (self.spine, 1.05),
+            (self.spine_1, 1.2),
+            (self.spine_2, 1.35),
+            (self.hip, 0.95),
+            (self.left_shoulder, 1.45),
+            (self.left_arm, 1.4),
+            (self.left_forearm, 1.15),
+            (self.left_hand, 0.9),
+            (self.left_hand_index, 0.8),
+            (self.right_shoulder, 1.45),
+            (self.righ_arm, 1.4),
+            (self.right_forearm, 1.15),
+            (self.right_hand, 0.9),
+            (self.right_hand_index, 0.8),
+            (self.left_thigh, 0.9),
+            (self.left_shin, 0.5),
+            (self.left_foot, 0.1),
+            (self.left_toe_base, 0.0),
+            (self.right_thigh, 0.9),
+            (self.right_shin, 0.5),
+            (self.right_foot, 0.1),
+            (self.right_toe_base, 0.0),
+        ]
     }
 
     /// AttachPoints entities ordered by their protocol id
@@ -431,6 +483,16 @@ impl SceneDrivenAnimationRequest {
     /// The seek, in seconds: a NaN or negative one is the top.
     pub fn usable_seek(&self) -> Option<f32> {
         self.seek.map(|seek| if seek >= 0.0 { seek } else { 0.0 })
+    }
+
+    /// Whether the clip, its sounds and its seek go out to other players: a clip of a scene served
+    /// by a local dev server only once the player allowed it ([`LocalFilePathsClip`]).
+    pub fn goes_out(&self, local_clip: Option<&LocalFilePathsClip>) -> bool {
+        !names_local_file_paths(&self.scene_hash)
+            || local_clip.is_some_and(|clip| {
+                clip.content_hash == self.content_hash
+                    && clip.answer == PermissionState::Resolved(true)
+            })
     }
 }
 
@@ -2361,6 +2423,27 @@ pub struct SpawnPoint {
     #[serde(default)]
     pub default: bool,
     pub position: SpawnPosition,
+    /// `cameraTarget`: the point, relative to the scene's base parcel, the player faces on
+    /// landing here. Kept as raw json so a value of another shape never fails the scene.json;
+    /// read through [`SpawnPoint::camera_target`].
+    #[serde(default, rename = "cameraTarget")]
+    camera_target: Option<serde_json::Value>,
+}
+
+impl SpawnPoint {
+    /// The `cameraTarget` in Decentraland scene coordinates, or None when it is absent or is not
+    /// an object with finite numeric `x`, `y` and `z`.
+    pub fn camera_target(&self) -> Option<Vec3> {
+        let target = self.camera_target.as_ref()?;
+        let axis = |key: &str| {
+            target
+                .get(key)?
+                .as_f64()
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite())
+        };
+        Some(Vec3::new(axis("x")?, axis("y")?, axis("z")?))
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -2461,6 +2544,23 @@ pub struct NearbyVoiceDisabled;
 #[derive(Component)]
 pub struct VoiceOffAnswer(pub Option<bool>);
 
+/// Whether a scene's files are named by their path on this machine: a local dev server's
+/// `b64-<base64(absolute path and machine id)>` hashes.
+pub fn names_local_file_paths(scene_hash: &str) -> bool {
+    scene_hash.starts_with("b64-")
+}
+
+/// On the primary player while a scene plays a clip on it from a scene served by a local dev
+/// server ([`names_local_file_paths`]): the clip, by its scene and content hash, and the answer
+/// of the `SendLocalFilePaths` permission for it, which only a portable's clip is asked for.
+/// Until that is a yes, the clip, its sounds and its seek go out to no other player.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct LocalFilePathsClip {
+    pub scene: Entity,
+    pub content_hash: String,
+    pub answer: PermissionState,
+}
+
 /// On the root of a scene loaded as a portable experience whose scene.json also declares
 /// `isPortableExperience: true`: the only scenes whose `MapPin`s are read.
 #[derive(Component)]
@@ -2498,6 +2598,7 @@ impl PermissionStrings for PermissionType {
             PermissionType::OpenUrl => "Open Url",
             PermissionType::CopyToClipboard => "Copy to Clipboard",
             PermissionType::OpenExplorerUi => "Open Explorer Menu or Item Purchase",
+            PermissionType::SendLocalFilePaths => "Send Local File Paths",
         }
     }
 
@@ -2558,6 +2659,9 @@ impl PermissionStrings for PermissionType {
             PermissionType::OpenExplorerUi => {
                 "open an explorer menu panel (map, backpack, settings, ...) or the purchase confirmation for an item"
             }
+            PermissionType::SendLocalFilePaths => {
+                "send other players the paths of its files on this computer"
+            }
         }
     }
 
@@ -2582,6 +2686,9 @@ impl PermissionStrings for PermissionType {
             PermissionType::CopyToClipboard => "copying text into the clipboard",
             PermissionType::OpenExplorerUi => {
                 "opening an explorer menu panel or an item's purchase confirmation"
+            }
+            PermissionType::SendLocalFilePaths => {
+                "sending other players the paths of its files on this computer"
             }
         }
     }
@@ -2760,15 +2867,15 @@ pub enum MoveKind {
     Jog,
     Run,
     Jump,
-    /// In-air second jump. Set on foreign avatars when the incoming rfc4::Movement
-    /// reports jump_count >= 2 and there's no scene-driven animation to take
+    /// In-air second jump. Set on foreign avatars while the state at their playhead
+    /// has jump_count >= 2 in the air and there's no scene-driven animation to take
     /// precedence; the velocity picker emits the `double_jump` emote for it.
     DoubleJump,
     Falling,
     LongFalling,
-    /// Gliding state. Set on foreign avatars when rfc4::Movement.glide_state is
-    /// OPENING_PROP or GLIDING and there's no scene-driven animation; the
-    /// velocity picker emits the `glide` emote.
+    /// Gliding state. Set on foreign avatars while the state at their playhead has
+    /// glide_state OPENING_PROP or GLIDING, or CLOSING_PROP in the air, and there's no
+    /// scene-driven animation; the velocity picker emits the `glide` emote.
     Glide,
     Emote,
 }
@@ -2833,6 +2940,17 @@ impl From<ws_scene_message::Message> for PreviewCommand {
 #[derive(Event)]
 pub struct PlayerTeleported {
     pub position: Vec3,
+}
+
+/// On the local player: the velocity the ground under it carries it at, m/s: how far that ground
+/// moved the player in the last completed tick of its scene, over that tick's length. Zero while
+/// the player stands on no moving ground. [`AvatarDynamicState::velocity`] does not hold it: the
+/// player's own movement leaves it out, and comms adds it to the velocity it sends.
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq)]
+pub struct GroundCarry {
+    pub velocity: Vec3,
+    /// How far the ground has moved the player since the last tick of the ground's scene.
+    pub moved_since_tick: Vec3,
 }
 
 /// The local player's parcel changed, the scene the realm lists at it did, or the player entered
@@ -3151,6 +3269,8 @@ pub struct AudioEmitter {
     pub volume: f32,
     pub global: bool,
     pub seek_time: Option<f32>,
+    /// This write asks a clip that is playing to jump to `seek_time`.
+    pub seek: bool,
     pub ty: AudioType,
     /// How the sound fades with its distance to the listener, unless `global`.
     pub rolloff: Rolloff,
@@ -3166,6 +3286,7 @@ impl Default for AudioEmitter {
             volume: 1.0,
             global: false,
             seek_time: None,
+            seek: false,
             ty: AudioType::System,
             rolloff: Rolloff::default(),
         }

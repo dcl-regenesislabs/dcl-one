@@ -161,6 +161,17 @@
     outline-color: var(--dcl-text-primary);
     outline-offset: 2px;
   }
+  /* labelStyle="plain": a label someone wrote, kept as written in body/sm-strong; the design's 20px icons at md. */
+  .root[data-label-style='plain'] {
+    font-weight: 600;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    line-height: 1.5;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .root[data-label-style='plain'][data-size='md'] {
+    --button-icon-size: 20px;
+  }
   .root:is(:hover, [data-force-state='hover']):not([aria-disabled='true']) {
     background: var(--button-hover);
   }
@@ -568,6 +579,13 @@
   }
   :where(.hud)[data-size='dialog']:is(:disabled, [data-disabled]) {
     opacity: 0.4;
+  }
+  /* Its see-through black (the design's secondary-dark) turns black under the pointer and while pressed. */
+  :where(.hud)[data-size='dialog'][data-variant='dark']:is(:hover, :active):not(
+      :disabled,
+      [data-disabled]
+    ) {
+    background: var(--dcl-neutrals-black);
   }
 
   /* a page's CTA beside a field (the Shop's CLAIM NAME): 52px, semibold caps, 24px each side */

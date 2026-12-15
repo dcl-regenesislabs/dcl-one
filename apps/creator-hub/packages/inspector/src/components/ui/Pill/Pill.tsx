@@ -1,5 +1,5 @@
 import React from 'react';
-import { IoIosClose as CloseIcon } from 'react-icons/io';
+import { GeneralCloseThick } from '@dcl/one-ui';
 import { cx } from '../../../lib/utils/cx';
 
 import type { Props } from './types';
@@ -21,7 +21,7 @@ const Pill: React.FC<Props> = ({ className, content, removeLabel, onRemove }) =>
         aria-label={removeLabel}
         onClick={onRemove}
       >
-        <CloseIcon />
+        <GeneralCloseThick aria-hidden="true" />
       </button>
     </div>
   );

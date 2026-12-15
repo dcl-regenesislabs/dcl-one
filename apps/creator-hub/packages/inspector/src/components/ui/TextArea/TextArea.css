@@ -13,51 +13,55 @@
 .TextArea.Field label {
   display: flex;
   align-items: center;
-  color: var(--base-01);
+  color: var(--palette-neutral-gray4);
   font-size: 12px;
   font-weight: 400;
-  line-height: 100%;
-  gap: 4px;
+  line-height: 1.5;
+  gap: 6px;
 }
 
 .TextArea.Field textarea {
   resize: vertical;
   flex: 1;
   min-height: 72px;
-  padding: 4px 8px;
-  color: var(--text);
-  font-size: 13px;
+  /* The input field's 6px 8px, less the border. */
+  padding: 5px 7px;
+  color: var(--palette-neutral-gray4);
+  font-family: var(--font-family);
+  font-size: 12px;
   font-style: normal;
-  font-weight: 500;
-  line-height: normal;
-  background-color: var(--gray-0);
+  font-weight: 400;
+  line-height: 1.5;
+  background-color: var(--palette-neutral-onyx);
   border-radius: var(--shape-borderRadius);
-  border: 1px solid var(--gray-0);
+  /* Transparent at rest so the hover, focus and error borders don't shift the content. */
+  border: 1px solid var(--transparent);
   outline: none;
 }
 
 .TextArea.Field textarea::placeholder {
-  color: var(--base-09);
+  color: var(--palette-neutral-gray3);
 }
 
 .TextArea.Field.disabled textarea {
-  background-color: var(--disabled-bg-color);
-  border-color: var(--disabled-bg-color);
-  color: var(--gray-0);
+  border-color: var(--transparent);
+  color: var(--palette-whiteTransparent-soft);
+}
+
+.TextArea.Field.hovered:not(.focused):not(.error):not(.disabled) textarea {
+  border-color: var(--palette-whiteTransparent-backdrop);
 }
 
 .TextArea.Field.focused textarea {
   border-color: var(--focus-ring);
-}
-
-.TextArea.Field.hovered:not(.focused):not(.error) textarea {
-  border-color: var(--base-09);
+  color: var(--palette-neutral-softWhite);
 }
 
 .TextArea.Field.error textarea,
 .TextArea.Field.hovered.error textarea,
 .TextArea.Field.focused.error textarea {
   border-color: var(--error-main);
+  color: var(--palette-neutral-softWhite);
 }
 
 .TextArea textarea.masked {

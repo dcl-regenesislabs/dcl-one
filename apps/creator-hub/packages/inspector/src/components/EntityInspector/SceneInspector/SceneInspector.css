@@ -37,30 +37,10 @@
   gap: 4px;
 }
 
-.Container.Scene .Tabs.SceneTabs .TabIcon {
-  width: 16px;
-  height: 16px;
-  background-position: center;
-  background-size: contain;
-  background-repeat: repeat;
-}
-
-.Container.Scene .Tabs.SceneTabs .TabIcon.details-icon {
-  background-image: url(./icons/details.svg);
-}
-
-.Container.Scene .Tabs.SceneTabs .TabIcon.layout-icon {
-  background-image: url(./icons/layout.svg);
-}
-
-.Container.Scene .Tabs.SceneTabs .TabIcon.cog-icon {
-  background-image: url(./icons/settings.svg);
-}
-
 .Container.Scene .ThumbnailRow {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .Container.Scene .ThumbnailRow .ImportAssetField {

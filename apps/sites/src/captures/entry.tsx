@@ -1,4 +1,5 @@
-// Sites' capture page: mounts one buy flow (flows.tsx) at a time for library/ui's capture runner, which drives it.
+// Sites' capture page: mounts one buy flow (flows.tsx), or one view of the checkout kit (kit.tsx), at a time for library/ui's
+// capture runner, which drives it.
 import "@dcl/one-ui/foundations/colors/colors.css";
 import "@dcl/one-ui/foundations/spacing/spacing.css";
 import "@dcl/one-ui/foundations/layout/layout.css";
@@ -8,6 +9,7 @@ import "../routes/app.css";
 import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { CONTROLS, FLOWS } from "./flows";
+import { KIT, kitNode } from "./kit";
 import { buyWorld } from "./scenario";
 
 function Mounted({ children, onMounted }: { children: React.ReactNode; onMounted: () => void }) {
@@ -21,11 +23,15 @@ Reflect.deleteProperty(window, "WebGLRenderingContext");
 
 const root = createRoot(document.getElementById("root")!);
 
-// With `?controls`, the effects' negative controls instead of the buy flows.
-const flows = new URLSearchParams(location.search).has("controls") ? CONTROLS : FLOWS;
+// With `?controls`, the effects' negative controls instead of the buy flows; with `?kit`, the checkout kit's views.
+const search = new URLSearchParams(location.search);
+const kit = search.has("kit");
+const flows = search.has("controls") ? CONTROLS : FLOWS;
 
-window.captureFlows = () => flows.map(({ scenario: _scenario, ...info }) => info);
+window.captureFlows = () => (kit ? KIT : flows.map(({ scenario: _scenario, ...info }) => info));
 window.captureMount = (id) => {
+  // An unknown kit view throws in the executor: the promise rejects, as for an unknown flow.
+  if (kit) return new Promise<void>((resolve) => root.render(<Mounted onMounted={resolve}>{kitNode(id)}</Mounted>));
   const flow = flows.find((candidate) => candidate.id === id);
   if (!flow) return Promise.reject(new Error(`No capture flow ${id}`));
   const world = buyWorld(flow.scenario());

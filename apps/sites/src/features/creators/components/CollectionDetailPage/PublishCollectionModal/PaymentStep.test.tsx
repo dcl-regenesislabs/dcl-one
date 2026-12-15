@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@/data/lib/creators/test/setup'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -82,12 +82,6 @@ const items = [
   }
 ] as Item[]
 
-const location = Object.getOwnPropertyDescriptor(window, 'location')!
-
-function onHost(host: string) {
-  Object.defineProperty(window, 'location', { configurable: true, value: new URL(`https://${host}/create`) })
-}
-
 function renderStep(creditsUnavailable = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -119,10 +113,6 @@ beforeEach(() => {
   vi.mocked(fetchCreditsBalance).mockClear()
 })
 
-afterEach(() => {
-  Object.defineProperty(window, 'location', location)
-})
-
 describe('PaymentStep', () => {
   describe('when the node that serves the page also holds the draft it would co-sign for', () => {
     it('should offer credits beside MANA and read the wallet’s credit balance', async () => {
@@ -151,16 +141,6 @@ describe('PaymentStep', () => {
   describe('when the node already refused to issue a credit for this fee', () => {
     it('should leave the fee to MANA and ask that node for no balance', async () => {
       renderStep(true)
-      expect(await screen.findByTestId('payment-method-mana')).toBeInTheDocument()
-      expect(screen.queryByTestId('payment-method-credits')).not.toBeInTheDocument()
-      expect(fetchCreditsBalance).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('when the page is on a Decentraland host, whose drafts live in the environment’s builder', () => {
-    it('should leave the fee to MANA and ask that node for no balance', async () => {
-      onHost('decentraland.org')
-      renderStep()
       expect(await screen.findByTestId('payment-method-mana')).toBeInTheDocument()
       expect(screen.queryByTestId('payment-method-credits')).not.toBeInTheDocument()
       expect(fetchCreditsBalance).not.toHaveBeenCalled()

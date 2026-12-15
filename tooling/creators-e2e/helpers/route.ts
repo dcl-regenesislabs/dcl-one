@@ -138,6 +138,30 @@ function parseBody(req: Req): unknown {
   }
 }
 
+/** The preview page's own requests on the app's origin: the page at `/avatar-preview/` and its answers. */
+const isFakePreviewRequest = (pathname: string) =>
+  pathname === '/avatar-preview' || pathname.startsWith('/avatar-preview/') || pathname === '/__e2e/answer'
+
+/**
+ * The preview iframe can't render headless; this page speaks its protocol instead, both where the site serves the Bevy
+ * preview and on wearable-preview. It reports its answers to `/__e2e/answer` on its own origin.
+ */
+function fakePreview(req: Req, ctx: RouteContext, pathname: string): Promise<void> {
+  if (pathname === '/__e2e/answer') {
+    const url = new URL(req.url())
+    ctx.previewAnswers.push({
+      method: url.searchParams.get('method') ?? '',
+      result: url.searchParams.get('result') ?? ''
+    })
+    return req.respond({ status: 204, headers: CORS })
+  }
+  return req.respond({
+    status: 200,
+    headers: { 'content-type': 'text/html', ...CORS },
+    body: previewPageHtml(ctx.preview)
+  })
+}
+
 /** The services the page reaches on the node serving it, by path. */
 export const NODE_SERVICE = /^\/(builder-api\/v1|marketplace-api|transactions-api\/v1|credits|content|lambdas)(\/.*)$/
 
@@ -172,6 +196,8 @@ export function route(req: Req, ctx: RouteContext): Promise<void> {
   if (url.origin === ctx.appOrigin && pathname === '/internal/feature-flags') return json(req, { flags: ctx.flags, variants: {} })
   if (url.origin === ctx.appOrigin && pathname === '/internal/client-error') return req.respond({ status: 204 })
   if (url.origin === ctx.appOrigin && pathname.startsWith('/shop-api/')) return json(req, {}, 404)
+  // The Bevy preview the site serves, and wearable-preview's Unity fallback further down, are the same fake page.
+  if (url.origin === ctx.appOrigin && isFakePreviewRequest(pathname)) return fakePreview(req, ctx, pathname)
   const [, service, path = ''] = (url.origin === ctx.appOrigin && pathname.match(NODE_SERVICE)) || []
   if (!service && (url.origin === ctx.appOrigin || url.protocol === 'data:' || url.protocol === 'blob:')) {
     return req.continue()
@@ -266,21 +292,7 @@ export function route(req: Req, ctx: RouteContext): Promise<void> {
   }
   if (hostname.includes('intercom')) return empty(req, 'application/javascript')
 
-  // The preview iframe can't render headless; this page speaks its protocol instead.
-  if (hostname.startsWith('wearable-preview') && pathname === '/__e2e/answer') {
-    ctx.previewAnswers.push({
-      method: url.searchParams.get('method') ?? '',
-      result: url.searchParams.get('result') ?? ''
-    })
-    return req.respond({ status: 204, headers: CORS })
-  }
-  if (hostname.startsWith('wearable-preview')) {
-    return req.respond({
-      status: 200,
-      headers: { 'content-type': 'text/html', ...CORS },
-      body: previewPageHtml(ctx.preview)
-    })
-  }
+  if (hostname.startsWith('wearable-preview')) return fakePreview(req, ctx, pathname)
 
   const type = req.resourceType()
   if (type === 'image')

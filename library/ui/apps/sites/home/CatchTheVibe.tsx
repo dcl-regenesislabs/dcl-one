@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from 'react'
 import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'
-import glow from '../assets/ellipse_gradient.webp'
 import { Carousel, type CarouselLabels } from '../shared/Carousel'
 import { WIDE } from './Hero'
 import {
@@ -34,7 +33,6 @@ function CatchTheVibe({ title, items, labels, carouselLabels, hangOut }: CatchTh
   }, [])
   return (
     <section className={styles.root} aria-labelledby={titleId}>
-      <img className={styles.glow} src={glow} alt="" loading="lazy" />
       <h2 id={titleId} className={styles.title}>
         {title}
       </h2>

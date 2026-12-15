@@ -53,7 +53,7 @@ import {
   type Rarity
 } from '.'
 import { SHOWCASE_INDEX, type ShowcaseName } from './ShowcaseIndex'
-import { pressedWith, releasePointerFocus, type PressedWith } from '../lib/pressedWith'
+import { releasePointerFocus, useMenuOpener } from '../lib/pressedWith'
 import reelShareIcon from '../assets/camera-reel/share-x.png'
 import reelLinkIcon from '../assets/camera-reel/copy-link.png'
 import reelDownloadIcon from '../assets/camera-reel/download.png'
@@ -65,6 +65,7 @@ import { ChatBubble, DaySeparator, MemberRow } from '../features/chat/Chat'
 import { seedProfiles } from '../features/session/profileStore'
 import { EmoteSlot } from '../features/emotes/EmoteSlot'
 import streamBadge from '../assets/voice/stream-badge.png'
+import nameColorIcon from '../assets/passport/color.png'
 
 // A chat bubble resolves its sender through the profile store, so the demo line's author is seeded.
 const MOJITO = '0x5854cce95d5e25817b41f4c41f06b695a83bc495'
@@ -497,7 +498,18 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
   ),
 
   NameColorPicker: () => (
-    <ColorPicker label="Name color" value="#40eaff" presets={['#a140ff', '#ff40ad', '#ff9840', '#ffe340', '#40ff45', '#40eaff']} hueOnly swatch onChange={() => undefined} />
+    <ColorPicker
+      label="Name color"
+      value="#40eaff"
+      presets={['#a140ff', '#ff40ad', '#ff9840', '#ffe340', '#40ff45', '#40eaff']}
+      hueOnly
+      trigger={(button) => (
+        <ControlButton variant="solid" size="lg" aria-pressed={undefined} {...button}>
+          <MaskIcon src={nameColorIcon} size={20} />
+        </ControlButton>
+      )}
+      onChange={() => undefined}
+    />
   ),
 
   Brand: () => (
@@ -566,22 +578,19 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
   ),
 
   ShopCardTile: () => (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 150px)', gap: '28px 24px', paddingBottom: 115 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 150px)', gap: '26px 24px' }}>
       <ShopCard
         variant="tile"
         name="On sale emote"
         rarity="epic"
-        categoryIcon={<Icon name="emotes" size={15} />}
-        ribbon="On sale"
+        categoryIcon={<Icon name="emotes" size={20} />}
         price={<ShopCardPrice kind="credits" coin amount="13" />}
         headingLevel={3}
         actions={
           <>
-            <Button appearance="hud" size="card">
-              Buy
-            </Button>
-            <Button appearance="hud" variant="secondary" size="cardIcon" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener" aria-label="Open On sale emote on the web">
-              <GeneralExternalLink size={20} aria-hidden="true" />
+            <Button size="sm">Buy</Button>
+            <Button variant="secondaryLight" size="sm" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener" aria-label="Open On sale emote on the web">
+              <GeneralExternalLink size={16} aria-hidden="true" />
             </Button>
           </>
         }
@@ -590,16 +599,15 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
         variant="tile"
         name="Listed item"
         rarity="legendary"
-        categoryIcon={<Icon name="emotes" size={15} />}
+        categoryIcon={<Icon name="emotes" size={20} />}
         headingLevel={3}
         actions={
-          <Button appearance="hud" variant="secondary" size="card" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener">
+          <Button variant="secondaryLight" size="sm" href="https://decentraland.org/shop/item/0xa42e166edac870aa5351b098ae6458d39ca0fca6/0" target="_blank" rel="noopener" endIcon={<GeneralExternalLink aria-hidden="true" />}>
             View
-            <GeneralExternalLink size={20} aria-hidden="true" />
           </Button>
         }
       />
-      <ShopCard variant="tile" name="Base item" rarity="base" categoryIcon={<Icon name="emotes" size={15} />} headingLevel={3} />
+      <ShopCard variant="tile" name="Base item" rarity="base" categoryIcon={<Icon name="emotes" size={20} />} headingLevel={3} />
     </div>
   ),
 
@@ -667,17 +675,20 @@ export function Showcase(): React.JSX.Element {
 }
 
 function AnchoredMenuDemo(): React.JSX.Element {
-  const [anchor, setAnchor] = useState<{ x: number; y: number; opener: Element; openedWith: PressedWith } | null>(null)
+  const menu = useMenuOpener<{ x: number; y: number; opener: Element }>()
+  const anchor = menu.target
   const [pub, setPub] = useState(true)
   return (
     <>
       <Button appearance="hud"
         variant="secondary"
         onClick={(e) => {
+          if (anchor != null) {
+            releasePointerFocus(e)
+            return menu.close()
+          }
           const box = e.currentTarget.getBoundingClientRect()
-          const opener = e.currentTarget
-          releasePointerFocus(e)
-          setAnchor(anchor == null ? { x: box.left + box.width / 2, y: box.top + box.height / 2, opener, openedWith: pressedWith(e) } : null)
+          menu.press(e, { x: box.left + box.width / 2, y: box.top + box.height / 2, opener: e.currentTarget })
         }}
       >
         Open the photo options
@@ -686,8 +697,8 @@ function AnchoredMenuDemo(): React.JSX.Element {
         <AnchoredMenu
           anchor={anchor}
           ignore={anchor.opener}
-          openedWith={anchor.openedWith}
-          onClose={() => setAnchor(null)}
+          openedWith={menu.openedWith ?? 'pointer'}
+          onClose={menu.close}
           width={186}
           aria-label="Photo options"
           items={[

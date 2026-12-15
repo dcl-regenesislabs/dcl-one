@@ -916,7 +916,7 @@
     width: 100%;
     max-width: 750px;
     padding: var(--dcl-space-8);
-    border-radius: var(--dcl-radius-xl);
+    border-radius: var(--dcl-radius-xxl, calc(var(--dcl-radius-xl) + var(--dcl-space-8)));
     background: none;
   }
 

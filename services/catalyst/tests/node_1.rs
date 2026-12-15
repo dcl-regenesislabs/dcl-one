@@ -10,6 +10,8 @@
 
 #[path = "support/db.rs"]
 mod db;
+#[path = "support/serve.rs"]
+mod serve;
 
 #[path = "builder_conformance.rs"]
 mod builder_conformance;

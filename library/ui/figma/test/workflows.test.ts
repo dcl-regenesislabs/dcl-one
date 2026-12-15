@@ -1692,6 +1692,85 @@ describe('ui-library-key-scan.yml', () => {
     )
   })
 
+  it('should retain pending scans when a third run arrives for the same commit', () => {
+    expect(workflow).toHaveProperty('concurrency', {
+      group: 'ui-library-key-scan-${{ github.event.workflow_run.head_sha }}',
+      queue: 'max'
+    })
+  })
+
+  describe('when a pull request run is cancelled', () => {
+    const head = '1'.repeat(40)
+    const pr = { number: 7, head: { sha: head }, base: { sha: '2'.repeat(40) } }
+    const peer = {
+      id: 124,
+      workflow_id: 42,
+      event: 'pull_request',
+      head_repository: { full_name: 'example/repo' },
+      head_sha: head,
+      pull_requests: [pr],
+      status: 'in_progress'
+    }
+
+    it.each([
+      [peer, true],
+      [{ ...peer, status: 'queued' }, true],
+      [{ ...peer, status: 'completed', conclusion: 'success' }, true],
+      [{ ...peer, status: 'completed', conclusion: 'failure' }, false],
+      [{ ...peer, id: 123 }, false],
+      [{ ...peer, workflow_id: 43 }, false],
+      [{ ...peer, head_repository: { full_name: 'outside/fork' } }, false],
+      [{ ...peer, head_sha: '3'.repeat(40) }, false],
+      [{ ...peer, pull_requests: [{ ...pr, number: 8 }] }, false],
+      [{ ...peer, pull_requests: [{ ...pr, base: { sha: '4'.repeat(40) } }] }, false],
+      [null, false]
+    ])('should defer only to an equivalent run (%j)', (run, defer) => {
+      const result = spawnSync(
+        'bash',
+        [
+          '-eo',
+          'pipefail',
+          '-c',
+          `gh() {
+            case "$2" in
+              */ui-library.yml) echo 42 ;;
+              */runs*) [ -n "$RUNS" ] && echo "$RUNS" ;;
+              --method) echo "$@" >&2 ;;
+              *) exit 1 ;;
+            esac
+          }
+          GITHUB_OUTPUT=$(mktemp)
+          trap 'rm -f "$GITHUB_OUTPUT"' EXIT
+          ( ${first!.run!} )
+          outputs=$(cat "$GITHUB_OUTPUT")
+          export REPLACEMENT=$(sed -n 's/^replacement=//p' <<< "$outputs")
+          echo "$outputs"
+          ${prepare.at(-1)!.run!}`
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            HEAD_SHA: head,
+            REPOSITORY: 'example/repo',
+            HEAD_REPO: 'example/repo',
+            RUN_ID: '123',
+            WORKFLOW_PATH: '.github/workflows/ui-library.yml',
+            WORKFLOW_ID: '42',
+            EVENT: 'pull_request',
+            CONCLUSION: 'cancelled',
+            PULL_REQUESTS: JSON.stringify([pr]),
+            RUNS: run ? JSON.stringify({ workflow_runs: [run] }) : ''
+          }
+        }
+      )
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain('scan=false')
+      if (defer) expect(result.stderr).toBe('')
+      else expect(result.stderr).toContain('conclusion=failure')
+    })
+  })
+
   describe('when the triggering run comes from a fork', () => {
     const sentinel = 'fake-figma-file-key-sentinel'
     let root: string

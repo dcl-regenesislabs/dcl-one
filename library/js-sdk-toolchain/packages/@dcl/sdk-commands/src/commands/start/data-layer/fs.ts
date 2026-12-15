@@ -1,6 +1,7 @@
 import type { FileSystemInterface } from '@dcl/inspector'
 import path from 'path'
 import type { CliComponents } from '../../../components'
+import { printWarning } from '../../../logic/beautiful-logs'
 
 /**
  * Convert paths to posix stlye
@@ -10,8 +11,52 @@ export function pathToPosix(value: string): string {
   return value.replace(/\\/g, '/')
 }
 
+/** Errors Windows gives a rename while another program briefly holds the target file open. */
+const RENAME_BUSY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const RENAME_ATTEMPTS = 5
+const RENAME_RETRY_MS = 20
+let tempFileCounter = 0
+
+/**
+ * Writes `content` to a temporary file `.<name>.<pid>.<n>.tmp` beside `filePath`, then renames it
+ * over `filePath`, so a reader sees either the old file or the new one, never a half-written one.
+ * A rename refused with `EPERM`, `EACCES` or `EBUSY` is retried; if it keeps being refused, the
+ * file is written in place and a warning says so. The temporary file is always removed.
+ */
+export async function writeFileAtomically(
+  { fs, logger }: Pick<CliComponents, 'fs' | 'logger'>,
+  filePath: string,
+  content: Uint8Array
+): Promise<void> {
+  const tempPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}.${tempFileCounter++}.tmp`
+  )
+  try {
+    await fs.writeFile(tempPath, content)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await fs.rename(tempPath, filePath)
+        return
+      } catch (err: any) {
+        if (!RENAME_BUSY_CODES.has(err?.code)) throw err
+        if (attempt === RENAME_ATTEMPTS) break
+        await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_MS * attempt))
+      }
+    }
+    printWarning(logger, `Could not replace ${filePath} in one step, so it was written in place, not atomically.`)
+    await fs.writeFile(filePath, content)
+  } finally {
+    await fs
+      .rm(tempPath, { force: true })
+      .catch((err: any) =>
+        printWarning(logger, `Could not remove the temporary file ${tempPath}: ${err?.message ?? err}`)
+      )
+  }
+}
+
 export function createFileSystemInterfaceFromFsComponent(
-  { fs }: Pick<CliComponents, 'fs'>,
+  { fs, logger }: Pick<CliComponents, 'fs' | 'logger'>,
   projectWorkingDirectory: string = process.cwd()
 ): FileSystemInterface {
   return {
@@ -38,7 +83,7 @@ export function createFileSystemInterfaceFromFsComponent(
       if (!(await fs.directoryExists(folder))) {
         await fs.mkdir(folder, { recursive: true })
       }
-      await fs.writeFile(resolvedPath, content as Uint8Array)
+      await writeFileAtomically({ fs, logger }, resolvedPath, content as Uint8Array)
     },
     async rm(filePath: string) {
       const resolvedPath = path.isAbsolute(filePath) ? filePath : path.resolve(projectWorkingDirectory, filePath)

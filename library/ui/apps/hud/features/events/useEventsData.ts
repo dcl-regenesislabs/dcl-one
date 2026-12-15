@@ -29,7 +29,11 @@ export interface EventsData {
   loadLobby: () => void
   /** Set or clear the user's reminder; the store changes when the service confirms. */
   setAttending: (event: EventData, attending: boolean) => void
-  /** Drops what the Events page read; the lobby's list stays. */
+  /** Hold the events an open community card lists (a first page replaces the card's list, a later
+   *  one joins it), so the detail and the reminder work on them. No list of the Events page or the
+   *  lobby changes. */
+  holdCommunity: (events: EventData[], append: boolean) => void
+  /** Drops what the Events page read; the lobby's list and the community card's stay. */
   clear: () => void
   /** Drops everything, the lobby's list and requests in flight included. */
   resetAll: () => void
@@ -134,6 +138,22 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
     [driverRef, settleReminder]
   )
 
+  const readPlaces = useCallback(
+    (events: EventData[]): void => {
+      const unknown = placeIds(events).filter((id) => storeRef.current.places[id] == null)
+      if (unknown.length > 0) driverRef.current?.send({ kind: 'getEventPlaces', request: nextRequestId(), placeIds: unknown })
+    },
+    [driverRef]
+  )
+
+  const holdCommunity = useCallback(
+    (events: EventData[], append: boolean): void => {
+      dispatch({ type: 'community', events, append })
+      readPlaces(events)
+    },
+    [readPlaces]
+  )
+
   const clear = useCallback((): void => {
     for (const query of Object.keys(waiting.current) as EventsQuery[]) if (query !== 'lobby') stop(query)
     rangeFailed.current = false
@@ -167,8 +187,7 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
         }
         const events = query === 'highlighted' && rangeFailed.current ? [] : msg.events
         dispatch({ type: 'loaded', query, events })
-        const unknown = placeIds(events).filter((id) => storeRef.current.places[id] == null)
-        if (unknown.length > 0) driverRef.current?.send({ kind: 'getEventPlaces', request: nextRequestId(), placeIds: unknown })
+        readPlaces(events)
       } else if (msg.kind === 'eventAttending') {
         settleReminder(msg.eventId, msg.attending, msg.failed === true)
       } else if (msg.kind === 'eventPlaces') {
@@ -176,13 +195,13 @@ export function useEventsData(driverRef: React.RefObject<LoginDriver | null>, on
         if (msg.failed !== true) dispatch({ type: 'places', places: msg.places })
       }
     },
-    [driverRef, fail, settleReminder]
+    [fail, settleReminder, readPlaces]
   )
 
   useEffect(() => dispose, [dispose])
 
   return useMemo(
-    () => ({ store, loadCalendar, loadDay, loadLobby, setAttending, clear, resetAll, onMessage }),
-    [store, loadCalendar, loadDay, loadLobby, setAttending, clear, resetAll, onMessage]
+    () => ({ store, loadCalendar, loadDay, loadLobby, setAttending, holdCommunity, clear, resetAll, onMessage }),
+    [store, loadCalendar, loadDay, loadLobby, setAttending, holdCommunity, clear, resetAll, onMessage]
   )
 }

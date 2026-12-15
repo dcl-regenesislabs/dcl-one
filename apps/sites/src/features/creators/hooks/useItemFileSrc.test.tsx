@@ -11,12 +11,6 @@ import { useWallet } from '../store/wallet'
 const api = vi.hoisted(() => ({ fetchContent: vi.fn() }))
 vi.mock('@/data/lib/creators/builder', async importOriginal => ({ ...(await importOriginal<object>()), ...api }))
 
-const page = vi.hoisted(() => ({ onDecentralandHost: false }))
-vi.mock('@/data/lib/creators/config/env', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/data/lib/creators/config/env')>()
-  return { ...actual, isDecentralandHost: () => page.onDecentralandHost }
-})
-
 const { useItemFileSrc } = await import('./useItemFileSrc')
 
 const CREATOR = '0x00000000000000000000000000000000000000c1'
@@ -32,7 +26,6 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
-  page.onDecentralandHost = false
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   made = []
   revoked = []
@@ -133,19 +126,6 @@ describe('when many drafts show at once', () => {
     }
     await waitFor(() => expect(result.current.every(src => src?.startsWith('blob:'))).toBe(true))
     expect(most).toBe(4)
-  })
-})
-
-describe('when the page is on a Decentraland host, whose storage serves a draft to anyone', () => {
-  beforeEach(() => {
-    page.onDecentralandHost = true
-  })
-
-  it("should show a draft's file from its plain storage URL, reading nothing", async () => {
-    const { getContentsStorageUrl } = await import('@/data/lib/creators/builder')
-    const { result } = renderHook(() => useItemFileSrc(draft, 'bafthumb'), { wrapper })
-    expect(result.current).toBe(getContentsStorageUrl('bafthumb'))
-    expect(api.fetchContent).not.toHaveBeenCalled()
   })
 })
 

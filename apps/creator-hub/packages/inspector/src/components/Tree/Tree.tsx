@@ -418,10 +418,15 @@ interface DisclosureWidgetProps {
 // fun naming? https://en.wikipedia.org/wiki/Disclosure_widget
 function DisclosureWidget({ enabled, isOpen, onOpen }: DisclosureWidgetProps) {
   if (!enabled) {
-    return <span style={{ marginLeft: '12px' }}></span>;
+    return <span className="Tree-disclosure-spacer"></span>;
   }
   const Arrow = isOpen ? IoIosArrowDown : IoIosArrowForward;
-  return <Arrow onClick={onOpen} />;
+  return (
+    <Arrow
+      className="Tree-disclosure"
+      onClick={onOpen}
+    />
+  );
 }
 
 function TreeChildren<T>(props: Props<T>) {

@@ -12,7 +12,7 @@ import { resolveEquippedSet, resolveWearables } from './wearables'
 import { resolveEquippedEmotes } from './emotes'
 import { equippedSlots } from './emoteSlots'
 import { officialWallets } from './gallery'
-import type { Badge, Profile, ProfileInfo, SaveProfileRequest } from '@explorer-core/engine/protocol'
+import type { Badge, BadgeTextures3d, Profile, ProfileInfo, SaveProfileRequest } from '@explorer-core/engine/protocol'
 import type { SetAvatarData } from '@explorer-core/engine/generated'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 // Not via the generated barrel: it only re-exports the top-level files, not serde_json/.
@@ -218,7 +218,7 @@ function toInfo(av: SerializedProfile | undefined): ProfileInfo | undefined {
 }
 
 // --- badges --------------------------------------------------------------------
-type BadgeAssets = { '2d'?: Partial<Record<string, string>> }
+type BadgeAssets = { '2d'?: Partial<Record<string, string>>; '3d'?: Partial<Record<string, string>> }
 type ApiBadge = {
   id: string
   name: string
@@ -262,6 +262,15 @@ async function fetchTiers(badgeId: string): Promise<ApiTier[] | undefined> {
   return await tiers
 }
 
+// The 3D picture needs all three textures; the service spells the first `basecolor`.
+function textures3d(assets: BadgeAssets | undefined): BadgeTextures3d | undefined {
+  const t = assets?.['3d']
+  const baseColor = httpOrUndef(t?.basecolor ?? t?.baseColor)
+  const normal = httpOrUndef(t?.normal)
+  const hrm = httpOrUndef(t?.hrm)
+  return baseColor != null && normal != null && hrm != null ? { baseColor, normal, hrm } : undefined
+}
+
 function toBadge(b: ApiBadge, locked: boolean): Badge {
   const p = b.progress
   const done = p?.stepsDone ?? 0
@@ -280,25 +289,30 @@ function toBadge(b: ApiBadge, locked: boolean): Badge {
     category: b.category?.trim() || undefined,
     tier: p?.lastCompletedTierName ?? undefined,
     image: httpOrUndef(p?.lastCompletedTierImage) ?? httpOrUndef(b.assets?.['2d']?.normal),
+    textures3d: b.isTier ? undefined : textures3d(b.assets),
     // Unity shows the latest tier's date where there is one, else the badge's own.
     unlockedAt: millis(p?.lastCompletedTierAt ?? b.completedAt),
     locked: locked || undefined,
-    progress
+    progress,
+    tiersPending: b.isTier === true || undefined
   }
 }
 
 async function withTiers(badge: Badge, b: ApiBadge): Promise<Badge> {
   const tierDefs = b.isTier ? await fetchTiers(b.id).catch(() => undefined) : undefined
-  if (tierDefs == null) return badge
+  // Settled either way: a badge whose tiers failed shows what it has.
+  const settled: Badge = { ...badge, tiersPending: undefined }
+  if (tierDefs == null) return settled
   const reached = new Map((b.progress?.achievedTiers ?? []).map((t) => [t.tierId, millis(t.completedAt)]))
   const tiers = tierDefs.map((t) => ({
     id: t.tierId,
     name: t.tierName,
     description: t.description ?? '',
     image: httpOrUndef(t.assets?.['2d']?.normal),
+    textures3d: textures3d(t.assets),
     unlockedAt: reached.get(t.tierId)
   }))
-  return { ...badge, tiers }
+  return { ...settled, tiers }
 }
 
 type BadgesFetch = {

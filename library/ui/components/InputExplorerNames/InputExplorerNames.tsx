@@ -90,7 +90,9 @@ type HudMultilineProps = Omit<
   ref?: Ref<HTMLTextAreaElement>
   /** The field's accessible name, when no label element gives it one. */
   label?: string
-  variant?: 'dark' | 'light'
+  /** `bare` draws no box, takes the surrounding type and grows with its text: the text of a composer whose box
+   *  holds its buttons too, and draws the focus around both. */
+  variant?: 'dark' | 'light' | 'bare'
   /** `control` is the type and corners of the `Dropdown` control, for a field in a form that has one. */
   fieldSize?: 'md' | 'control'
   /** `none` is a box that stays the size its place gives it, with no grip. */
@@ -161,7 +163,7 @@ function HudTextArea({
       rows={rows}
       className={[
         styles.hudArea,
-        variant === 'light' ? styles.hudLight : styles.hudDark,
+        variant === 'light' ? styles.hudLight : variant === 'bare' ? styles.hudAreaBare : styles.hudDark,
         fieldSize === 'control' && styles.hudAreaControl,
         resize === 'none' && styles.hudAreaFixed,
         className

@@ -1341,11 +1341,13 @@ async fn status(state: &SharedState) -> String {
         Err(_) => b.push_str("<p>Fleet job observations unavailable.</p>"),
         Ok(report) => {
             b.push_str(&format!(
-                "<p>Sync intent: {}; revision {}; force generation {}. Snapshot generations: requested {}, completed {} ({}). Cache epoch: {}.</p>",
+                "<p>Sync intent: {}; revision {}; force generation {}. Snapshot generations: requested {}, completed {} ({}). Place rebuild generations: requested {}, completed {} ({}). Cache epoch: {}.</p>",
                 if report.sync_intent.paused { "paused" } else { "running" },
                 report.sync_intent.revision, report.sync_intent.force_generation,
                 report.snapshot_intent.requested_generation, report.snapshot_intent.completed_generation,
                 if report.snapshot_intent.requested_generation > report.snapshot_intent.completed_generation { "pending; requires an enabled, ready worker" } else { "complete" },
+                report.place_rebuild_intent.requested_generation, report.place_rebuild_intent.completed_generation,
+                if report.place_rebuild_intent.pending() { "pending; requires the places-derive leaseholder" } else { "complete" },
                 report.cache_epoch,
             ));
             b.push_str(&format!("<p>Each row is one process and job. Process heartbeats become stale after {} seconds. Job details refresh every {} seconds and on changes to job membership, restarts, state, errors, fleet-wide status or lease ownership. Details become stale when the heartbeat is stale or the details are over {} seconds old. Processes become eligible for pruning after 24 hours; at most 128 processes and 4,096 rows are shown.</p>", super::fleet_jobs::HEARTBEAT_STALE.num_seconds(), super::fleet_jobs::FULL_INTERVAL.as_secs(), super::fleet_jobs::DETAIL_STALE.num_seconds()));

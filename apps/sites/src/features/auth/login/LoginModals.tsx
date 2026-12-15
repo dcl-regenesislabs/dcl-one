@@ -4,7 +4,7 @@
 // decentraland/auth is Apache-2.0.
 // Upstream shows WalletConnect's own modal; this site has no such SDK, so its pairing code sits in the same modal.
 
-import { Button, dclLogoUrl as logo, Modal } from "@dcl/one-ui";
+import { Button, dclLogoUrl as logo, Modal, useMobileDialogMotion } from "@dcl/one-ui";
 import { useCallback, useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import emailIcon from "./assets/email.svg?url";
@@ -106,12 +106,16 @@ export function ConnectionModal({
   onClose: () => void;
   onTryAgain: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const leave = useMobileDialogMotion(panel);
+  const dismiss = () => leave(onClose);
   const [copied, setCopied] = useState(false);
   const loading = LOADING_STATES.includes(state);
   const message = t(STATE_COPY[state]);
   return (
-    <Overlay onDismiss={onClose}>
+    <Overlay onDismiss={dismiss}>
       <div
+        ref={panel}
         className={`${styles.paper} ${styles.elevation}`}
         style={{ backgroundImage: `url("${welcomeBackground}")` }}
         role="dialog"
@@ -120,7 +124,7 @@ export function ConnectionModal({
         data-testid="connection-modal"
       >
         <div className={styles.paperHeader}>
-          <button type="button" className={styles.iconButton} aria-label="close" onClick={onClose}>
+          <button type="button" className={styles.iconButton} aria-label="close" onClick={dismiss}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2m4.3 14.3c-.39.39-1.02.39-1.41 0L12 13.41 9.11 16.3c-.39.39-1.02.39-1.41 0a.996.996 0 0 1 0-1.41L10.59 12 7.7 9.11a.996.996 0 0 1 0-1.41c.39-.39 1.02-.39 1.41 0L12 10.59l2.89-2.89c.39-.39 1.02-.39 1.41 0s.39 1.02 0 1.41L13.41 12l2.89 2.89c.38.38.38 1.02 0 1.41" />
             </svg>
@@ -235,6 +239,7 @@ export function EmailLoginModal({
   const errorId = useId();
   const dialog = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
+  const leave = useMobileDialogMotion(dialog, true, busy);
   const [shake, setShake] = useState(false);
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
@@ -352,7 +357,7 @@ export function EmailLoginModal({
   const resendDisabled = busy || cooldown > 0;
   const resendText = `${t("email_login_modal.resend_code")}${cooldown > 0 ? ` (${countdown(cooldown)})` : ""}`;
   const dismiss = () => {
-    if (!busy) onClose();
+    if (!busy) leave(onClose);
   };
 
   return (
@@ -367,7 +372,7 @@ export function EmailLoginModal({
         data-testid="email-login-modal"
       >
         <div className={styles.otpHeader}>
-          <button type="button" className={styles.back} onClick={() => !busy && onBack()} disabled={busy} data-testid="email-login-back-button">
+          <button type="button" className={styles.back} onClick={() => !busy && leave(onBack)} disabled={busy} data-testid="email-login-back-button">
             <span>‹</span> {t("email_login_modal.back")}
           </button>
           <button type="button" className={styles.close} onClick={dismiss} disabled={busy} aria-label="Close" data-testid="email-login-close-button">

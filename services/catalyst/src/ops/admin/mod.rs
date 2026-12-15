@@ -11,7 +11,13 @@
 //! (`/admin/api/audit` over `ops.admin_audit`, the ONE audit relation every
 //! operator mutation in the tree writes through [`audit::record`]), and
 //! `/admin/api/content/snapshots/regenerate` (`snapshots`, its own router
-//! over the snapshot generator, merged beside this one).
+//! over the snapshot generator, merged beside this one), and the place
+//! catalogue rebuilds (`place_rebuild`: `/admin/api/places/rebuild` asks the
+//! `places-derive` leaseholder for a full pass, no sooner than a gap after
+//! its last pass, or with the job's own retry after a failed pass, and reads
+//! the requested and completed generations, `/admin/api/places/rebuild-world`
+//! queues one world this node publishes; both refuse while no process holds
+//! the lease and this one does not run the job).
 //!
 //! `/admin/api/<family>/*` ([`console`]): the old console's proxies into
 //! every other service's admin routes (credits, price, social
@@ -39,7 +45,8 @@
 //! the same deliberate emergency-control exemption; they persist even when
 //! no generator is enabled. Authorization and atomic audit remain mandatory. Sync, snapshot and cache requests persist
 //! fleet intent together with their audit row; a reply acknowledges that intent,
-//! while worker progress and completion are observed separately.
+//! while worker progress and completion are observed separately. The place
+//! rebuild requests persist the same way and are gated by `OPS_WRITES_ENABLED`.
 //!
 //! The content server's own operations (the durable denylist over
 //! `content.denylist`, `challenge/refresh`, the `read-only` and
@@ -56,6 +63,7 @@ mod economy;
 mod explore;
 pub mod fleet_jobs;
 pub mod pages;
+pub mod place_rebuild;
 mod rpc;
 pub mod session;
 pub mod snapshots;
@@ -209,7 +217,8 @@ impl State {
 
 /// The console API at its old paths. Mounted at the root (the old server
 /// answered `/admin/*` there); no other v2 router owns `/admin/auth` or
-/// `/admin/api/content`, `/admin/api/{jobs,cache,sync,mirrors,audit}`.
+/// `/admin/api/content`, `/admin/api/{jobs,cache,sync,mirrors,audit}`,
+/// `/admin/api/places/{rebuild,rebuild-world}`.
 pub fn router(state: SharedState) -> Router {
     Router::new()
         .route("/admin/auth/nonce", get(auth::nonce))
@@ -233,6 +242,14 @@ pub fn router(state: SharedState) -> Router {
         .route("/admin/api/sync", get(api::sync))
         .route("/admin/api/mirrors", get(api::mirrors))
         .route("/admin/api/audit", get(api::audit_list))
+        .route(
+            place_rebuild::REBUILD_PATH,
+            get(place_rebuild::status).post(place_rebuild::rebuild),
+        )
+        .route(
+            place_rebuild::REBUILD_WORLD_PATH,
+            post(place_rebuild::rebuild_world),
+        )
         .merge(console::routes())
         .merge(pages::routes())
         .with_state(state)
@@ -252,6 +269,9 @@ pub const ADMIN_API_ROUTES: &[(&str, &str)] = &[
     ("GET", "/admin/api/sync"),
     ("GET", "/admin/api/mirrors"),
     ("GET", "/admin/api/audit"),
+    ("GET", place_rebuild::REBUILD_PATH),
+    ("POST", place_rebuild::REBUILD_PATH),
+    ("POST", place_rebuild::REBUILD_WORLD_PATH),
 ];
 
 /// The mutating routes that stay open while `OPS_WRITES_ENABLED` is false.

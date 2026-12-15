@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BuilderServerError, fetchContent, getContentsStorageUrl, storageNeedsSigning } from '@/data/lib/creators/builder'
+import { BuilderServerError, fetchContent, getContentsStorageUrl } from '@/data/lib/creators/builder'
 import type { Item } from '@/data/lib/creators/items'
 import { createLimiter } from '@/data/lib/creators/limiter'
 import { privateKey } from '@/data/lib/creators/queryKeys'
@@ -36,12 +36,12 @@ export function useItemFile(hash: string | null | undefined, enabled: boolean) {
 
 /**
  * The storage URL of an item's stored file where anyone may read it there.
- * @returns the URL for a published item's file, and for any file on a Decentraland host, whose builder-server
- *   serves them all; null when only a read signed by the session can get the file, or there is no file
+ * @returns the URL for a published item's file; null for a draft's file, which only a read signed by the session
+ *   can get, or when there is no file
  */
 export function publicItemFileSrc(item: Pick<Item, 'isPublished'>, hash: string | null | undefined): string | null {
   if (!hash) return null
-  return item.isPublished || !storageNeedsSigning() ? getContentsStorageUrl(hash) : null
+  return item.isPublished ? getContentsStorageUrl(hash) : null
 }
 
 /**

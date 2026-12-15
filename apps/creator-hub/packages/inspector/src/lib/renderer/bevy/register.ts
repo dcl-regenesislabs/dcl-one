@@ -280,6 +280,7 @@ export function registerBevyRenderer(): void {
           isFrozen: () => !sceneRunBridge.isRunning(),
           isStopped: () => sceneRunBridge.isStopped(),
           hideCameraAttachments: isEditingWithFreeCamera,
+          requestReload: reason => buildReload.requestReload(reason),
         });
 
         // Live gizmo preview: a drag emits `previewTransforms` every frame (merged
@@ -492,12 +493,17 @@ export function registerBevyRenderer(): void {
         // for a beat) and release the Play guard (#1420: a fast Stop→Play no longer
         // lands on an unpinned scene). reconcileAfterReload re-freezes animations as
         // part of re-applying overrides.
-        onResetComplete: () => {
+        onResetComplete: ({ id, reloaded }) => {
+          if (!reloaded) {
+            forwardBridge?.noteReloadAborted(id);
+            bevy.notifyResetComplete();
+            return;
+          }
           // A Play waiting on the reset (a reload before Play) runs the reloaded scene
           // at once: it is not stopped, so the reconcile skips the stopped-only
           // replays (placeholders, editor lighting) that Play would swap back.
           if (bevy.hasPendingRun()) sceneRunBridge.markRunPending();
-          forwardBridge?.reconcileAfterReload();
+          forwardBridge?.reconcileAfterReload(id);
           bevy.notifyResetComplete();
         },
         // The inspected scene threw at runtime (#1448) — main() on load, or a
@@ -538,7 +544,7 @@ export function registerBevyRenderer(): void {
           // whether it was playing BEFORE reset flips it, then re-request Play —
           // reset() defers it (#resetting guard) and applies it on reset-complete.
           const wasRunning = bevy.sceneRun.isRunning();
-          void bevy.sceneRun.reload();
+          void bevy.sceneRun.reload({ paused: !wasRunning && !sceneRunBridge.isStopped() });
           if (wasRunning) bevy.sceneRun.setRunning(true);
         },
       });
@@ -627,7 +633,7 @@ export function registerBevyRenderer(): void {
       // `reload` (fast — NO engine/iframe reboot, unlike a layout change which must
       // reboot to re-read dimensions); a freshly reloaded scene starts running, so
       // re-assert freeze right after.
-      bevy.setSceneResetter(async player => {
+      bevy.setSceneResetter(async ({ player, paused }) => {
         // Stop reloads regardless, so a reload that was waiting for Play is covered.
         buildReload.takeDeferredReload();
         // Ask the agent to reload+re-pin+re-freeze the scene. BevyRenderer.reset
@@ -652,11 +658,11 @@ export function registerBevyRenderer(): void {
         // reloaded and is momentarily unpinned, so the forward would fail; the
         // reconcile at reset-complete does it once the scene is pinned again.)
         sceneRunBridge.setRunning(false);
-        if (player === 'spawn') sceneRunBridge.reset();
-        else sceneRunBridge.reload();
+        const resetId =
+          player === 'spawn' ? sceneRunBridge.reset({ paused }) : sceneRunBridge.reload({ paused });
         avatarHitboxes?.refresh();
         // Edits from here until reset-complete are not in the bundle it reloads.
-        forwardBridge?.noteReloadStarted();
+        forwardBridge?.noteReloadStarted(resetId);
         // Stopped now, also from a Pause (which kept the avatar shown): hide it in the
         // free camera. The camera attachments are re-hidden on the reloaded scene by
         // reconcileAfterReload.

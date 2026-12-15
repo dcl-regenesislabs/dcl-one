@@ -14,6 +14,7 @@ type Props = ComponentProps<typeof PlaceDetail>
 type Write = Mock<(id: string, value: boolean | null) => Promise<void>>
 const place = {
   id: 'plaza',
+  live: true,
   title: 'Genesis Plaza',
   coords: '-3,-2',
   description: '',
@@ -62,11 +63,11 @@ describe('PlaceDetail rating and saving', () => {
     })
 
     it("should show the place's approval", () => {
-      expect(live).toHaveTextContent('87% likes')
+      expect(screen.getByLabelText('Like rate')).toHaveTextContent('87%')
     })
 
     it("should show the place's favorites", () => {
-      expect(live).toHaveTextContent('1,135 favorites')
+      expect(screen.getByText('1.1K')).toBeInTheDocument()
     })
   })
 
@@ -85,24 +86,18 @@ describe('PlaceDetail rating and saving', () => {
     })
 
     it("should show the place's favorites", () => {
-      expect(card).toHaveTextContent('1,135 favorites')
+      expect(screen.getByText('1.1K')).toBeInTheDocument()
     })
   })
 
   describe('when nobody rated the place and one visitor saved it', () => {
-    let group: HTMLElement
-
     beforeEach(() => {
       mount({ place: { ...place, approval: null, favorites: 1 } })
-      group = screen.getByRole('group', { name: 'Rate and save this place' })
     })
 
-    it('should show no approval', () => {
-      expect(group).not.toHaveTextContent('%')
-    })
-
-    it('should show a singular favorite', () => {
-      expect(group).toHaveTextContent(/1 favorite$/)
+    it('should show the saved count and leave the unrated percentage empty', () => {
+      expect(screen.queryByLabelText('Like rate')).toBeNull()
+      expect(screen.getByLabelText('Favorites')).toHaveTextContent('1')
     })
   })
 

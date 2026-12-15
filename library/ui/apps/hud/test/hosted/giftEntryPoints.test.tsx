@@ -29,21 +29,21 @@ function card(props: { context?: MenuContext; relationship?: 'none' | 'blocked';
 describe('Gift in the profile card', () => {
   it('opens the picker for the user', () => {
     const onGift = card()
-    fireEvent.click(screen.getByRole('button', { name: 'Gift' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Gift' }))
     expect(onGift).toHaveBeenCalledWith(expect.objectContaining({ address: ALICE.address }))
   })
 
   it("isn't offered in the request or blocked lists' menus, on your own card, or where the session can't gift", () => {
     for (const context of ['request', 'blocked'] as const) {
       const { unmount } = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xme' }} context={context} onViewProfile={vi.fn()} onGift={vi.fn()} onClose={vi.fn()} />)
-      expect(screen.queryByRole('button', { name: 'Gift' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: 'Gift' })).toBeNull()
       unmount()
     }
     const own = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: ALICE.address }} onViewProfile={vi.fn()} onGift={vi.fn()} onClose={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: 'Gift' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Gift' })).toBeNull()
     own.unmount()
     render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xme' }} onViewProfile={vi.fn()} onClose={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: 'Gift' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Gift' })).toBeNull()
   })
 })
 

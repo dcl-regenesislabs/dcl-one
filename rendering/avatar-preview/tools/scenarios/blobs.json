@@ -1,0 +1,445 @@
+{
+ "query": "mode=builder&bodyShape=urn:decentraland:off-chain:base-avatars:BaseMale&disableBackground=true&disableAutoRotate=true&emote=fashion&debug=1",
+ "steps": [
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { if (window.__messages.some((m) => m.type === 'load' || m.type === 'error') || Date.now() - start > 60000) done(true); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "waitMs": 1000
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+   "category": "hat",
+   "id": "blobs-hat"
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+   "category": "hat",
+   "id": "blobs-hat",
+   "blobs": [
+    {
+     "file": "tooling/creators-e2e/fixtures/files/tshirt-male.glb",
+     "category": "upper_body",
+     "id": "blobs-tshirt",
+     "bodyShape": "BaseMale"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+   "category": "hat",
+   "id": "blobs-hat",
+   "blobs": [
+    {
+     "file": "tooling/creators-e2e/fixtures/files/tshirt-male.glb",
+     "category": "upper_body",
+     "id": "blobs-tshirt",
+     "bodyShape": "BaseMale"
+    },
+    {
+     "file": "tooling/creators-e2e/fixtures/files/polo-male.glb",
+     "category": "upper_body",
+     "id": "blobs-polo",
+     "bodyShape": "BaseMale"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+   "category": "hat",
+   "id": "blobs-hat",
+   "blobs": [
+    {
+     "file": "tooling/creators-e2e/fixtures/files/tshirt-male.glb",
+     "category": "upper_body",
+     "id": "blobs-tshirt",
+     "bodyShape": "BaseMale"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blobs": [
+    {
+     "file": "tooling/creators-e2e/fixtures/files/hat.glb",
+     "category": "hat",
+     "id": "blobs-hat"
+    },
+    {
+     "file": "tooling/creators-e2e/fixtures/files/tshirt-male.glb",
+     "category": "upper_body",
+     "id": "blobs-tshirt",
+     "bodyShape": "BaseMale"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {}
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": "tooling/creators-e2e/fixtures/files/hat.glb",
+   "category": "hat",
+   "id": "blobs-hat",
+   "blobs": [
+    {
+     "broken": true,
+     "category": "eyewear",
+     "id": "blobs-broken"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  },
+  {
+   "call": [
+    "emote",
+    "pause"
+   ]
+  },
+  {
+   "call": [
+    "emote",
+    "goTo",
+    0.5
+   ]
+  },
+  {
+   "waitMs": 1500
+  },
+  {
+   "call": [
+    "scene",
+    "getScreenshot",
+    512,
+    512
+   ]
+  },
+  {
+   "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+  },
+  {
+   "update": {},
+   "blob": null,
+   "broken": true,
+   "category": "hat",
+   "id": "blobs-broken-own",
+   "blobs": [
+    {
+     "file": "tooling/creators-e2e/fixtures/files/tshirt-male.glb",
+     "category": "upper_body",
+     "id": "blobs-tshirt",
+     "bodyShape": "BaseMale"
+    }
+   ]
+  },
+  {
+   "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error'); if (got.length || Date.now() - start > 60000) setTimeout(() => done(window.__messages.slice(window.__mark).filter((m) => m.type === 'load' || m.type === 'error').map((m) => m.type === 'error' && /requested item's model could not be loaded/.test(m.payload.message) ? 'item-error' : m.type)), 2000); else setTimeout(tick, 200); }; tick(); })"
+  }
+ ],
+ "expect": [
+  {
+   "step": 7,
+   "sameAs": 5
+  },
+  {
+   "step": 10,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 14,
+   "differsFrom": 5
+  },
+  {
+   "step": 17,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 21,
+   "differsFrom": 14
+  },
+  {
+   "step": 24,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 28,
+   "differsFrom": 21
+  },
+  {
+   "step": 31,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 35,
+   "sameAs": 21
+  },
+  {
+   "step": 38,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 42,
+   "sameAs": 21
+  },
+  {
+   "step": 45,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 49,
+   "sameAs": 5
+  },
+  {
+   "step": 52,
+   "equals": [
+    "load"
+   ]
+  },
+  {
+   "step": 56,
+   "sameAs": 14
+  },
+  {
+   "step": 59,
+   "equals": [
+    "item-error"
+   ]
+  }
+ ]
+}

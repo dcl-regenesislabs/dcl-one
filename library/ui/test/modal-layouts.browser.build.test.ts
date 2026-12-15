@@ -162,6 +162,116 @@ describe('when a detail offers mobile back navigation', () => {
   })
 })
 
+describe('when a Sites modal is dismissed', () => {
+  it.each(['detail&back', 'message', 'sheet', 'list', 'gallery', 'drawer', 'titled'])(
+    'should slide %s in from the right and back out once',
+    async (layout) => {
+      await open('sites&layout=' + layout, 390, 844)
+      const result = await browser.evaluate(`(async () => {
+        const panel = document.querySelector('dialog')
+        const enter = panel.getAnimations()[0]
+        if (!enter) return 'missing entry'
+        const x = () => panel.getBoundingClientRect().left
+        enter.pause()
+        enter.currentTime = 0
+        const from = x()
+        enter.finish()
+        const resting = x()
+        const close = panel.querySelector('button[aria-label="Back"]') ?? panel.querySelector('button[aria-label="Close"]')
+        close.click()
+        close.click()
+        const exit = panel.getAnimations()[0]
+        if (!exit) return 'missing exit'
+        exit.pause()
+        exit.currentTime = exit.effect.getTiming().duration / 2
+        const midway = x()
+        const before = document.body.dataset.closes
+        exit.finish()
+        const end = x()
+        for(let i=0;i<30 && !document.body.dataset.closes;i++) await new Promise(r => requestAnimationFrame(r))
+        return [from >= innerWidth, resting < innerWidth, midway > resting && midway < end, end >= innerWidth, !before, document.body.dataset.closes]
+      })()`)
+      expect(result).toEqual([true, true, true, true, true, '1'])
+    }
+  )
+  it.each([
+    [768, 'sites', 'no-preference'],
+    [390, 'sites', 'reduce'],
+    [390, 'other', 'no-preference']
+  ] as const)(
+    'should dismiss immediately at %ipx in %s with %s',
+    async (width, host, preference) => {
+      await browser.session.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: preference }]
+      })
+      try {
+        await open(host + '&layout=message', width, 844)
+        expect(
+          await browser.evaluate(`(() => {
+          const d = document.querySelector('dialog')
+          d.querySelector('button').click()
+          return [d.getAnimations().length, document.body.dataset.closes]
+        })()`)
+        ).toEqual([0, '1'])
+      } finally {
+        await browser.session.send('Emulation.setEmulatedMedia', { features: [] })
+      }
+    }
+  )
+})
+
+describe('when Back restores a Sites page', () => {
+  it('should slide the previous detail over the restored navigation once', async () => {
+    await open('sites&layout=detail&back&route', 390, 844)
+    const result = await browser.evaluate(`(async()=>{
+      const panel = document.querySelector('dialog')
+      await Promise.all(panel.getAnimations().map(a => a.finished))
+      const button = panel.querySelector('button[aria-label="Back"]')
+      button.click()
+      button.click()
+      for(let frame=0;frame<100;frame++) {
+        const old = document.querySelector('dialog[data-exiting]')
+        if(old) {
+          const exit = old.getAnimations()[0]
+          exit.pause()
+          exit.currentTime = 100
+          const midway = old.getBoundingClientRect().x
+          dispatchEvent(new Event('resize'))
+          exit.finish()
+          await new Promise(r => requestAnimationFrame(r))
+          return [document.querySelector('nav')?.textContent, document.body.dataset.closes,
+            old.inert, midway > 0 && midway < innerWidth, old.isConnected]
+        }
+        await new Promise(r=>requestAnimationFrame(r))
+      }
+      return 'missing transition'
+    })()`)
+    expect(result).toEqual(['Places', '1', true, true, false])
+  })
+})
+
+describe('when Escape interrupts a mobile opening animation', () => {
+  it('should keep the modal offscreen while the owner processes one dismissal', async () => {
+    await open('sites&layout=detail&back', 390, 844)
+    const result = await browser.evaluate(`(async()=>{
+      const panel=document.querySelector('dialog')
+      const enter=panel.getAnimations()[0]
+      enter.pause()
+      enter.currentTime=120
+      const x=panel.getBoundingClientRect().x
+      panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+      const exit=panel.getAnimations()[0]
+      const start=panel.getBoundingClientRect().x
+      panel.querySelector('button[aria-label="Back"]').click()
+      exit.finish()
+      for(let i=0;i<30&&!document.body.dataset.closes;i++)await new Promise(r=>requestAnimationFrame(r))
+      await new Promise(r=>requestAnimationFrame(r))
+      return [Math.abs(x-start)<1,panel.getBoundingClientRect().x>=innerWidth,document.body.dataset.closes]
+    })()`)
+    expect(result).toEqual([true, true, '1'])
+  })
+})
+
 const closeState = () =>
   browser.evaluate<{
     background: string

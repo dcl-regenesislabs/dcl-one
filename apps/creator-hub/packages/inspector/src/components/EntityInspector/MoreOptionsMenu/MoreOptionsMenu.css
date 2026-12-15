@@ -4,48 +4,80 @@
 }
 
 .MoreOptionsMenu .MoreOptionsButton.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: var(--shape-borderRadius);
   background-color: transparent;
   border-color: transparent;
-  color: white;
-  transform: rotate(90deg);
-  padding: 0;
-  display: inline-block;
-  line-height: 18px;
+  color: var(--palette-neutral-gray4);
+  line-height: 1;
 }
 
 .MoreOptionsMenu .MoreOptionsButton.btn:hover:not(:disabled) {
-  background-color: transparent;
+  background-color: var(--white-10);
+  color: var(--palette-neutral-softWhite);
+}
+
+.MoreOptionsMenu .MoreOptionsButton.btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* Rendered in a portal on document.body and placed by usePopoverPosition, so the menu escapes the
    scroll/overflow clipping of whichever panel it opens in. Consumers size it via `className`. */
 .MoreOptionsContent {
   position: fixed;
-  padding: 4px 0;
-  border-radius: 4px;
-  background-color: var(--gray-0);
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-2);
+  border: 1px solid var(--palette-whiteTransparent-faint);
+  border-radius: var(--shape-borderRadiusLarge);
+  background-color: var(--palette-neutral-onyxDark1);
   min-width: 140px;
   z-index: 1000;
-  box-shadow: 0px 3px 5px -1px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(25px);
 }
 
-.MoreOptionsContent .btn {
+.MoreOptionsContent .btn,
+.MoreOptionsContent .OptionContainer {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: var(--s-2);
   width: 100%;
-  line-height: 18px;
-}
-
-.MoreOptionsContent .btn:not(:hover) {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 var(--s-2);
+  border: none;
+  border-radius: var(--shape-borderRadius);
   background-color: transparent;
+  color: var(--palette-neutral-softWhite);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
-.MoreOptionsContent .btn:hover:not(:disabled) {
-  background-color: var(--primary-main);
+.MoreOptionsContent .btn:hover:not(:disabled),
+.MoreOptionsContent .OptionContainer:hover:not(.disabled) {
+  background-color: var(--white-10);
+}
+
+.MoreOptionsContent .btn svg,
+.MoreOptionsContent .OptionContainer .LeftIcon svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--palette-neutral-gray3);
 }
 
 .MoreOptionsContent .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
 }

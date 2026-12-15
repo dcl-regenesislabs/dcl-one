@@ -20,7 +20,7 @@ Object.assign(window, {
     const view: CreditsTopUpView = { step: 'packs', packs, balance: 200 }
     const handlers = { onClose: () => void ((window as unknown as { closes: number }).closes += 1), onBuy: () => {} }
     root.render(
-      <ShellDialog step={view.step} view={view} quiet onEscape={() => {}}>
+      <ShellDialog title="Buy Credits" step={view.step} view={view} quiet onEscape={() => {}}>
         <CreditsTopUpPanel view={view} handlers={handlers} />
       </ShellDialog>
     )

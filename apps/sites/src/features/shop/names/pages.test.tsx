@@ -31,6 +31,25 @@ import { createFakeChain, createFakeRelay } from "@dcl/one-ui/apps/shop/checkout
 import { setShopChainReader } from "@/data/lib/shop/checkout/chain/rpc";
 import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { registerBoundSigner } from "@shop/market/lib/intentProvider";
+import { NAME_ROUTE_SELECTOR, nameRouteBinding } from "@shop/market/lib/purchaseIntent";
+
+// The book lists no NAME executor while the registry lists none: here one is paired with the Shop's Polygon CreditsManager,
+// for the routes an in-app wallet signs.
+const NAME_EXECUTOR = "0x000000000000000000000000000000000000e0e0";
+vi.mock("@shop/checkout/chain/contracts", async (original) => {
+  const real = await original<typeof import("@shop/checkout/chain/contracts")>();
+  const { evmAddress } = await import("@shop/model/address");
+  return {
+    ...real,
+    createShopContracts: (configured: Parameters<typeof real.createShopContracts>[0]) => {
+      const book = real.createShopContracts(configured);
+      return real.createShopContracts(configured, (chainId) => {
+        const manager = chainId === 137 ? book.chainContracts(chainId)?.creditsManager : null;
+        return manager ? { executor: evmAddress("0x000000000000000000000000000000000000e0e0"), creditsManager: manager.address } : null;
+      });
+    },
+  };
+});
 
 const MANA = 10n ** 18n;
 const BUYER = "0x0000000000000000000000000000000000000b0b";
@@ -1136,9 +1155,13 @@ describe("the NAME buy dialog", () => {
     expect(unexpected).toEqual([]);
   });
 
-  it("a web2 account's Credits registration is signed through the in-app wallet's bound entry, held to the NAME it confirmed", async () => {
-    // The in-app wallet signs only a useCredits that credits this NAME's price through the chain's CreditsManager and takes
-    // no MANA a Credits purchase never showed: the dialog hands the relay a provider bound to what it confirmed.
+  it.each([
+    ["signed", "Nacho"],
+    ["refused", "Nach0"],
+  ] as const)("a web2 account's Credits registration is signed through the in-app wallet's bound entry, held to the NAME it confirmed: a route for it %s, one for another refused", async (outcome, routed) => {
+    // The in-app wallet signs only a useCredits that credits this NAME's price through the chain's CreditsManager, takes
+    // no MANA a Credits purchase never showed, and runs a route the node bound to this NAME and account: the dialog hands
+    // the relay a provider bound to what it confirmed.
     const chain = createFakeChain();
     setShopChainReader(chain);
     onTestFinished(() => setShopChainReader(null));
@@ -1154,7 +1177,8 @@ describe("the NAME buy dialog", () => {
     const price = NAME_PRICE_WEI.toString();
     const issued = { ...credit, amount: price, availableAmount: price, contract: requireContracts(CHAIN.POLYGON).creditsManager!.address };
     const authorized = { body: { credit: issued, maxCreditedValue: price, usdCents: 5000, oracleRate: "1" } };
-    const signed = { body: { ...route.body, customExternalCallSignature: `0x${"66".repeat(65)}` } };
+    const externalCall = { ...route.body.externalCall, target: NAME_EXECUTOR, selector: NAME_ROUTE_SELECTOR, salt: `${nameRouteBinding(routed, BUYER)}${"02".repeat(16)}` };
+    const signed = { body: { ...route.body, externalCall, customExternalCallSignature: `0x${"66".repeat(65)}` } };
     const { wallet } = setup({
       session: "web2",
       chainId: 137,
@@ -1166,9 +1190,15 @@ describe("the NAME buy dialog", () => {
     const dialog = await open();
     reenter(dialog, "Nacho");
     fireEvent.click(within(dialog).getByRole("button", { name: "Buy" }));
-    await screen.findByRole("dialog", { name: "Purchase complete!" });
-    expect(signBound).toHaveBeenCalledTimes(1);
-    expect(relay.posts).toHaveLength(1);
+    if (outcome === "signed") {
+      await screen.findByRole("dialog", { name: "Purchase complete!" });
+      expect(signBound).toHaveBeenCalledTimes(1);
+      expect(relay.posts).toHaveLength(1);
+    } else {
+      await within(dialog).findByText(/nothing was signed/);
+      expect(signBound).not.toHaveBeenCalled();
+      expect(relay.posts).toHaveLength(0);
+    }
     expect(wallet.sent).toHaveLength(0);
   });
 

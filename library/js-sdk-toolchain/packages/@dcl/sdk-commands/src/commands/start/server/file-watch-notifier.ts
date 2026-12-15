@@ -27,7 +27,7 @@ export async function wireFileWatcherToWebSockets(
   const ig = ignore().add(await getDCLIgnorePatterns(components, projectRoot))
   const sceneId = b64HashingFunction(projectRoot)
 
-  chokidar
+  return chokidar
     .watch(root, {
       atomic: false,
       ignored: dclIgnored(root, ig),

@@ -1,7 +1,7 @@
 import type { FileSystemInterface } from '@dcl/inspector'
 import { dumpEngineToComposite, dumpEngineToCrdtCommands, generateEntityNamesType } from '@dcl/inspector'
 import type { CliComponents } from '../../components'
-import { createFileSystemInterfaceFromFsComponent } from '../start/data-layer/fs'
+import { createFileSystemInterfaceFromFsComponent, writeFileAtomically } from '../start/data-layer/fs'
 import type { IEngine } from '@dcl/ecs/dist-cjs'
 import { Composite } from '@dcl/ecs/dist-cjs'
 import * as path from 'path'
@@ -23,8 +23,6 @@ export async function generateCompositeFiles(
   crdtFilePath: string,
   entityNamesFilePath: string
 ): Promise<void> {
-  const { fs } = components
-
   // ensure all directories exist
   await ensureDirectoryExists(components, compositeFilePath)
   await ensureDirectoryExists(components, crdtFilePath)
@@ -34,13 +32,17 @@ export async function generateCompositeFiles(
 
   // generate composite JSON
   const composite = dumpEngineToComposite(_engine, 'json')
-  await fs.writeFile(compositeFilePath, JSON.stringify(Composite.toJson(composite), null, 2))
+  await writeFileAtomically(
+    components,
+    compositeFilePath,
+    Buffer.from(JSON.stringify(Composite.toJson(composite), null, 2))
+  )
 
   // generate CRDT binary
   const crdtData = dumpEngineToCrdtCommands(_engine)
-  await fs.writeFile(crdtFilePath, crdtData)
+  await writeFileAtomically(components, crdtFilePath, crdtData)
 
   const workingDirectory = path.dirname(compositeFilePath)
-  const fsAdapter: FileSystemInterface = createFileSystemInterfaceFromFsComponent({ fs }, workingDirectory)
+  const fsAdapter: FileSystemInterface = createFileSystemInterfaceFromFsComponent(components, workingDirectory)
   await generateEntityNamesType(_engine, entityNamesFilePath, 'EntityNames', fsAdapter)
 }

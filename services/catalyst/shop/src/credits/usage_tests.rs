@@ -1397,7 +1397,7 @@ async fn the_credits_jobs_carry_the_usage_index_when_it_is_configured() {
                 None,
             ));
             let jobs = crate::jobs::Jobs::new();
-            state.spawn_jobs(&jobs);
+            state.spawn_jobs(&jobs).await;
             let names: Vec<String> = jobs.report().into_iter().map(|j| j.name).collect();
             jobs.shutdown(std::time::Duration::from_secs(5)).await;
             names

@@ -5,6 +5,7 @@
 import { getPlayer } from '@dcl/sdk/players'
 import { BevyApi, type FriendStatusData, type FriendRequestData } from '../bevy-api'
 import { relay } from '../system-helpers'
+import { serviceBase, signed } from '../http'
 import type { Ctx } from '../bridge'
 import type { BlockedUser, Friend, FriendRequest } from '@explorer-core/engine/protocol'
 import type { BlockedUserData } from '@explorer-core/engine/generated'
@@ -35,6 +36,12 @@ const toBlocked = (b: BlockedUserData): BlockedUser => ({
   claimed: b.hasClaimedName,
   nameColor: b.nameColor ?? undefined
 })
+
+async function friendCount(address: string): Promise<number | undefined> {
+  const url = `${await serviceBase('socialApi')}/v1/users/${encodeURIComponent(address)}/friend-count`
+  const total = (await signed<{ total?: unknown }>(url))?.total
+  return typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 ? total : undefined
+}
 
 export function registerFriends(ctx: Ctx): void {
   const social = BevyApi.social
@@ -70,6 +77,14 @@ export function registerFriends(ctx: Ctx): void {
       address: msg.address,
       friends: list.map((f) => ({ address: f.address, name: f.name, picture: f.profilePictureUrl !== '' ? f.profilePictureUrl : undefined }))
     })
+  })
+
+  // A player's friend count, for the passport. The social service's own route, signed as the
+  // player. A service without the route, a failed request or an answer that is not a count sends
+  // nothing, and the passport shows no count.
+  ctx.on('getFriendCount', async (msg) => {
+    const total = await friendCount(msg.address).catch(() => undefined)
+    if (total != null) ctx.send({ kind: 'friendCount', address: msg.address, total })
   })
 
   // Poll the social service ~every 1s; push only when something changed. The service's event

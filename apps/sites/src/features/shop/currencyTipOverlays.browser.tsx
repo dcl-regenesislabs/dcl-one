@@ -9,7 +9,7 @@ import { Link, MemoryRouter } from "react-router";
 import { CurrencyTips, ShopCartDrawer, ShopCatalogueCreditsAmount, ShopCatalogueManaAmount, ShopGlyph } from "@dcl/one-ui";
 import type { ManaWei } from "@shop/model/money";
 import type { SaleableCollection } from "@/data/lib/creators/saleableCollection";
-import { DialogButton, DialogHead, DialogShell, useDialog } from "./checkout/components/CheckoutDialog";
+import { DialogButton, DialogShell, useLeaveHold } from "./checkout/components/CheckoutDialog";
 import { Modal } from "../creators/components/Modal";
 import { CreatorSaleModal } from "../creators/components/CollectionDetailPage/CreatorSaleModal/CreatorSaleModal";
 import { CurrencyIcon } from "../creators/components/CollectionDetailPage/CreatorSaleModal/CurrencyIcon";
@@ -51,10 +51,9 @@ function Checkout() {
 }
 
 function CheckoutCard({ busy, onClose, paid, onPay }: { busy: boolean; onClose(): void; paid: number; onPay(): void }) {
-  const dialog = useDialog(busy, onClose);
+  useLeaveHold(busy);
   return (
-    <DialogShell dialog={dialog} label="Buy" testId="checkout" busy={busy} onClose={onClose}>
-      <DialogHead title="Buy" balance={{ credits: 1250 }} busy={busy} onClose={onClose} testId="checkout-head" />
+    <DialogShell title="Buy" balance={{ credits: 1250 }} testId="checkout" busy={busy} onClose={onClose}>
       <p data-testid="checkout-price" style={{ margin: "16px 0" }}>
         <ShopCatalogueManaAmount wei={MANA} network="polygon" size="md" />
       </p>

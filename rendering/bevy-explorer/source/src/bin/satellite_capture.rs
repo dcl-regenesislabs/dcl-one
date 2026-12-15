@@ -266,6 +266,7 @@ fn run(args: Args) -> Result<AppExit> {
         PermissionType::Websocket,
         PermissionType::OpenUrl,
         PermissionType::OpenExplorerUi,
+        PermissionType::SendLocalFilePaths,
     ] {
         config.default_permissions.insert(ty, PermissionValue::Deny);
     }

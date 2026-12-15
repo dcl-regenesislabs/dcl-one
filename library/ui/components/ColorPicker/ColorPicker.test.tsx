@@ -87,6 +87,15 @@ describe('ColorPicker', () => {
     expect(screen.getByRole('radio', { name: '#3c210b' })).not.toBeChecked()
   })
 
+  it('draws each stepper as an arrow, with no text of its own', () => {
+    open('#ffbe28')
+    for (const name of ['Decrease Hue', 'Increase Hue', 'Decrease Brightness', 'Increase Brightness']) {
+      const step = screen.getByRole('button', { name })
+      expect(step).toHaveTextContent('')
+      expect(step.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+    }
+  })
+
   it('steps a bar by a tenth with its arrows, and disables the arrow at each end', () => {
     const onChange = open('#ffbe28')
     expect(screen.getByRole('button', { name: 'Increase Brightness' })).toBeDisabled()
@@ -195,17 +204,28 @@ describe('ColorPicker', () => {
   })
 })
 
-describe('ColorPicker as a hue-only swatch', () => {
+describe('ColorPicker with the hue bar only, opened by a button of the host', () => {
   const names = ['#a140ff', '#40eaff']
-  const openSwatch = () => open('#40eaff', { label: 'Name color', presets: names, hueOnly: true, swatch: true })
+  const trigger = (button: { 'aria-label': string; 'aria-expanded': boolean; onClick: () => void }) => (
+    <button type="button" {...button}>
+      palette
+    </button>
+  )
+  const openSwatch = () => open('#40eaff', { label: 'Name color', presets: names, hueOnly: true, trigger })
 
-  it('is the colour alone, not a COLOR button', () => {
+  it('draws the host button in place of the COLOR button, named and expanded as its own would be', () => {
     render(
-      <ColorPicker label="Name color" value="#40eaff" presets={names} hueOnly swatch onChange={vi.fn()} />
+      <ColorPicker label="Name color" value="#40eaff" presets={names} hueOnly trigger={trigger} onChange={vi.fn()} />
     )
     const button = screen.getByRole('button', { name: 'Name color' })
+    expect(button).toHaveTextContent('palette')
     expect(button).not.toHaveTextContent('COLOR')
-    expect(button.firstElementChild?.getAttribute('style')).toContain('rgb(64, 234, 255)')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('dialog', { name: 'Name color' })).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('offers the presets and the hue bar, without saturation or brightness', () => {

@@ -298,6 +298,96 @@ async fn a_friendship_runs_through_the_http_routes() {
     cleanup_pair(rig.ctx.db(), &a, &b).await;
 }
 
+/// The friend count is a local route: any signed-in player reads how many
+/// friends another has, and nothing about who they are.
+#[tokio::test]
+async fn the_friend_count_route_tells_any_signer_a_players_total() {
+    let Some(rig) = Rig::new().await else {
+        return;
+    };
+    let (a_key, a) = wallet();
+    let (b_key, b) = wallet();
+    let (stranger, _) = wallet();
+    let path = format!("/v1/users/{b}/friend-count");
+
+    let (status, body) = rig.call("GET", &path, None, None).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::BAD_REQUEST, &json!("Invalid Auth Chain"))
+    );
+    let (status, body) = rig
+        .call(
+            "GET",
+            "/v1/users/not-an-address/friend-count",
+            Some(&stranger),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::BAD_REQUEST,
+            error("Bad request", "Invalid address")
+        )
+    );
+    let (status, body) = rig.call("GET", &path, Some(&stranger), None).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "data": { "total": 0 } }))
+    );
+
+    let (status, body) = rig
+        .call(
+            "POST",
+            "/v1/friendship-requests",
+            Some(&a_key),
+            Some(json!({ "address": b })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // A request that is not accepted is not a friend.
+    let (_, body) = rig.call("GET", &path, Some(&stranger), None).await;
+    assert_eq!(body["data"]["total"], 0);
+    let (status, body) = rig
+        .call(
+            "PATCH",
+            &format!("/v1/friendship-requests/{a}"),
+            Some(&b_key),
+            Some(json!({ "intention": "accepted" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The same total for a stranger, a friend and the player, at the root and under the prefix,
+    // and whatever the case of the address.
+    for (who, path) in [
+        (&stranger, path.clone()),
+        (&a_key, path.clone()),
+        (&b_key, path.clone()),
+        (&stranger, format!("/social-api{path}")),
+        (
+            &stranger,
+            format!("/v1/users/0x{}/friend-count", b[2..].to_uppercase()),
+        ),
+        (&stranger, format!("/v1/users/{a}/friend-count")),
+    ] {
+        let (status, body) = rig.call("GET", &path, Some(who), None).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::OK, json!({ "data": { "total": 1 } })),
+            "{path}"
+        );
+    }
+
+    let (status, _) = rig
+        .call("DELETE", &format!("/v1/friends/{b}"), Some(&a_key), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = rig.call("GET", &path, Some(&stranger), None).await;
+    assert_eq!(body["data"]["total"], 0);
+    cleanup_pair(rig.ctx.db(), &a, &b).await;
+}
+
 #[tokio::test]
 async fn friendship_routes_refuse_as_upstream_does() {
     let Some(rig) = Rig::new().await else {

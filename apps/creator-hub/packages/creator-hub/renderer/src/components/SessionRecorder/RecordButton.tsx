@@ -1,5 +1,6 @@
 import Spinner from '/@/atoms/Spinner';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import type { RecorderStatus } from '/shared/types/ai';
 import { MAX_RECORDING_MS, type RecordingToolsStatus } from '/shared/types/recording';
@@ -42,6 +43,7 @@ export function RecordButton({
 
   return (
     <Tooltip
+      {...LIGHT_REGULAR_TOOLTIP}
       label={tooltip}
       side="top"
       portal

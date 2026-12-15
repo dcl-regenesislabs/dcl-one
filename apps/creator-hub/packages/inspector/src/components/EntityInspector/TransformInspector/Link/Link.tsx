@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { MdLink as LinkIcon, MdLinkOff as LinkOffIcon } from 'react-icons/md';
+import { cx } from '../../../../lib/utils/cx';
+import { ScaleOffIcon, ScaleOnIcon } from '../../../Icons/Design';
 
 import type { Props } from './types';
 
@@ -14,8 +15,6 @@ export function Link({ field, getInputProps }: Props) {
     if (inputRef.current) inputRef.current.click();
   }, [getInputProps]);
 
-  const icon = value ? <LinkIcon /> : <LinkOffIcon />;
-
   return (
     <>
       <input
@@ -25,12 +24,16 @@ export function Link({ field, getInputProps }: Props) {
         type="checkbox"
         style={{ display: 'none' }}
       />
-      <div
-        className="Link"
+      <button
+        type="button"
+        className={cx('Link', { active: !!value })}
+        aria-pressed={!!value}
+        aria-label="Scale proportionally"
+        title="Scale proportionally"
         onClick={handleClick}
       >
-        {icon}
-      </div>
+        {value ? <ScaleOnIcon /> : <ScaleOffIcon />}
+      </button>
     </>
   );
 }

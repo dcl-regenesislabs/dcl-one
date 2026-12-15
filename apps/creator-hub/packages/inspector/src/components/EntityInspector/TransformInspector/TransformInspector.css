@@ -35,11 +35,6 @@
   display: contents;
 }
 
-.Container.Transform .Block.scale-container .Link {
-  height: 15px;
-  width: 15px;
-}
-
 /* Too narrow for the label column: the label takes its own row above the three fields. */
 @container transform (width < 420px) {
   .Container.Transform .Block .content {

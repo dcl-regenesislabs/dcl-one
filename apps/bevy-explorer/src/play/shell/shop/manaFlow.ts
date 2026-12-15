@@ -50,6 +50,13 @@ import type { Checkout, DialogSlot, ManaQuote, ManaQuotePart, Operation, Quote, 
 const MANA_NOT_BOUGHT = "This purchase didn't go through. Nothing was bought and no MANA was spent."
 const MANA_NOT_BOUGHT_PART = 'one of its transactions didn’t go through; no MANA was spent for it.'
 const AUTHORIZE_NOT_THROUGH = "The authorization didn't go through. Try again."
+/** The relay is off (or this MANA has no fee-free route), so nothing went out, and AUTHORIZE again can't send it either. */
+const AUTHORIZE_RELAY_OFF = "Fee-free transactions aren't available right now, so nothing was sent and your purchase hasn't been submitted."
+
+/** Whether an approve failed for want of the relay itself: in-world it goes only through the relay, so it can't go now. */
+function relayOff(e: unknown): boolean {
+  return isGaslessUnavailable(e) && e.reason === 'disabled'
+}
 /**
  * What Authorize MANA says when its approve isn't in place. Only an answer proving nothing went says it didn't go through:
  * a lost answer (the relay may hold the signed approve) or a receipt not in yet may still land, so those say it couldn't
@@ -57,9 +64,11 @@ const AUTHORIZE_NOT_THROUGH = "The authorization didn't go through. Try again."
  *
  * The relay's failures are read by their type, before any wording: their text is the relay's or the transport's (a
  * "Request cancelled", a transaction "rejected"), never the wallet's, so it never reads as the buyer's decline. A decline
- * in the wallet comes as its own type (SignatureDeclinedError, or the wallet's 4001).
+ * in the wallet comes as its own type (SignatureDeclinedError, or the wallet's 4001). The relay being off says so, and
+ * asks for nothing again: no TRY AGAIN can send it while it is.
  */
 export function authorizeFailure(e: unknown): string {
+  if (relayOff(e)) return AUTHORIZE_RELAY_OFF
   if (isGaslessUnavailable(e)) {
     return relayLimitText(e) ?? (provedNotSent(e) ? AUTHORIZE_NOT_THROUGH : "We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again.")
   }
@@ -814,6 +823,8 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       let answered = false
       let state: 'ready' | 'waiting' | 'failed' = 'ready'
       let message: string | undefined
+      // False once the relay is found off: CLOSE alone, as AUTHORIZE again could send nothing.
+      let retry = true
       const answer = (granted: boolean): void => {
         if (answered) return
         answered = true
@@ -836,6 +847,7 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
             required: request.requiredWei,
             state,
             ...(message ? { message } : {}),
+            ...(retry ? {} : { retry: false as const }),
             ...(progress ? { progress } : {})
           },
           {
@@ -855,7 +867,7 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
        * relay only, as the sale goes (the rail's `relayOnly` and `gasless`): never an approve the buyer's wallet pays for.
        */
       const grant = async (): Promise<void> => {
-        if (state === 'waiting' || answered) return
+        if (state === 'waiting' || answered || !retry) return
         state = 'waiting'
         message = undefined
         draw()
@@ -872,6 +884,7 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
           if (answered) return
           state = 'failed'
           message = authorizeFailure(e)
+          retry = !relayOff(e)
           draw()
           return
         }

@@ -32,8 +32,6 @@
 /* MUI Typography sets its letter-spacing in em on each text, so it scales with the text's own size. */
 .title,
 .by,
-.modalTitle,
-.modalBy,
 .infoLabel,
 .infoText {
   letter-spacing: 0.00938em;
@@ -49,6 +47,7 @@
 }
 
 .viewer {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -108,17 +107,11 @@
   white-space: nowrap;
 }
 
-.creatorName,
-.modalCreatorName {
+.creatorName {
   color: var(--dcl-primary-primary);
 }
 
-.modalCreatorName {
-  font-weight: 500;
-}
-
-.location,
-.modalLocation {
+.location {
   display: inline-flex;
   align-items: center;
   gap: var(--dcl-space-8);
@@ -138,10 +131,6 @@
 .location:focus-visible {
   outline: 2px solid var(--dcl-neutrals-snow);
   outline-offset: 2px;
-}
-
-.modalLocation {
-  background-color: var(--dcl-transparencies-black-40);
 }
 
 .pin {
@@ -212,10 +201,22 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dcl-space-8);
-  margin-right: auto;
+}
+
+[data-web] .rating {
+  /* Three equal actions and their two gaps share the row with Share. */
+  flex: 3 1 20px;
+  gap: 10px;
+}
+
+[data-web] .rating > button {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
 }
 
 .ratingCounts {
+  margin-right: auto;
   display: flex;
   gap: var(--dcl-space-12);
   margin-left: var(--dcl-space-8);
@@ -271,6 +272,7 @@
 
 /* With messages the column is a scrolling list (the reference's ChatMessages: 48px between messages). */
 .chatMessagesList {
+  composes: nativeWeb from '../../../components/ScrollThumb/ScrollThumb.module.css';
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
@@ -419,180 +421,6 @@
   color: var(--dcl-neutrals-silver);
 }
 
-.heroWrap {
-  position: relative;
-}
-
-.hero {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 880 / 449;
-  border-radius: var(--dcl-radius-xl) var(--dcl-radius-xl) 0 0;
-  overflow: hidden;
-  background-color: #2a2435;
-  background-image: var(--cover, none);
-  background-size: cover;
-  background-position: center;
-}
-
-.heroFade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    0deg,
-    var(--dcl-neutrals-black) 0%,
-    rgba(0, 0, 0, 0.8) 30%,
-    rgba(0, 0, 0, 0) 106%
-  );
-  display: none;
-}
-
-.heroBadges {
-  position: absolute;
-  top: clamp(var(--dcl-space-12), 1.25vw, var(--dcl-space-24));
-  left: clamp(var(--dcl-space-32), 2.604vw, 50px);
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-12);
-}
-
-.liveBadge,
-.countBadge {
-  display: flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 var(--dcl-space-12);
-  border-radius: var(--dcl-radius-sm);
-  font-size: var(--dcl-font-size-label-tag);
-  font-weight: 700;
-  line-height: 1;
-}
-
-.liveBadge {
-  gap: var(--dcl-space-4);
-  text-transform: uppercase;
-  background-color: var(--dcl-system-red);
-  color: var(--dcl-neutrals-white);
-}
-
-.countBadge {
-  gap: 6px;
-  background-color: var(--dcl-neutrals-shadow);
-  color: rgb(240, 240, 240);
-}
-
-.countDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background-color: var(--dcl-system-green);
-}
-
-.badgeIcon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  fill: currentColor;
-}
-
-.liveBadge .badgeIcon {
-  animation: live-pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes live-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  50% {
-    transform: scale(1.3);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .liveBadge .badgeIcon {
-    animation: none;
-  }
-}
-
-.heroText {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dcl-space-8);
-  padding: clamp(var(--dcl-space-16), 4.5vw, 20px);
-}
-
-.modalTitle {
-  font-size: clamp(var(--dcl-font-size-heading-3), 1.667vw, var(--dcl-font-size-heading-1));
-  font-weight: 600;
-  line-height: 1.235;
-  color: var(--dcl-neutrals-snow);
-}
-
-.metaRow {
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-16);
-}
-
-.modalBy {
-  font-size: var(--text-size);
-  font-weight: 400;
-  line-height: 1.75;
-  color: var(--dcl-neutrals-snow);
-  white-space: nowrap;
-}
-
-.ctaRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 20px;
-}
-
-/* The shared JumpInCTA's width: the row's free space on a phone, the reference's width from 900px. */
-.modalJump {
-  flex: 1 1 auto;
-}
-
-/* The copy button with its "Copied!" note above it, as the Jump In dialog draws it. */
-.copyWrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.copied {
-  composes: text6c6162656c2f746167 from '../../../foundations/typography/text-styles.module.css';
-  position: absolute;
-  bottom: calc(100% + var(--dcl-space-8));
-  left: 50%;
-  transform: translateX(-50%);
-  padding: var(--dcl-space-4) 10px;
-  border-radius: var(--dcl-radius-xs);
-  background-color: var(--dcl-neutrals-shadow);
-  color: var(--dcl-neutrals-snow);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.about {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dcl-space-12);
-  padding: clamp(20px, 1.563vw, 30px) clamp(var(--dcl-space-32), 2.604vw, 50px);
-}
-
 @media (max-width: 599.95px) {
   .chatHeader {
     margin: 0 var(--dcl-space-16);
@@ -607,12 +435,7 @@
     margin: 0 var(--dcl-space-16);
     padding: 10px 0;
   }
-
-  .hero {
-    border-radius: 0;
-  }
 }
-
 @media (min-width: 900px) {
   .page {
     padding-top: var(--dcl-space-96);
@@ -645,21 +468,5 @@
   .info {
     grid-column: 1;
     grid-row: 2;
-  }
-
-  .heroFade {
-    display: block;
-  }
-
-  .heroText {
-    position: absolute;
-    left: clamp(var(--dcl-space-32), 2.604vw, 50px);
-    bottom: clamp(20px, 1.563vw, 30px);
-    padding: 0;
-  }
-
-  .modalJump {
-    flex: 0 0 auto;
-    width: clamp(200px, 12.969vw, 249px);
   }
 }

@@ -225,7 +225,13 @@
   color: var(--palette-neutral-gray3);
   font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   text-transform: uppercase;
+}
+
+/* While its + is hovered or its menu is open, the group's title lights up. */
+.groupHead:has(.addButton:hover, .addButton[aria-expanded="true"]) .groupTitle {
+  color: var(--palette-neutral-softWhite);
 }
 
 .addButton,
@@ -253,6 +259,7 @@
 .addButton:hover,
 .addButton[aria-expanded="true"] {
   background: var(--white-10);
+  color: var(--palette-neutral-softWhite);
 }
 
 /* Figma `wearable-slot-row`: White 5, 44px, radius 6, padding 0 8, gap 10. */

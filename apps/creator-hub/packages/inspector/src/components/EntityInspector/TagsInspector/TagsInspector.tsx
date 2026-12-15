@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { FaTag as TagIcon, FaPlus, FaPencilAlt as EditIcon } from 'react-icons/fa';
+import { FaPlus, FaPencilAlt as EditIcon } from 'react-icons/fa';
 import { VscTrash as RemoveIcon } from 'react-icons/vsc';
 import type { Entity } from '@dcl/ecs';
 import { CrdtMessageType } from '@dcl/ecs';
@@ -254,9 +254,7 @@ const TagsInspector = withSdk<Props>(({ entities, sdk }) => {
 
   return (
     <div className="TagsInspector">
-      <div className="title">
-        Tags <TagIcon />
-      </div>
+      <div className="title">Tags</div>
       <div className="tags-selector">
         <Dropdown
           className="TagsDropdown"

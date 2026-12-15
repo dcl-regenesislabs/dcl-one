@@ -710,6 +710,17 @@ test('a page with a switcher opens on the stored view and follows the visitor', 
   assert.deepEqual(views(disabled.commands).at(-1), { op: 'view', item: true, instant: undefined });
 });
 
+test('a view choice survives updates to the same wearable and expires on a different product', async () => {
+  const page = await hatPage('&mode=marketplace&type=avatar');
+  page.click('show-item');
+  await page.update({ urns: [HAT], skin: '#ffccaa' });
+  assert.equal(page.switcher().view, 'item');
+  await page.update({ urns: ['urn:decentraland:off-chain:base-avatars:m_sweater'] });
+  assert.equal(page.switcher().view, 'avatar');
+  await page.update({ urns: [HAT] });
+  assert.equal(page.switcher().view, 'avatar');
+});
+
 // the page's storage, recording every value the page writes to it
 function recordedStore(initial) {
   const writes = [];
@@ -1199,10 +1210,18 @@ test('started comes once, after ready and before the first load, and never on an
   assert.equal(page.messages.find((message) => message.type === 'started').payload, null);
 });
 
+test('module_loaded comes once the engine module is downloaded, between ready and started', async () => {
+  const page = await hatPage('&type=wearable');
+  const order = page.messages.map((message) => message.type).filter((type) => ['ready', 'module_loaded', 'started'].includes(type));
+  assert.deepEqual(order, ['ready', 'module_loaded', 'started']);
+  assert.equal(page.messages.find((message) => message.type === 'module_loaded').payload, null);
+});
+
 test('a module that fails to load posts error and no started', async () => {
   const page = await preview('webgpu', false, null, async () => { throw new TypeError('WebAssembly compilation aborted'); });
   await assert.rejects(page.boot(), /WebAssembly compilation aborted/);
   assert.deepEqual(lifecycle(page), ['ready', 'error']);
+  assert.equal(page.messages.some((message) => message.type === 'module_loaded'), false);
 });
 
 test('a start() that throws posts error and no started', async () => {
@@ -1500,4 +1519,197 @@ test('an emote urn among several urns is a piece of an outfit, not the previewed
 
 test('a profile mode shows the profile as it is: nothing requested', async () => {
   assert.deepEqual((await requestedFor('&mode=profile&profile=default1')).requested, []);
+});
+
+// `blobs`: several drafts sent as definitions at once, worn together like `base64` items
+const draftOf = (id, category, bodyShapes = ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale']) => ({
+  id, name: '', description: '', image: '', thumbnail: '', i18n: [],
+  data: { category, hides: [], replaces: [], removesDefaultHiding: [], tags: [],
+    representations: [{ bodyShapes, mainFile: `${id}.glb`, contents: [{ key: `${id}.glb`, url: `https://files.invalid/${id}.glb` }], overrideHides: [], overrideReplaces: [] }] } });
+const draftUrn = (id) => `urn:decentraland:off-chain:base-avatars:preview-${id}`;
+async function outfitAfter(query, options) {
+  const page = await preview('webgpu', false, null, async () => {}, `&disableDefaultEmotes=true${query}`, ownFetch, {});
+  await page.boot();
+  await page.update(options);
+  return { page, outfit: outfitOf(page.commands).at(-1) };
+}
+
+test('drafts sent as blobs are worn together in builder mode, each one the page\'s own item', async () => {
+  const { outfit } = await outfitAfter('&mode=builder', { blobs: [draftOf('d-hat', 'hat'), draftOf('d-shirt', 'upper_body')] });
+  assert.ok(outfit.wearables.includes(draftUrn('d-hat')) && outfit.wearables.includes(draftUrn('d-shirt')));
+  assert.deepEqual([...outfit.requested].sort(), [draftUrn('d-hat'), draftUrn('d-shirt')].sort());
+});
+
+test('blob and blobs are worn together; a draft sent in both is worn once, and only blob is requested', async () => {
+  const hat = draftOf('d-hat', 'hat');
+  const { outfit } = await outfitAfter('&mode=builder', { blob: hat, blobs: [hat, draftOf('d-shirt', 'upper_body')] });
+  assert.equal(outfit.wearables.filter((urn) => urn === draftUrn('d-hat')).length, 1);
+  assert.ok(outfit.wearables.includes(draftUrn('d-shirt')));
+  assert.deepEqual(outfit.requested, [draftUrn('d-hat')]);
+});
+
+// with `blob`, that draft is the page's own item and every other definition is a piece of its
+// outfit: a model of one that fails is left out and `load` follows. The engine posts `error` in
+// place of `load` only for a requested item, so these check what is requested
+for (const [mode, query] of [['builder', '&mode=builder'], ['marketplace', '&profile=default1']]) {
+  test(`${mode}: a draft in blobs beside blob is a piece of the outfit, not requested, so its failing model gives load`, async () => {
+    const { page, outfit } = await outfitAfter(query, { blob: draftOf('d-hat', 'hat'), blobs: [draftOf('d-broken', 'upper_body')] });
+    assert.ok(outfit.wearables.includes(draftUrn('d-broken')));
+    assert.deepEqual(outfit.requested, [draftUrn('d-hat')]);
+    page.engine({ type: 'load' });
+    assert.deepEqual(lifecycle(page), ['ready', 'started', 'load']);
+  });
+
+  test(`${mode}: a base64 item beside blob is a piece of the outfit, not requested`, async () => {
+    const { outfit } = await outfitAfter(query, { blob: draftOf('d-hat', 'hat'), base64s: [btoa(JSON.stringify(draftOf('d-broken', 'upper_body')))] });
+    assert.ok(outfit.wearables.includes(draftUrn('d-broken')));
+    assert.deepEqual(outfit.requested, [draftUrn('d-hat')]);
+  });
+
+  test(`${mode}: blob itself stays requested beside blobs, so its failing model is an error`, async () => {
+    const { page, outfit } = await outfitAfter(query, { blob: draftOf('d-broken', 'hat'), blobs: [draftOf('d-shirt', 'upper_body')] });
+    assert.deepEqual(outfit.requested, [draftUrn('d-broken')]);
+    page.engine({ type: 'error', message: `the requested item's model could not be loaded: ${draftUrn('d-broken')}` });
+    assert.deepEqual(lifecycle(page), ['ready', 'started', 'error']);
+  });
+}
+
+test('blob worn over by a draft of its category in blobs leaves nothing requested', async () => {
+  const { outfit } = await outfitAfter('&mode=builder', { blob: draftOf('d-polo', 'upper_body'), blobs: [draftOf('d-tshirt', 'upper_body')] });
+  assert.deepEqual(outfit.requested, []);
+});
+
+const emoteDraftOf = (id) => ({ id, name: '', description: '', image: '', thumbnail: '', i18n: [],
+  emoteDataADR74: { category: 'dance', tags: [], loop: false,
+    representations: [{ bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'], mainFile: `${id}.glb`,
+      contents: [{ key: `${id}.glb`, url: `https://files.invalid/${id}.glb` }] }] } });
+
+test('an emote draft in blobs beside a wearable blob plays as a piece of the outfit, not the item', async () => {
+  const { page } = await outfitAfter('&mode=builder', { blob: draftOf('d-hat', 'hat'), blobs: [emoteDraftOf('d-dance')] });
+  assert.equal(page.commands.filter((command) => command.op === 'emote').at(-1).item, false);
+});
+
+test('an emote sent as blob stays the item beside other drafts in blobs', async () => {
+  const { page } = await outfitAfter('&mode=builder', { blob: emoteDraftOf('d-dance'), blobs: [draftOf('d-hat', 'hat')] });
+  assert.equal(page.commands.filter((command) => command.op === 'emote').at(-1).item, true);
+});
+
+test('without blob, an emote draft in blobs is the item', async () => {
+  const { page } = await outfitAfter('&mode=builder', { blobs: [emoteDraftOf('d-dance'), draftOf('d-hat', 'hat')] });
+  assert.equal(page.commands.filter((command) => command.op === 'emote').at(-1).item, true);
+});
+
+test('of two drafts of one category the later one is worn, blobs coming after blob, as the reference wears them', async () => {
+  const among = await outfitAfter('&mode=builder', { blobs: [draftOf('d-tshirt', 'upper_body'), draftOf('d-polo', 'upper_body')] });
+  assert.ok(among.outfit.wearables.includes(draftUrn('d-polo')));
+  assert.ok(!among.outfit.wearables.includes(draftUrn('d-tshirt')));
+  const after = await outfitAfter('&mode=builder', { blob: draftOf('d-polo', 'upper_body'), blobs: [draftOf('d-tshirt', 'upper_body')] });
+  assert.ok(after.outfit.wearables.includes(draftUrn('d-tshirt')));
+  assert.ok(!after.outfit.wearables.includes(draftUrn('d-polo')));
+});
+
+test('an update without blobs takes the drafts off, as it replaces every other override', async () => {
+  const { page, outfit: before } = await outfitAfter('&mode=builder', { blobs: [draftOf('d-hat', 'hat'), draftOf('d-shirt', 'upper_body')] });
+  assert.ok(before.wearables.includes(draftUrn('d-hat')));
+  await page.update({});
+  const outfit = outfitOf(page.commands).at(-1);
+  assert.ok(!outfit.wearables.includes(draftUrn('d-hat')) && !outfit.wearables.includes(draftUrn('d-shirt')));
+  assert.deepEqual(outfit.requested, []);
+});
+
+test('a page with neither mode nor type opens on the avatar for drafts sent as blobs', async () => {
+  const page = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true', draftFetch, { PreviewAvatarShown: '0' });
+  await page.boot();
+  await page.update({ blobs: [draftOf('d-hat', 'hat')] });
+  assert.ok(outfitOf(page.commands).at(-1).wearables.includes(draftUrn('d-hat')));
+  assert.deepEqual(views(page.commands).at(-1), { op: 'view', item: false, instant: undefined });
+});
+
+test('spring bone params reach a draft sent in blobs', async () => {
+  const { page } = await outfitAfter('&mode=builder', { blobs: [draftOf('d-hat', 'hat'), draftOf('d-hair', 'hair')] });
+  assert.ok(page.commands.some((command) => command.op === 'collectible' && command.urn === draftUrn('d-hair')));
+  const from = page.commands.length;
+  page.request('physics', 'setSpringBonesParams', ['d-hair', { Hair_springBone_1: { stiffness: 1, gravityPower: 1, gravityDir: [0, -1, 0], drag: 0.5, isRoot: true } }]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(page.commands.slice(from).filter((command) => command.op === 'springBones').map((command) => command.urn), [draftUrn('d-hair')]);
+});
+
+test('the Shop profile and URN start together during boot and are reused once the engine starts', async () => {
+  const avatar = Promise.withResolvers();
+  const page = await preview('webgpu', false, null, async () => {}, '&profile=default1&urn=urn:hat',
+    (url) => url.endsWith('/default1') ? avatar.promise : { ok: true, json: async () => [] });
+  const booted = page.boot();
+  assert.equal(page.started(), false);
+  assert.deepEqual(page.fetches.map(([url]) => new URL(url).pathname), [
+    '/lambdas/profiles/default1', '/content/entities/active',
+  ]);
+  avatar.resolve({ ok: true, json: async () => ({ avatars: [{ avatar: { wearables: ['urn:shirt'] } }] }) });
+  await booted;
+  assert.equal(page.fetches.length, 2);
+  assert.deepEqual(page.commands.find(c => c.op === 'outfit').wearables, ['urn:hat', 'urn:shirt']);
+});
+
+test('an update during boot supersedes even a failed initial Shop profile', async () => {
+  const engine = Promise.withResolvers();
+  const page = await preview('webgl2', false, null, () => engine.promise, '&profile=missing&urn=urn:old',
+    (url) => url.endsWith('/missing') ? { ok: false, status: 404 } : { ok: true, json: async () => [] });
+  const booted = page.boot();
+  await page.update({ profile: undefined, urns: ['urn:new'] });
+  engine.resolve();
+  await booted;
+  assert.equal(page.messages.some(m => m.type === 'error'), false);
+  assert.deepEqual(page.commands.filter(c => c.op === 'outfit').map(c => c.wearables), [['urn:new']]);
+});
+
+test('drafts in blobs, like the other inline definitions, wait for the engine instead of resolving during boot', async () => {
+  const page = await preview('webgpu', false, null, async () => {}, `&disableDefaultEmotes=true&urn=${HAT}`, ownFetch, {});
+  // a host that sends its drafts before the page boots
+  await page.update({ blobs: [draftOf('d-hat', 'hat')] });
+  await page.boot();
+  assert.ok(page.commands.some((command) => command.op === 'collectible' && command.urn === draftUrn('d-hat')));
+  assert.ok(outfitOf(page.commands).at(-1).wearables.includes(draftUrn('d-hat')));
+});
+
+// a catalyst whose stock profiles are there
+const stockProfiles = profileFetch(() => ({ ok: false, status: 404 }));
+
+// The Unity renderer's drag: half a turn for a drag across the panel's height, in every mode.
+for (const mode of ['', 'builder', 'marketplace', 'profile']) {
+  test(`a drag turns the subject half a turn a panel height${mode ? ` in ${mode} mode` : ''}`, async () => {
+    const page = await preview('webgpu', false, null, async () => {}, `&disableDefaultEmotes=true${mode ? `&mode=${mode}` : ''}`, stockProfiles);
+    await page.boot();
+    const cameras = page.commands.filter((command) => command.op === 'camera' && command.dragSpeed !== undefined);
+    assert.ok(cameras.length > 0);
+    for (const camera of cameras) assert.equal(camera.dragSpeed, Math.PI);
+  });
+}
+
+// wearable-preview's `shadow` and `glow` options, as the creators' thumbnail editor passes them
+const floorOf = (commands) => {
+  const lights = commands.filter((command) => command.op === 'light');
+  return { shadow: lights.findLast((light) => light.shadow !== undefined)?.shadow, glow: lights.findLast((light) => light.glow !== undefined)?.glow };
+};
+
+test('shadow=off and glow=off take the floor away, and the floor comes back without them', async () => {
+  const page = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true&shadow=off&glow=off');
+  await page.boot();
+  assert.deepEqual(floorOf(page.commands), { shadow: 0, glow: 0 });
+  await page.update({ shadow: undefined, glow: undefined });
+  assert.deepEqual(floorOf(page.commands), { shadow: 0.35, glow: 1 });
+  // either one alone (an update replaces the last one's options: the URL's shadow=off is cleared too)
+  await page.update({ shadow: undefined, glow: 'off' });
+  assert.deepEqual(floorOf(page.commands), { shadow: 0.35, glow: 0 });
+});
+
+test('a value other than off keeps the floor, as wearable-preview reads it, and leaves the rig its own shadow', async () => {
+  const page = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true&shadow=on&glow=true&mode=builder');
+  await page.boot();
+  // the shadow is left to the light rig: never sent
+  assert.deepEqual(floorOf(page.commands), { shadow: undefined, glow: 1 });
+});
+
+test('the profile modes keep the shadow alone, and shadow=off takes it away there too', async () => {
+  const page = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true&mode=profile&profile=default1&shadow=off', stockProfiles);
+  await page.boot();
+  assert.deepEqual(floorOf(page.commands), { shadow: 0, glow: 0 });
 });

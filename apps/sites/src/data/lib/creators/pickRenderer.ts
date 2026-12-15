@@ -1,6 +1,6 @@
-// Chooses the preview renderer, ported from shop's lib/pickRenderer WITHOUT its mobile short-circuit:
-// the editor keeps Unity on phones too. Decided once per page load by `usePreviewRenderer`.
-import { PreviewRenderer } from '@dcl/schemas'
+// Chooses the creators pages' preview renderer: the Bevy avatar preview this site serves at /avatar-preview/, and
+// wearable-preview's Unity renderer only after Bevy failed on the page, with the `unity-wearable-preview` flag on and a
+// device and link up to it (phones included). Decided once per page load by `usePreviewRenderer`.
 
 // Benchmark: Unity ~2.8s at ~300Mbps vs ~15.7s at ~4Mbps — require a comfortable link for the big bundle.
 export const UNITY_MIN_MBPS = 10
@@ -10,8 +10,14 @@ export const UNITY_MIN_DEVICE_MEMORY = 4 // GB
 export const UNITY_MIN_DPR = 2
 export const UNITY_HIDPI_MIN_HW_CONCURRENCY = 8
 
+/** `none`: neither renderer can draw here, and the previews show their load-failed state. */
+export type CreatorsRenderer = 'bevy' | 'unity' | 'none'
+
+/** A renderer that draws in a frame. */
+export type FrameRenderer = Exclude<CreatorsRenderer, 'none'>
+
 export type RendererReason =
-  | 'url-override'
+  | 'bevy-default'
   | 'flag-off'
   | 'save-data'
   | 'slow-connection'
@@ -20,14 +26,14 @@ export type RendererReason =
   | 'connection-ok'
   | 'optimistic-default'
 
-export type RendererDecision = { renderer: PreviewRenderer; reason: RendererReason }
+export type RendererDecision = { renderer: CreatorsRenderer; reason: RendererReason }
 
 export type RendererInputs = {
-  /** `?unity=false` resolved by `~/config`. */
-  override: 'babylon' | null
-  /** The `unity-wearable-preview` flag; unknown counts as off. */
+  /** Whether a Bevy preview on this page load failed to start. */
+  bevyFailed: boolean
+  /** The `unity-wearable-preview` flag; unknown counts as off. Read only once Bevy failed. */
   unityEnabled: boolean
-  /** The link as `@web-core/connection-speed` measured it; `null` when it could not. */
+  /** The link as `@web-core/connection-speed` measured it; `null` when it could not, or was not measured. */
   measuredMbps: number | null
 }
 
@@ -53,24 +59,27 @@ function devicePixelRatio(): number | undefined {
   return typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : undefined
 }
 
-/** Unity when allowed and the device/connection look up to it; unknown signals stay optimistic. */
-export function pickRenderer({ override, unityEnabled, measuredMbps }: RendererInputs): RendererDecision {
-  const babylon = (reason: RendererReason): RendererDecision => ({ renderer: PreviewRenderer.BABYLON, reason })
+/**
+ * Bevy until it failed; then Unity when allowed and the device and link look up to it (unknown signals stay
+ * optimistic), else nothing.
+ */
+export function pickRenderer({ bevyFailed, unityEnabled, measuredMbps }: RendererInputs): RendererDecision {
+  if (!bevyFailed) return { renderer: 'bevy', reason: 'bevy-default' }
+  const none = (reason: RendererReason): RendererDecision => ({ renderer: 'none', reason })
 
-  if (override === 'babylon') return babylon('url-override')
-  if (!unityEnabled) return babylon('flag-off')
+  if (!unityEnabled) return none('flag-off')
 
-  if (connection()?.saveData) return babylon('save-data')
-  if (measuredMbps !== null && measuredMbps < UNITY_MIN_MBPS) return babylon('slow-connection')
+  if (connection()?.saveData) return none('save-data')
+  if (measuredMbps !== null && measuredMbps < UNITY_MIN_MBPS) return none('slow-connection')
 
   const memory = deviceMemory()
-  if (memory !== undefined && memory < UNITY_MIN_DEVICE_MEMORY) return babylon('low-device-memory')
+  if (memory !== undefined && memory < UNITY_MIN_DEVICE_MEMORY) return none('low-device-memory')
 
   const dpr = devicePixelRatio()
   const cores = hardwareConcurrency()
   if (dpr !== undefined && dpr >= UNITY_MIN_DPR && cores !== undefined && cores < UNITY_HIDPI_MIN_HW_CONCURRENCY) {
-    return babylon('gpu-capability')
+    return none('gpu-capability')
   }
 
-  return { renderer: PreviewRenderer.UNITY, reason: measuredMbps !== null ? 'connection-ok' : 'optimistic-default' }
+  return { renderer: 'unity', reason: measuredMbps !== null ? 'connection-ok' : 'optimistic-default' }
 }

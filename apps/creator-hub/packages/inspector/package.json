@@ -20,7 +20,7 @@
     "@babylonjs/loaders": "8.7.0",
     "@babylonjs/materials": "8.7.0",
     "@babylonjs/serializers": "8.7.0",
-    "@dcl-regenesislabs/bevy-explorer-web": "0.1.0-46492168876.commit-8feb65a",
+    "@dcl-regenesislabs/bevy-explorer-web": "0.1.0-48895817771.commit-f9a84fe",
     "@dcl/ecs": "7.35.1",
     "@dcl/ecs-math": "2.1.0",
     "@dcl/gltf-validator-ts": "^1.0.19",

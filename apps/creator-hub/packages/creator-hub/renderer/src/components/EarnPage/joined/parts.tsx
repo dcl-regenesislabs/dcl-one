@@ -4,6 +4,7 @@ import { cx } from '/@/lib/cx';
 import Button from '/@/atoms/Button';
 import { Select, SelectOption } from '/@/atoms/Select';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import type { PlaceReason } from '/shared/types/creator-fund';
 
@@ -50,11 +51,10 @@ const reasonLines = (reasons: string[]) => [
  */
 export const EARN_TOOLTIP = {
   side: 'top',
-  arrow: true,
+  ...LIGHT_REGULAR_TOOLTIP,
   keepInViewport: true,
   maxWidth: 340,
   enterDelay: 100,
-  tipClassName: styles.tooltip,
 } as const;
 
 export type ChipProps =

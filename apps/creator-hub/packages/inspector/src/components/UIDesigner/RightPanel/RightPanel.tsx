@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { EditorNodeTypeGuiroot } from '@dcl/one-ui';
 
 import { useAppSelector } from '../../../redux/hooks';
 import { getMobileHudSelected, getSelectedNode } from '../../../redux/ui-designer';
 import { Box } from '../../Box';
 import { findCodeNode, useCodeState } from '../code/store';
 import type { CodeUINode } from '../code/types';
-import { GuiGridIcon } from '../shared/widget-icons';
 import { MobileHudPanel } from './MobileHudPanel';
 import { PropertyPanel } from './PropertyPanel';
 import { CodeVariablesPanel } from './LogicPanel/CodeVariablesPanel';
@@ -94,7 +94,10 @@ const RightPanel: React.FC = () => {
           <>
             {codeState.filename ? (
               <div className="ui-designer-code-gui-header">
-                <GuiGridIcon />
+                <EditorNodeTypeGuiroot
+                  size="1em"
+                  aria-hidden
+                />
                 <span className="ui-designer-code-gui-name">
                   {codeState.filename
                     .split('/')

@@ -128,6 +128,21 @@
   /* Layer of the shared ui3 tooltip: above the menus and under the loading overlay. */
   --z-overlay: 1900;
 
+  /* The DCL-ONE Design System values that the shared tooltip's dark-bold surface and ui/Alert read
+     (library/ui/foundations, colors.css and spacing.css). The inspector loads no foundations stylesheet. */
+  --dcl-neutrals-shadow: #161518;
+  --dcl-neutrals-snow: #fcfcfc;
+  --dcl-brand-yellow: #ffc95b;
+  --dcl-system-blue: #2196f3;
+  --dcl-system-green: #34ce77;
+  --dcl-system-orange: #fe9c2a;
+  --dcl-system-red: #fb3b3b;
+  --dcl-space-8: 8px;
+  --dcl-space-12: 12px;
+  --dcl-space-16: 16px;
+  --dcl-radius-sm: 8px;
+  --dcl-radius-md: 12px;
+
   /* ui3 bridge: the tokens ui3's Button reads that this theme lacks, set to the inspector's
      button looks. The base values are the small button's; medium and large override in
      components/Button/Button.css. See docs/DESIGN.md, "ui3 bridge (inspector)". */

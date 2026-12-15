@@ -3,7 +3,7 @@
 // travel in the URL it mounts with, and later changes as `update` messages (the @dcl/schemas preview protocol), so a
 // change of view or of items reloads the scene in place instead of the iframe.
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import styles from "./PreviewFrame.module.css";
 
@@ -172,7 +172,35 @@ const liveFor = (n: number, serialized: string, options: PreviewFrameOptions): L
   sentAt: performance.now(),
 });
 
+// A product change remounts the purchase UI. Keep only a finished Bevy frame across
+// that transition. The host belongs to the detail route and goes away on exit.
+const HANDOFF_MS = 500;
+const MAX_SCENES_PER_FRAME = 8;
+
+type Parked = {
+  node: HTMLIFrameElement;
+  mount: Mount;
+  held: Set<string>;
+  account: string | null;
+  scenes: number;
+  timer: number;
+};
+type Handoff = { host: RefObject<HTMLDivElement | null>; parked?: Parked };
+const DetailFrame = createContext<RefObject<Handoff> | null>(null);
+
+export function ItemPreviewSession({ children }: { children: ReactNode }) {
+  const host = useRef<HTMLDivElement>(null);
+  const session = useRef<Handoff>({ host });
+  return (
+    <DetailFrame.Provider value={session}>
+      <div ref={host} className={styles.parking} inert aria-hidden="true" />
+      {children}
+    </DetailFrame.Provider>
+  );
+}
+
 type Props = {
+  detailAccount?: string | null;
   options: PreviewFrameOptions;
   /** Each change after the first plays the emote again, through the preview's controller. */
   replay?: number;
@@ -208,8 +236,15 @@ type Props = {
   concealed?: boolean;
 };
 
-export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoad, onError, onReplaced, ambient = false, concealed = false }: Props) {
-  const frame = useRef<HTMLIFrameElement>(null);
+export default function PreviewFrame({ detailAccount, options, replay = 0, loadTimeoutMs, onLoad, onError, onReplaced, ambient = false, concealed = false }: Props) {
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const session = useContext(DetailFrame);
+  // Moving an iframe with appendChild would restart its browsing context.
+  const handoff = options.bevy && detailAccount !== undefined && typeof Element !== "undefined" && typeof Element.prototype.moveBefore === "function"
+    ? session
+    : null;
+  const drawn = useRef(false);
   const serialized = JSON.stringify(options);
   // The iframe keeps the URL it mounted with: a new `src` reloads the whole preview, not only its scene. It mounts again
   // only for a change an update cannot carry (needsMount).
@@ -266,6 +301,69 @@ export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoa
     post("update", { options: update });
   };
 
+  useLayoutEffect(() => {
+    const target = slot.current;
+    if (!target || !handoff || detailAccount === undefined) return;
+    const stash = handoff.current;
+    const previous = stash.parked;
+    stash.parked = undefined;
+    if (previous) window.clearTimeout(previous.timer);
+    let node: HTMLIFrameElement;
+    let scenes = 1;
+    drawn.current = false;
+    // React can reconnect this layout effect with its refs intact after hiding
+    // a product. Neither a new boot nor a reused frame has answered this load.
+    live.current = liveFor(mount.n, mount.serialized, mount.options);
+    if (previous && previous.account === detailAccount && previous.node.isConnected && !needsMount(previous.mount, previous.held, mount.options)) {
+      node = previous.node;
+      target.moveBefore(node, null);
+      scenes = previous.scenes + 1;
+      // The URL still describes the first item. Clear every option held since then.
+      const now = live.current;
+      now.ready = true;
+      now.engineUp = true;
+      const update = updateFor(previous.mount, previous.held, mount.options);
+      for (const key of previous.held) now.held.add(key);
+      node.contentWindow?.postMessage({ type: "update", payload: { options: update } }, origin);
+    } else {
+      previous?.node.remove();
+      node = document.createElement("iframe");
+      node.className = styles.frame ?? "";
+      node.title = "3D preview";
+      node.allow = "autoplay";
+      node.src = mount.src;
+      target.append(node);
+    }
+    frame.current = node;
+    return () => {
+      frame.current = null;
+      const host = stash.host.current;
+      // Bound retained engine assets even on a long run through the carousel.
+      if (!host?.isConnected || !node.isConnected || !drawn.current || live.current.awaiting !== null || scenes >= MAX_SCENES_PER_FRAME) {
+        node.remove();
+        return;
+      }
+      // Stop any audio while the next product resolves. Its emote starts unpaused.
+      node.contentWindow?.postMessage({ type: "controller_request", payload: { id: "shop-handoff", namespace: "emote", method: "pause", params: [] } }, origin);
+      if (stash.parked) {
+        window.clearTimeout(stash.parked.timer);
+        stash.parked.node.remove();
+      }
+      // WebGPU can draw between products. A display:none host would give it a zero-sized viewport.
+      const { width, height } = node.getBoundingClientRect();
+      host.style.width = `${width}px`;
+      host.style.height = `${height}px`;
+      host.moveBefore(node, null);
+      const timer = window.setTimeout(() => {
+        if (stash.parked?.node === node) {
+          stash.parked = undefined;
+          node.remove();
+        }
+      }, HANDOFF_MS);
+      stash.parked = { node, mount, held: live.current.held, account: detailAccount, scenes, timer };
+    };
+  }, [handoff, mount, origin, detailAccount]);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // Another preview on the page speaks the same protocol: only this iframe's messages count.
@@ -293,6 +391,7 @@ export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoa
         now.sentAt = performance.now();
         push.current();
       } else if (type === "load" || type === "error") {
+        drawn.current = type === "load";
         const first = !now.answered;
         now.answered = true;
         // Under Unity or Bevy an answer is for the scene it was drawing; one for options the page has moved on from is not
@@ -378,6 +477,7 @@ export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoa
     if (live.current.n === mount.n && live.current.ready) control("play");
   }, [replay]);
 
+  if (handoff) return <div ref={slot} className={styles.slot} />;
   return (
     <iframe
       key={mount.n}

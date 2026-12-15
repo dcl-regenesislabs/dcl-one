@@ -140,6 +140,11 @@ export type FakeChain = ChainReader & {
   calls: { chainId: number; to: string; data: Hex }[];
   /** The finalized block's time (unix seconds) `finalizedTime` answers; this moment's, unless a test sets it. */
   chainTime: number | null;
+  /**
+   * The network fee reads (`balanceAt`, `estimateGasAt`, `gasPrice`): every account's native balance (1 ETH), the gas any
+   * call is estimated at (50,000) and the gas price (1 gwei), so an approval's fee checks out unless a test changes them.
+   */
+  fees: { balance: bigint; gas: bigint; price: bigint };
 };
 
 /** A chain that answers the reads the rails make: getNonce, allowance, balanceOf, the MANA oracle. */
@@ -161,6 +166,7 @@ export function createFakeChain(opts: { rate?: bigint; decimals?: number } = {})
     manaBalances,
     calls,
     chainTime: null,
+    fees: { balance: 10n ** 18n, gas: 50_000n, price: 10n ** 9n },
     async finalizedTime() {
       return this.chainTime ?? Math.floor(Date.now() / 1000);
     },
@@ -198,7 +204,23 @@ export function createFakeChain(opts: { rate?: bigint; decimals?: number } = {})
       const status = receipts.get(txHash.toLowerCase());
       return status ? { transactionHash: txHash as Hex, status, blockNumber: 1n } : null;
     },
-    balance: async () => 10n ** 18n,
+    // One block, as every receipt: a call pinned to it answers the chain as it is.
+    blockNumber: async () => 1n,
+    callAt(chainId, to, data) {
+      return this.call(chainId, to, data);
+    },
+    async balance() {
+      return this.fees.balance;
+    },
+    async balanceAt() {
+      return this.fees.balance;
+    },
+    async estimateGasAt() {
+      return this.fees.gas;
+    },
+    async gasPrice() {
+      return this.fees.price;
+    },
     code: async () => "0x",
     transaction: async (_chainId, txHash) => transactions.get(txHash.toLowerCase()) ?? null,
   };
@@ -301,27 +323,41 @@ export function splitSaleTransaction(sale: SplitSale, over: { user?: string; sig
 
 /**
  * The Web Locks of one browser, shared by every dialog (tab) given the same one: a lock asked `ifAvailable` while another
- * holds it is refused. Waiting for one is not modeled. With `freesAfterMs`, a released lock stays taken that long, as a
- * real browser frees one a turn after its release: a page asking again at once for a lock it just let go is refused.
+ * holds it is refused; one asked without it waits, in the order asked, and is handed the lock once it is let go (never
+ * taken from its holder: `steal` is not modeled). With `freesAfterMs`, a released lock stays taken that long, as a real
+ * browser frees one a turn after its release: a page asking again at once for a lock it just let go is refused.
  */
-export function createFakeLocks(config: { freesAfterMs?: number } = {}): LockManager & { held: Set<string> } {
+export function createFakeLocks(config: { freesAfterMs?: number } = {}): LockManager & { held: Set<string>; waiting: (name: string) => number } {
   const held = new Set<string>();
+  const queues = new Map<string, (() => void)[]>();
+  const free = (name: string) => {
+    const next = queues.get(name)?.shift();
+    if (next) next();
+    else held.delete(name);
+  };
   const request = async (name: string, options: LockOptions | LockGrantedCallback<unknown>, callback?: LockGrantedCallback<unknown>) => {
     const opts = typeof options === "function" ? {} : options;
     const granted = (typeof options === "function" ? options : callback)!;
+    if (opts.steal) throw new Error("fake locks: stealing a lock is not modeled");
     if (held.has(name)) {
       if (opts.ifAvailable) return granted(null);
-      throw new Error("fake locks: waiting for a held lock is not modeled");
-    }
-    held.add(name);
+      // Handed over by its holder's release: the lock stays held throughout.
+      await new Promise<void>((handed) => queues.set(name, [...(queues.get(name) ?? []), handed]));
+    } else held.add(name);
     try {
       return await granted({ name, mode: "exclusive" } as Lock);
     } finally {
-      if (config.freesAfterMs == null) held.delete(name);
-      else setTimeout(() => held.delete(name), config.freesAfterMs);
+      if (config.freesAfterMs == null) free(name);
+      else setTimeout(() => free(name), config.freesAfterMs);
     }
   };
-  return { held, request, query: async () => ({ held: [...held].map((name) => ({ name, mode: "exclusive" })), pending: [] }) } as unknown as LockManager & { held: Set<string> };
+  const waiting = (name: string) => queues.get(name)?.length ?? 0;
+  return {
+    held,
+    waiting,
+    request,
+    query: async () => ({ held: [...held].map((name) => ({ name, mode: "exclusive" })), pending: [...queues].flatMap(([name, q]) => q.map(() => ({ name, mode: "exclusive" }))) }),
+  } as unknown as LockManager & { held: Set<string>; waiting: (name: string) => number };
 }
 
 /** The MANA approve a relayed NativeMetaTransaction carries, if any: (owner, spender, amount). */

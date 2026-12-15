@@ -165,7 +165,7 @@ export async function bundleSingleProject(components: BundleComponents, options:
   // are baked into the engine at compile time (the entity counter initializer reads it)
   let maxCompositeEntity = 0
   if (!options.ignoreComposite) {
-    const composites = await getAllComposites(components, options.workingDirectory)
+    const composites = await getAllComposites(components, options.workingDirectory, { watch: options.watch })
     maxCompositeEntity = composites.maxCompositeEntity
   }
 
@@ -456,10 +456,13 @@ export function compositeLoader(components: BundleComponents, options: SinglePro
             compositeData = await getAllComposites(
               components,
               // we pass the build.initialOptions.absWorkingDir to build projects with multiple roots at once
-              build.initialOptions.absWorkingDir ?? options.workingDirectory
+              build.initialOptions.absWorkingDir ?? options.workingDirectory,
+              { watch: options.watch }
             )
 
-            if (compositeData.withErrors) {
+            if (compositeData.mainCrdtKept) {
+              printWarning(components.logger, i18next.t('warnings.bundle.main_crdt_kept'))
+            } else if (compositeData.withErrors) {
               printWarning(
                 components.logger,
                 'Some composites are not included because of errors while compiling them. There can be unexpected behavior in the scene, check the errors and try to fix them.'
@@ -494,7 +497,8 @@ export function compositeLoader(components: BundleComponents, options: SinglePro
         if (!compositeData && !options.ignoreComposite) {
           compositeData = await getAllComposites(
             components,
-            build.initialOptions.absWorkingDir ?? options.workingDirectory
+            build.initialOptions.absWorkingDir ?? options.workingDirectory,
+            { watch: options.watch }
           )
         }
 

@@ -37,6 +37,7 @@ pub mod gatekeeper;
 pub mod interfaces;
 pub use crate::shared::limits;
 pub mod metrics;
+pub mod population;
 pub mod presence;
 pub mod protocol;
 pub mod pulse;

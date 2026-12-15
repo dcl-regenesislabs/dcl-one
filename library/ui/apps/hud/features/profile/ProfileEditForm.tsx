@@ -155,7 +155,7 @@ function InfoCell({
               setCleared((n) => n + 1)
             }}
           >
-            <Close size={16} strokeWidth={3} />
+            <Close size={14} strokeWidth={3} className={styles.clearIcon} />
           </ControlButton>
         )}
       </div>
@@ -345,9 +345,9 @@ export function ProfileLinksEditor({
       </p>
       <div ref={list} className={passportStyles.links}>
         {drafts.map((link, i) => (
-          <span key={link.id} className={`${passportStyles.link} ${styles.chip}`}>
-            <GeneralLink size={22} className={passportStyles.linkIcon} aria-hidden="true" />
-            {link.title}
+          <span key={link.id} className={styles.chip}>
+            <GeneralLink size={20} className={styles.chipIcon} aria-hidden="true" />
+            <span className={styles.chipTitle}>{link.title}</span>
             <ControlButton
               size="xs"
               variant="solid"
@@ -357,7 +357,7 @@ export function ProfileLinksEditor({
               disabled={saving}
               onClick={() => remove(i)}
             >
-              <Close size={16} strokeWidth={3} />
+              <Close size={14} strokeWidth={3} className={styles.clearIcon} />
             </ControlButton>
           </span>
         ))}

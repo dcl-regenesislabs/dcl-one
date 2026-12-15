@@ -106,6 +106,7 @@
 /library/ui/ @decentraland/web-applications
 /library/web-core/ @decentraland/web-applications
 /tooling/creators-e2e/ @decentraland/web-applications
+/tooling/ui-control-ceiling.json @decentraland/web-applications
 /tooling/ui-kit-ceiling.json @decentraland/web-applications
 /tooling/ui-token-floor.json @decentraland/web-applications
 

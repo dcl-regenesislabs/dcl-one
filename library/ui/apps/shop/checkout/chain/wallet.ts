@@ -72,6 +72,8 @@ export type SendOptions = {
   onHandoff?: () => void;
   /** Fired with the hash the moment the wallet hands it back: the point of no return. */
   onBroadcast?: (txHash: Hex) => void;
+  /** Fired with its successful receipt, right before it resolves. */
+  onConfirmed?: (receipt: TxReceipt) => void;
   wait?: WaitOptions;
   what?: string;
 };
@@ -97,6 +99,7 @@ export async function sendAndConfirm(opts: SendOptions): Promise<Hex> {
   const receipt = await waitForReceipt(opts.reader, opts.chainId, txHash, opts.wait);
   if (!receipt) throw new TxPendingError(txHash, opts.what);
   if (receipt.status === "reverted") throw new TxRevertedError(receipt, opts.what);
+  opts.onConfirmed?.(receipt);
   return txHash;
 }
 

@@ -381,7 +381,7 @@ fn classify(net: ChainNet, rows: &[Payment], moves: &[Transfer]) -> Option<Vec<S
     Some(out)
 }
 
-fn venue_event(net: ChainNet, log: &RpcLog) -> Option<&'static str> {
+pub(crate) fn venue_event(net: ChainNet, log: &RpcLog) -> Option<&'static str> {
     let address = log.address.to_ascii_lowercase();
     let topic = log.topics.first()?.to_ascii_lowercase();
     match topic.as_str() {

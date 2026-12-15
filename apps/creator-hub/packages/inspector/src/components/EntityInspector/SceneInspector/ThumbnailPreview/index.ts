@@ -1,2 +1,2 @@
-import ThumbnailPreview from './ThumbnailPreview';
-export { ThumbnailPreview };
+import ThumbnailPreview, { ThumbnailInfo } from './ThumbnailPreview';
+export { ThumbnailInfo, ThumbnailPreview };

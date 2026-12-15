@@ -1,5 +1,4 @@
 .ui-designer-nodetree {
-  border-top: 1px solid var(--ui-designer-hairline);
   padding: var(--uid-space-1) 0;
   flex: 1 1 auto;
   min-height: 0;
@@ -7,22 +6,13 @@
   font-size: 12px;
 }
 
-/* The shared Tree renders the type icon as an <svg> directly inside
-   .selectable-area, which the generic `.item > div > svg` margin rule in
-   Tree.css does not match — so the icon sits flush against the label. Add the
-   gap on the flex row (scoped to the UI Designer trees so the Hierarchy tree
-   is untouched). Also give each row a little breathing room. */
-.ui-designer-nodetree .selectable-area {
-  gap: var(--uid-space-2);
-}
-
-.ui-designer-nodetree .item-area {
-  padding-top: 3px;
-  padding-bottom: 3px;
-}
-
+/* Row geometry, colours and the selected/hover fills come from the entity-row
+   rules in Tree.css; this file adds what only the node tree has. */
 .ui-designer-nodetree .selectable-area > svg {
-  color: rgba(255, 255, 255, 0.6);
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: var(--palette-neutral-gray4);
 }
 
 /* A platform-variant branch for the device that isn't being edited: still listed
@@ -32,14 +22,33 @@
   opacity: 0.55;
 }
 
-.ui-designer-nodetree .selectable-area:has(.action-area.is-hidden) {
-  color: var(--ui-designer-text-muted);
+/* A hidden node's name and type icon fade to White 40. */
+.ui-designer-nodetree .selectable-area:has(.action-area.is-hidden),
+.ui-designer-nodetree .selectable-area:has(.action-area.is-hidden) > svg {
+  color: var(--palette-whiteTransparent-blurry);
 }
 
-.ui-designer-nodetree .selectable-area:has(.action-area.is-hidden) > svg {
-  color: var(--ui-designer-glyph);
+/* The lock / visibility / delete controls: 16px boxes 8px apart. Each button is
+   a 24px hit area painting a 16px fill (`.ui-designer-compact`), so the
+   buttons themselves sit flush. */
+.ui-designer-nodetree .Tree .action-area {
+  column-gap: 0;
+  margin-right: -4px;
 }
 
 .ui-designer-nodetree .action-area .action-button[aria-pressed="true"] {
   visibility: visible;
+}
+
+/* A locked or hidden toggle shows its glyph only, like a resting one; the
+   pressed fill would read as a selection inside the selected row. */
+.ui-designer-nodetree .Tree .action-area .action-button {
+  --ui-designer-ctl-fg: var(--palette-neutral-gray4);
+  --ui-designer-ctl-fill: transparent;
+  --ui-designer-ctl-edge: transparent;
+}
+
+.ui-designer-nodetree .Tree .action-area .action-button:hover {
+  --ui-designer-ctl-fg: var(--palette-neutral-softWhite);
+  --ui-designer-ctl-fill: var(--white-10);
 }

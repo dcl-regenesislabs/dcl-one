@@ -69,7 +69,7 @@ describe('MeshRendererInspector shape selector', () => {
       const path = screen.getByLabelText('Path') as HTMLInputElement;
       expect(path.disabled).toBe(true);
       expect(path.value).toBe('models/shapes.glb');
-      const name = screen.getByLabelText('Mesh name') as HTMLInputElement;
+      const name = screen.getByLabelText('Mesh Name') as HTMLInputElement;
       expect(name.disabled).toBe(true);
       expect(name.value).toBe('Cone');
     });

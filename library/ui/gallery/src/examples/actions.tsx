@@ -15,6 +15,7 @@ import {
   GeneralCopy,
   GeneralEdit,
   GeneralExternalLink,
+  GeneralLink,
   GeneralZoomIn,
   GeneralRightArrow,
   HintsButton,
@@ -194,6 +195,25 @@ export const actionEntries: GalleryEntry[] = [
           <p style={{ margin: 0 }}>
             Created by <Button variant="inline">AudioHotLab</Button> on Genesis City.
           </p>
+        )
+      },
+      {
+        id: 'plain-label',
+        title: 'A label kept as written',
+        note: 'labelStyle="plain" draws a title someone wrote in body/sm-strong, with 20px icons at md: a profile\'s link buttons.',
+        render: () => (
+          <div className={layout.row}>
+            <Button
+              variant="tertiary"
+              size="md"
+              labelStyle="plain"
+              href="#link"
+              startIcon={<GeneralLink />}
+              endIcon={<GeneralExternalLink />}
+            >
+              My portfolio
+            </Button>
+          </div>
         )
       },
       {
@@ -965,6 +985,16 @@ export const actionEntries: GalleryEntry[] = [
             <CloseButton variant="plain" aria-label="Dismiss" />
             <CloseButton variant="thick" />
             <CloseButton variant="thick" size="lg" />
+          </div>
+        )
+      },
+      {
+        id: 'cover',
+        title: 'The cover control: at every width, and from 768px only',
+        render: () => (
+          <div className={layout.row}>
+            <CloseButton variant="filled" appearance="cover" />
+            <CloseButton variant="filled" appearance="desktop-cover" />
           </div>
         )
       },

@@ -57,14 +57,53 @@ describe('profile passport', () => {
     expect(screen.getByRole('link', { name: /x account/i })).toHaveAttribute('href', 'https://x.com/kurd')
   })
 
-  it('shows up to three mutual friends and how many there are, on another user only', () => {
+  it('shows up to three mutual friends and then how many there are, on another user only', () => {
     const mutuals = ['Ana', 'Bo', 'Cy', 'Di'].map((name, i) => ({ address: `0x${i}`, name }))
     const { rerender } = render(<ProfilePassport profile={profile} mutuals={mutuals} onClose={vi.fn()} />)
-    const row = screen.getByText('4 Mutual').parentElement as HTMLElement
-    expect(Array.from(row.children).map((el) => el.textContent)).toEqual(['A', 'B', 'C', '4 Mutual'])
+    const count = screen.getByText('4')
+    const row = count.parentElement!.parentElement as HTMLElement
+    const [faces, label] = Array.from(row.children)
+    expect(Array.from(faces!.children).map((el) => el.textContent)).toEqual(['A', 'B', 'C'])
+    expect(label).toHaveTextContent('4 Mutual')
+    expect(count.className).toMatch(/count/)
     rerender(<ProfilePassport profile={profile} mutuals={[]} onClose={vi.fn()} />)
     expect(screen.queryByText(/Mutual/)).toBeNull()
     rerender(<ProfilePassport profile={profile} mutuals={mutuals} isSelf onClose={vi.fn()} />)
+    expect(screen.queryByText(/Mutual/)).toBeNull()
+  })
+
+  it('shows how many friends the player has before the friends you share, the number in semibold', () => {
+    const mutuals = ['Ana', 'Bo'].map((name, i) => ({ address: `0x${i}`, name }))
+    render(<ProfilePassport profile={profile} mutuals={mutuals} friendCount={34} onClose={vi.fn()} />)
+    const number = screen.getByText('34')
+    expect(number.className).toMatch(/friendCountNumber/)
+    expect(number.parentElement).toHaveTextContent('34 Friends')
+    const row = number.parentElement!.parentElement as HTMLElement
+    expect(row.className).toMatch(/friendsRow/)
+    expect(Array.from(row.children).map((el) => el.textContent)).toEqual(['34 Friends', expect.stringMatching(/2 Mutual$/)])
+  })
+
+  it.each([
+    [0, '0 Friends'],
+    [1, '1 Friend'],
+    [1234, '1,234 Friends']
+  ])('writes a count of %i as "%s"', (friendCount, text) => {
+    const { container } = render(<ProfilePassport profile={profile} friendCount={friendCount} onClose={vi.fn()} />)
+    expect(container.querySelector('[class*="friendsRow"]')?.textContent).toBe(text)
+  })
+
+  it('shows no friend count while the service has not told one, and draws no empty row', () => {
+    const { container, rerender } = render(<ProfilePassport profile={profile} onClose={vi.fn()} />)
+    expect(screen.queryByText(/Friends?$/)).toBeNull()
+    expect(container.querySelector('[class*="friendsRow"]')).toBeNull()
+    rerender(<ProfilePassport profile={profile} mutuals={[]} onClose={vi.fn()} />)
+    expect(container.querySelector('[class*="friendsRow"]')).toBeNull()
+  })
+
+  it('shows your own friend count on your own passport, without mutual friends', () => {
+    const mutuals = [{ address: '0x1', name: 'Ana' }]
+    render(<ProfilePassport profile={profile} isSelf mutuals={mutuals} friendCount={7} onClose={vi.fn()} />)
+    expect(screen.getByText('7').parentElement).toHaveTextContent('7 Friends')
     expect(screen.queryByText(/Mutual/)).toBeNull()
   })
 
@@ -102,24 +141,33 @@ describe('profile passport', () => {
     vi.unstubAllGlobals()
   })
 
-  it('marks an official wallet', () => {
+  it('marks an official wallet with the logo alone, named DCL Foundation', () => {
     const { rerender } = render(<ProfilePassport profile={profile} onClose={vi.fn()} />)
-    expect(screen.queryByText('DCL Foundation')).toBeNull()
+    expect(screen.queryByRole('img', { name: 'DCL Foundation' })).toBeNull()
     rerender(<ProfilePassport profile={{ ...profile, official: true }} onClose={vi.fn()} />)
-    expect(screen.getByText('DCL Foundation')).toBeInTheDocument()
+    const mark = screen.getByRole('img', { name: 'DCL Foundation' })
+    expect(mark.textContent).toBe('')
+    expect(mark.querySelector('svg')).not.toBeNull()
   })
 
-  it('orders the header actions: friendship, Chat, Call, Jump to Location, the menu, Close', () => {
+  it('orders the header actions: friendship, Call, Chat, Jump to Location, the menu, Close', () => {
     render(<ProfilePassport profile={profile} relationship="friend" onMessage={vi.fn()} onCall={vi.fn()} onJump={vi.fn()} onReport={vi.fn()} onClose={vi.fn()} />)
     const actions = screen.getByRole('button', { name: 'Close' }).parentElement as HTMLElement
     expect(within(actions).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
       'FRIEND REMOVE FRIEND',
-      'Chat',
       'Call',
+      'Chat',
       'Jump to Location',
       'More options',
       'Close'
     ])
+  })
+
+  it('closes with the cover button that keeps its look at every window width', () => {
+    render(<ProfilePassport profile={profile} onClose={vi.fn()} />)
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(close).toHaveAttribute('data-variant', 'filled')
+    expect(close).toHaveAttribute('data-appearance', 'cover')
   })
 
   it('starts the options menu with the user, when it has anything to offer', async () => {
@@ -362,10 +410,34 @@ describe('profile passport', () => {
     expect(grid.className).not.toMatch(/_fields_/)
   })
 
-  it('an About Me field shows its mark, and a link its chip mark', () => {
-    render(<ProfilePassport profile={{ ...profile, info: { country: 'Argentina' }, links: [{ title: 'Site', url: 'https://example.com' }] }} onClose={vi.fn()} />)
+  it('an About field shows its mark, and a link is the outlined button with its title as written between two marks', () => {
+    render(<ProfilePassport profile={{ ...profile, info: { country: 'Argentina' }, links: [{ title: 'My Site', url: 'https://example.com' }] }} onClose={vi.fn()} />)
     expect(screen.getByText('Country').querySelector('svg')).not.toBeNull()
-    expect(screen.getByRole('link', { name: 'Site' }).querySelector('svg')).not.toBeNull()
+    const link = screen.getByRole('link', { name: 'My Site' })
+    expect(link).toHaveAttribute('data-variant', 'outline')
+    expect(link).toHaveAttribute('data-size', 'md')
+    expect(link).toHaveAttribute('data-label-style', 'plain')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.getAttribute('rel')).toMatch(/noreferrer/)
+    expect(link.querySelectorAll('svg')).toHaveLength(2)
+  })
+
+  describe('the dot before the name', () => {
+    it.each([
+      ['online', 'Online'],
+      ['away', 'Away']
+    ] as const)('says a player is %s, first in the name row', (presence, name) => {
+      render(<ProfilePassport profile={profile} presence={presence} onClose={vi.fn()} />)
+      const dot = screen.getByRole('img', { name })
+      expect(dot).toHaveAttribute('data-variant', 'name')
+      expect(dot.parentElement!.firstElementChild).toBe(dot)
+      expect(dot.parentElement).toHaveTextContent('kurd')
+    })
+
+    it('is not drawn when the presence is not known', () => {
+      render(<ProfilePassport profile={profile} onClose={vi.fn()} />)
+      expect(screen.queryByRole('img', { name: /Online|Away/ })).toBeNull()
+    })
   })
 
   describe('Badges tab', () => {
@@ -705,7 +777,7 @@ describe('passport equipped items', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('offers BUY, the price, the ribbon and a link to its page on an item on sale, and VIEW on the rest', async () => {
+  it('offers BUY, the price and a link to its page on an item on sale, and VIEW on the rest', async () => {
     // the catalogue answers in its own case
     stubSales([
       { urn: TIARA.urn.replace('0xc0ffee', '0xC0FFEE'), isOnSale: true, priceCredits: 13 },
@@ -715,14 +787,17 @@ describe('passport equipped items', () => {
     const tiara = screen.getByText('Neon Tiara').closest('article') as HTMLElement
     expect((await within(tiara).findByRole('link', { name: 'Buy' })).getAttribute('href')).toBe(SHOP_TIARA)
     expect(within(tiara).getByRole('link', { name: 'Open Neon Tiara on the web' }).getAttribute('href')).toBe(SHOP_TIARA)
-    expect(within(tiara).getByText('On sale')).toBeInTheDocument()
-    expect(within(tiara).getByText('13')).toBeInTheDocument()
+    // the price stands in the card, under the rarity tag; no ribbon repeats it
+    expect(within(tiara).getByText('13').closest('[class*="meta"]')).toContainElement(within(tiara).getByText(TIARA.rarity!))
     expect(within(tiara).getByText(/credits/)).toBeInTheDocument()
+    expect(within(tiara).queryByText('On sale')).toBeNull()
     expect(within(tiara).queryByRole('link', { name: 'View' })).toBeNull()
+    // the design's sm buttons
+    expect(within(tiara).getByRole('link', { name: 'Buy' })).toHaveAttribute('data-size', 'sm')
+    expect(within(tiara).getByRole('link', { name: 'Buy' })).toHaveAttribute('data-variant', 'primary')
 
     const disco = screen.getByText('Disco').closest('article') as HTMLElement
-    expect(within(disco).getByRole('link', { name: 'View' })).toBeInTheDocument()
-    expect(within(disco).queryByText('On sale')).toBeNull()
+    expect(within(disco).getByRole('link', { name: 'View' })).toHaveAttribute('data-variant', 'secondaryLight')
     expect(within(disco).queryByText(/credits/)).toBeNull()
   })
 
@@ -848,10 +923,20 @@ describe('passport equipped items', () => {
     warn.mockRestore()
   })
 
-  it('orders the Overview as About Me → Equipped → Badges', () => {
+  it('orders the Overview as About → Equipped → Badges', () => {
     render(<ProfilePassport profile={equippedProfile} onClose={vi.fn()} />)
     const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
-    expect(titles).toEqual(['About Me', 'Equipped Items', 'Badges'])
+    expect(titles).toEqual(['About', 'Equipped Items', 'Badges'])
+  })
+
+  it('gives the Overview\'s three cards the one fill', () => {
+    render(<ProfilePassport profile={equippedProfile} onClose={vi.fn()} />)
+    const cards = screen.getAllByRole('heading', { level: 2 }).map((h) => h.closest('section') as HTMLElement)
+    expect(cards).toHaveLength(3)
+    for (const card of cards) {
+      expect(card.className).toMatch(/_card_/)
+      expect(card.className).not.toMatch(/_cardLight_/)
+    }
   })
 
   it('keeps the section while either kind is equipped', () => {

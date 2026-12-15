@@ -3,3 +3,5 @@ The pictures listed in the following paragraph come from library/ui/apps/sites/a
 genesis-plaza.webp, avatar-face.webp, career-mondays.webp (weekly-rituals/monday.webp), watch-party.webp (weekly-rituals/wednesday.webp) and creator-face.webp (jump/card-creator-placeholder.webp) are byte-for-byte copies. theatre.webp is hero_tablet.webp resized to 960px wide, and gloves.webp and unicycle.webp are referrals/tier_3.webp and referrals/tier_8.webp resized to 360px, re-encoded as WebP (quality 80, lossless alpha). skater-face.webp is the face in events/host_avatar.webp, cropped to 340px square, resized to 256px and re-encoded as WebP (quality 85).
 
 place-thumbnail.webp is the Places sample cover from the Decentraland Design System, node 16189:599, resized to 716px wide and encoded as WebP.
+
+modal-success.webp is library/ui/apps/shop/assets/modal/illustration-success.png resized to 96px and encoded as WebP. modal-review.webp and modal-no-connection.webp are the `modal-image` review picture and the Explorer modal's no-connection illustration of the Decentraland Design System, resized to 468 by 312px and 114 by 120px and encoded as WebP.

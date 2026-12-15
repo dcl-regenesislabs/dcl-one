@@ -147,13 +147,22 @@
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 32px 24px;
   text-align: center;
 }
+/* A message's text and link, centred as the Explorer modal's are. */
+.message {
+  align-items: center;
+  text-align: center;
+}
+.message .link {
+  align-self: center;
+}
+/* The Explorer modal's body text (body/md): 16px on 1.5, Text/Secondary on brand. */
 .note {
   margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-dim);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+  color: var(--dcl-text-secondary-on-brand);
 }
 .link {
   align-self: flex-start;

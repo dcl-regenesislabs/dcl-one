@@ -198,6 +198,41 @@ describe('community chat panel', () => {
     await waitFor(() => expect(vi.mocked(chat.setActive)).toHaveBeenLastCalledWith(false))
   })
 
+  it("the title's menu opened with the pointer leaves no focus on the title or its rows", async () => {
+    render(<Chat chat={chatWith({ channel: 'community:c1', communities: [community()] })} />)
+    const title = screen.getByRole('button', { name: 'Decentraland Foundation options' })
+    await userEvent.click(title)
+    expect(screen.getByRole('menuitem', { name: 'View Community' })).toBeInTheDocument()
+    expect(title).not.toHaveFocus()
+    expect(document.body).toHaveFocus()
+  })
+
+  it('keeps the chat active until the last of two open menus closes', async () => {
+    const chat = chatWith({ channel: 'community:c1', communities: [community()], setActive: vi.fn() })
+    render(<Chat chat={chat} />)
+    const title = screen.getByRole('button', { name: 'Decentraland Foundation options' })
+    const options = screen.getByRole('button', { name: 'Conversation options' })
+    // the keyboard can open both: no press outside closes the first
+    act(() => title.focus())
+    await userEvent.keyboard('{Enter}')
+    act(() => options.focus())
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getAllByRole('menu')).toHaveLength(2)
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(screen.getAllByRole('menu')).toHaveLength(1)
+    // with no focus in the chat, only the menu still open keeps it active
+    act(() => (document.activeElement as HTMLElement).blur())
+    await waitFor(() => expect(vi.mocked(chat.setActive)).toHaveBeenLastCalledWith(true))
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(screen.queryByRole('menu')).toBeNull()
+    act(() => (document.activeElement as HTMLElement).blur())
+    await waitFor(() => expect(vi.mocked(chat.setActive)).toHaveBeenLastCalledWith(false))
+  })
+
   it('a menu opened from the keyboard takes the focus to its first row, keeps it in the menu as its page turns and gives it back', async () => {
     render(<Chat chat={chatWith({})} />)
     const options = screen.getByRole('button', { name: 'Conversation options' })

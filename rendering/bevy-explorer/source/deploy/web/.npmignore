@@ -2,3 +2,4 @@
 # the movement scene goes to the CDN with the directory (cdn-deploy) and to Sites with the web app
 # artifact; npm consumers (the Creator Hub engine page) load the engine default world instead
 movement-scene/
+scripts/*.test.mjs

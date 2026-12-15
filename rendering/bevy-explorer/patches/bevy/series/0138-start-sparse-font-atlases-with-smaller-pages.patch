@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000
+Subject: Start sparse font atlases with smaller pages
+Date: 2026-12-13T23:33:18+00:00
+
+---
+diff --git a/crates/bevy_text/src/font_atlas_set.rs b/crates/bevy_text/src/font_atlas_set.rs
+index 1a498127ba49d606b8f62881723acf274dfe06d9..0d2ac801263c3e9e6ff02cef92ff27ae0fa45b23 100644
+--- a/crates/bevy_text/src/font_atlas_set.rs
++++ b/crates/bevy_text/src/font_atlas_set.rs
+@@ -109,14 +109,7 @@ impl FontAtlasSet {
+                 physical_glyph.cache_key.font_size_bits,
+                 font_smoothing,
+             ))
+-            .or_insert_with(|| {
+-                vec![FontAtlas::new(
+-                    textures,
+-                    texture_atlases,
+-                    UVec2::splat(512),
+-                    font_smoothing,
+-                )]
+-            });
++            .or_default();
+ 
+         let (glyph_texture, offset) = Self::get_outlined_glyph_texture(
+             font_system,
+@@ -143,8 +136,10 @@ impl FontAtlasSet {
+                 .size
+                 .height
+                 .max(glyph_texture.width());
+-            // Pick the higher of 512 or the smallest power of 2 greater than glyph_max_size
+-            let containing = (1u32 << (32 - glyph_max_size.leading_zeros())).max(512);
++            // Most size and smoothing combinations only need a few glyphs.
++            // Grow subsequent pages normally and leave room for glyph padding.
++            let minimum = if font_atlases.is_empty() { 256 } else { 512 };
++            let containing = (1u32 << (32 - glyph_max_size.leading_zeros())).max(minimum);
+             font_atlases.push(FontAtlas::new(
+                 textures,
+                 texture_atlases,
+diff --git a/crates/bevy_text/src/text2d.rs b/crates/bevy_text/src/text2d.rs
+index a9419e89c0f0c4bb8e0fd6a094859e30a5a9c748..fac01d1322f9416d4bffbb690abd7d25991f6e54 100644
+--- a/crates/bevy_text/src/text2d.rs
++++ b/crates/bevy_text/src/text2d.rs
+@@ -398,6 +398,67 @@
+ 
+     use super::*;
+ 
++    #[test]
++    fn sparse_glyph_pages_stay_small_and_grow_without_losing_text() {
++        use bevy_color::Color;
++
++        let mut fonts = Assets::default();
++        let font = fonts
++            .add(Font::try_from_bytes(include_bytes!("FiraMono-subset.ttf").to_vec()).unwrap());
++        let mut pipeline = TextPipeline::default();
++        let mut sets = FontAtlasSets::default();
++        let mut layouts = Assets::default();
++        let mut images = Assets::default();
++        let mut system = CosmicFontSystem::default();
++        let mut cache = SwashCache::default();
++        let mut render = |text: &str, font_size| {
++            let style = TextFont {
++                font: font.clone(),
++                font_size,
++                ..Default::default()
++            };
++            let mut info = TextLayoutInfo::default();
++            pipeline
++                .queue_text(
++                    &mut info,
++                    &fonts,
++                    std::iter::once((Entity::PLACEHOLDER, 0, text, &style, Color::WHITE)),
++                    1.0,
++                    &TextLayout::new_with_no_wrap(),
++                    TextBounds::default(),
++                    &mut sets,
++                    &mut layouts,
++                    &mut images,
++                    YAxisOrientation::TopToBottom,
++                    &mut ComputedTextBlock::default(),
++                    &mut system,
++                    &mut cache,
++                )
++                .unwrap();
++            assert_eq!(info.glyphs.len(), text.chars().count());
++            for glyph in info.glyphs {
++                let atlas = glyph.atlas_info;
++                let image = images.get(&atlas.texture).unwrap();
++                let rect =
++                    layouts.get(&atlas.texture_atlas).unwrap().textures[atlas.location.glyph_index];
++                assert!(rect.max.cmple(image.size()).all());
++                assert!(rect.width() > 0 && rect.height() > 0);
++            }
++            images
++                .iter()
++                .map(|(_, image)| image.data.as_ref().unwrap().len())
++                .sum::<usize>()
++        };
++
++        assert_eq!(render("A", 80.0), 256 * 256 * 4);
++        let alphabet: String = ('!'..='~').collect();
++        let dense = render(&alphabet, 80.0);
++        assert!(dense > 256 * 256 * 4);
++        assert_eq!(render(&alphabet, 80.0), dense);
++        // Allocate just the oversized page, without an empty small page first.
++        assert_eq!(render("W", 480.0), dense + 512 * 512 * 4);
++    }
++
+     const FIRST_TEXT: &str = "Sample text.";
+     const SECOND_TEXT: &str = "Another, longer sample text.";
+ 

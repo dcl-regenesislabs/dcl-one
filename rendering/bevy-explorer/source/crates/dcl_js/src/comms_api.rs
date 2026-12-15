@@ -252,7 +252,8 @@ pub async fn op_comms_unsubscribe_topic(
 }
 
 /// Never fails: an invalid or over-limit publish is dropped. A publish that passes its topic's
-/// limits also spends the per-tick budget the message bus sends share.
+/// limits also spends the per-tick budget the message bus sends share; past that budget, or with
+/// the tick's RPC queue full, it is counted in `comms_msgs_dropped`.
 pub async fn op_comms_publish_data(
     state: Rc<RefCell<impl State>>,
     topic: Option<String>,
@@ -266,19 +267,20 @@ pub async fn op_comms_publish_data(
     else {
         return;
     };
-    if !crate::comms::try_spend_budget(&mut *state) {
+    let bytes = framed.len() as u64;
+    let queued = !state.borrow::<RpcCalls>().is_full()
+        && crate::comms::try_spend_budget(&mut *state)
+        && state
+            .borrow_mut::<RpcCalls>()
+            .push(RpcCall::PublishSceneTopic { data: framed })
+            .is_ok();
+    if !queued {
+        crate::comms::count_dropped(&mut *state);
         return;
     }
-    let bytes = framed.len() as u64;
-    if state
-        .borrow_mut::<RpcCalls>()
-        .push(RpcCall::PublishSceneTopic { data: framed })
-        .is_ok()
-    {
-        let counters = state.borrow_mut::<SceneResourceCounters>();
-        counters.comms_msgs_out += 1;
-        counters.comms_bytes_out += bytes - 1;
-    }
+    let counters = state.borrow_mut::<SceneResourceCounters>();
+    counters.comms_msgs_out += 1;
+    counters.comms_bytes_out += bytes - 1;
 }
 
 pub async fn op_comms_consume_messages(
@@ -465,6 +467,40 @@ mod tests {
         }
         publish(&state, "t", "x");
         assert_eq!(take_calls(&state).0.len(), 1);
+    }
+
+    #[test]
+    fn a_topic_publish_past_the_send_budget_is_counted_as_dropped() {
+        let state = state();
+        state.borrow_mut().put(crate::comms::CommsSendBudget {
+            sent: crate::comms::MAX_SEND_MESSAGES_PER_TICK,
+        });
+        publish(&state, "t", "x");
+        assert!(take_calls(&state).0.is_empty());
+        let state = state.borrow();
+        let counters = state.borrow::<SceneResourceCounters>();
+        assert_eq!(counters.comms_msgs_dropped, 1);
+        assert_eq!(counters.comms_msgs_out, 0);
+    }
+
+    #[test]
+    fn a_topic_publish_on_a_full_rpc_queue_is_counted_as_dropped_and_spends_no_budget() {
+        let state = state();
+        {
+            let mut state = state.borrow_mut();
+            let calls = state.borrow_mut::<RpcCalls>();
+            while !calls.is_full() {
+                calls
+                    .push(RpcCall::PublishSceneTopic { data: vec![] })
+                    .unwrap();
+            }
+        }
+        publish(&state, "t", "x");
+        let state = state.borrow();
+        assert!(!state.has::<crate::comms::CommsSendBudget>());
+        let counters = state.borrow::<SceneResourceCounters>();
+        assert_eq!(counters.comms_msgs_dropped, 1);
+        assert_eq!(counters.comms_msgs_out, 0);
     }
 
     #[test]

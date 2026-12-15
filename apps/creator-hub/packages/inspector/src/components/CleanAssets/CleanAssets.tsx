@@ -13,7 +13,7 @@ import { Loading } from '../Loading';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
 import CleanupIcon from '../Icons/Cleanup';
-import { CheckboxField } from '../ui';
+import { Alert, CheckboxField } from '../ui';
 import { normalizeBytes } from '../ImportAsset/utils';
 import type { Props } from './types';
 
@@ -183,17 +183,19 @@ const CleanAssets: React.FC<Props> = ({
           </p>
           <p>Some considerations:</p>
           <div className="considerations">
-            <div>
-              <FiAlertTriangle />
-              <p>
-                All unused files will be permanently deleted. Please back up your scene before
-                removing any files.
-              </p>
-            </div>
-            <div>
-              <FiAlertTriangle />
-              <p>{getCodeNote(usedFileSelected, codeScanned)}</p>
-            </div>
+            <Alert
+              severity="warning"
+              role="note"
+            >
+              All unused files will be permanently deleted. Please back up your scene before
+              removing any files.
+            </Alert>
+            <Alert
+              severity="warning"
+              role="note"
+            >
+              {getCodeNote(usedFileSelected, codeScanned)}
+            </Alert>
           </div>
         </div>
 

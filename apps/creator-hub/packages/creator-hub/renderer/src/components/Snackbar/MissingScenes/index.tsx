@@ -3,8 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { t } from '/@/modules/store/translation/utils';
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
-import { SnackbarAlert } from '../Alert';
-import Button from '/@/atoms/Button';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 import { MissingProjects } from '../../Modals/MissingProjects';
 
 export function MissingScenes({ onClose }: { onClose: () => void }) {
@@ -28,24 +27,15 @@ export function MissingScenes({ onClose }: { onClose: () => void }) {
 
   const renderActions = () => (
     <>
-      <Button
-        variant="text"
-        tone="neutral"
-        size="sm"
-        className="hub-button hub-button--inherit"
+      <SnackbarAction onClick={handleDiscardAll}>
+        {t('snackbar.missing_projects.actions.discard_all')}
+      </SnackbarAction>
+      <SnackbarAction
+        primary
         onClick={handleModal(true)}
       >
         {t('snackbar.missing_projects.actions.view')}
-      </Button>
-      <Button
-        variant="text"
-        tone="neutral"
-        size="sm"
-        className="hub-button hub-button--inherit"
-        onClick={handleDiscardAll}
-      >
-        {t('snackbar.missing_projects.actions.discard_all')}
-      </Button>
+      </SnackbarAction>
     </>
   );
 

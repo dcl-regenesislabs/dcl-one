@@ -2,6 +2,7 @@
 
 use bevy::ecs::system::RunSystemOnce;
 use common::structs::MonotonicTimestamp;
+use comms::global_crdt::CrdtContexts;
 use dcl_component::{
     proto_components::{
         common::Vector3,
@@ -14,7 +15,7 @@ use scene_material::SceneBounds;
 
 use super::{bounds_tests::regions, *};
 use crate::{
-    update_scene::pointer_results::{AvatarColliders, PointerRay},
+    update_scene::pointer_results::{AvatarColliderSet, PointerRay},
     update_world::trigger_area::{update_triggers, CtTrigger},
 };
 
@@ -39,13 +40,32 @@ fn parcel_origin((x, y): (i32, i32)) -> Vec3 {
 }
 
 /// A world with one scene on `parcel` holding a 4 m trigger area at `AREA_CENTRE` that reacts to
-/// `mask`.
+/// `mask`, and only the shared crdt context, as on a client.
 fn world_with_trigger_area(mask: u32, parcel: (i32, i32)) -> (World, Entity) {
+    let mut world = World::new();
+    world.init_resource::<PointerRay>();
+    world.init_resource::<MonotonicTimestamp<PbTriggerAreaResult>>();
+    let shared = world.spawn(AvatarColliderSet::default()).id();
+    world.insert_resource(CrdtContexts(
+        [(String::new(), shared)].into_iter().collect(),
+    ));
+    let scene = add_scene_with_trigger_area(&mut world, "scene", mask, parcel);
+    (world, scene)
+}
+
+/// Adds a scene `hash` on `parcel` holding a 4 m trigger area at `AREA_CENTRE` that reacts to
+/// `mask`, and returns the scene.
+fn add_scene_with_trigger_area(
+    world: &mut World,
+    hash: &str,
+    mask: u32,
+    parcel: (i32, i32),
+) -> Entity {
     let regions = regions(&[parcel]);
     let base = IVec2::new(parcel.0, parcel.1);
     let context = RendererSceneContext::new(
         SceneId::DUMMY,
-        "scene".to_owned(),
+        hash.to_owned(),
         "storage_root".to_owned(),
         false,
         0,
@@ -62,7 +82,6 @@ fn world_with_trigger_area(mask: u32, parcel: (i32, i32)) -> (World, Entity) {
         false,
         false,
     );
-    let mut world = World::new();
     let scene = world
         .spawn((
             context,
@@ -70,9 +89,6 @@ fn world_with_trigger_area(mask: u32, parcel: (i32, i32)) -> (World, Entity) {
             GlobalTransform::from_translation(parcel_origin(parcel)),
         ))
         .id();
-    world.init_resource::<AvatarColliders>();
-    world.init_resource::<PointerRay>();
-    world.init_resource::<MonotonicTimestamp<PbTriggerAreaResult>>();
 
     let area = world.spawn_empty().id();
     let id = ColliderId::new(TRIGGER_ID, None, 0);
@@ -97,7 +113,7 @@ fn world_with_trigger_area(mask: u32, parcel: (i32, i32)) -> (World, Entity) {
         HasCollider::<CtTrigger>(id, PhantomData),
         transform,
     ));
-    (world, scene)
+    scene
 }
 
 /// Adds a solid scene collider (a 1 m cube) on `layers` as scene entity `id` at world `position`
@@ -153,19 +169,38 @@ fn add_scene_sensor(
 
 /// Adds the local player's avatar collider at world `position` and returns its id.
 fn add_local_avatar(world: &mut World, position: Vec3) -> ColliderId {
+    let shared = world.resource::<CrdtContexts>().shared();
+    add_avatar(
+        world,
+        shared,
+        SceneEntityId::PLAYER,
+        PLAYER | MAIN_PLAYER,
+        position,
+    )
+}
+
+/// Adds the avatar collider of player `entity` of crdt context `context` on `layers` at world
+/// `position` and returns its id.
+fn add_avatar(
+    world: &mut World,
+    context: Entity,
+    entity: SceneEntityId,
+    layers: u32,
+    position: Vec3,
+) -> ColliderId {
     let avatar = world
         .spawn(GlobalTransform::from_translation(position))
         .id();
-    let id = ColliderId::new(SceneEntityId::PLAYER, None, 0);
-    let mut avatar_colliders = world.resource_mut::<AvatarColliders>();
-    avatar_colliders.collider_data.set_collider(
+    let id = ColliderId::new(entity, None, 0);
+    let mut avatars = world.get_mut::<AvatarColliderSet>(context).unwrap();
+    avatars.collider_data.set_collider(
         &id,
         ColliderBuilder::capsule_y(0.5, 0.25)
-            .collision_groups(groups(PLAYER | MAIN_PLAYER))
+            .collision_groups(groups(layers))
             .build(),
         Some(avatar),
     );
-    avatar_colliders
+    avatars
         .collider_data
         .update_collider_transform(&id, &GlobalTransform::from_translation(position));
     id
@@ -316,8 +351,10 @@ fn an_avatar_whose_collider_is_gone_exits_with_no_layers_and_no_transform() {
     let (mut world, scene) = world_with_trigger_area(PLAYER, (0, 0));
     let avatar = add_local_avatar(&mut world, AREA_CENTRE);
     results(&mut world, scene);
+    let shared = world.resource::<CrdtContexts>().shared();
     world
-        .resource_mut::<AvatarColliders>()
+        .get_mut::<AvatarColliderSet>(shared)
+        .unwrap()
         .collider_data
         .remove_collider(&avatar);
 
@@ -377,5 +414,60 @@ fn a_trigger_area_in_a_scene_off_the_origin_reports_positions_relative_to_the_sc
     assert_eq!(
         results[0].trigger.as_ref().unwrap().position,
         Some(Vector3::world_vec_from_vec3(&(AREA_CENTRE + Vec3::X)))
+    );
+}
+
+#[test]
+fn a_trigger_area_sees_only_the_players_of_its_scenes_crdt_context() {
+    // two scene rooms of one server, each allocating its first player the same id
+    let (mut world, scene_a) = world_with_trigger_area(PLAYER, (0, 0));
+    let scene_b = add_scene_with_trigger_area(&mut world, "scene-b", PLAYER, (1, 0));
+    let room_a = world.spawn(AvatarColliderSet::default()).id();
+    let room_b = world.spawn(AvatarColliderSet::default()).id();
+    let mut contexts = world.resource_mut::<CrdtContexts>();
+    contexts.0.insert("scene".to_owned(), room_a);
+    contexts.0.insert("scene-b".to_owned(), room_b);
+    let first = SceneEntityId {
+        id: 32,
+        generation: 0,
+    };
+    let area_a = parcel_origin((0, 0)) + AREA_CENTRE;
+    let area_b = parcel_origin((1, 0)) + AREA_CENTRE;
+    add_avatar(&mut world, room_b, first, PLAYER, area_a);
+    add_avatar(&mut world, room_a, first, PLAYER, area_b);
+
+    assert!(results(&mut world, scene_a).is_empty());
+    assert!(results(&mut world, scene_b).is_empty());
+
+    let own = SceneEntityId {
+        id: 33,
+        generation: 0,
+    };
+    add_avatar(&mut world, room_a, own, PLAYER, area_a);
+    let results = results(&mut world, scene_a);
+    assert_eq!(
+        event_types(&results),
+        [TriggerAreaEventType::TaetEnter as i32]
+    );
+    assert_eq!(
+        results[0].trigger.as_ref().unwrap().entity,
+        own.as_proto_u32().unwrap()
+    );
+}
+
+#[test]
+fn a_trigger_area_whose_context_has_no_player_set_still_sees_scene_colliders() {
+    let physics = ColliderLayer::ClPhysics as u32;
+    let (mut world, scene) = world_with_trigger_area(physics | PLAYER, (0, 0));
+    let unrouted = world.spawn_empty().id();
+    world
+        .resource_mut::<CrdtContexts>()
+        .0
+        .insert("scene".to_owned(), unrouted);
+    add_scene_collider(&mut world, scene, 513, physics, AREA_CENTRE);
+
+    assert_eq!(
+        event_types(&results(&mut world, scene)),
+        [TriggerAreaEventType::TaetEnter as i32]
     );
 }

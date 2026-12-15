@@ -17,6 +17,8 @@ pub mod runtime;
 pub struct Reader {
     transfer: Mutex<Replica>,
     visible: RwLock<Arc<Snapshot>>,
+    /// Fed from the same updates by the one subscription below.
+    population: Arc<crate::population::View>,
 }
 #[derive(Default)]
 struct Replica {
@@ -71,6 +73,18 @@ impl Replica {
     }
 }
 impl Reader {
+    /// The population view this reader feeds: the one view a `serve` holds.
+    pub fn population(&self) -> Arc<crate::population::View> {
+        self.population.clone()
+    }
+    /// A reader that feeds `population`, a view built for the node's Genesis realm name.
+    #[cfg(test)]
+    pub(crate) fn with_population(population: Arc<crate::population::View>) -> Self {
+        Self {
+            population,
+            ..Self::default()
+        }
+    }
     /// Subscribe on serve's existing bus. The caller retains the guard for the reader lifetime.
     pub fn subscribe(self: &Arc<Self>, bus: &dyn NatsBus) -> NatsSubscription {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -87,6 +101,7 @@ impl Reader {
                         .lock()
                         .assembler
                         .expire(std::time::Instant::now());
+                    reader.population.publish_metrics();
                 }
             });
         }
@@ -94,76 +109,98 @@ impl Reader {
         bus.subscribe(
             SNAPSHOTS_SUBJECT,
             None,
-            Arc::new(move |_, bytes| {
-                let mut replica = reader.transfer.lock();
-                let Some((producer, update)) = replica
-                    .assembler
-                    .receive_update(bytes, std::time::Instant::now())
-                else {
+            Arc::new(move |_, bytes| reader.receive(bytes, std::time::Instant::now())),
+        )
+    }
+    /// Applies one frame received at `now`, which stamps the population view's receipt time as
+    /// well as feeding the assembler. `subscribe` is the only production caller.
+    pub(crate) fn receive(&self, bytes: &[u8], now: std::time::Instant) {
+        let reader = self;
+        let mut replica = reader.transfer.lock();
+        let Some((producer, update)) = replica.assembler.receive_update(bytes, now) else {
+            return;
+        };
+        let revision = update.revision();
+        match update {
+            Update::Snapshot { state, .. } => {
+                if replica.producer == Some(producer) && revision < replica.revision {
                     return;
-                };
-                let revision = update.revision();
-                match update {
-                    Update::Snapshot { state, .. } => {
-                        if replica.producer == Some(producer) && revision < replica.revision {
-                            return;
-                        }
-                        replica.index_peers(&state);
-                        replica.index_members(&state);
-                        *reader.visible.write() = Arc::new(state);
-                        replica.producer = Some(producer);
-                        replica.revision = revision;
-                        replica.gap = false;
+                }
+                replica.index_peers(&state);
+                replica.index_members(&state);
+                reader.population.replace(&state, now);
+                *reader.visible.write() = Arc::new(state);
+                replica.producer = Some(producer);
+                replica.revision = revision;
+                replica.gap = false;
+            }
+            Update::Change { change, .. } => {
+                if replica.producer != Some(producer) || revision <= replica.revision {
+                    return;
+                }
+                if replica.gap || replica.revision.checked_add(1) != Some(revision) {
+                    if !replica.gap {
+                        reader.population.open_gap();
                     }
-                    Update::Change { change, .. } => {
-                        if replica.producer != Some(producer) || revision <= replica.revision {
-                            return;
+                    replica.gap = true;
+                    return;
+                }
+                // The view is updated before taking the lock that `snapshot()` callers wait
+                // on, so its index copy and swap never run under it (they do run under `transfer`, about once a second).
+                match &change {
+                    Change::Members {
+                        taken_at_ms,
+                        upserts,
+                        removes,
+                    } => reader
+                        .population
+                        .apply_members(*taken_at_ms, upserts, removes, now),
+                    Change::Peer(_)
+                    | Change::Remove(_)
+                    | Change::Islands(_)
+                    | Change::Discovery(_) => reader.population.touch(now),
+                }
+                let mut visible = reader.visible.write();
+                let state = Arc::make_mut(&mut visible);
+                match change {
+                    Change::Peer(peer) => {
+                        if let Some(&index) = replica.peer_indexes.get(&peer.address) {
+                            state.peers[index] = peer;
+                        } else {
+                            replica
+                                .peer_indexes
+                                .insert(peer.address.clone(), state.peers.len());
+                            state.peers.push(peer);
                         }
-                        if replica.gap || replica.revision.checked_add(1) != Some(revision) {
-                            replica.gap = true;
-                            return;
-                        }
-                        let mut visible = reader.visible.write();
-                        let state = Arc::make_mut(&mut visible);
-                        match change {
-                            Change::Peer(peer) => {
-                                if let Some(&index) = replica.peer_indexes.get(&peer.address) {
-                                    state.peers[index] = peer;
-                                } else {
-                                    replica
-                                        .peer_indexes
-                                        .insert(peer.address.clone(), state.peers.len());
-                                    state.peers.push(peer);
-                                }
-                            }
-                            Change::Remove(address) => {
-                                state.peers.retain(|p| p.address != address);
-                                replica.peer_indexes.remove(&address);
-                                for (index, peer) in state.peers.iter().enumerate() {
-                                    if let Some(previous) =
-                                        replica.peer_indexes.get_mut(&peer.address)
-                                    {
-                                        // Shift left without replacing keys; duplicates keep their first match.
-                                        *previous = (*previous).min(index);
-                                    }
-                                }
-                            }
-                            Change::Islands(bytes) => state.islands = bytes,
-                            Change::Discovery(bytes) => state.discovery = bytes,
-                            Change::Members {
-                                taken_at_ms,
-                                upserts,
-                                removes,
-                            } => {
-                                replica.apply_members(state, upserts, &removes);
-                                state.taken_at_ms = taken_at_ms;
+                    }
+                    Change::Remove(address) => {
+                        state.peers.retain(|p| p.address != address);
+                        replica.peer_indexes.remove(&address);
+                        for (index, peer) in state.peers.iter().enumerate() {
+                            if let Some(previous) = replica.peer_indexes.get_mut(&peer.address) {
+                                // Shift left without replacing keys; duplicates keep their first match.
+                                *previous = (*previous).min(index);
                             }
                         }
-                        replica.revision = revision;
+                    }
+                    Change::Islands(bytes) => {
+                        state.islands = bytes;
+                    }
+                    Change::Discovery(bytes) => {
+                        state.discovery = bytes;
+                    }
+                    Change::Members {
+                        taken_at_ms,
+                        upserts,
+                        removes,
+                    } => {
+                        replica.apply_members(state, upserts, &removes);
+                        state.taken_at_ms = taken_at_ms;
                     }
                 }
-            }),
-        )
+                replica.revision = revision;
+            }
+        }
     }
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.visible.read().clone()

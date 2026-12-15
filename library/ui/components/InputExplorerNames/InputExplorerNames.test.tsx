@@ -191,6 +191,13 @@ describe('when the hud InputExplorerNames is multiline', () => {
     expect(screen.getByRole('textbox', { name: 'About me' }).className).toMatch(/hudAreaControl/)
   })
 
+  it('should draw no box of its own when bare', () => {
+    render(<InputExplorerNames appearance="hud" multiline label="New announcement" variant="bare" resize="none" />)
+    const area = screen.getByRole('textbox', { name: 'New announcement' })
+    expect(area.className).toMatch(/hudAreaBare/)
+    expect(area.className).not.toMatch(/hudDark|hudLight/)
+  })
+
   it('should render a textarea alone, four rows tall by default, with its variant and class', () => {
     const { container } = render(
       <InputExplorerNames appearance="hud" multiline label="About me" variant="light" className="mine" />

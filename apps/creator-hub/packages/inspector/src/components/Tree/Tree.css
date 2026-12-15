@@ -40,7 +40,10 @@
   background-color: var(--hover-row);
 }
 
-.Tree .selected:not(:has(input)) {
+/* A selected row keeps its fill under the pointer: the hover fill above must not
+   cover it. */
+.Tree .item.selected:not(:has(input)),
+.Tree .item.selected:hover:not(:has(input)) {
   background-color: var(--selected-row);
 }
 
@@ -95,6 +98,11 @@
   text-overflow: ellipsis;
 }
 
+.Tree .Tree-disclosure-spacer {
+  flex: 0 0 auto;
+  margin-left: 12px;
+}
+
 .Tree .contexify svg {
   color: var(--contexify-item-color);
   margin-right: 4px;
@@ -106,4 +114,49 @@
 
 .Tree .WarningIcon {
   color: var(--warning-main);
+}
+
+/* Entity rows of the 3D Hierarchy and the UI Designer's node tree: 30px rows
+   with 8px side padding and gaps, a 16px chevron and type icon, and the name in
+   body/xs Gray. Hover lights the row with White 5, selection holds System Blue
+   Dark 3 (hover keeps it). Hover is instant. */
+:is(.Hierarchy, .ui-designer-nodetree) .Tree {
+  color: var(--palette-neutral-gray4);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Rows sit flush, so a nested tree draws no border of its own; the drop line
+   under an open parent is an inset shadow instead. The row's own 2px drop
+   borders stay, inside its 30px. */
+:is(.Hierarchy, .ui-designer-nodetree) .Tree.Tree {
+  border-width: 0;
+}
+
+:is(.Hierarchy, .ui-designer-nodetree) .Tree.is-parent.inside {
+  box-shadow: inset 0 -2px 0 var(--border-focused);
+}
+
+:is(.Hierarchy, .ui-designer-nodetree) .Tree .item-area {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 0 8px;
+  gap: 8px;
+}
+
+:is(.Hierarchy, .ui-designer-nodetree) .Tree .selectable-area {
+  align-self: stretch;
+  gap: 8px;
+}
+
+:is(.Hierarchy, .ui-designer-nodetree) .Tree .Tree-disclosure {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  color: var(--palette-neutral-gray3);
+}
+
+:is(.Hierarchy, .ui-designer-nodetree) .Tree .Tree-disclosure-spacer {
+  width: 16px;
+  margin-left: 0;
 }

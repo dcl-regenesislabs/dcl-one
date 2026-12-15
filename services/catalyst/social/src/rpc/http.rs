@@ -226,6 +226,7 @@ pub fn router(state: Shared) -> Router {
             "/v1/users/{address}/friendship-status",
             get(get_friendship_status),
         )
+        .route("/v1/users/{address}/friend-count", get(get_friend_count))
         .route("/v2/friendship-requests", get(get_friendship_requests))
         .route("/v1/friendship-requests", post(create_friendship_request))
         .route(
@@ -760,6 +761,22 @@ async fn get_friendship_status(
         .await
         .map_err(failed)?;
     data(StatusCode::OK, json!({ "status": status as i32 }))
+}
+
+/// How many friends `address` has, for any signed-in player: the total that player's own
+/// `/v2/friends` reports. A local route with no upstream counterpart, so it is absent from
+/// [`SOURCE_HTTP_ROUTES`]; it tells the number and never who the friends are.
+async fn get_friend_count(
+    AxumState(state): AxumState<Shared>,
+    headers: HeaderMap,
+    original: OriginalUri,
+    Path(address): Path<String>,
+) -> Answer {
+    let local = format!("/v1/users/{address}/friend-count");
+    signer(&state, &headers, &original, "get", local).await?;
+    let other = path_address(&address)?;
+    let total = state.ctx.db().count_friends(&other).await.map_err(failed)?;
+    data(StatusCode::OK, json!({ "total": total }))
 }
 
 async fn get_friendship_requests(
@@ -1594,5 +1611,7 @@ mod tests {
         ] {
             assert!(doc["paths"][path][method].is_object(), "{method} {path}");
         }
+        // The local route beside them.
+        assert!(doc["paths"]["/v1/users/{address}/friend-count"]["get"].is_object());
     }
 }

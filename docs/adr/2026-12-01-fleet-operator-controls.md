@@ -75,6 +75,26 @@ a full configured expiry plus cleanup interval as a conservative estimate. The
 read requires the existing transaction and installs local SQL timeouts, so a
 blocked diagnostic query cannot hold the upload session through its release.
 
+## Note: place rebuild requests (pending decision)
+
+This note records what the code does now; it does not change the decision
+above. The owner has not yet decided whether place rebuild requests follow it.
+The place catalogue rebuild requests (`POST /admin/api/places/rebuild` and
+`POST /admin/api/places/rebuild-world`, described in
+[places](../../services/catalyst/docs/places.md#rebuilding-on-demand)) keep a
+requested and a completed generation like snapshot rebuilds, and the jobs API
+and page show them as `placeRebuildIntent`. They depart from the decision in
+two ways:
+
+- They are gated by the operator data-write switch (`OPS_WRITES_ENABLED`): with
+  writes off both answer 503 `writes-disabled`, while sync and snapshot
+  controls are exempt from that switch.
+- When no process holds the `places-derive` lease and the answering process
+  does not run that job, both answer 503 `place-derive-not-running` and
+  nothing is persisted or audited. The decision instead has any replica
+  persist intent, including one without a local worker, and keeps a
+  generation with no ready worker visibly pending.
+
 ## Consequences
 
 The changes use existing PostgreSQL pools, workers and leases. There is no new

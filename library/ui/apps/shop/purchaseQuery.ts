@@ -42,7 +42,7 @@ import { followedByHud } from './scenePurchase'
 import { readBalance, readManaBalance } from './balance'
 import { inWorldCart } from './cartStore'
 import type { CheckoutSnapshot, ReconcileEdit, ReconcileStart } from '@shop/cart/inWorld'
-import type { PressedWith } from './ui/pressedWith'
+import type { PressedWith } from '@dcl/one-ui'
 
 /** Keep terminal evidence if an older status snapshot arrives after an event. */
 export class ObservedNamePurchases {

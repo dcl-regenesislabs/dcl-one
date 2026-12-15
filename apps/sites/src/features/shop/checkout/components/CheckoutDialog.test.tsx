@@ -1,95 +1,116 @@
 // @vitest-environment jsdom
 import "../../test-setup";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ManaWei } from "@shop/model/money";
-import { DialogAsset, DialogHead, DialogShell, useDialog, type DialogBalance } from "./CheckoutDialog";
+import { DialogAsset, DialogBalanceLine, DialogShell, useLeaveHold, type DialogBalance } from "./CheckoutDialog";
 
-/** A purchase dialog with one action, which a screen can disable (the network switch while the wallet asks) or remove. */
-function Purchase({ action }: { action: "enabled" | "disabled" | "gone" }) {
-  const dialog = useDialog(false, () => {});
+// The shell's focus, Tab, Escape and backdrop in a real browser's top layer are CheckoutDialog.browser.test.ts's; jsdom
+// has neither. These cover what jsdom can tell: the name, the close button, the status region and the repair of a focus
+// a screen loses.
+
+/** A pack whose own press disables it: a state only the pack's component holds, as NoFundsBody's ordering. */
+function Pack() {
+  const [ordering, setOrdering] = useState(false);
   return (
-    <DialogShell dialog={dialog} label="Buy Item" testId="purchase" busy={false} onClose={() => {}}>
-      <button type="button">Cancel</button>
-      {action === "gone" ? null : (
-        <button type="button" disabled={action === "disabled"}>
-          Switch network
-        </button>
-      )}
+    <button type="button" disabled={ordering} onClick={() => setOrdering(true)}>
+      Buy pack
+    </button>
+  );
+}
+
+function Shell({ busy = false, onClose = () => {}, status, children }: { busy?: boolean; onClose?: () => void; status?: string; children?: ReactNode }) {
+  return (
+    <DialogShell title="Buy Item" subject="Nacho Hat" balance={{ credits: 1250 }} testId="purchase" busy={busy} onClose={onClose} status={status}>
+      {children}
     </DialogShell>
   );
 }
 
-/** The dialog over a page that has a control of its own, which Tab must never reach while the dialog is open. */
-function Page({ action }: { action: "enabled" | "disabled" | "gone" }) {
-  return (
-    <>
-      <button type="button">Page action</button>
-      <Purchase action={action} />
-    </>
-  );
-}
+describe("the checkout dialog's shell", () => {
+  it("is named by its title and what is bought, and draws the title and the balance in its header", () => {
+    render(<Shell />);
+    const dialog = screen.getByRole("dialog", { name: "Buy Item — Nacho Hat" });
+    expect(within(dialog).getByRole("heading", { level: 2 })).toHaveTextContent(/^Buy Item — Nacho Hat$/);
+    expect(within(dialog).getByTestId("purchase-balance")).toHaveTextContent(/^My Credits Balance:1,250/);
+    expect(document.activeElement).toBe(dialog);
+  });
 
-describe("the checkout dialog's focus", () => {
-  it("a focused control a screen disables hands the focus to the dialog, and Tab goes on to the dialog's own controls", async () => {
+  it("closes from its close button and on Escape, and does neither while a purchase runs, with no close button then", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<Page action="enabled" />);
-    const dialog = screen.getByRole("dialog", { name: "Buy Item" });
-    act(() => screen.getByRole("button", { name: "Switch network" }).focus());
-    // Disabled while the wallet asks: no key reaches it, and nothing says the focus is stuck there.
-    rerender(<Page action="disabled" />);
-    expect(document.activeElement).toBe(dialog);
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    const onClose = vi.fn();
+    const { rerender } = render(<Shell onClose={onClose} />);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    rerender(<Shell busy onClose={onClose} />);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("Tab and Shift+Tab from the dialog itself go to its first and last controls, never the page's", async () => {
+  it("keeps its status region, the same node, across the screens it announces", () => {
+    const { rerender } = render(<Shell status="" />);
+    const status = screen.getByTestId("purchase-status");
+    expect(status).toHaveAttribute("role", "status");
+    rerender(<Shell status="Approve MANA in your wallet." />);
+    rerender(<Shell status="Purchase complete." />);
+    expect(screen.getByTestId("purchase-status")).toBe(status);
+    expect(status).toHaveTextContent("Purchase complete.");
+  });
+
+  it("hands back to the dialog the focus of a control a screen of its own disables, with no render of the shell", async () => {
     const user = userEvent.setup();
-    render(<Page action="enabled" />);
-    const dialog = screen.getByRole("dialog", { name: "Buy Item" });
-    expect(document.activeElement).toBe(dialog);
-    await user.tab({ shift: true });
-    expect(screen.getByRole("button", { name: "Switch network" })).toHaveFocus();
-    act(() => dialog.focus());
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Page action" })).not.toHaveFocus();
-  });
-
-  it("a focused control that a screen removes leaves the focus on the dialog", () => {
-    const { rerender } = render(<Page action="enabled" />);
-    const dialog = screen.getByRole("dialog", { name: "Buy Item" });
-    act(() => screen.getByRole("button", { name: "Switch network" }).focus());
-    rerender(<Page action="gone" />);
-    expect(document.activeElement).toBe(dialog);
-  });
-
-  it("leaves a focus lost in a dialog opened over it to that dialog", () => {
-    /** A wallet's dialog over the purchase, whose own control a screen of its own removes. */
-    const Above = ({ approve }: { approve: boolean }) => (
-      <div role="dialog" aria-modal="true" aria-label="Wallet">
-        {approve ? <button type="button">Approve</button> : <p>Approved</p>}
-      </div>
+    render(
+      <Shell>
+        <Pack />
+      </Shell>,
     );
+    await user.click(screen.getByRole("button", { name: "Buy pack" }));
+    expect(screen.getByRole("button", { name: "Buy pack" })).toBeDisabled();
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+
+  it("hands back to the dialog the focus of a control a screen removes", () => {
     const { rerender } = render(
-      <>
-        <Page action="enabled" />
-        <Above approve />
-      </>,
+      <Shell>
+        <button type="button">Switch network</button>
+      </Shell>,
     );
-    act(() => screen.getByRole("button", { name: "Approve" }).focus());
-    // The purchase's screen changes in the same render: the focus the wallet's dialog lost is not the purchase's to take.
-    rerender(
-      <>
-        <Page action="gone" />
-        <Above approve={false} />
-      </>,
-    );
-    expect(document.activeElement).not.toBe(screen.getByRole("dialog", { name: "Buy Item" }));
+    act(() => screen.getByRole("button", { name: "Switch network" }).focus());
+    rerender(<Shell>{null}</Shell>);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+});
+
+/** A dialog's leave hold. */
+function Hold({ busy }: { busy: boolean }) {
+  useLeaveHold(busy);
+  return null;
+}
+/** Whether leaving the page now would make the browser ask first. */
+const leaving = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+describe("the checkout dialog's leave hold", () => {
+  it("makes the browser ask before the page is left only while a purchase runs, and lets go once it ends or the dialog goes", () => {
+    const { rerender, unmount } = render(<Hold busy={false} />);
+    // Not running: a pack checkout leaves for Stripe without a question.
+    expect(leaving()).toBe(false);
+    rerender(<Hold busy />);
+    expect(leaving()).toBe(true);
+    rerender(<Hold busy={false} />);
+    expect(leaving()).toBe(false);
+    rerender(<Hold busy />);
+    unmount();
+    expect(leaving()).toBe(false);
   });
 });
 
@@ -101,18 +122,14 @@ function Opener() {
       <button type="button" onClick={() => setOpen(true)}>
         Buy
       </button>
-      {open ? <Closing onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <Shell onClose={() => setOpen(false)}>
+          <button type="button" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+        </Shell>
+      ) : null}
     </>
-  );
-}
-function Closing({ onClose }: { onClose(): void }) {
-  const dialog = useDialog(false, onClose);
-  return (
-    <DialogShell dialog={dialog} label="Buy Item" testId="purchase" busy={false} onClose={onClose}>
-      <button type="button" onClick={onClose}>
-        Cancel
-      </button>
-    </DialogShell>
   );
 }
 
@@ -126,45 +143,14 @@ describe("the checkout dialog's opener", () => {
     );
     const buy = screen.getByRole("button", { name: "Buy" });
     await user.click(buy);
-    expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Buy Item" }));
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(buy).toHaveFocus();
   });
-
-  it("opened with the page focused (a click that focuses no button, as in Safari), never focuses itself as it goes", () => {
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
-    expect(document.activeElement).toBe(document.body);
-    const { unmount } = render(<Closing onClose={() => {}} />);
-    const dialog = screen.getByRole("dialog", { name: "Buy Item" });
-    expect(document.activeElement).toBe(dialog);
-    // What the dialog hands the focus back to as it goes: read before its own focus could make it the dialog.
-    const focused: Element[] = [];
-    const focus = HTMLElement.prototype.focus;
-    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
-      focused.push(this);
-      focus.call(this, options);
-    });
-    try {
-      unmount();
-    } finally {
-      spy.mockRestore();
-    }
-    expect(focused).not.toContain(dialog);
-    expect(document.activeElement).toBe(document.body);
-  });
 });
 
-/** The kit's head and item, over the page's queries (the item reads its creator's name). */
-function Kit({ children }: { children: ReactNode }) {
-  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
-}
-const head = (balance: DialogBalance) =>
-  render(
-    <Kit>
-      <DialogHead title="Buy Item" balance={balance} busy={false} onClose={() => {}} testId="kit" />
-    </Kit>,
-  ).getByTestId("kit-balance");
+const head = (balance: DialogBalance) => render(<DialogBalanceLine balance={balance} testId="kit" />).getByTestId("kit-balance");
 const COIN = /credits-coin/;
 const MANA = 10n ** 18n;
 const display = { name: "Genesis Boots", category: "wearable", rarity: "epic" };
@@ -194,21 +180,13 @@ describe("the checkout dialog's amounts", () => {
     const read = head({ mana: (1234n * MANA) as ManaWei, network: "ethereum" });
     expect(read).toHaveTextContent(/^My MANA Balance:1,234$/);
     expect(read.querySelector('[data-network="ethereum"]')).toBeTruthy();
-    const unread = render(
-      <Kit>
-        <DialogHead title="Buy Item" balance={{ mana: null, network: "polygon" }} busy={false} onClose={() => {}} testId="unread" />
-      </Kit>,
-    ).getByTestId("unread-balance");
+    const unread = render(<DialogBalanceLine balance={{ mana: null, network: "polygon" }} testId="unread" />).getByTestId("unread-balance");
     expect(unread).toHaveTextContent(/^My MANA Balance:—$/);
     expect(unread.querySelector('[data-network="polygon"]')).toBeTruthy();
   });
 
   it("an item's Credits price is the units' total, drawn as the orange coin and read once with its unit", () => {
-    const { container } = render(
-      <Kit>
-        <DialogAsset display={display} priceCredits={250} quantity={3} />
-      </Kit>,
-    );
+    const { container } = render(<DialogAsset display={display} priceCredits={250} quantity={3} />);
     expect(screen.getByText("× 3")).toBeTruthy();
     expect(within(container).getByText("750", { selector: "[aria-hidden]" })).toBeTruthy();
     const unit = container.querySelectorAll(".shop-sr");
@@ -218,11 +196,7 @@ describe("the checkout dialog's amounts", () => {
   });
 
   it.each(["ethereum", "polygon"] as const)("an item's MANA price on %s carries that network's mark, the exact figure and its unit", (network) => {
-    render(
-      <Kit>
-        <DialogAsset display={display} priceCredits={0} priceMana={{ network, wei: ((1234n * MANA) / 100n) as ManaWei }} priceTestId="kit-price" />
-      </Kit>,
-    );
+    render(<DialogAsset display={display} priceCredits={0} priceMana={{ network, wei: ((1234n * MANA) / 100n) as ManaWei }} priceTestId="kit-price" />);
     const price = screen.getByTestId("kit-price");
     expect(price).toHaveTextContent(/^12\.34 MANA$/);
     expect(price.querySelectorAll(".shop-sr")).toHaveLength(1);

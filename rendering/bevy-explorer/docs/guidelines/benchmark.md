@@ -343,9 +343,10 @@ and `AutopilotPhase`.
 - No lobby, destination picker, welcome page or sign-in screen. Scene permission prompts are
   answered without UI by a fixed table (`common::autopilot::permission`): Fetch and Websocket
   allowed, since scenes need them for their workload; Teleport, ChangeRealm, portables, Web3,
-  clipboard and OpenUrl denied, so the player stays at spawn. What the normal rules would ask a
-  person for a scene the player is not in is denied; Fetch, Websocket and HideAvatarsNametags,
-  which any scene may use, follow the table. Stored rules are ignored, so every machine runs the
+  clipboard and OpenUrl denied, so the player stays at spawn; SendLocalFilePaths denied, so no
+  local portable's file path reaches other players. What the normal rules would ask a person for a scene the
+  player is not in is denied; Fetch, Websocket and HideAvatarsNametags, which any scene may use,
+  follow the table. Stored rules are ignored, so every machine runs the
   same policy.
 - On web, when the engine ends its own run (`AppExit`), it tells the page (`__engineExit`, with or
   without a stream), and the crash watchdog and the bridge-readiness banner stand down

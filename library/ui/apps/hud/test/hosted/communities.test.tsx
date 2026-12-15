@@ -50,7 +50,6 @@ describe('communities domain', () => {
       kind: 'communityDetail',
       id: 'c1',
       places: [],
-      events: [],
     })
     expect(h.session().communities.detail?.id).toBe('c1')
   })
@@ -185,7 +184,7 @@ describe('communities domain', () => {
   it('keeps only the detail of the card asked for last', async () => {
     const h = renderSession()
     await enterAsGuest(h)
-    const detail = (id: string) => ({ kind: 'communityDetail' as const, id, members: [], places: [], events: [] })
+    const detail = (id: string) => ({ kind: 'communityDetail' as const, id, members: [], places: [] })
     act(() => h.session().communities.loadDetail('cB'))
     act(() => h.driver.emit(detail('cA')))
     expect(h.session().communities.detail).toBeNull()
@@ -420,8 +419,10 @@ describe('communities domain', () => {
       await enterAsGuest(h)
       act(() => h.session().communities.loadBrowse('b'))
       act(() => h.driver.emit({ kind: 'communityBrowse', search: 'b', page: 1, communities: page(2), total: 2 }))
+      act(() => h.driver.emit({ kind: 'communities', communities: page(2) }))
       act(() => h.driver.emit({ kind: 'communityDeleted', id: 'b0' }))
       expect(h.session().communities.browse).toMatchObject({ total: 1, items: [{ id: 'b1' }] })
+      expect(h.session().communities.list.map((c) => c.id)).toEqual(['b1'])
       act(() => h.session().communities.update({ id: 'b1', name: 'New' }))
       act(() => h.driver.emit({ kind: 'communitySaveResult', mode: 'update', id: 'b1' }))
       expect(h.driver.last('browseCommunities')).toEqual({ kind: 'browseCommunities', search: 'b', page: 1 })

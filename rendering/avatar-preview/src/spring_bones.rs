@@ -1,7 +1,8 @@
 //! Spring bones in the preview. The Explorer's simulation (`avatar::spring_bones`) swings the
-//! extra bones of the subjects' wearables (hair, tails, capes); the preview turns it on, ranks the
-//! subjects from its own camera, and lets the host set an item's parameters
-//! (`physics.setSpringBonesParams`) in place of those the item declares in its metadata.
+//! extra bones of the avatar's wearables (hair, tails, capes); the preview turns it on, ranks the
+//! avatar from its own camera, and lets the host set an item's parameters
+//! (`physics.setSpringBonesParams`) in place of those the item declares in its metadata. The item
+//! on its own keeps its bones still, as the Unity renderer shows it.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -49,6 +50,25 @@ fn param_key(urn: &str) -> String {
     CollectibleUrn::<Wearable>::new_quiet(urn)
         .map(|urn| urn.as_str().to_lowercase())
         .unwrap_or_else(|_| urn.to_lowercase())
+}
+
+/// The item view's subject holds its bones where the model has them: the Unity renderer simulates
+/// spring bones on the avatar only, and shows the item on its own as it was modelled. Its chains
+/// are taken out as soon as a build adds them, before the simulation (a later schedule) sees them.
+pub fn keep_item_bones_still(
+    items: Query<&Children, With<PreviewItem>>,
+    mut builds: Query<&mut SpringChains>,
+) {
+    for children in items.iter() {
+        for child in children.iter() {
+            if let Ok(mut chains) = builds.get_mut(child) {
+                // only a build with chains is touched: an empty one is left as it is, unchanged
+                if !chains.0.is_empty() {
+                    chains.0.clear();
+                }
+            }
+        }
+    }
 }
 
 /// Puts the host's parameters on the bones of each item they were set for, in every subject that
@@ -342,6 +362,21 @@ mod tests {
         );
         world.run_system_once(apply_spring_bone_params).unwrap();
         assert_eq!(stiffness(&world, build), [vec![4.0, 3.0], vec![2.0, 2.0]]);
+    }
+
+    #[test]
+    fn the_item_on_its_own_keeps_its_bones_still_and_the_avatar_wearing_it_swings_them() {
+        let mut world = World::new();
+        let on_avatar = build_wearing(&mut world, &[HAIR]);
+        let alone = build_wearing(&mut world, &[HAIR]);
+        let subject = world.get::<ChildOf>(alone).unwrap().parent();
+        world
+            .entity_mut(subject)
+            .remove::<PreviewAvatar>()
+            .insert(PreviewItem { keep_head: false });
+        world.run_system_once(keep_item_bones_still).unwrap();
+        assert!(world.get::<SpringChains>(alone).unwrap().0.is_empty());
+        assert_eq!(world.get::<SpringChains>(on_avatar).unwrap().0.len(), 1);
     }
 
     #[test]

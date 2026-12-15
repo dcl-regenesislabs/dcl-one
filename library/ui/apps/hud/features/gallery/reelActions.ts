@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from 'react'
-import { showConfirm, showToast } from '../../design'
+import { showConfirm, showToast, topPopupOrder } from '../../design'
 import { DownloadedToast } from './DownloadedToast'
 import checkIcon from '../../assets/lobby/checkmark-icn-thin.png'
 import warningIcon from '../../assets/startup/warning.png'
@@ -40,8 +40,42 @@ export function reelToastIcon(tone: 'default' | 'error'): ReactNode {
   return tone === 'error' ? createElement(MaskIcon, { src: warningIcon, size: 24 }) : createElement(MaskIcon, { src: checkIcon, width: 24, height: 14 })
 }
 
+/** Where a notice's centre goes on the canvas: `y` from the screen's top edge, `dx` from its middle. */
+export type ReelToastPlace = { y: number; dx?: number }
+/** The Gallery page's notices sit on the middle of its header band. */
+export const GALLERY_TOAST_PLACE: ReelToastPlace = { y: 104 }
+/** The opened photo's notices sit 44px under the top of the photo, on the photo's middle. */
+export const viewerToastPlace = (infoPanelOpen: boolean): ReelToastPlace => ({ y: 44, dx: infoPanelOpen ? -INFO_PANEL_WIDTH / 2 : 0 })
+// The info panel's width: `.panel` in PhotoDetail.module.css.
+const INFO_PANEL_WIDTH = 480
+
+// The surfaces showing the camera reel, each with the popup it is (0 for a page under every popup). A notice goes
+// to the place of the one on top; when what is on top names none (a passport or a dialog over the Gallery or
+// over an opened photo, the lobby's Gallery) it joins the stack at the top of the screen.
+const places: { place: ReelToastPlace; popup: number }[] = []
+
+/**
+ * Shows the camera reel's notices at `place` until the returned function is called, while the surface is on top:
+ * `popup` is its place in the popup order (`topPopupOrder()` as it opened), 0 for a page.
+ */
+export function placeReelToasts(place: ReelToastPlace, popup = 0): () => void {
+  const entry = { place, popup }
+  places.push(entry)
+  return () => {
+    const i = places.indexOf(entry)
+    if (i >= 0) places.splice(i, 1)
+  }
+}
+
+/** Where a camera reel notice shown now goes; undefined for the stack at the top of the screen. */
+export function reelToastPlace(): ReelToastPlace | undefined {
+  const top = topPopupOrder()
+  for (let i = places.length - 1; i >= 0; i--) if (places[i].popup === top) return places[i].place
+  return undefined
+}
+
 export function reelToast(content: ReactNode, tone: 'default' | 'error' = 'default'): void {
-  showToast(content, { duration: TOAST_MS, tone, key: TOAST_KEY, icon: reelToastIcon(tone) })
+  showToast(content, { duration: TOAST_MS, tone, key: TOAST_KEY, icon: reelToastIcon(tone), at: reelToastPlace() })
 }
 
 /** A web page outside the HUD: the engine opens it on native, where the HUD has no tabs. */

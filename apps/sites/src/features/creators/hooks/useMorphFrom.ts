@@ -1,10 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useMobileDialogMotion } from '@dcl/one-ui'
 
 const OPEN_MS = 380
 const CLOSE_MS = 220
 const EASE_OUT = 'cubic-bezier(0.32, 0.72, 0, 1)'
 const EASE_IN = 'cubic-bezier(0.55, 0, 0.75, 0.2)'
 const NO_SHADOW = '0 0 0 0 rgba(0, 0, 0, 0)'
+
+function mobileDialog() {
+  return window.matchMedia?.('(max-width: 767px)').matches
+}
 
 function reducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -33,6 +38,7 @@ function expanded(panel: HTMLElement): Keyframe {
  * then runs its callback; that callback must unmount the panel, which stays folded and inert once it has left.
  */
 export function useMorphFrom(panel: RefObject<HTMLElement | null>, triggerSelector: string) {
+  const slide = useMobileDialogMotion(panel)
   const leaving = useRef(false)
   const opening = useRef<Animation[]>([])
   const closing = useRef<{ fold: Animation; timer: ReturnType<typeof setTimeout> } | null>(null)
@@ -40,7 +46,7 @@ export function useMorphFrom(panel: RefObject<HTMLElement | null>, triggerSelect
   useLayoutEffect(() => {
     const el = panel.current
     const trigger = document.querySelector<HTMLElement>(triggerSelector)
-    if (!el || !trigger || typeof el.animate !== 'function' || reducedMotion()) return
+    if (mobileDialog() || !el || !trigger || typeof el.animate !== 'function' || reducedMotion()) return
     const shadow = getComputedStyle(el).boxShadow
     const grow = el.animate([collapsed(el, trigger), expanded(el)], { duration: OPEN_MS, easing: EASE_OUT })
     // The clip hides the shadow while the panel grows; fading it in afterwards keeps it from snapping on.
@@ -87,6 +93,7 @@ export function useMorphFrom(panel: RefObject<HTMLElement | null>, triggerSelect
       const el = panel.current
       const trigger = document.querySelector<HTMLElement>(triggerSelector)
       if (leaving.current) return
+      if (mobileDialog()) return slide(then)
       if (!el || !trigger || typeof el.animate !== 'function' || reducedMotion()) return then()
       leaving.current = true
       // Swallowed rather than let through, so a second tap on the folding panel never reaches the page under it.
@@ -134,6 +141,6 @@ export function useMorphFrom(panel: RefObject<HTMLElement | null>, triggerSelect
       closing.current = { fold, timer }
       fold.onfinish = finish
     },
-    [panel, triggerSelector]
+    [panel, triggerSelector, slide]
   )
 }

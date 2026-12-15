@@ -54,7 +54,7 @@ pub(super) async fn ops_states(
             analytics,
         )));
     }
-    credits.spawn_jobs(jobs);
+    credits.spawn_jobs(jobs).await;
     shop::credits::goals::spawn_job(&credits, jobs);
 
     let rpc = ops::rpc::State::new(
@@ -567,6 +567,12 @@ pub(super) async fn comms_states(
         archipelago::build_state(archipelago_settings, gatekeeper.clone(), logins, jobs)
             .await
             .context("wiring archipelago")?;
+    // The one population view of this `serve` (`archipelago.statistics.population()`) classifies
+    // Pulse realms against this node's Genesis realm.
+    archipelago
+        .statistics
+        .population()
+        .set_genesis_realm(&worlds::node_realm_name(config));
     // Social reads the union of Pulse islands and World presence from events and recovery.
     gatekeeper
         .presence

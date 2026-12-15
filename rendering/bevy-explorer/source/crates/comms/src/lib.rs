@@ -73,7 +73,7 @@ use self::{
     global_crdt::GlobalCrdtPlugin,
     profile::UserProfilePlugin,
     pulse::{
-        from_movement,
+        input_state,
         transport::{FrameKind, PulseFrame, PulseReliability},
         LocalEmote, PulseCtx,
     },
@@ -319,14 +319,10 @@ impl Broadcast for rfc4::Movement {
     }
 
     fn to_pulse(&self, ctx: &mut PulseCtx) -> Option<PulseFrame> {
-        // Outside the grid the stale state is dropped too, so no emote or handshake carries it.
-        let Some(state) = from_movement(self, ctx.grid) else {
-            *ctx.last_state = None;
-            return None;
-        };
-        // Cache the full state so a following emote can attach it — the Pulse server rejects an
-        // `EmoteStart` with a null `player_state` — and the next handshake can carry it.
-        *ctx.last_state = Some(state.clone());
+        // The full state is cached in `last_state`, so a following emote can attach it — the Pulse
+        // server rejects an `EmoteStart` with a null `player_state` — and the next handshake can
+        // carry it.
+        let state = input_state(self, ctx.grid, ctx.scene_content, ctx.last_state, ctx.now)?;
         Some(PulseFrame {
             bytes: pulse_proto::ClientMessage {
                 message: Some(pulse_proto::client_message::Message::Input(
@@ -785,7 +781,7 @@ fn connect_scene_room(
         }
         return;
     }
-    let preview = ev.scene_id.starts_with("b64-");
+    let preview = common::structs::names_local_file_paths(&ev.scene_id);
     let world = (!common::structs::server_mode() && !preview)
         .then(|| ipfs::world_access::world_name(&current_realm.about_url))
         .flatten();

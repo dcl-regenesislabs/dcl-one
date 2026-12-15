@@ -383,7 +383,7 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
         onBlur={close}
         onKeyDown={keyDown}
       >
-        {variant === 'secondary' && (
+        {variant === 'secondary' && !labelHidden && (
           <span className={styles.prefix} aria-hidden="true">
             {label}
           </span>

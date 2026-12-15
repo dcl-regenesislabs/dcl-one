@@ -4,6 +4,8 @@ import { loadPlace } from "@/data/lib/catalyst/places/index.server";
 import { loadPlaceTravel } from "@/data/lib/catalyst/places/world-scenes";
 import { loader } from "./places_.$id";
 
+vi.mock("@/data/lib/catalyst/places/destinations", () => ({ fetchDestinations: async () => ({ data: [] }) }));
+vi.mock("@/data/lib/catalyst/places/live-players.server", () => ({ loadLivePlayers: async () => 0, isMobileRequest: () => false }));
 vi.mock("@/data/lib/catalyst/places/index.server", () => ({ loadPlace: vi.fn() }));
 vi.mock("@/data/lib/catalyst/places/world-scenes", async (original) => ({ ...await original<typeof import("@/data/lib/catalyst/places/world-scenes")>(), loadPlaceTravel: vi.fn() }));
 vi.mock("@/core/lib/telemetry/page-loader", () => ({

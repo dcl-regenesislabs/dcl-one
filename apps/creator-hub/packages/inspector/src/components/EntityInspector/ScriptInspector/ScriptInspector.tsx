@@ -1,8 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { HiOutlineRefresh as RefreshIcon } from 'react-icons/hi';
-import { VscFolderOpened as FileUploadIcon } from 'react-icons/vsc';
 import { MdOutlineDriveFileRenameOutline as EditIcon } from 'react-icons/md';
 import { VscTrash as RemoveIcon } from 'react-icons/vsc';
+import { GeneralLocalAssets as FileUploadIcon } from '@dcl/one-ui';
 import { VscCode as CodeIcon } from 'react-icons/vsc';
 
 import { getSceneClient } from '../../../lib/rpc/scene';
@@ -509,6 +509,7 @@ export default withSdk<Props>(({ sdk, entity: entityId, initialOpen = true }) =>
             <Container
               key={index}
               label={getScriptName(script.path)}
+              keepCase
               initialOpen
               border
               gap

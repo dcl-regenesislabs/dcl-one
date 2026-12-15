@@ -1,6 +1,7 @@
 mod control;
 pub(super) mod diagnostics;
 pub(crate) mod plugin;
+mod publisher;
 
 pub use plugin::ServerRoomTerminal;
 
@@ -11,11 +12,11 @@ use bevy::{
 };
 use common::debug_panic;
 #[cfg(not(target_arch = "wasm32"))]
-use livekit::{Room, RoomEvent, RoomResult};
+use livekit::{Room, RoomEvent};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 #[cfg(target_arch = "wasm32")]
-use crate::livekit::web::{Room, RoomEvent, RoomResult};
+use crate::livekit::web::{Room, RoomEvent};
 use crate::livekit::{
     participant::{HostingParticipants, LivekitParticipant, ParticipantDisconnected},
     LivekitTransport,
@@ -31,7 +32,7 @@ pub struct LivekitRoom {
     closed: bool,
     traffic: crate::traffic::PayloadTraffic,
     /// Keep pending publishes with the SDK connection whose payload they contribute to.
-    publishes: Vec<JoinHandle<RoomResult<usize>>>,
+    publisher: publisher::DataPublisher,
     _lifetime: RoomLifetime,
 }
 
@@ -70,7 +71,7 @@ impl LivekitRoom {
             room_event_receiver,
             closed: false,
             traffic: Default::default(),
-            publishes: Vec::new(),
+            publisher: Default::default(),
             _lifetime: lifetime,
         }
     }

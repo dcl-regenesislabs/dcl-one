@@ -58,22 +58,25 @@ Get-CimInstance Win32_Process |
   ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }
 ";
     let utf16: Vec<u8> = SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let mut command = Command::new(
-        std::path::Path::new(&root)
-            .join("System32")
-            .join("WindowsPowerShell")
-            .join("v1.0")
-            .join("powershell.exe"),
-    );
-    command.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        &base64::engine::general_purpose::STANDARD.encode(utf16),
-    ]);
+    let listing = || {
+        let mut command = Command::new(
+            std::path::Path::new(&root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe"),
+        );
+        command.args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded]);
+        command
+    };
 
-    Ok(capture(command)?
+    Ok(capture(listing())
+        .or_else(|first| {
+            crate::out::log(format!("{first}; listing them once more"));
+            capture(listing())
+        })?
         .lines()
         .filter_map(|line| {
             let (pid, command) = line.trim().split_once('|')?;

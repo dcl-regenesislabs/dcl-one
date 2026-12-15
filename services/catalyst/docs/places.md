@@ -16,6 +16,43 @@ The `creator_address` filter of `/api/places`, `/api/map/places` and `/api/desti
 
 `GET /api/places` also reads `only_served_creator`, a parameter of this node's own. As `true` beside `creator_address`, it narrows the filter to the column alone, so every row answered serves that wallet as its `creator_address`, and the page and `total` count nothing else; any other value, or the flag without `creator_address`, changes nothing. It reads `place_creator_idx` only. The tip screen in `apps/sites` (`fetchCreatorPlace`) asks with it, so a mirrored document's own creator never selects the place it shows. The flag does not tell a place a wallet deployed from one whose scene names that wallet: a deployer who names a wallet as creator makes their place a candidate for that wallet's tip screen, which shows a place only when exactly one is answered, so a second place naming the wallet leaves the screen without one. The screen applies the same comparison to the rows it receives, which covers a node that does not read the parameter.
 
+## Rebuilding on demand
+
+The `places-derive` job rebuilds every derived row on each full pass, every `PLACES_DERIVE_INTERVAL_SECS` (300 s by default), and rewrites the listing of a world this node publishes within about two seconds of a committed edit to that world. An operator who needs either sooner asks through the operator console (`/admin`): the routes below take the console session, need `OPS_WRITES_ENABLED` for the two requests, answer the console envelope `{ok, status, body}`, and record each request in the audit log under the signed-in wallet.
+
+| Route | What it does |
+| --- | --- |
+| `POST /admin/api/places/rebuild` | Asks for a full pass now, or once the gap below has passed, or after the job's own retry when its last pass failed: the same pass the interval runs, over the same scope, with the same prune. Answers `requestedGeneration`, `completedGeneration`, `pending`, `leaseHeld`. |
+| `GET /admin/api/places/rebuild` | Reads the request state: `requestedGeneration`, `completedGeneration`, `requestedAt`, `completedAt`, `pending`, `queuedWorlds`, the worlds whose listing still waits for its refresh, and `leaseHeld`. Open with writes off. |
+| `POST /admin/api/places/rebuild-world` | Body `{"world_name": "name.dcl.eth"}` with `Content-Type: application/json`. Queues that one world for the refresh a committed edit to it asks for. |
+
+`leaseHeld` says whether a process holds the `places-derive` lease at the moment of the read, from PostgreSQL's lock view: `true`, `false`, or `null` when the answering process takes no leases (`JOB_LEASES_ENABLED=false`) or the read failed. It is an observation, not a promise that the pass will run. The requested and completed generations also appear in `/admin/api/jobs` as `placeRebuildIntent`, and on the console's jobs page.
+
+Any process of the node accepts a request, unless no process runs the job (below); the one that holds the `places-derive` lease runs it, and looks for a request every two seconds. The answer to a request means it is recorded, not that the pass ran. The pass is complete when the status read shows `pending: false` and a `completedGeneration` at or past the `requestedGeneration` the request answered. Each request raises the generation by one, and a pass acknowledges the generation it read before it started, so:
+
+- a request made while a pass is running is not covered by that pass and gets the next one;
+- several requests waiting together are answered by one pass;
+- a requested pass starts no sooner than `PLACES_DERIVE_INTERVAL_SECS` or 60 s, whichever is shorter, after the previous full pass ended, whether that pass succeeded or not. A request made inside that gap waits for its end, so asking in a loop does not keep passes running back to back;
+- a failed pass leaves the request pending, and no request brings a pass forward after a failure. The job retries on its failure backoff, which starts at the interval and grows to an hour, and the retry answers every request waiting then, the ones made during the backoff included: asking again does not rerun a failing pass. The same holds after a pass that succeeded but could not record its acknowledgement: the requests wait for the next interval pass. Requests bring passes forward again, after the gap, once a pass succeeds and acknowledges. The wait is the leaseholder's own memory, so a process that takes the lease runs a pending request with its first pass.
+- the request row does not record a failure. While a request waits for one, the status read shows `pending: true`, and `/admin/api/jobs` shows the `places-derive` job's last error and, until the job reports other progress, the line `rebuild request N waits for the next scheduled pass after a failure`.
+- a world refresh that is due runs before the job looks for a request, so a batch of queued worlds is refreshed between two requested passes.
+- a pass whose points-of-interest sync fails still counts as complete: the catalogue was rebuilt, and the job reports the sync's error.
+
+Both requests are refused with 503 `place-derive-not-running`, and nothing is queued or audited, when no process holds the `places-derive` lease and the answering process does not run the job itself (it has `FLEET_JOBS_ENABLED` off): no process would answer the request. This happens during a deploy too, between the leaseholder stopping and the next process taking the lease, which a waiting process does within about one lease poll (`JOB_LEASE_POLL_MS`, 15 s by default): retry in a few seconds. A process that waits for the lease, or a lease that cannot be read, refuses nothing. A request still stays pending while the leaseholder runs an older version, or when the leaseholder stops before it ran the pass.
+
+A body the world route cannot read answers the envelope too, after the writes check: `invalid-body` with 400 for malformed JSON, 422 for a `world_name` that is not a string, and 415 without `Content-Type: application/json`. With writes off both answer 503 `writes-disabled`.
+
+The world route covers the worlds this node publishes: a world deployed to this node, whose row this node holds itself. The refresh rewrites its listing from the world's settings and its newest scene here, or removes the listing when the world is blocked or has no scene here. `queuedWorlds` returns to its previous value once the refresh ran. The route does not rebuild other worlds and says so:
+
+| Answer | Meaning |
+| --- | --- |
+| 200, `rebuild: "queued"` | The world is queued. |
+| 404, `world-not-found` | This node holds no world of that name. Nothing is queued. |
+| 409, `world-not-published-here` | This node mirrors the world from `mirrorSource`. Its listing, when it has one, is a row the places mirror writes on its own passes. Nothing is queued. |
+| 400, `invalid-world-name` | The name is empty after trimming, contains inner whitespace, a slash or a control character, or is longer than 255 bytes once lowercased. |
+
+A full pass also reconciles every world this node publishes, so it covers a world whose listing should have been removed.
+
 ## Player counts
 
 Genesis City cards and the most-active sort use the player count recorded for each hot scene’s base parcel. World cards use the recorded world population. Both come from the latest presence snapshot, collected every five minutes by default and cached by Places for 30 seconds. The optional connected-wallet list comes from the scene or world room. The catalogue’s `as_of` marks the catalogue mirror’s last pass.

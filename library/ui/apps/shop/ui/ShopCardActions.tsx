@@ -4,9 +4,8 @@
 // VIEW with it would need 171px. The LAND card's wider column keeps it.
 
 import externalIcon from '../assets/external.svg'
-import { pressedWith, type PressedWith } from './pressedWith'
 import styles from './ShopCardActions.module.css'
-import { Button, MaskIcon } from '@dcl/one-ui'
+import { Button, MaskIcon, pressedWith, type PressedWith } from '@dcl/one-ui'
 
 export function ShopCardActions({
   tryOn,

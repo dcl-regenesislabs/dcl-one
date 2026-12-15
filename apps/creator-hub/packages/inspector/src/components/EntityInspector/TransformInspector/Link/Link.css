@@ -1,3 +1,31 @@
+/* The scale toggle: a 26px button with a 16px glyph, System Blue Dark 2 while proportional
+   scaling is on. */
 .Link {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  padding: 5px;
+  border: none;
+  border-radius: var(--shape-borderRadius);
+  background: var(--transparent);
+  color: var(--palette-neutral-gray3);
   cursor: pointer;
+}
+
+.Link:hover {
+  background: var(--white-10);
+}
+
+.Link.active {
+  background: var(--system-blue-dark-2);
+  color: var(--palette-neutral-softWhite);
+}
+
+.Link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }

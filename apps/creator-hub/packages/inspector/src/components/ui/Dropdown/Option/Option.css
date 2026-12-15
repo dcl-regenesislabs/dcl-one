@@ -12,11 +12,16 @@
 .OptionContainer.DropdownPlaceholder {
   padding: 0;
   /* width: 100% - (DropIconWidth + gap) */
-  width: calc(100% - 20px);
+  width: calc(100% - 18px);
+  color: inherit;
 }
 
 .OptionContainer.DropdownPlaceholder {
-  color: var(--base-09);
+  color: var(--palette-neutral-gray3);
+}
+
+.DropdownContainer.disabled .OptionContainer.DropdownPlaceholder {
+  color: var(--palette-whiteTransparent-soft);
 }
 
 .OptionContainer .OptionContent {
@@ -27,12 +32,16 @@
   gap: 4px;
 }
 
+.OptionContainer.SelectedOption .OptionContent {
+  gap: var(--s-2);
+}
+
 .OptionContainer .Option {
   width: 100%;
-  font-size: 13px;
+  font-size: 12px;
   font-style: normal;
-  font-weight: 500;
-  line-height: normal;
+  font-weight: 400;
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -78,6 +87,15 @@
   display: flex;
   height: 16px;
   width: 16px;
+}
+
+.OptionContainer.SelectedOption .LeftContent {
+  display: flex;
+  color: var(--palette-neutral-gray2);
+}
+
+.DropdownContainer.disabled .OptionContainer.SelectedOption .LeftContent {
+  color: var(--palette-whiteTransparent-soft);
 }
 
 .OptionContainer .RightContent .SecondaryText {

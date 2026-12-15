@@ -10,10 +10,10 @@ vi.mock('../../redux/hooks', () => ({
 vi.mock('../../hooks/sdk/useSdk', () => ({ useSdk: () => null }));
 
 describe('when the CreateCustomAsset form is rendered', () => {
-  it('should name the name field "Item name"', async () => {
+  it('should name the name field "Item Name"', async () => {
     render(<CreateCustomAsset />);
 
-    const input = (await screen.findByLabelText('Item name')) as HTMLInputElement;
+    const input = (await screen.findByLabelText('Item Name')) as HTMLInputElement;
 
     expect(input.tagName).toBe('INPUT');
     expect(input.value).toBe('Magic Cube');

@@ -16,12 +16,13 @@ export function Generic({ severity, message, description, onClose }: Props) {
             <Spinner
               ring="wide"
               role="progressbar"
-              size={20}
+              size={24}
               color="primary"
             />
           ),
         }
-      : { severity };
+      : // Each notice takes the tone of its severity: its border, mark and wash.
+        { severity };
   // Carries the severity so a test can assert an error was surfaced, not merely some
   // notification. The snackbar layer around it is presentational and would break on a
   // style refactor.
@@ -33,7 +34,7 @@ export function Generic({ severity, message, description, onClose }: Props) {
         {...props}
         className={styles.detailed}
         data-testid={testId}
-        title={<span className={styles.title}>{message}</span>}
+        title={message}
         onClose={onClose}
       >
         <pre className={styles.description}>{description}</pre>

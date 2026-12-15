@@ -8,6 +8,7 @@ import {
   generateInitializeScriptsModule
 } from '../../../../packages/@dcl/sdk-commands/src/logic/bundle'
 import { createFsComponent } from '../../../../packages/@dcl/sdk-commands/src/components/fs'
+import { initLanguage, Language } from '../../../../packages/@dcl/sdk-commands/src/logic/lang'
 import esbuild from 'esbuild'
 import fs from 'fs'
 import os from 'os'
@@ -393,6 +394,46 @@ describe('bundle script utilities', () => {
       } finally {
         await context.dispose()
       }
+    })
+
+    describe('when watching and the main composite fails to read', () => {
+      let logger: { log: jest.Mock; info: jest.Mock; error: jest.Mock; debug: jest.Mock; warn: jest.Mock }
+
+      beforeAll(async () => {
+        await initLanguage(Language.EN)
+      })
+
+      beforeEach(async () => {
+        logger = { log: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() }
+        fs.writeFileSync(path.join(workingDirectory, 'assets', 'scene', 'main.composite'), '{ not json')
+        await esbuild.build({
+          bundle: true,
+          write: false,
+          absWorkingDir: workingDirectory,
+          logLevel: 'silent',
+          plugins: [
+            compositeLoader(
+              { fs: createFsComponent(), logger } as any,
+              {
+                workingDirectory,
+                ignoreComposite: false,
+                watch: true
+              } as any
+            )
+          ],
+          stdin: {
+            contents: "import { compositeFromLoader } from '~sdk/all-composites'\nconsole.log(compositeFromLoader)",
+            resolveDir: workingDirectory,
+            loader: 'ts'
+          }
+        })
+      })
+
+      it('should warn once that main.crdt was kept, and not that composites were left out', () => {
+        const warnings = logger.log.mock.calls.map(([line]) => String(line))
+        expect(warnings.filter((line) => line.includes('main.crdt was not updated'))).toHaveLength(1)
+        expect(warnings.some((line) => line.includes('Some composites are not included'))).toBe(false)
+      })
     })
   })
 })

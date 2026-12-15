@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { OverlayLayer, useOverlayLayer } from '@dcl/one-ui'
+import { OverlayLayer, useMobileDialogMotion, useOverlayLayer } from '@dcl/one-ui'
 import { portalRoot } from '../../portalRoot'
 import { CloseIcon } from '../Icons'
 import { useTranslation } from '@/data/lib/creators/intl'
@@ -82,6 +82,8 @@ export function Modal({
   testId = 'modal'
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const leave = useMobileDialogMotion(dialogRef, true, closeDisabled)
+  const dismiss = () => leave(onClose)
   const depth = useContext(ModalDepthContext)
   // The tips inside draw into the scrim, above the page; Escape closes an open one before the dialog.
   const [scrim, setScrim] = useState<HTMLDivElement | null>(null)
@@ -89,7 +91,7 @@ export function Modal({
 
   // Latest-value refs so the document-level listeners never rebind mid-interaction.
   const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  closeRef.current = dismiss
   const closeDisabledRef = useRef(closeDisabled)
   closeDisabledRef.current = closeDisabled
 
@@ -155,7 +157,7 @@ export function Modal({
       aria-label={t('modal.close')}
       data-testid={`${testId}-close`}
       disabled={closeDisabled}
-      onClick={onClose}
+      onClick={dismiss}
     >
       <CloseIcon fontSize="small" />
     </button>
@@ -166,7 +168,7 @@ export function Modal({
       className={styles.scrim}
       ref={setScrim}
       data-testid={`${testId}-scrim`}
-      onClick={() => !closeDisabled && onClose()}
+      onClick={() => !closeDisabled && dismiss()}
     >
       <OverlayLayer layer={layer}>
         <div

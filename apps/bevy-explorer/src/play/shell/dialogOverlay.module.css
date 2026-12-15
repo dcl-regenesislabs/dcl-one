@@ -1,11 +1,8 @@
-/* A shell dialog over the app's iframe (which is fixed at inset 0 before it in the page): the Shop's and Donate's. */
+/* A shell dialog over the app's iframe: the Shop's, Buy Credits', Donate's and the gift's. The shared Modal's bare
+ * layout covers the viewport in the top layer; it holds the scrim and the stage. */
 .overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
   font-family: var(--font-family);
   color: var(--text);
-  outline: none;
 }
 
 /* The scrim and the stage, which a window through the dialog is cut out of; the overlay stays whole to catch the input. */
@@ -17,7 +14,7 @@
 .scrim {
   position: absolute;
   inset: 0;
-  background: var(--black-90);
+  background: var(--black-80);
 }
 
 /* The HUD's reference canvas (1920×1080) at its --ui-scale, the dialog centred in it as the design. */
@@ -32,4 +29,5 @@
   height: calc(100% / var(--ui-scale, 1));
   transform: scale(var(--ui-scale, 1));
   transform-origin: top left;
+  outline: none;
 }

@@ -4,7 +4,7 @@ name: Shared UI library key scan
 # uses main's copy of this file, and the only checkouts are main (trusted/). Two jobs split the work:
 #   prepare  holds no secret. It validates the triggering run, fetches the scanned commits and the LFS objects
 #            they point to, checks the Review artifact, and uploads the commits (as a git bundle) and the LFS
-#            objects as the key-scan-input artifact. Every skip and every failure here posts a failed check.
+#            objects as the key-scan-input artifact. Failures and skips report failure unless a duplicate owns the scan.
 #   key-scan holds FIGMA_FILE_KEY, and runs only checkout, setup-node, download-artifact, the key step and the
 #            report step. The key step and the report are fixed text (library/ui/figma/test/key-step.ts), and no
 #            other step of the job runs shell, so nothing can change trusted/ between its checkout and the scan.
@@ -21,7 +21,8 @@ permissions: {}
 
 concurrency:
   group: ui-library-key-scan-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+  # Keep every pending scan when a third run for this SHA arrives.
+  queue: max
 
 jobs:
   prepare:
@@ -59,7 +60,7 @@ jobs:
           set -o pipefail
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$RUN_ID" =~ ^[0-9]+$ ]] || exit 1
           echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          # Every skip reports a failed check: a required check must not pass on commits nobody scanned.
+          # A skip never posts a passing check.
           skip() {
             echo "scan=false" >> "$GITHUB_OUTPUT"
             echo "reason=$1" >> "$GITHUB_OUTPUT"
@@ -68,6 +69,24 @@ jobs:
           [ "$WORKFLOW_PATH" = .github/workflows/ui-library.yml ] || skip "triggered by another workflow file"
           expected_id=$(gh api "repos/$REPOSITORY/actions/workflows/ui-library.yml" --jq .id) || skip "workflow id unavailable"
           [ "$WORKFLOW_ID" = "$expected_id" ] || skip "triggered by another workflow id"
+          # A duplicate PR run can finish cancelling after its replacement has already reported.
+          # Only the peer for this exact PR revision may own the check. Lookup errors fail closed.
+          if [ "$CONCLUSION" = cancelled ] && [ "$EVENT" = pull_request ] && [ "$HEAD_REPO" = "$REPOSITORY" ] &&
+            gh api "repos/$REPOSITORY/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" |
+              jq -e --argjson prs "$PULL_REQUESTS" --argjson id "$RUN_ID" --argjson workflow "$WORKFLOW_ID" \
+                --arg repo "$REPOSITORY" --arg head "$HEAD_SHA" '
+                ($prs | length) == 1 and ($prs[0].number | type) == "number" and
+                $prs[0].head.sha == $head and ($prs[0].base.sha | test("^[0-9a-f]{40}$")) and
+                any(.workflow_runs[];
+                  .id != $id and .workflow_id == $workflow and .event == "pull_request" and
+                  .head_repository.full_name == $repo and .head_sha == $head and
+                  (.pull_requests | length) == 1 and .pull_requests[0].number == $prs[0].number and
+                  .pull_requests[0].head.sha == $head and .pull_requests[0].base.sha == $prs[0].base.sha and
+                  (.status == "queued" or .status == "in_progress" or
+                    (.status == "completed" and .conclusion == "success")))' >/dev/null; then
+            echo "replacement=true" >> "$GITHUB_OUTPUT"
+            skip "another run covers this pull request revision"
+          fi
           [ "$CONCLUSION" = success ] || skip "the run concluded $CONCLUSION"
           [ "$HEAD_REPO" = "$REPOSITORY" ] || skip "fork run: the key check could not run, because FIGMA_FILE_KEY is never given to fork code. Push these commits to a branch of this repository to scan them before merging"
           if [ "$EVENT" = pull_request ]; then
@@ -199,7 +218,7 @@ jobs:
           retention-days: 7
           overwrite: true
 
-      # The key-scan job posts the check when this job hands it the scan. Every other outcome, a skip included,
+      # The key-scan job posts the check when this job hands it the scan. Every other outcome except a duplicate
       # posts a failed check here: a required check must not pass on commits nobody scanned.
       - name: Report a scan that did not start
         if: always() && steps.trigger.outputs.head != '' && (steps.trigger.outputs.scan != 'true' || failure() || cancelled())
@@ -207,10 +226,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ steps.trigger.outputs.head }}
+          REPLACEMENT: ${{ steps.trigger.outputs.replacement }}
           SKIP_REASON: ${{ steps.trigger.outputs.reason }}
           FETCH_OUTCOME: ${{ steps.inputs.outcome }}
           ARTIFACT_OUTCOME: ${{ steps.artifact_check.outcome }}
         run: |
+          if [ "$REPLACEMENT" = true ]; then exit 0; fi
           conclusion=failure
           summary="The scan inputs could not be prepared; the scan did not run."
           if [ "$FETCH_OUTCOME" = failure ]; then summary="Commit or LFS prefetch failed; the scan did not run."; fi

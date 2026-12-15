@@ -23,7 +23,7 @@ const pages = new Map<boolean, string>()
 
 /**
  * Stands in for the wearable-preview app, which can't render headless. It speaks the same postMessage protocol
- * (`@dcl/schemas` PreviewMessageType): READY on boot, LOAD after boot and after every UPDATE (plus a play event for
+ * (`@dcl/schemas` PreviewMessageType): READY on boot (and STARTED where the Bevy preview is served), LOAD after boot and after every UPDATE (plus a play event for
  * emotes), and an answer to every controller request, with the fixture thumbnail as the screenshot and sound
  * reported when the item ships an audio file. Metrics read the boot scene until a model sent in an UPDATE has loaded.
  * Each frame also reports its numbered steps (`frame` answers: `<kind>-<id>:<n>:<step>`, steps `booted`, `ready`, `update`,
@@ -101,10 +101,13 @@ export function previewPageHtml({ holdLoads = false }: PreviewOptions = {}): str
         if (key === 'emote.hasSound') report(key, String(result));
       }
     });
-    // The parent may attach its listener after this frame boots, so READY is repeated for a moment.
+    // Served where the site serves the Bevy preview, the frame also says its engine has started, as that page does.
+    var BEVY = location.pathname.indexOf('/avatar-preview/') === 0;
+    // The parent may attach its listener after this frame boots, so READY (and STARTED) is repeated for a moment.
     var sent = 0;
     var boot = setInterval(function () {
       send('ready');
+      if (BEVY) send('started');
       if (sent === 0) step('ready');
       if (sent === 0) loaded();
       if (++sent > 10) clearInterval(boot);

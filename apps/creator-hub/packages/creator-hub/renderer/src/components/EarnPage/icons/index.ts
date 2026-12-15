@@ -25,7 +25,6 @@ export { PayoutWalletIcon } from './PayoutWalletIcon';
 export { PlayerActivityIcon } from './PlayerActivityIcon';
 export { PlaytimeIcon } from './PlaytimeIcon';
 export { RetentionIcon } from './RetentionIcon';
-export { SnackbarCheckIcon } from './SnackbarCheckIcon';
 export { SupportIcon } from './SupportIcon';
 export { TermsIcon } from './TermsIcon';
 export { TransactionIcon } from './TransactionIcon';

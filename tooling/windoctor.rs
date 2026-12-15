@@ -14,7 +14,7 @@
 //! [dependencies]
 //! anyhow = "=1.0.104"
 //! clap = { version = "=4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
-//! serde = { version = "=1.0.229", features = ["derive"] }
+//! serde = { version = "=1.0.230", features = ["derive"] }
 //! toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
 //! ```
 

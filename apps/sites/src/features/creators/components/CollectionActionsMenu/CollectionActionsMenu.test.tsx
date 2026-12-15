@@ -138,7 +138,7 @@ describe('CollectionActionsMenu', () => {
     renderMenu({ ...draft, isPublished: true, isApproved: true, contractAddress: '0xc0ffee' }, '0xmanager')
     await openMenu()
     await userEvent.click(screen.getByTestId('view-in-shop'))
-    expect(openExternal).toHaveBeenCalledWith('https://decentraland.zone/shop/collection/0xc0ffee')
+    expect(openExternal).toHaveBeenCalledWith('/shop/collection/0xc0ffee')
   })
 
   it('offers no Shop link before the first approval', async () => {

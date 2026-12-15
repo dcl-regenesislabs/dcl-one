@@ -17,7 +17,7 @@ use catalyst::{
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
-use crate::node_readiness::{serve_command, wait_for};
+use crate::node_readiness::serve_command;
 
 /// One signed request, answered with its status and body.
 async fn signed(
@@ -93,10 +93,10 @@ async fn two_serve_processes_enforce_one_budget() {
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let start = |name: &str| {
+    let start = async |name: &str| {
         let path = root.join(name);
         std::fs::create_dir_all(&path).unwrap();
-        let (mut cmd, url) = serve_command(&db, &path);
+        let mut cmd = serve_command(&db, &path);
         // No broker: the limits reach both processes through the database
         // alone. Both are API replicas (`FLEET_JOBS_ENABLED=false`).
         cmd.env("SERVE_STANDALONE", "true")
@@ -105,12 +105,16 @@ async fn two_serve_processes_enforce_one_budget() {
             .env("DATA_WRITES_ENABLED", "true")
             .env("OPS_WRITES_ENABLED", "true")
             .env("JOB_LEASE_NAMESPACE", db.name());
-        (cmd.spawn().unwrap(), url)
+        crate::serve::start(
+            cmd,
+            name,
+            &path.join("serve.log"),
+            crate::serve::free_port(),
+        )
+        .await
     };
-    let (mut first, first_url) = start("first");
-    wait_for(&mut first, &client, &format!("{first_url}/health"), None).await;
-    let (mut second, second_url) = start("second");
-    wait_for(&mut second, &client, &format!("{second_url}/health"), None).await;
+    let (mut first, first_url) = start("first").await;
+    let (mut second, second_url) = start("second").await;
     let bases = [first_url.as_str(), second_url.as_str()];
 
     // Social: direct message sends, 60 a minute per signer. An empty message

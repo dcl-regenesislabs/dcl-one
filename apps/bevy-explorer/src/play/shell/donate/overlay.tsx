@@ -12,7 +12,7 @@ export function createDonateOverlay(restoreFocus: () => void): ShellDonateUi {
     show(view, handlers, how) {
       host.show(
         (quiet) => (
-          <ShellDialog step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
+          <ShellDialog title="Send a Tip" step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
             <DonatePanel view={view} handlers={handlers} />
           </ShellDialog>
         ),

@@ -56,6 +56,26 @@ describe('when the Dropdown trigger is rendered', () => {
   });
 });
 
+describe('when a multiple Dropdown has no selected values', () => {
+  it('should show its placeholder', () => {
+    const { trigger } = renderDropdown({ multiple: true, value: [], placeholder: 'Bind a tag' });
+    expect(within(trigger).getByText('Bind a tag')).toBeTruthy();
+  });
+});
+
+describe('when a multiple Dropdown has selected values', () => {
+  it('should show a chip for each one instead of the placeholder', () => {
+    const { trigger } = renderDropdown({
+      multiple: true,
+      value: ['a', 'c'],
+      placeholder: 'Bind a tag',
+    });
+    expect(within(trigger).queryByText('Bind a tag')).toBeNull();
+    expect(within(trigger).getByRole('button', { name: 'Remove Alpha' })).toBeTruthy();
+    expect(within(trigger).getByRole('button', { name: 'Remove Gamma' })).toBeTruthy();
+  });
+});
+
 describe('when an opening key is pressed on the focused trigger', () => {
   it.each(['Enter', ' ', 'ArrowDown', 'ArrowUp'])('should open the list on %j', key => {
     const { trigger } = renderDropdown();

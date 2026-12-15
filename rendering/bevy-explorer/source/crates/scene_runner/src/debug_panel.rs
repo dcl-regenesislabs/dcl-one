@@ -104,6 +104,7 @@ impl Plugin for SceneDebugPanelPlugin {
                     ("CRDT bytes from scene", "worker.crdt_bytes"),
                     ("CRDT bytes/s from scene", "bytesPerSecond"),
                     ("IPC responses from scene", "worker.ipc_responses"),
+                    ("Messages dropped", "worker.comms_msgs_dropped"),
                     #[cfg(not(target_arch = "wasm32"))]
                     ("Worker fetches started", "worker.fetch_started"),
                     #[cfg(not(target_arch = "wasm32"))]
@@ -422,7 +423,9 @@ fn scene_state(
         "world": position.map(|p| p.to_array()), "relative": position.map(|p| (p-base).to_array()), "tick": scene.tick_number,
         "history": history, "engines": engines,
         "bytesPerSecond": scene.crdt_bytes_per_second.map(f64::round),
-        "worker": scene.resource_counters.as_ref().map(|c| json!({"crdt_bytes": c.crdt_bytes, "ipc_responses": c.ipc_responses})),
+        "worker": scene.resource_counters.as_ref().map(|c| json!({
+            "crdt_bytes": c.crdt_bytes, "ipc_responses": c.ipc_responses, "comms_msgs_dropped": c.comms_msgs_dropped,
+        })),
     });
     #[cfg(not(target_arch = "wasm32"))]
     let report = {
@@ -1221,6 +1224,25 @@ mod tests {
         assert_eq!(scenes_in_reach(Vec3::new(15.8, 0.0, -8.0)), json!(2));
         // above the 20 m a scene of one parcel is drawn to
         assert_eq!(scenes_in_reach(Vec3::new(8.0, 30.0, -8.0)), json!(0));
+    }
+
+    #[test]
+    fn scene_state_reports_the_scenes_dropped_binary_messages() {
+        let mut app = scene_state_app();
+        app.world_mut()
+            .spawn((PrimaryUser::default(), GlobalTransform::IDENTITY));
+        let root = loading_scene(&mut app, 1);
+        app.world_mut()
+            .get_mut::<RendererSceneContext>(root)
+            .unwrap()
+            .resource_counters = Some(dcl_types::SceneResourceCounters {
+            comms_msgs_dropped: 3,
+            ..default()
+        });
+        assert_eq!(
+            read_scene_state(&mut app)["worker"]["comms_msgs_dropped"],
+            json!(3)
+        );
     }
 
     #[test]

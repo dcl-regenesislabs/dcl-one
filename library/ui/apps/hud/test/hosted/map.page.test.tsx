@@ -596,6 +596,86 @@ describe('map place panel', () => {
       dispatchCancelLayer()
     })
     expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    // the keyboard opened it, so the focus goes back to Share rather than to the page
+    expect(share).toHaveFocus()
+  })
+
+  it('gives the focus back to Share when an item the keyboard picked closes the menu', async () => {
+    serve({ search: [CLUB] })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(within(panel()).getByRole('menuitem', { name: 'Copy Link' })).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    expect(share).toHaveFocus()
+    vi.unstubAllGlobals()
+  })
+
+  it('keyboard open, then pointer row click leaves no focus on Share', async () => {
+    serve({ search: [CLUB] })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(panel()).getByRole('menuitem', { name: 'Share on X' })).toHaveFocus()
+    await userEvent.click(within(panel()).getByRole('menuitem', { name: 'Copy Link' }))
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    expect(share).not.toHaveFocus()
+    vi.unstubAllGlobals()
+  })
+
+  it('moves the focus into a share menu the pointer opened when the keyboard presses Share again', async () => {
+    serve({ search: [CLUB] })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    await userEvent.click(share)
+    expect(document.body).toHaveFocus()
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(within(panel()).getByRole('menu')).getByRole('menuitem', { name: 'Share on X' })).toHaveFocus()
+  })
+
+  it('leaves a DOM Escape in the share menu to the engine: only its Cancel closes the menu', async () => {
+    serve({ search: [CLUB] })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    const outer = vi.fn()
+    document.addEventListener('keydown', outer)
+    await userEvent.keyboard('{Escape}')
+    document.removeEventListener('keydown', outer)
+    expect(outer).toHaveBeenCalledWith(expect.objectContaining({ key: 'Escape' }))
+    expect(within(panel()).getByRole('menu')).toBeInTheDocument()
+  })
+
+  it('leaves no focus on a place tab the pointer picks, and keeps it on one the keyboard picks', async () => {
+    serve({ search: [CLUB], photos: 0 })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const photos = await within(panel()).findByRole('tab', { name: 'photos' })
+    await userEvent.click(photos)
+    expect(photos).toHaveAttribute('aria-selected', 'true')
+    expect(document.body).toHaveFocus()
+    const overview = within(panel()).getByRole('tab', { name: 'overview' })
+    overview.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(overview).toHaveAttribute('aria-selected', 'true')
+    expect(overview).toHaveFocus()
   })
 
   it("lists the place's photos with their count, and says so when there are none", async () => {
@@ -706,6 +786,27 @@ describe('map event panel', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(await within(panel()).findByRole('heading', { name: 'Sugar Club' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['the event panel', true],
+    ['an event row of the place panel', false]
+  ])("opens the share menu of %s with the pointer, leaving no focus on Share", async (_, panelOfEvent) => {
+    serve({ search: [CLUB], events: [event('later', 'Trivia Night', -20, 60)] })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('tab', { name: 'events' }))
+    const row = await within(panel()).findByRole('button', { name: 'Trivia Night' })
+    if (panelOfEvent) {
+      await userEvent.click(row)
+      expect(await within(panel()).findByRole('heading', { name: 'Trivia Night' })).toBeInTheDocument()
+    }
+    const share = within(panelOfEvent ? panel() : (row.closest('li') as HTMLElement)).getByRole('button', { name: 'Share' })
+    await userEvent.click(share)
+    expect(within(within(panel()).getByRole('menu')).getByRole('menuitem', { name: 'Share on X' })).toBeInTheDocument()
+    expect(share).not.toHaveFocus()
+    expect(document.body).toHaveFocus()
   })
 
   it('puts the interest back when the service refuses it', async () => {

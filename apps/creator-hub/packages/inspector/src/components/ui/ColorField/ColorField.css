@@ -13,8 +13,12 @@
   flex: 1;
 }
 
+/* The swatch of the design's editor/input: 16px, radius 4, a White 20 edge. */
 .Color.Field .ColorPreview {
-  height: 14px;
-  width: 14px;
-  border-radius: 50%;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 16px;
+  width: 16px;
+  border: 1px solid var(--palette-whiteTransparent-soft);
+  border-radius: 4px;
 }

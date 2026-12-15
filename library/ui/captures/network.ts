@@ -173,8 +173,7 @@ export async function holdNetwork(
     }
   })
   await send('Target.setDiscoverTargets', { discover: true })
-  // The browser opens a tab of its own as it starts (its new-tab page, which asks Google's servers for its bar). It is
-  // closed before anything is held, so every request held is the capture page's or a window's it opened.
+  // Close the blank startup tab before intercepting the capture page and its popups.
   const { targetInfos } = await send<{ targetInfos: TargetInfo[] }>('Target.getTargets')
   for (const info of targetInfos)
     if (info.type === 'page' && info.targetId !== page && info.openerId !== page)

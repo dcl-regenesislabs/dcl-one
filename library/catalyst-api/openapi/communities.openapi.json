@@ -4335,6 +4335,64 @@
         ]
       }
     },
+    "/v1/users/{address}/friend-count": {
+      "get": {
+        "operationId": "getFriendCount",
+        "summary": "Get a user's friend count",
+        "description": "Returns how many friends `address` has, to any authenticated user: the total that user's own `/v2/friends` reports. It never lists the friends. A route of this service with no counterpart in social-service-ea.",
+        "security": [
+          {
+            "SignedFetch": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Ethereum address of the user whose friends are counted"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Friend count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetFriendCount200OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address or missing authentication",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Friends"
+        ]
+      }
+    },
     "/v2/friendship-requests": {
       "get": {
         "operationId": "getFriendshipRequestsV2",
@@ -6932,6 +6990,27 @@
               "status": {
                 "type": "integer",
                 "description": "Friendship status between the authenticated user and the other user, the same code the community endpoints return in `friendshipStatus`: 0 request sent, 1 request received, 2 canceled, 3 accepted, 4 rejected, 5 deleted, 6 blocked, 7 none, 8 blocked by."
+              }
+            }
+          }
+        }
+      },
+      "GetFriendCount200OkResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "total"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many friends the user has. A friend in a block with the user, in either direction, is not counted."
               }
             }
           }

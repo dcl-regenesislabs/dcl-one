@@ -66,7 +66,7 @@ async function buy(land?: typeof LAND) {
   });
   invalidations = vi.spyOn(pageQueries!, "invalidateQueries");
   // Enabled once the listing and the wallet's network are read.
-  expect(screen.getByRole("dialog", { name: "Buy Parcel 1,2" }).getAttribute("aria-modal")).toBe("true");
+  expect(screen.getByRole("dialog", { name: "Buy Item — Parcel 1,2" }).tagName).toBe("DIALOG");
   await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
   await act(async () => fireEvent.click(screen.getByTestId("order-buy")));
 }
@@ -245,7 +245,7 @@ function open({ quoted = PRICE, walletChainId, category = "parcel" }: { quoted?:
       <LandTradeBuy name="Parcel 1,2" display={{ name: "Parcel 1,2", category }} tradeId="trade-1" quoted={quoted as ManaWei} onClose={() => {}} loadTrade={async () => trade} />
     </DemoShell>,
   );
-  return screen.getByRole("dialog", { name: "Buy Parcel 1,2" });
+  return screen.getByRole("dialog", { name: "Buy Item — Parcel 1,2" });
 }
 
 /** Tab and Shift+Tab, three of each, never leave the dialog: the page's own control behind it is never reached. */
@@ -390,7 +390,8 @@ async function openFromPage(user: ReturnType<typeof userEvent.setup>) {
 
 /** Closes the open dialog by its X or by Escape. */
 async function closeBy(user: ReturnType<typeof userEvent.setup>, way: "X" | "Escape") {
-  if (way === "X") await user.click(screen.getByTestId("land-trade-buy-close"));
+  // The header's X, before a screen's own Close.
+  if (way === "X") await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Close" })[0]!);
   else await user.keyboard("{Escape}");
 }
 
@@ -439,8 +440,8 @@ describe("LandTradeBuy as it closes", () => {
     await openFromPage(user);
     await user.click(screen.getByTestId("order-buy"));
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "Buy Parcel 1,2" })).toBeTruthy();
-    expect(screen.queryByTestId("land-trade-buy-close")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Buy Item — Parcel 1,2" })).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Close" })).toBeNull();
     await act(async () => wallet.settle(`0x${"e".repeat(64)}`));
     await screen.findByTestId("order-complete");
     expect(buyTradeWithMana).toHaveBeenCalledTimes(1);

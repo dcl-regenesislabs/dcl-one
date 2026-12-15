@@ -23,6 +23,13 @@ function toStep(view: ShellPurchaseView): ShopPurchaseStep {
   return 'items' in view ? ({ ...view, items: view.items.map(withIcon) } as ShopPurchaseStep) : view
 }
 
+/** Whether Escape may close this step: not while a purchase is processing, nor while the wallet is asked on a step with
+ *  no way out (its CLOSE does nothing), so a close the browser forces cannot leave the app blocked under a closed dialog. */
+function closes(view: ShellPurchaseView): boolean {
+  if (view.step === 'processing') return false
+  return view.step !== 'wallet' || view.close !== undefined
+}
+
 /** The avatar beside a step's one wearable or emote, where the page can ask the app to draw it. */
 function avatarFor(view: ShellPurchaseView, preview: ShopPreviewLink | undefined): React.ReactNode {
   if (preview == null || !('items' in view) || view.items.length !== 1) return undefined
@@ -40,10 +47,11 @@ export function createShopOverlay(restoreFocus: () => void, preview?: ShopPrevie
       host.show(
         (quiet) => (
           <ShellDialog
+            title="Purchase"
             step={view.step}
             view={view}
             quiet={quiet}
-            onEscape={view.step === 'processing' ? undefined : handlers.onClose}
+            onEscape={closes(view) ? handlers.onClose : undefined}
             onOutside={view.step === 'insufficient' ? handlers.onClose : undefined}
           >
             <ShopPurchaseDialog view={toStep(view)} {...handlers} txUrl={hash => explorerTxUrl(CHAIN.ETHEREUM, hash)} avatar={avatarFor(view, preview)} />

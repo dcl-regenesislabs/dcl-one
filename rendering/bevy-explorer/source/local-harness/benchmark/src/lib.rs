@@ -2,6 +2,8 @@
 //! in Chrome and stores the stream the page sends; then writes the report of the results
 //! ([`report`]). The page's side of the stream is `deploy/web/engine/perf_stream.js`; the protocol
 //! is in `docs/guidelines/benchmark.md`.
+// A benchmark runner for fleet machines, not part of the shipped engine.
+#![allow(clippy::disallowed_methods)]
 
 pub mod access;
 pub mod app_source;

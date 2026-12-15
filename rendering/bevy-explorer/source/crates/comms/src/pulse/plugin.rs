@@ -31,7 +31,9 @@ use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task};
 use common::{
     bounds_calc::scene_regions,
+    sets::PostUpdateSets,
     structs::{CurrentRealm, EmoteMask, OutOfWorld, PlayerTeleported, PrimaryUser, WorldHold},
+    token_bucket::TokenBucket,
     util::{TaskCompat, TaskExt},
 };
 use dcl_component::proto_components::kernel::comms::rfc4;
@@ -53,10 +55,13 @@ use super::transport::{
     self, FrameKind, PulseDriverHandle, PulseFrame, PulseLink, PulseReliability, PulseStatus,
     PulseTransportConfig,
 };
-use super::{LocalEmote, PulseCtx, PulseDecoder, PulseEvent, PulseParcelGrid};
+use super::{
+    LocalEmote, PulseCtx, PulseDecoder, PulseEvent, PulseParcelGrid, PulseReceipt,
+    SceneContentIndices,
+};
 use crate::global_crdt::{
     process_transport_updates, CrdtContexts, GlobalCrdtState, NetworkUpdate, PlayerMessage,
-    PlayerUpdate, SceneRealms,
+    PlayerUpdate, PulseCarriesSceneAnimation, SceneRealms,
 };
 use crate::profile::CurrentUserProfile;
 use crate::room_connection::{FailureKind, RealmRoom, RoomRecovery};
@@ -159,6 +164,9 @@ pub(crate) struct PulseSession {
     /// a null `player_state` — and the next handshake carries it. One connection, one outbound
     /// stream, so it lives with the session rather than with any one of the transports feeding it.
     last_state: Option<pulse::PlayerState>,
+    /// The scene files this connection registered for its inputs to name by index. It starts
+    /// empty on every connection: the server holds the registrations of one connection only.
+    scene_content: SceneContentIndices,
     /// The emote we last started, cached by the emote's `Broadcast::to_pulse` until it is stopped,
     /// for the next handshake's initial state. Kept like `last_state`: whether or not there is a
     /// connection to send it on.
@@ -174,6 +182,8 @@ pub(crate) struct PulseSession {
     policy: ReconnectPolicy,
     /// Whether the current connection's handshake was accepted.
     accepted: bool,
+    /// The capabilities the server of the current connection stated in its handshake response.
+    server_features: u32,
     /// The server ended the session for a newer one of the same wallet (`DuplicateSession`).
     /// Kept for the session: the HUD's Session Ended dialog only exits.
     taken_over: bool,
@@ -229,7 +239,7 @@ struct PlayerRole {
     context: Entity,
     /// `context`'s update channel, kept only to seed the routing transport's [`PulseSink`] when one
     /// is spawned. Routing never reads it — the component on the transport is what resolves.
-    sink: mpsc::Sender<NetworkUpdate>,
+    sink: mpsc::UnboundedSender<NetworkUpdate>,
     /// The realm's routing `Transport` entity, which doubles as the `transport_id` every inbound
     /// Pulse update is attributed to. `None` off a Pulse realm (the entity is despawned with the
     /// realm's transports): nothing routes then, so peers the decoder still tracks stay out of
@@ -287,7 +297,7 @@ struct ListenerRole {
 /// is the whole teardown: the peers it carried lose it from their presence set, and any routing that
 /// still points at it simply stops resolving. No map to keep in step with the world.
 #[derive(Component)]
-struct PulseSink(mpsc::Sender<NetworkUpdate>);
+struct PulseSink(mpsc::UnboundedSender<NetworkUpdate>);
 
 /// Deliver an inbound update on `transport`. A silent no-op once the transport is despawned, which
 /// is what makes a stale route harmless rather than a leak.
@@ -295,7 +305,7 @@ fn deliver(sinks: &Query<&PulseSink>, transport: Entity, address: Address, messa
     let Ok(sink) = sinks.get(transport) else {
         return;
     };
-    let _ = sink.0.try_send(
+    let _ = sink.0.send(
         PlayerUpdate {
             transport_id: transport,
             message,
@@ -312,7 +322,7 @@ fn report_left(sinks: &Query<&PulseSink>, transport: Entity, address: Address) {
     let Ok(sink) = sinks.get(transport) else {
         return;
     };
-    let _ = sink.0.try_send(NetworkUpdate::PlayerLeft {
+    let _ = sink.0.send(NetworkUpdate::PlayerLeft {
         transport_id: transport,
         address,
     });
@@ -391,7 +401,7 @@ impl PulseRole {
         Some(match self {
             Self::Player(_) => Announcement::Player {
                 profile_version,
-                initial_state,
+                initial_state: initial_state.map(Box::new),
             },
             Self::Listener(listener) => Announcement::Listener {
                 aoi: listener.aoi.clone(),
@@ -447,7 +457,7 @@ fn describe_aoi(aoi: &[pulse::SceneListenerAoi]) -> String {
 enum Announcement {
     Player {
         profile_version: i32,
-        initial_state: Option<pulse::PlayerInitialState>,
+        initial_state: Option<Box<pulse::PlayerInitialState>>,
     },
     Listener {
         aoi: Vec<pulse::SceneListenerAoi>,
@@ -463,8 +473,13 @@ impl Announcement {
                 profile_version,
                 initial_state,
             } => pulse::client_message::Message::Handshake(
-                build_handshake_request(&wallet, &server_id, profile_version, initial_state)
-                    .await?,
+                build_handshake_request(
+                    &wallet,
+                    &server_id,
+                    profile_version,
+                    initial_state.map(|state| *state),
+                )
+                .await?,
             ),
             Self::Listener { aoi, grant } => {
                 pulse::client_message::Message::SceneListenerHandshake(
@@ -538,6 +553,7 @@ impl PulseSession {
             self.link = None;
             self._driver = None;
             self.decoder.reset();
+            self.scene_content = SceneContentIndices::default();
             self.last_state = None;
             self.accepted = false;
             self.state = Connection::Paused;
@@ -603,12 +619,44 @@ impl PulseSession {
 #[derive(Component)]
 struct PulseOutbox(mpsc::Receiver<NetworkMessage>);
 
+/// A remote player's playback asks Pulse for the player's state: its newest state moves and
+/// nothing has come since. Pulse drops inputs that change nothing, so a still player sends nothing,
+/// and a lost delta that stopped the player looks the same. The playback raises one every frame
+/// while the silence lasts; [`send_silence_probes`] sends one `Resync` for a silence when the
+/// decoder lets it ([`PulseDecoder::probe_at`]), within [`SilenceProbeBudget`], at the end of the
+/// frame that raised it.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SilenceProbe {
+    pub address: Address,
+    /// The sequence of the newest state the playback holds: a newer one ends the silence.
+    pub seq: u32,
+}
+
+/// Silence probes the client sends a second on average, in bursts of up to this many after a
+/// quiet spell, so a burst and the refill after it can put up to about twice this many into one
+/// second: the server does not limit resync requests, so the client does. A probe over the limit
+/// is dropped, and the playback raises it again the next frame while its silence lasts.
+pub(crate) const SILENCE_PROBES_PER_SECOND: usize = 10;
+
+/// The client's silence probes, paced on the frame clock as the teleports and emotes are.
+#[derive(Resource)]
+pub(crate) struct SilenceProbeBudget(TokenBucket);
+
+impl Default for SilenceProbeBudget {
+    fn default() -> Self {
+        let rate = SILENCE_PROBES_PER_SECOND as f64;
+        Self(TokenBucket::new(rate, rate))
+    }
+}
+
 pub struct PulsePlugin;
 
 impl Plugin for PulsePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(debug::PulseDebugPlugin);
         app.add_event::<PlayerTeleported>();
+        app.add_event::<SilenceProbe>();
+        app.init_resource::<SilenceProbeBudget>();
         app.init_resource::<PulseListenerGrants>();
         app.add_systems(Startup, configure_pulse);
         app.add_systems(
@@ -622,6 +670,9 @@ impl Plugin for PulsePlugin {
                 // On the threaded executor, the drain could empty the channel between a join
                 // and its snapshot. Finish pumping before applying membership.
                 pump_pulse.before(process_transport_updates),
+                // Ahead of the readers of this frame's joins: one in the same batch as the
+                // handshake response states a clip that is not reported again until it changes.
+                publish_scene_animation_carrier.before(process_transport_updates),
                 drain_pulse_outbox,
             )
                 .chain()
@@ -629,6 +680,7 @@ impl Plugin for PulsePlugin {
                 // the new realm is never the one that sweep despawns.
                 .after(crate::process_realm_change),
         );
+        send_at_end_of_frame(app);
         // Only a server listens, so only a server pays for keeping the listener's routing in step
         // with its scenes — a client has no server contexts to route to and would sweep every
         // entity definition it loads for nothing. Latched by the headless binary before the app
@@ -641,13 +693,6 @@ impl Plugin for PulsePlugin {
                     .before(resolve_lsd_realm),
             );
         }
-        app.add_systems(
-            Update,
-            (
-                pulse_teleport_on_local_move,
-                pulse_teleport_on_grid_reentry.after(pulse_teleport_on_local_move),
-            ),
-        );
     }
 }
 
@@ -786,10 +831,12 @@ fn connect_pulse(
         transport_config: config.transport.clone(),
         server_id: config.server_id.clone(),
         last_state: None,
+        scene_content: SceneContentIndices::default(),
         local_emote: None,
         pacer: DiscreteEventPacer::default(),
         policy: ReconnectPolicy::default(),
         accepted: false,
+        server_features: 0,
         taken_over: false,
         initial_realm: None,
         teleport_owed: false,
@@ -910,6 +957,29 @@ fn follow_realm(
     }
 }
 
+/// Drains the outbox again after `broadcast_position` (`PostUpdateSets::Broadcast`), which sends the
+/// player's frame at the end of the frame, once its pose is final: the movement goes to the server
+/// in the frame it was taken in. The drain in `Update` takes what the rest of the engine sends.
+///
+/// The player's teleports are offered beside that frame, from this frame's pose, and the drain lets
+/// them out first: a teleport made anywhere in `Update` goes ahead of the first movement from its
+/// new position, so peers snap to it rather than glide.
+fn send_at_end_of_frame(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (
+            (
+                pulse_teleport_on_local_move,
+                pulse_teleport_on_grid_reentry.after(pulse_teleport_on_local_move),
+                // after all of `Update`: the probes this frame raised, at what it received
+                send_silence_probes,
+            )
+                .in_set(PostUpdateSets::Broadcast),
+            drain_pulse_outbox.after(PostUpdateSets::Broadcast),
+        ),
+    );
+}
+
 /// Drain the Pulse routing entity's channel each frame and convert each queued message to a Pulse
 /// frame via [`Broadcast::to_pulse`] — movement → `PlayerStateInput`, emote → `EmoteStart`/`EmoteStop`
 /// — sending what comes back, except an emote, which goes to the pacer to wait for the servers'
@@ -917,8 +987,9 @@ fn follow_realm(
 /// happened onto this transport) yield `None` and are dropped. The conversion happens whatever the
 /// state of the connection, because it keeps the session's caches current; only an `Established`
 /// session sends, an emote made while the handshake is in flight waits for its acceptance, and one
-/// made before signing starts is dropped ([`PulseSession::offers_paced`]). Last of all, what the
-/// pacer allows now goes out.
+/// made before signing starts is dropped ([`PulseSession::offers_paced`]). First of all, what the
+/// pacer allows now goes out: a teleport offered since the last drain goes ahead of the movement
+/// queued with it, which already stands at the new position.
 fn drain_pulse_outbox(
     session: Option<ResMut<PulseSession>>,
     time: Res<Time>,
@@ -934,6 +1005,7 @@ fn drain_pulse_outbox(
     // drained — a transport that silently backs up is worse than one that visibly discards.
     let player = matches!(session.role, PulseRole::Player(_));
     let grid = session.grid;
+    release_paced(session, now);
     for mut outbox in outboxes.iter_mut() {
         while let Ok(message) = outbox.0.try_recv() {
             if !player {
@@ -943,11 +1015,22 @@ fn drain_pulse_outbox(
                 grid: &grid,
                 last_state: &mut session.last_state,
                 local_emote: &mut session.local_emote,
+                scene_content: &mut session.scene_content,
                 now,
             };
-            let Some(frame) = message.message.to_pulse(&mut ctx) else {
+            let frame = message.message.to_pulse(&mut ctx);
+            // The files an input names for the first time are registered ahead of it, reliably.
+            // An input that does not go out leaves them unregistered, and so does a registration
+            // the link's queue has no room for.
+            let registrations = session.scene_content.take_unsent();
+            let (Some(frame), true) = (frame, registrations.is_empty() || session.sends_inputs())
+            else {
+                session.scene_content.forget(registrations);
                 continue;
             };
+            if let Some(link) = session.link.as_mut() {
+                send_registrations(link, &mut session.scene_content, registrations);
+            }
             if DiscreteEventPacer::paces(frame.kind) {
                 // Out at once if the bucket allows, ahead of what was queued after it. The
                 // handshake in flight carries what the player was doing when signing started,
@@ -966,7 +1049,55 @@ fn drain_pulse_outbox(
             }
         }
     }
-    release_paced(session, now);
+}
+
+impl PulseSession {
+    /// Whether an input offered now goes out: only on an established connection.
+    fn sends_inputs(&self) -> bool {
+        self.link.is_some() && matches!(self.state, Connection::Established)
+    }
+}
+
+/// Queue `registrations` on the link, reliably. One the queue has no room for is forgotten, so its
+/// file is registered afresh when an input next names it.
+fn send_registrations(
+    link: &mut PulseLink,
+    indices: &mut SceneContentIndices,
+    registrations: Vec<pulse::SceneContentRegistration>,
+) {
+    let mut unsent = Vec::new();
+    for registration in registrations {
+        let sent = link.send(PulseFrame {
+            bytes: pulse::ClientMessage {
+                message: Some(pulse::client_message::Message::SceneContent(
+                    registration.clone(),
+                )),
+            }
+            .encode_to_vec(),
+            reliability: PulseReliability::Reliable,
+            kind: FrameKind::Control,
+        });
+        if !sent {
+            unsent.push(registration);
+        }
+    }
+    indices.forget(unsent);
+}
+
+/// Tell the engine whether the Pulse server carries scene-driven animation: only an accepted
+/// connection to a server that stated the capability does. Otherwise the animation travels in the
+/// standalone `SceneDrivenAnimation` packet over LiveKit.
+fn publish_scene_animation_carrier(
+    session: Option<Res<PulseSession>>,
+    mut carrier: ResMut<PulseCarriesSceneAnimation>,
+) {
+    // A listener asks for no animation, so it is sent none whatever the server states.
+    let carries = session.is_some_and(|session| {
+        matches!(session.role, PulseRole::Player(_))
+            && session.accepted
+            && session.server_features & super::FEATURE_SCENE_ANIMATION != 0
+    });
+    carrier.set_if_neq(PulseCarriesSceneAnimation(carries));
 }
 
 /// Send the teleports and emotes the pacer allows at `now`. Only an `Established` connection sends;
@@ -1137,6 +1268,61 @@ fn retry_resyncs(session: &mut PulseSession, now: Instant, stats_now: f64) {
     }
 }
 
+/// Send the frame's [`SilenceProbe`]s ([`send_probes`]). Only an established connection sends:
+/// a probe made without one is dropped, as the next connection announces every player with its
+/// state anyway.
+fn send_silence_probes(
+    session: Option<ResMut<PulseSession>>,
+    mut probes: EventReader<SilenceProbe>,
+    mut budget: ResMut<SilenceProbeBudget>,
+    time: Res<Time>,
+) {
+    let session = session
+        .map(ResMut::into_inner)
+        .filter(|session| matches!(session.state, Connection::Established));
+    if let Some(session) = session {
+        send_probes(
+            session,
+            probes.read(),
+            &mut budget,
+            Instant::now(),
+            time.elapsed_secs_f64(),
+        );
+    }
+    probes.clear();
+}
+
+/// Send each probe the decoder lets go as one `Resync` from the sequence held, while
+/// [`SilenceProbeBudget`] has a token at `stats_now`. The decoder and the budget count a probe only
+/// once the link took it: one the link refused is raised again the next frame.
+fn send_probes<'a>(
+    session: &mut PulseSession,
+    probes: impl IntoIterator<Item = &'a SilenceProbe>,
+    budget: &mut SilenceProbeBudget,
+    now: Instant,
+    stats_now: f64,
+) {
+    for probe in probes {
+        if !budget.0.has_token(stats_now) {
+            return;
+        }
+        let Some(request) = session.decoder.probe_at(probe.address, probe.seq, now) else {
+            continue;
+        };
+        let subject_id = request.subject_id;
+        if send_resync(
+            session.link.as_mut(),
+            &mut session.resyncs,
+            &mut session.decoder,
+            request,
+            stats_now,
+        ) {
+            session.decoder.probe_sent(subject_id, now);
+            budget.0.try_spend(stats_now);
+        }
+    }
+}
+
 /// Initial requests and timed retries share enqueue accounting. A full queue keeps the decoder's
 /// deadline, so it cannot turn incoming gap bursts into immediate send attempts.
 fn send_resync(
@@ -1223,8 +1409,9 @@ fn flush_replay(session: &mut PulseSession, sinks: &Query<&PulseSink>, realm: &C
                 realm,
                 teleport,
                 timestamp,
+                receipt,
             } => forward_movement(
-                session, sinks, address, &realm, movement, teleport, timestamp,
+                session, sinks, address, &realm, movement, teleport, timestamp, receipt,
             ),
             // `replay` emits only the two above
             _ => {}
@@ -1244,6 +1431,7 @@ fn forward_movement(
     movement: Box<rfc4::Movement>,
     teleport: bool,
     timestamp: f64,
+    receipt: PulseReceipt,
 ) {
     let parcel = session.grid.parcel_coords(Vec3::new(
         movement.position_x,
@@ -1259,6 +1447,7 @@ fn forward_movement(
             movement,
             teleport,
             timestamp,
+            receipt: Some(receipt),
         },
     )
 }
@@ -1496,9 +1685,16 @@ fn drain_inbound(
     };
     let for_engine = |peer_realm: &str| own_realm.as_deref().is_none_or(|own| own == peer_realm);
 
-    while let Some(bytes) = session.link.as_mut().and_then(PulseLink::receive) {
-        let events = match pulse::ServerMessage::decode(bytes.as_slice()) {
-            Ok(message) => session.decoder.handle(message),
+    while let Some(inbound) = session.link.as_mut().and_then(PulseLink::receive) {
+        let events = match pulse::ServerMessage::decode(inbound.bytes.as_slice()) {
+            // The driver's stamp goes into the receipts, not this frame's time: a frame spent
+            // elsewhere is not network. Recovery is scheduled from now.
+            Ok(message) => session.decoder.handle_received(
+                message,
+                Instant::now(),
+                inbound.received_at,
+                inbound.reliable,
+            ),
             Err(err) => {
                 warn!("pulse: failed to decode ServerMessage: {err}");
                 continue;
@@ -1507,29 +1703,37 @@ fn drain_inbound(
         for event in events {
             match event {
                 // The handshake ack drives the connect sequence.
-                PulseEvent::Connected { success, error } => on_handshake_response(
-                    session,
-                    sinks,
-                    realm,
-                    player,
-                    in_world,
-                    profile_version,
-                    now,
+                PulseEvent::Connected {
                     success,
                     error,
-                ),
+                    features,
+                } => {
+                    session.server_features = features;
+                    on_handshake_response(
+                        session,
+                        sinks,
+                        realm,
+                        player,
+                        in_world,
+                        profile_version,
+                        now,
+                        success,
+                        error,
+                    )
+                }
                 PulseEvent::Movement {
                     address,
                     movement,
                     realm,
                     teleport,
                     timestamp,
+                    receipt,
                 } => {
                     if !for_engine(&realm) {
                         continue;
                     }
                     forward_movement(
-                        session, sinks, address, &realm, movement, teleport, timestamp,
+                        session, sinks, address, &realm, movement, teleport, timestamp, receipt,
                     )
                 }
                 // A sequence gap was detected — ask the server to replay full state, reliably.
@@ -1664,6 +1868,12 @@ fn lost_connection(
     // peers go now rather than freeze until it does, and anyone who left meanwhile stays gone.
     for wallet in session.decoder.reset() {
         session.forget(sinks, wallet);
+    }
+    // The next connection holds none of this one's registrations, so the state its handshake
+    // carries names no clip by an index of this one.
+    session.scene_content = SceneContentIndices::default();
+    if let Some(state) = &mut session.last_state {
+        state.scene_animation = None;
     }
     // a renewal that did not come back up: the peers it held go too
     release_held_peers(session, sinks);
@@ -2498,7 +2708,7 @@ async fn build_handshake_request(
     initial_state: Option<pulse::PlayerInitialState>,
 ) -> Result<pulse::HandshakeRequest, String> {
     Ok(pulse::HandshakeRequest {
-        protocol_features: 0,
+        protocol_features: super::FEATURE_SCENE_ANIMATION,
         auth_chain: build_auth_chain(wallet, server_id).await?,
         profile_version,
         initial_state,
@@ -2550,9 +2760,37 @@ async fn build_auth_chain(wallet: &Wallet, server_id: &str) -> Result<Vec<u8>, S
 #[cfg(test)]
 mod tests {
     use super::{
-        configure_pulse, lsd_realm_key, parse_certificate_hash, PulseConfig, DEFAULT_PULSE_PORT,
+        configure_pulse, lsd_realm_key, parse_certificate_hash, send_registrations, transport,
+        FrameKind, PulseConfig, PulseFrame, PulseReliability, SceneContentIndices,
+        DEFAULT_PULSE_PORT,
     };
     use bevy::prelude::*;
+
+    /// a registration the link's queue has no room for is forgotten: the next input that names the
+    /// file registers it again, under a new index
+    #[test]
+    fn a_registration_the_queue_refuses_is_made_again() {
+        let mut indices = SceneContentIndices::default();
+        let (mut link, _driver) = transport::pulse_channels(1);
+
+        let sent = indices.index_of("scene", "walk", 0.0).unwrap();
+        let registrations = indices.take_unsent();
+        send_registrations(&mut link, &mut indices, registrations);
+        assert_eq!(indices.index_of("scene", "walk", 1.0), Some(sent), "held");
+
+        // the queue's one place is taken
+        let refused = indices.index_of("scene", "jump", 2.0).unwrap();
+        let registrations = indices.take_unsent();
+        send_registrations(&mut link, &mut indices, registrations);
+        let again = indices.index_of("scene", "jump", 3.0).unwrap();
+        assert!(again > refused);
+        assert_eq!(indices.take_unsent().len(), 1);
+        assert!(!link.send(PulseFrame {
+            bytes: Vec::new(),
+            reliability: PulseReliability::Reliable,
+            kind: FrameKind::Control,
+        }));
+    }
 
     /// Hex in either case, or the base64 the Pulse dev server logs — the same digest; anything
     /// that is not exactly 32 bytes is refused.

@@ -657,7 +657,7 @@
   },
   "library/ui/components/ColorPicker/ColorPicker.module.css": {
     "primitives": 0,
-    "tokens": 19
+    "tokens": 15
   },
   "library/ui/components/CommunityCard/CommunityCard.module.css": {
     "primitives": 0,

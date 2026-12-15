@@ -132,7 +132,7 @@ impl AvatarAuthority for HttpAvatarAuthority {
 
 #[derive(Clone, Debug)]
 pub(super) enum Placement {
-    Initial(PlayerInitialState),
+    Initial(Box<PlayerInitialState>),
     Teleport(TeleportRequest),
 }
 

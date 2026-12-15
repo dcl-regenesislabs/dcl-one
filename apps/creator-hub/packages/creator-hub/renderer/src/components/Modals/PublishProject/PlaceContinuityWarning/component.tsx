@@ -1,6 +1,4 @@
-import Text from '/@/atoms/Text';
-
-import { InfoOutlinedIcon, WarningAmberIcon } from '/@/atoms/icons-material';
+import Alert from '/@/atoms/Alert';
 
 import { t } from '/@/modules/store/translation/utils';
 
@@ -46,47 +44,22 @@ const TIP = {
  */
 export function PlaceContinuityWarning(props: Props) {
   return (
-    <div
+    <Alert
+      severity="warning"
       className="PlaceContinuityWarning"
-      role="alert"
       data-testid="place-continuity-warning"
+      title={t('modal.publish_project.place_continuity.title')}
     >
-      <div className="PlaceContinuityWarning-icon">
-        <WarningAmberIcon fontSize="inherit" />
-      </div>
-      <div className="PlaceContinuityWarning-body">
-        <Text
-          variant="h6"
-          className="PlaceContinuityWarning-title"
-        >
-          {t('modal.publish_project.place_continuity.title')}
-        </Text>
-        <Text
-          variant="body2"
-          className="PlaceContinuityWarning-description"
-        >
-          {description(props)}
-        </Text>
-        <Text
-          variant="overline"
-          className="PlaceContinuityWarning-subtitle"
-        >
-          {t('modal.publish_project.place_continuity.consequences_title')}
-        </Text>
-        <ul className="PlaceContinuityWarning-list">
-          {(props.storage ? [...CONSEQUENCES, 'storage' as const] : CONSEQUENCES).map(key => (
-            <li key={key}>
-              <Text variant="body2">
-                {t(`modal.publish_project.place_continuity.consequences.${key}`)}
-              </Text>
-            </li>
-          ))}
-        </ul>
-        <div className="PlaceContinuityWarning-tip">
-          <InfoOutlinedIcon fontSize="inherit" />
-          <Text variant="body2">{t(TIP[props.kind])}</Text>
-        </div>
-      </div>
-    </div>
+      <p>{description(props)}</p>
+      <p className="PlaceContinuityWarning-subtitle">
+        {t('modal.publish_project.place_continuity.consequences_title')}
+      </p>
+      <ul className="PlaceContinuityWarning-list">
+        {(props.storage ? [...CONSEQUENCES, 'storage' as const] : CONSEQUENCES).map(key => (
+          <li key={key}>{t(`modal.publish_project.place_continuity.consequences.${key}`)}</li>
+        ))}
+      </ul>
+      <p className="PlaceContinuityWarning-tip">{t(TIP[props.kind])}</p>
+    </Alert>
   );
 }

@@ -1,14 +1,3 @@
-/* The hover hint, on the menu surface. */
-.tip {
-  --tooltip-bg: var(--palette-neutral-onyxDark1);
-  --tooltip-text: var(--palette-neutral-softWhite);
-  --tooltip-weight: 400;
-  --tooltip-radius: 8px;
-  --tooltip-pad: 6px 10px;
-  --tooltip-shadow: 0 4px 16px rgb(0 0 0 / 50%);
-  border: 1px solid rgb(255 255 255 / 10%);
-}
-
 .button {
   box-sizing: border-box;
   display: inline-flex;
@@ -72,4 +61,20 @@
   border: 1px solid var(--palette-neutral-onyxDark1);
   border-radius: 6px;
   overflow: hidden;
+}
+
+/* The hover hint: the Figma tooltip light-regular-sm, the size for a tip on a button. The shared tooltip's
+   dark-bold surface draws its shape and peak; the doubled classes outrank that surface's rules. */
+.hint.hint {
+  padding: var(--dcl-space-8) var(--dcl-space-16);
+  border-radius: var(--dcl-radius-sm);
+  background: var(--palette-neutral-onyx);
+  font-weight: 400;
+}
+
+/* A 12px peak instead of 16px. Its 2px margin pulls it in by the size it lost, so it stays centred on the edge. */
+.hint.hint.hint::before {
+  width: 12px;
+  height: 12px;
+  margin: 2px;
 }

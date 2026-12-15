@@ -185,6 +185,12 @@ pub const CATALOG: &[(&str, MetricKind, &str, &str)] = &[
         "Outgoing message-bus payload bytes, excluding protocol overhead",
     ),
     (
+        "comms.msgs_dropped",
+        MetricKind::Sum,
+        "count",
+        "Outgoing messages dropped: binary messages over the size limit, and binary messages or topic publishes past the per-tick send budget or with the RPC queue full",
+    ),
+    (
         "comms.msgs_in",
         MetricKind::Sum,
         "count",
@@ -548,6 +554,6 @@ mod tests {
         assert_eq!(lookup("fetch.started").map(|m| m.0), Some(MetricKind::Sum));
         assert_eq!(lookup("ws.refused").map(|m| m.0), Some(MetricKind::Sum));
         assert!(lookup("ws.closed").is_none());
-        assert_eq!(CATALOG.len(), 47);
+        assert_eq!(CATALOG.len(), 48);
     }
 }

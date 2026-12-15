@@ -31,7 +31,7 @@ You own `packages/inspector`. `docs/DESIGN.md` and the `vars.css` token block be
 - Canvas drag commits are async. Hold the optimistic state until the parse lands.
 - Never put editor metadata in a react-ecs `key`.
 - `inspector::` components ship inside the scene. Put state there only when it must survive a reopen.
-- Bevy reload is decided by file names, never timing. Never read engine state on a frozen scene.
+- Bevy reload is decided by file names, not timing; only the reload after an undo of a delete waits on a rebuild (300 ms, at most 5 s). Never read engine state on a frozen scene.
 - Asset-packs value imports and the vitest suite see the **built** `dist/`. Run `pnpm run build:lib` in `packages/asset-packs` after any upstream edit.
 
 ## Completion gate

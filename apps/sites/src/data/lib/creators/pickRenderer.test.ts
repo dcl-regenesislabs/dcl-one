@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import './test/setup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PreviewRenderer } from '@dcl/schemas'
 import { pickRenderer } from './pickRenderer'
 
 type Nav = {
@@ -24,44 +23,44 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const capable = { override: null, unityEnabled: true, measuredMbps: null } as const
+const afterBevy = { bevyFailed: true, unityEnabled: true, measuredMbps: null } as const
 
 describe('pickRenderer', () => {
-  it('forces Babylon from the URL override and when the flag is off', () => {
-    expect(pickRenderer({ override: 'babylon', unityEnabled: true, measuredMbps: null })).toEqual({
-      renderer: PreviewRenderer.BABYLON,
-      reason: 'url-override'
+  it('draws with Bevy until Bevy has failed, whatever the flag, the link or the device', () => {
+    stubNavigator({ connection: { saveData: true }, deviceMemory: 1 })
+    expect(pickRenderer({ bevyFailed: false, unityEnabled: false, measuredMbps: 1 })).toEqual({
+      renderer: 'bevy',
+      reason: 'bevy-default'
     })
-    expect(pickRenderer({ override: null, unityEnabled: false, measuredMbps: null }).reason).toBe('flag-off')
+    expect(pickRenderer({ bevyFailed: false, unityEnabled: true, measuredMbps: null }).renderer).toBe('bevy')
   })
 
-  it('stays optimistic with Unity when nothing about the device or the link is known', () => {
-    expect(pickRenderer(capable)).toEqual({ renderer: PreviewRenderer.UNITY, reason: 'optimistic-default' })
+  it('falls back to Unity after Bevy failed, with the flag on and a capable device', () => {
+    expect(pickRenderer(afterBevy)).toEqual({ renderer: 'unity', reason: 'optimistic-default' })
     // The browser's own downlink guess is not a reading: it misfires on warm caches.
     stubNavigator({ connection: { downlink: 2 } })
-    expect(pickRenderer(capable).reason).toBe('optimistic-default')
+    expect(pickRenderer(afterBevy).reason).toBe('optimistic-default')
+    stubNavigator({ deviceMemory: 8, hardwareConcurrency: 12 })
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true })
+    expect(pickRenderer({ ...afterBevy, measuredMbps: 50 })).toEqual({ renderer: 'unity', reason: 'connection-ok' })
   })
 
-  it('does not downgrade on a phone-sized viewport', () => {
+  it('does not count a phone-sized viewport against Unity', () => {
     Object.defineProperty(window, 'matchMedia', { value: () => ({ matches: true }), configurable: true })
-    expect(pickRenderer(capable).renderer).toBe(PreviewRenderer.UNITY)
+    expect(pickRenderer(afterBevy).renderer).toBe('unity')
   })
 
-  it('degrades to Babylon on data saver, a slow link, low memory or a hi-DPI screen with few cores', () => {
+  it('has no renderer left after Bevy failed with the flag off, data saver, a slow link, low memory or a hi-DPI screen with few cores', () => {
+    expect(pickRenderer({ ...afterBevy, unityEnabled: false })).toEqual({ renderer: 'none', reason: 'flag-off' })
     stubNavigator({ connection: { saveData: true } })
-    expect(pickRenderer(capable).reason).toBe('save-data')
+    expect(pickRenderer(afterBevy)).toEqual({ renderer: 'none', reason: 'save-data' })
     stubNavigator({ connection: {} })
-    expect(pickRenderer({ ...capable, measuredMbps: 2 }).reason).toBe('slow-connection')
-    expect(pickRenderer({ ...capable, measuredMbps: 0 }).reason).toBe('slow-connection')
+    expect(pickRenderer({ ...afterBevy, measuredMbps: 2 })).toEqual({ renderer: 'none', reason: 'slow-connection' })
+    expect(pickRenderer({ ...afterBevy, measuredMbps: 0 }).reason).toBe('slow-connection')
     stubNavigator({ deviceMemory: 2 })
-    expect(pickRenderer({ ...capable, measuredMbps: 50 }).reason).toBe('low-device-memory')
+    expect(pickRenderer({ ...afterBevy, measuredMbps: 50 })).toEqual({ renderer: 'none', reason: 'low-device-memory' })
     stubNavigator({ deviceMemory: 8, hardwareConcurrency: 4 })
     Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true })
-    expect(pickRenderer({ ...capable, measuredMbps: 50 }).reason).toBe('gpu-capability')
-    stubNavigator({ hardwareConcurrency: 12 })
-    expect(pickRenderer({ ...capable, measuredMbps: 50 })).toEqual({
-      renderer: PreviewRenderer.UNITY,
-      reason: 'connection-ok'
-    })
+    expect(pickRenderer({ ...afterBevy, measuredMbps: 50 })).toEqual({ renderer: 'none', reason: 'gpu-capability' })
   })
 })

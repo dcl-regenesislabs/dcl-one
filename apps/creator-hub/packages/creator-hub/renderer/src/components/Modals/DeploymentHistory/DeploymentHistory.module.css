@@ -77,13 +77,6 @@
   color: #a09ba8;
 }
 
-.error {
-  color: var(--error);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .error :global(.ExpandMore) {
   margin-left: -4px;
 }

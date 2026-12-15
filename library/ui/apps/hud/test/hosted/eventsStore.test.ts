@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addDays, startOfDay } from '../../features/events/eventFormat'
-import { calendarColumns, emptyEventsStore, eventsReducer, lobbyEvents, placeIds, type EventsStore } from '../../features/events/eventsStore'
+import { calendarColumns, communityEvents, emptyEventsStore, eventsReducer, lobbyEvents, placeIds, type EventsStore } from '../../features/events/eventsStore'
 import type { EventData } from '@explorer-core/engine/protocol'
 import { eventAt } from './eventFixtures'
 
@@ -71,5 +71,52 @@ describe('events store', () => {
     expect(lobbyEvents(store).map((e) => e.id)).toEqual(['a'])
     store = eventsReducer(store, { type: 'failed', query: 'lobby' })
     expect(store.queries.lobby).toEqual({ status: 'failed', ids: ['a'] })
+  })
+
+  // A community card's events join the store for the detail and the reminder only.
+  describe('a community card\'s events', () => {
+    const page = (store: EventsStore, events: EventData[], append = false): EventsStore => eventsReducer(store, { type: 'community', events, append })
+
+    it('are held by id without changing what the calendar, the day, the banner or the lobby list', () => {
+      let store = loaded(emptyEventsStore(), 'range', [eventAt('a', at(0, 10), { attending: true })])
+      store = loaded(store, 'lobby', [eventAt('l', at(0, 11))])
+      const before = store
+      store = page(store, [eventAt('c1', at(0, 12), { attending: true, live: true }), eventAt('c2', at(1, 9))])
+      expect(Object.keys(store.byId).sort()).toEqual(['a', 'c1', 'c2', 'l'])
+      expect(communityEvents(store).map((e) => e.id)).toEqual(['c1', 'c2'])
+      expect(store.queries).toBe(before.queries)
+      expect(store.remindedWhenRead).toBe(before.remindedWhenRead)
+      expect(ids(calendarColumns(store, today, 2, now))).toEqual([['a'], []])
+      expect(lobbyEvents(store).map((e) => e.id)).toEqual(['l'])
+    })
+
+    it('join the list a page at a time, each once', () => {
+      let store = page(emptyEventsStore(), [eventAt('c1', at(0, 12)), eventAt('c2', at(1, 9))])
+      store = page(store, [eventAt('c2', at(1, 9)), eventAt('c3', at(2, 9))], true)
+      expect(communityEvents(store).map((e) => e.id)).toEqual(['c1', 'c2', 'c3'])
+    })
+
+    it('show a reminder set on one', () => {
+      let store = page(emptyEventsStore(), [eventAt('c1', at(1, 12))])
+      store = eventsReducer(store, { type: 'attendingDone', eventId: 'c1', attending: true, failed: false })
+      expect(communityEvents(store)[0].attending).toBe(true)
+    })
+
+    it('go when another card\'s first page replaces them, except those a list still shows', () => {
+      const shared = eventAt('shared', at(0, 10))
+      let store = loaded(emptyEventsStore(), 'range', [shared])
+      store = page(store, [shared, eventAt('c1', at(0, 12))])
+      store = page(store, [eventAt('d1', at(0, 13))])
+      expect(Object.keys(store.byId).sort()).toEqual(['d1', 'shared'])
+      expect(communityEvents(store).map((e) => e.id)).toEqual(['d1'])
+    })
+
+    it('stay when the Events page closes', () => {
+      let store = loaded(emptyEventsStore(), 'range', [eventAt('a', at(0, 10))])
+      store = page(store, [eventAt('c1', at(0, 12))])
+      store = eventsReducer(store, { type: 'reset' })
+      expect(Object.keys(store.byId)).toEqual(['c1'])
+      expect(communityEvents(store).map((e) => e.id)).toEqual(['c1'])
+    })
   })
 })

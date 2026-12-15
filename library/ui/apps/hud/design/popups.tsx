@@ -244,6 +244,7 @@ export function PopupHost(): React.JSX.Element {
   )
 }
 
+// `secondary` is the Explorer modal's secondary-dark button (Figma explorer-modal): the HUD Button's `dark` fill.
 type DialogButtonVariant = 'primary' | 'secondary' | 'ghost'
 
 export interface DialogAction {
@@ -297,7 +298,7 @@ export function showDialog(opts: DialogOptions): Promise<string | null> {
           actions={opts.actions.map((a) => (
             <Button appearance="hud"
               key={a.id}
-              variant={a.variant ?? 'primary'}
+              variant={a.variant === 'secondary' ? 'dark' : (a.variant ?? 'primary')}
               onClick={() => {
                 settle(a.id)
                 close()

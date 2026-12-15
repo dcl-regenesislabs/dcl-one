@@ -609,7 +609,12 @@ export function AddItemsModal({ collection, address, files, prefill, onClose, up
               dispatch({
                 type: 'draftFailed',
                 id,
-                errorKey: reason === 'timeout' ? 'preview_timeout' : 'invalid_model_file'
+                errorKey:
+                  reason === 'timeout'
+                    ? 'preview_timeout'
+                    : reason === 'unavailable'
+                      ? 'preview_unavailable'
+                      : 'invalid_model_file'
               })
             }
           />

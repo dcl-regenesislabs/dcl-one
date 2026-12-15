@@ -165,18 +165,3 @@
   height: 50vh;
   text-align: center;
 }
-
-/* The tip has its own type and sits 14px from its anchor; the atom places it at 12px. */
-.tt__tip.AnalyticsTip {
-  display: block;
-  font-family: Roboto, Helvetica, Arial, sans-serif;
-  line-height: 16.5px;
-}
-
-.tt__tip.AnalyticsTip.tt__tip--bottom {
-  margin-top: 2px;
-}
-
-.tt__tip.AnalyticsTip.tt__tip--top {
-  margin-top: -2px;
-}

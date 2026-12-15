@@ -2,7 +2,11 @@
 //! graphs, driven by [`AudioCommand`]s from the engine worker (which has no WebAudio). Runs as a
 //! task on the page's event loop; nothing here may block.
 
-use bevy::{log::debug, platform::collections::HashMap, prelude::AssetId};
+use bevy::{
+    log::{debug, warn},
+    platform::collections::HashMap,
+    prelude::AssetId,
+};
 use common::util::ReportErr;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_lite::StreamExt;
@@ -85,12 +89,19 @@ pub fn audio_host_main() {
                     sample_rate,
                     frames,
                 } => {
-                    let buffer = context
-                        .create_buffer(1, frames.len() as u32, sample_rate)
-                        .unwrap();
+                    // A rejected replacement must not replay the previous clip.
+                    buffers.remove(&id);
+                    let Ok(buffer) = context.create_buffer(1, frames.len() as u32, sample_rate)
+                    else {
+                        warn!("audio {id:?}: failed to create buffer");
+                        continue;
+                    };
                     let js_array = Float32Array::new_with_length(frames.len() as u32);
                     js_array.copy_from(&frames);
-                    buffer.copy_to_channel_with_f32_array(&js_array, 0).unwrap();
+                    if buffer.copy_to_channel_with_f32_array(&js_array, 0).is_err() {
+                        warn!("audio {id:?}: failed to copy samples");
+                        continue;
+                    }
                     buffers.insert(id, buffer);
                 }
                 AudioCommand::DropBuffer { id } => {

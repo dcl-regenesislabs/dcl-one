@@ -93,13 +93,55 @@ pub(super) async fn edit_control<T>(
         &'a mut sqlx::PgConnection,
     ) -> futures::future::BoxFuture<'a, sqlx::Result<(T, Value)>>,
 ) -> Result<T, ControlError> {
+    edit_audited(state, session, DOMAIN, action, None, edit).await
+}
+
+/// What an edit leaves in its audit row: the detail, and the result when it
+/// is not `ok`.
+pub(super) struct Recorded {
+    detail: Value,
+    result: &'static str,
+}
+
+impl From<Value> for Recorded {
+    fn from(detail: Value) -> Self {
+        Self {
+            detail,
+            result: "ok",
+        }
+    }
+}
+
+impl From<(Value, &'static str)> for Recorded {
+    fn from((detail, result): (Value, &'static str)) -> Self {
+        Self { detail, result }
+    }
+}
+
+/// [`edit_control`] for a control another domain owns: the audit row carries
+/// that domain, the `target` and the result the edit names.
+pub(super) async fn edit_audited<T, R: Into<Recorded>>(
+    state: &SharedState,
+    session: &AdminSession,
+    domain: &'static str,
+    action: &'static str,
+    target: Option<&str>,
+    edit: impl for<'a> FnOnce(
+        &'a mut sqlx::PgConnection,
+    ) -> futures::future::BoxFuture<'a, sqlx::Result<(T, R)>>,
+) -> Result<T, ControlError> {
     let mut committing = false;
     let result = tokio::time::timeout(operator_control::TIMEOUT, async {
         let mut tx = state.pool.begin().await?;
         sqlx::raw_sql("SET LOCAL statement_timeout = '2000ms'; SET LOCAL lock_timeout = '1000ms'; SET LOCAL idle_in_transaction_session_timeout = '3000ms'")
             .execute(&mut *tx).await?;
-        let (value, detail) = edit(&mut tx).await?;
-        audit::record(&mut *tx, &audit::Entry::new(session.address(), DOMAIN, action).detail(detail)).await?;
+        let (value, recorded) = edit(&mut tx).await?;
+        let Recorded { detail, result } = recorded.into();
+        let entry = audit::Entry::new(session.address(), domain, action)
+            .target(target)
+            .detail(detail)
+            .result(result);
+        audit::record(&mut *tx, &entry).await?;
         committing = true;
         tx.commit().await?;
         Ok::<_, sqlx::Error>(value)

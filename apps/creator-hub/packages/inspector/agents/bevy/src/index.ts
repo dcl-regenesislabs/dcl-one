@@ -182,7 +182,7 @@ export function main(): void {
     }
     // Stop/reset: restart the inspected scene to its initial state (toolbar Stop).
     if (msg.kind === 'reset-scene' || msg.kind === 'reload-scene') {
-      void resetScene(msg.kind);
+      void resetScene(msg.kind, msg.id, msg.paused === true);
       return;
     }
     // Fly-camera keys held on the host, which swallows them on the engine window
@@ -416,20 +416,28 @@ async function pinSkyboxTime(): Promise<void> {
  * we must re-freeze to land paused (the editor default). Re-pin + re-freeze here,
  * with retries since the new scene entity takes a beat to resolve after reload.
  */
-async function resetScene(kind: 'reset-scene' | 'reload-scene'): Promise<void> {
+async function resetScene(
+  kind: 'reset-scene' | 'reload-scene',
+  id: number | undefined,
+  paused: boolean,
+): Promise<void> {
   const api = getBevyApi();
-  if (!api || !pinnedSceneHash) return;
+  if (!api || !pinnedSceneHash) {
+    bus.postToPage({ kind: 'reset-complete', ok: false, id, reloaded: false });
+    return;
+  }
   const hash = pinnedSceneHash;
   // The reload starts a fresh scene instance with a fresh log — drop the reported
   // signatures so a re-thrown error surfaces again (#1448).
   reportedErrors.clear();
   // Stop lands stopped: hide the UI before the reload, so the fresh instance's UI
   // root is created hidden instead of showing until the re-pin below.
-  await sceneUi.set(sceneUiVisibleAfter(sceneUi.isVisible(), 'stop'));
+  await sceneUi.set(sceneUiVisibleAfter(sceneUi.isVisible(), paused ? 'pause' : 'stop'));
   try {
     await api.consoleCommand('reload', [hash]);
   } catch (e) {
     console.error('[bevy-agent] reset (reload) failed:', e);
+    bus.postToPage({ kind: 'reset-complete', ok: false, id, reloaded: false });
     return;
   }
   // Return the player to the scene's spawn point (#1423). On a reload the ground/
@@ -467,7 +475,7 @@ async function resetScene(kind: 'reset-scene' | 'reload-scene'): Promise<void> {
           await waitForEngineAutoFreeze();
           await sceneUi.reassert();
         }
-        bus.postToPage({ kind: 'reset-complete', ok: true });
+        bus.postToPage({ kind: 'reset-complete', ok: true, id, reloaded: true });
         return;
       }
     } catch (e) {
@@ -477,7 +485,7 @@ async function resetScene(kind: 'reset-scene' | 'reload-scene'): Promise<void> {
   // Gave up re-pinning — still signal completion (ok:false) so the host doesn't
   // block Play forever. Play may not work until the next reset, but a stuck
   // disabled button is worse.
-  bus.postToPage({ kind: 'reset-complete', ok: false });
+  bus.postToPage({ kind: 'reset-complete', ok: false, id, reloaded: true });
 }
 
 // `/scene_stats` reports `status: blocked({"frozen", "gltfs loading"})` — one set of

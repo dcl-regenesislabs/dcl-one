@@ -571,7 +571,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(needs, set(jobs) - unchecked)
         self.assertIn('RESULTS: ${{ toJSON(needs) }}', gate)
         # An earlier run's gate stands until the next one reports: a held draft or an unmerged close fails.
-        self.assertIn("    if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}\n",
+        self.assertIn("    if: ${{ (!cancelled() || github.event_name != 'pull_request') && !(github.event.action == 'closed' && github.event.pull_request.merged) }}\n",
                       gate)
         self.assertIn('      held: ${{ steps.plan.outputs.held }}\n', jobs['changes'])
         self.assertIn('HELD: ${{ needs.changes.outputs.held }}', gate)

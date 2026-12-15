@@ -14,6 +14,15 @@
   --toggle-on: var(--dcl-action-primary);
   --toggle-knob: var(--dcl-neutrals-snow);
   --toggle-knob-shadow: none;
+  /* What a surface gives its rows. Set here on every surface, so a list opened beside a row takes its own. */
+  --menu-row-pad: var(--dcl-space-4) var(--dcl-space-12);
+  --menu-row-gap: var(--dcl-space-8);
+  --menu-row-radius: var(--dcl-radius-sm);
+  --menu-row-hover: var(--dcl-bg-hover);
+  --menu-row-pressed: rgba(255, 255, 255, 0.05);
+  --menu-icon: 20px;
+  --menu-danger: var(--dcl-feedback-error);
+  --menu-chev: var(--dcl-text-secondary);
   box-sizing: border-box;
   /* As wide as its rows, whatever room it is placed in (a kebab's menu hangs from a button), up to the maximum. */
   width: var(--menu-width, max-content);
@@ -43,6 +52,55 @@
 }
 .footer {
   margin: var(--dcl-space-8) calc(-1 * var(--menu-pad, var(--dcl-space-8))) calc(-1 * var(--menu-pad, var(--dcl-space-8)));
+}
+
+/* The Explorer's menu on another player: 250px wide, 20px over its head, 15px at its sides and 25px under its last
+   row, with no border and no shadow. Its rows sit 5px apart, 8px in from the padding, a 22px icon 10px before the
+   label, and fill with Pale Black under the pointer and black when pressed; a destructive row is the primary action's
+   colour throughout. A separator is a 20px band whose rule crosses the padding, 15px under the row before it. None of
+   the 5, 10, 15, 20, 22 and 25px has a token. */
+.user {
+  --menu-pad: 15px;
+  --menu-edge: var(--menu-pad);
+  /* The edge of the list a row opens, the default surface's: that list's first row stays level with its row. */
+  --menu-list-edge: calc(var(--dcl-space-8) + 2px);
+  --menu-row-pad: 0 var(--dcl-space-8);
+  --menu-row-gap: 10px;
+  --menu-row-radius: 10px;
+  --menu-row-hover: var(--dcl-neutrals-pale-black);
+  --menu-row-pressed: var(--dcl-neutrals-black);
+  --menu-icon: 22px;
+  --menu-danger: var(--dcl-action-primary);
+  --menu-chev: var(--dcl-neutrals-cloudy-sky);
+  width: var(--menu-width, 250px);
+  min-width: var(--menu-width, 250px);
+  max-width: var(--menu-width, 250px);
+  padding: 20px var(--menu-pad) 25px;
+  border: 0;
+  box-shadow: none;
+}
+.user[role='menu'],
+.user > [role='menu'] {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.user > .sep,
+.user > [role='menu'] > .sep {
+  flex: none;
+  box-sizing: border-box;
+  height: 20px;
+  margin: 0 calc(-1 * var(--menu-pad));
+  /* the rule on a whole pixel, not across two: 10px under the band's top */
+  padding-top: 10px;
+  background: none;
+}
+.user > .sep::before,
+.user > [role='menu'] > .sep::before {
+  content: '';
+  display: block;
+  height: 1px;
+  background: var(--dcl-transparencies-white-20);
 }
 
 /* A long list scrolls past this height. */
@@ -94,12 +152,12 @@
   min-height: 36px;
   display: flex;
   align-items: center;
-  gap: var(--dcl-space-8);
-  padding: var(--dcl-space-4) var(--dcl-space-12);
+  gap: var(--menu-row-gap);
+  padding: var(--menu-row-pad);
   text-align: left;
   background: none;
   border: none;
-  border-radius: var(--dcl-radius-sm);
+  border-radius: var(--menu-row-radius);
   cursor: pointer;
   color: var(--dcl-text-primary);
   font-family: inherit;
@@ -109,10 +167,10 @@
   transition: background 0.1s ease;
 }
 .item:hover {
-  background: var(--dcl-bg-hover);
+  background: var(--menu-row-hover);
 }
 .item:active {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--menu-row-pressed);
 }
 /* A row that cannot be chosen, dimmed as the Dropdown's disabled option, with no hover or press. */
 .item:disabled,
@@ -154,8 +212,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--menu-icon);
+  height: var(--menu-icon);
   color: var(--dcl-icon-default);
 }
 .label {
@@ -166,11 +224,11 @@
 .chev {
   flex: none;
   display: flex;
-  color: var(--dcl-text-secondary);
+  color: var(--menu-chev);
 }
 /* Figma's destructive tone: the label in the system red, the icon in the primary action's. */
 .itemDanger {
-  color: var(--dcl-feedback-error);
+  color: var(--menu-danger);
 }
 .itemDanger .icon {
   color: var(--dcl-action-primary);
@@ -202,7 +260,7 @@
 .flyout {
   --menu-width: initial;
   position: absolute;
-  top: calc(-1 * var(--menu-edge, 0px));
+  top: calc(-1 * var(--menu-list-edge, var(--menu-edge, 0px)));
   left: 100%;
   padding-left: calc(var(--menu-edge, 0px) + var(--dcl-space-4));
   z-index: 10000; /* = HUD --z-popup */
@@ -217,7 +275,7 @@
 /* No room below: the list's last row lines up with the row. */
 .flyoutUp {
   top: auto;
-  bottom: calc(-1 * var(--menu-edge, 0px));
+  bottom: calc(-1 * var(--menu-list-edge, var(--menu-edge, 0px)));
 }
 
 /* The menu a kebab button opens: below it, right-aligned. */

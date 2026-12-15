@@ -255,6 +255,19 @@ CREATE TABLE explore.world_place_updates (
 
 CREATE INDEX world_place_updates_oldest_idx ON explore.world_place_updates (queued_at, world_name);
 
+-- An operator's request for a full derive pass now. A request raises
+-- requested_generation; the leased places-derive job acknowledges the
+-- generation a successful pass read before it started. Only table creation
+-- seeds the row.
+CREATE TABLE explore.place_derive_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    requested_generation bigint NOT NULL DEFAULT 0 CHECK (requested_generation >= 0),
+    completed_generation bigint NOT NULL DEFAULT 0 CHECK (completed_generation >= 0 AND completed_generation <= requested_generation),
+    requested_at timestamp without time zone,
+    completed_at timestamp without time zone
+);
+INSERT INTO explore.place_derive_control (singleton) VALUES (true);
+
 -- The read surface for every place/world query: the mirrored leg and the local leg.
 CREATE VIEW explore.place_indexed AS
     SELECT id, base_position, title, description, creator_address, content_rating,

@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { decodeFunctionData, type Hex } from "viem";
 import { ReviewEndedError, reviewAttempt } from "@shop/model/review";
-import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
+import { CREDITS_MANAGER_ABI, MARKETPLACE_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
 import { partitionCart, type CartGroup } from "@shop/cart/partition";
 import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
 import { type CartStorage, type CartStore } from "@shop/cart/store";
-import { offerQuote, type CartLine, type PurchaseOffer } from "@shop/model/purchase";
+import { offerQuote, type CartLine, type GroupProgress, type PurchaseOffer } from "@shop/model/purchase";
 import { CHAIN } from "@shop/model/chain";
 import type { ManaWei } from "@shop/model/money";
 import type { Session } from "@shop/model/settlement";
@@ -33,6 +33,7 @@ import {
 import {
   batchAuthorization,
   createFakeChain,
+  createFakeLocks,
   createFakeRelay,
   createFakeShop,
   createFakeWallet,
@@ -43,13 +44,19 @@ import {
 } from "../fakes";
 import { getCouponManagerForTrade } from "../lib/marketplace";
 import { ASSET_TYPE, type ListingCoupon } from "./encoding";
+import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { reviewCart, resolveLine, liveResolvers, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
 import { createShopClient } from "@shop/api/shop";
-import { ACCOUNT_READ_MS, AFTER_PENDING, NAMED_ONE_AT_A_TIME, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
+import { ACCOUNT_READ_MS, AFTER_PENDING, NAMED_ONE_AT_A_TIME, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type ApprovalRequest, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "@shop/checkout/purchase/payment-options";
 import type { RailContext } from "./rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { RefusedBeforeWallet } from "../chain/wallet";
+import type { ChainReader } from "../chain/rpc";
+import { requireContracts } from "../chain/contracts";
+import { AuthorizationKind, type ShopAuthorization } from "../lib/authorizations";
+import { directGrantKey, exactGrantLock } from "@shop/checkout/persistenceKeys";
+import { webLock } from "../../../../../web-core/web-lock";
 import { confirmIntent, IntentRefusedError, intentProvider, registerBoundSigner } from "@shop/market/lib/intentProvider";
 import { purchaseIntent, type ReviewedSplit } from "./intent";
 
@@ -432,12 +439,12 @@ type Harness = {
 };
 
 async function harness(
-  opts: { method?: "credits" | "mana"; offer?: PurchaseOffer; tradeId?: string | null; handlers?: FakeHandlers; resolvers?: Partial<SettlementResolvers>; session?: Session; relay?: "ok" | "refuse" | "down" | "fail-after-send"; refuseStatus?: number; refuseEvidence?: boolean; refuseBody?: Record<string, unknown>; failStatus?: number; failBody?: unknown; confirm?: "success" | "reverted" | "none" } = {},
+  opts: { method?: "credits" | "mana"; lineMethod?: "credits" | "mana"; offer?: PurchaseOffer; tradeId?: string | null; handlers?: FakeHandlers; resolvers?: Partial<SettlementResolvers>; session?: Session; relay?: "ok" | "refuse" | "down" | "fail-after-send"; refuseStatus?: number; refuseEvidence?: boolean; refuseBody?: Record<string, unknown>; failStatus?: number; failBody?: unknown; confirm?: "success" | "reverted" | "none" } = {},
 ): Promise<Harness> {
   const session = opts.session ?? web3();
   const offer = opts.offer ?? (opts.method === "mana" ? wearableResale(session) : creatorOrder(session));
   const tradeId = opts.tradeId !== undefined ? (opts.tradeId ?? undefined) : opts.method === "mana" ? "trade-resale-1" : "trade-creator-1";
-  const { store, lines, storage } = cartWith([{ offer, tradeId, name: "Line" }]);
+  const { store, lines, storage } = cartWith([{ offer, tradeId, name: "Line", ...(opts.lineMethod ? { method: opts.lineMethod } : {}) }]);
   const chain = createFakeChain();
   const relay = createFakeRelay({
     mode: opts.relay ?? "ok",
@@ -643,6 +650,32 @@ describe("running a credits group through the state machine", () => {
     expect(statusOf(h).status).toBe("submitted");
     expect(h.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
     expect(await watchGroup(h.deps, statusOf(h))).toMatchObject({ status: "confirmed", txHash: `0x${"b".repeat(64)}` });
+  });
+
+  it.each([
+    ["no key", { key: undefined }],
+    ["no Credits IDs", { creditIds: undefined }],
+    ["Credits IDs that aren't a list", { creditIds: `0x${"a1".repeat(32)}` }],
+    ["an empty Credits ID", { creditIds: [""] }],
+    ["a Credits ID that isn't one", { creditIds: [42] }],
+  ])("a group restored with %s and no hash stays pending, with nothing read or changed; a whole one is still settled", async (_name, broken) => {
+    const h = await harness({
+      relay: "down",
+      handlers: {
+        userPurchases: () => ({ purchases: [{ id: `0x${"a1".repeat(32)}`, status: "SETTLED", usdCents: 100, createdAt: 1, txHash: `0x${"b".repeat(64)}` }] }),
+      },
+    });
+    expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending", txHash: null });
+    const read = () => h.shop.log.filter((r) => r.name === "userPurchases").length;
+    const before = read();
+    const dispatch = vi.spyOn(h.store, "dispatch");
+    expect(await watchGroup(h.deps, { ...statusOf(h), ...broken } as GroupProgress)).toEqual({ status: "pending", txHash: null });
+    expect(dispatch).not.toHaveBeenCalled();
+    dispatch.mockRestore();
+    expect(read()).toBe(before);
+    expect(statusOf(h).status).toBe("submitted");
+    expect(await watchGroup(h.deps, statusOf(h))).toMatchObject({ status: "confirmed", txHash: `0x${"b".repeat(64)}` });
+    expect(read()).toBe(before + 1);
   });
 
   // Failures after a send, none carrying the relay's evidence that nothing was sent: a 500 from an
@@ -1487,6 +1520,22 @@ describe("a relayed MANA group the relay answers", () => {
     expect(h.wallet.sent).toHaveLength(0);
   });
 
+  it.each([
+    { what: "refuses it, proving nothing went", opts: { relay: "refuse" as const, refuseStatus: 503 } },
+    { what: "never answers", opts: { relay: "down" as const } },
+  ])("a relay-only rail's in-app approval the relay $what is never sent from the wallet instead, and no sale goes", async ({ opts }) => {
+    // No allowance: the in-app wallet signs the approve with no step of ours (a self-custody wallet's goes through its
+    // own step, `requestApproval`), and the relay is all it may go through.
+    const h = await harness({ method: "mana", session: web2(), ...opts });
+    const deps = { ...h.deps, ctx: { ...h.deps.ctx, relayOnly: true, gasless: true } };
+    expect(await runGroup(deps, h.group, h.resolved)).toMatchObject({ status: "failed" });
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toEqual([]);
+    expect(h.wallet.sent).toHaveLength(0);
+    // What reached the relay was the approval alone, once: no sale.
+    expect(h.relay.posts).toHaveLength(1);
+    expect(relayedApproval(h.relay.posts[0])).not.toBeNull();
+  });
+
   it("control: the same in-app approval with its rail's relay on goes through the relay, then the sale", async () => {
     const h = await harness({ method: "mana", session: web2() });
     const deps = { ...h.deps, ctx: { ...h.deps.ctx, relayOnly: true, gasless: true } };
@@ -1534,9 +1583,15 @@ describe("running a MANA group", () => {
 });
 
 describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy deployment", () => {
-  const amoyDeployment = () => ((window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY });
+  // Its approval and its sale run under the browser's Web Locks, which jsdom has none of.
+  const amoyDeployment = () => {
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY };
+    Object.defineProperty(navigator, "locks", { value: createFakeLocks(), configurable: true });
+  };
   afterEach(() => {
     delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
+    Reflect.deleteProperty(navigator, "locks");
+    localStorage.clear();
   });
 
   it("an email account's MANA group is refused before any approval: nothing is signed, sent or posted", async () => {
@@ -1560,6 +1615,523 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(h.wallet.sent).toHaveLength(1);
     expect(h.wallet.requests.some((r) => r.method === "eth_signTypedData_v4")).toBe(false);
     expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("its approval is asked for as the sale's own, at the most it can pull (a USD-pegged price's 2% more), before anything is sent", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      expect(h.wallet.sent).toHaveLength(0);
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      return true;
+    });
+    expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+    const quoted = [...h.resolved.values()][0]!.quote;
+    expect(quoted.method).toBe("mana");
+    const amount = quoted.method === "mana" ? quoted.amount : 0n;
+    expect(requestApproval).toHaveBeenCalledOnce();
+    // The resale is priced in US dollars: its MANA is fixed at settlement, so the most it can pull is 2% more.
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ direct: { usdPegged: true }, requiredWei: manaAllowance(amount, true) }));
+    expect(manaAllowance(amount, true)).toBe((amount * 102n) / 100n);
+    expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
+  });
+
+  it("tells its step the short allowance the wallet first clears (so it asks twice), and none when it is zero", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    h.chain.allowances.set(`137:${BOOK.buyer}:${BOOK.marketplace.contract}`, 7n);
+    const requestApproval = vi.fn(async () => false);
+    await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ direct: { usdPegged: true, replaces: 7n } }));
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+  });
+
+  it("a purchase that ends while its approval is granted keeps the approval and sends no sale", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    const review = reviewAttempt();
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      review.revoke();
+      return true;
+    });
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, review }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+    expect(h.chain.allowances.get(`137:${BOOK.buyer}:${BOOK.marketplace.contract}`)).toBeGreaterThan(0n);
+  });
+
+  it("an allowance it can't read is refused before any approval: nothing asked for, signed or sent", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    const reader = { ...h.chain, call: () => Promise.reject(new Error("the RPC is down")) };
+    const requestApproval = vi.fn(async () => true);
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't read your MANA approval, so nothing was sent." } });
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(h.wallet.requests).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("an approval that hasn't taken effect by the sale buys nothing, and asks for no second one", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    // The step says yes, and the allowance stays short.
+    const requestApproval = vi.fn(async () => true);
+    const result = await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "The approval hasn't taken effect yet, so nothing was bought." } });
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("an allowance no read answers at the sale buys nothing, and says it couldn't be checked, not that it is short", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    let down = false;
+    const reader = {
+      ...h.chain,
+      call: (...a: Parameters<typeof h.chain.call>) => (down && a[2].startsWith("0xdd62ed3e") ? Promise.reject(new Error("the RPC is down")) : h.chain.call(...a)),
+    };
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      down = true;
+      return true;
+    });
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't check your MANA allowance, so the purchase wasn't submitted." } });
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  describe("a sale of no MANA off the relay's chain", () => {
+    /**
+     * A store mint on Polygon, off the relay's chain on an Amoy deployment, resolved at a price of zero. The cart takes a
+     * listing of no MANA for unavailable, so the line is set to zero once resolved: what planning and the sale then agree on.
+     */
+    async function free() {
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      for (const [id, r] of h.resolved) h.resolved.set(id, { ...r, priceWei: "0", quote: { ...r.quote, amount: 0n } } as typeof r);
+      return h;
+    }
+    const storeKey = () =>
+      directGrantKey({ chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase() }, BOOK.buyer);
+    const sales = (h: Harness) => h.wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+
+    it("asks for no approval and, with no allowance at all, reaches the wallet once", async () => {
+      const h = await free();
+      expect(h.group.key).toMatchObject({ method: "mana", chainId: CHAIN.POLYGON, call: { kind: "storeBuy" } });
+      h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(sales(h)).toHaveLength(1);
+    });
+
+    it("beside a clearing this browser holds, offers no approval of nothing to reconcile it: refused, nothing asked or sent", async () => {
+      const h = await free();
+      localStorage.setItem(storeKey(), JSON.stringify({ at: Date.now(), attempt: "earlier", leg: "reset", hash: `0x${"9".repeat(64)}` }));
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "failed", failure: { kind: "refused" } });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(h.wallet.requests).toHaveLength(0);
+    });
+
+    it("still asks for its approval when the price is above zero and the allowance short", async () => {
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      const requestApproval = vi.fn(async () => false);
+      await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval).toHaveBeenCalledOnce();
+      expect(sales(h)).toHaveLength(0);
+    });
+  });
+
+  describe("beside a clearing this browser holds, which Ethereum's MANA would mine before the sale", () => {
+    const KEY = () => directGrantKey({ chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: BOOK.marketplace.contract }, BOOK.buyer);
+    const hold = (leg: "reset" | "cap") => localStorage.setItem(KEY(), JSON.stringify({ at: Date.now(), attempt: "earlier", leg, hash: `0x${"9".repeat(64)}` }));
+    const ALLOWANCE = `137:${BOOK.buyer}:${BOOK.marketplace.contract}`;
+    const sales = (h: Harness) => h.wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+    /** The chain's reader, counting its allowance reads and running `onRead` before each (given its count, from 1). */
+    function counted(h: Harness, onRead: (n: number) => void = () => {}) {
+      let n = 0;
+      const reader = {
+        ...h.chain,
+        call: (...a: Parameters<typeof h.chain.call>) => {
+          if (a[2].startsWith("0xdd62ed3e")) onRead(++n);
+          return h.chain.call(...a);
+        },
+      };
+      return { reader, reads: () => n };
+    }
+
+    it("sends a purchase the allowance covers to its step first, naming no allowance to clear nor a count of prompts", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      hold("reset");
+      const requestApproval = vi.fn<(request: ApprovalRequest) => Promise<boolean>>(async () => false);
+      const result = await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval).toHaveBeenCalledOnce();
+      expect(requestApproval.mock.calls[0]![0].direct).toEqual({ usdPegged: true, heldClearing: "covered" });
+      expect(result).toMatchObject({ status: "failed" });
+      expect(sales(h)).toHaveLength(0);
+    });
+
+    it("tells its step a short allowance beside a held clearing as that, not as one the wallet clears", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 7n);
+      hold("reset");
+      const requestApproval = vi.fn<(request: ApprovalRequest) => Promise<boolean>>(async () => false);
+      await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval.mock.calls[0]![0].direct).toEqual({ usdPegged: true, heldClearing: "short" });
+      expect(sales(h)).toHaveLength(0);
+    });
+
+    it("buys a purchase the allowance covers beside a held cap, which can only set the cap, and leaves its record", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+      hold("cap");
+      const kept = localStorage.getItem(KEY());
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
+      // Kept as it was, with the sale's receipt block as its floor.
+      expect(JSON.parse(localStorage.getItem(KEY())!)).toEqual({ ...JSON.parse(kept!), floor: "1" });
+    });
+
+    it("plans by an allowance no older than the block an approval this browser saw confirmed: behind it, nothing is asked for or sent", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      // The fake chain's nodes are all at block 1.
+      localStorage.setItem(KEY(), JSON.stringify({ floor: "5" }));
+      const { reader, reads } = counted(h);
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't read your MANA approval, so nothing was sent." } });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(reads()).toBe(0);
+      expect(sales(h)).toHaveLength(0);
+    });
+
+    it("refuses before any step when the record can't be read, which may hold a clearing: nothing read or sent", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      localStorage.setItem(KEY(), "{held");
+      const { reader, reads } = counted(h);
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({
+        status: "failed",
+        failure: { kind: "refused", message: "This browser's record of an earlier MANA approval couldn't be read, so the purchase wasn't submitted." },
+      });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(reads()).toBe(0);
+      expect(h.wallet.requests).toHaveLength(0);
+    });
+
+    it("refuses before any step when storage holding a clearing can no longer be read, and says so: nothing read, sent or written", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      hold("reset");
+      const kept = localStorage.getItem(KEY());
+      const { reader, reads } = counted(h);
+      const requestApproval = vi.fn(async () => true);
+      const getItem = Storage.prototype.getItem;
+      const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+        if (key === KEY()) throw new DOMException("The operation is insecure.", "SecurityError");
+        return getItem.call(this, key);
+      });
+      let result;
+      try {
+        result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      } finally {
+        read.mockRestore();
+      }
+      expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "This browser couldn't read this site's storage, where it keeps track of your earlier MANA approvals, so the purchase wasn't submitted. Check that your browser lets this site store data, then try again." } });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(reads()).toBe(0);
+      expect(h.wallet.requests).toHaveLength(0);
+      expect(localStorage.getItem(KEY())).toBe(kept);
+    });
+
+    it("stops the sale at its wallet hand-off when a clearing is recorded after it was planned: nothing sent or marked submitted", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      // Another window hands its wallet a clearing while this sale reads its allowance.
+      const { reader, reads } = counted(h, (n) => n === 2 && hold("reset"));
+      const dispatch = vi.spyOn(h.store, "dispatch");
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({
+        status: "failed",
+        failure: {
+          kind: "refused",
+          message:
+            "Your earlier request to clear your MANA approval may still go through, and this purchase would fail after it, so it wasn't submitted. Try again: the approval step checks how that request ended first.",
+        },
+      });
+      expect(reads()).toBe(2);
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(sales(h)).toHaveLength(0);
+      expect(dispatch.mock.calls.map(([, event]) => event.type)).not.toContain("submit");
+    });
+  });
+
+  describe("a sale seen confirmed only once its own wait ended", () => {
+    const AUTH = (): ShopAuthorization => ({ kind: AuthorizationKind.Allowance, chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: BOOK.marketplace.contract });
+    const KEY = () => directGrantKey(AUTH(), BOOK.buyer);
+    const LOCK = () => exactGrantLock(AUTH(), BOOK.buyer);
+    const ALLOWANCE = `137:${BOOK.buyer}:${BOOK.marketplace.contract}`;
+    const sales = (h: Harness) => h.wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+    const directRecords = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith("dcl-shop-direct-grant"));
+    /** The chain as nodes at block `head` answer it, every receipt in block `mined`, counting allowance reads. */
+    function node(h: Harness, head: bigint, mined: bigint) {
+      let reads = 0;
+      const reader: ChainReader = {
+        ...h.chain,
+        blockNumber: async () => head,
+        receipt: async (chainId, hash) => {
+          const receipt = await h.chain.receipt(chainId, hash);
+          return receipt && { ...receipt, blockNumber: mined };
+        },
+        call: (...a: Parameters<typeof h.chain.call>) => {
+          if (a[2].startsWith("0xdd62ed3e")) reads++;
+          return h.chain.call(...a);
+        },
+      };
+      return { reader, reads: () => reads };
+    }
+    /**
+     * A sale the wallet sent, with no receipt within its own wait (pending), whose receipt is then found in block 20 (after
+     * `meanwhile`).
+     */
+    async function late(h: Harness, deps: Partial<RailContext> = {}, meanwhile: () => Promise<void> = async () => {}) {
+      expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+      const progress = statusOf(h);
+      expect(progress.txHash).toMatch(/^0x/);
+      await meanwhile();
+      h.chain.receipts.set(progress.txHash!.toLowerCase(), "success");
+      const dispatch = vi.spyOn(h.store, "dispatch");
+      const result = await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader, ...deps } }, progress);
+      const confirmed = dispatch.mock.calls.filter(([, event]) => event.type === "confirmed").length;
+      dispatch.mockRestore();
+      return { result, confirmed, txHash: progress.txHash };
+    }
+    async function manaSale() {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      return h;
+    }
+
+    it("raises the floor to its receipt's block: the next purchase reads no node behind it, which would answer what it spent", async () => {
+      const h = await manaSale();
+      const { result, confirmed, txHash } = await late(h);
+      expect(result).toEqual({ status: "confirmed", txHash });
+      expect(confirmed).toBe(1);
+      expect(localStorage.getItem(KEY())).toBe(JSON.stringify({ floor: "20" }));
+      // The next purchase of the same scope, on nodes a block behind it: nothing is read, asked for or sent.
+      const next = await harness({ method: "mana" });
+      next.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      const behind = node(next, 19n, 19n);
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...next.deps, ctx: { ...next.deps.ctx, reader: behind.reader }, requestApproval }, next.group, next.resolved)).toMatchObject({
+        status: "failed",
+        failure: { kind: "refused", message: "We couldn't read your MANA approval, so nothing was sent." },
+      });
+      expect(behind.reads()).toBe(0);
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(sales(next)).toHaveLength(0);
+      // Caught up: read as of that block, and bought.
+      next.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+      const caught = node(next, 20n, 20n);
+      expect(await runGroup({ ...next.deps, ctx: { ...next.deps.ctx, reader: caught.reader }, requestApproval }, next.group, next.resolved)).toMatchObject({ status: "confirmed" });
+      // Its planning's read and the sale's own.
+      expect(caught.reads()).toBe(2);
+      expect(sales(next)).toHaveLength(1);
+    });
+
+    it("waits behind another window holding its approval's lock, writes nothing beside it, and keeps what that window wrote", async () => {
+      const h = await manaSale();
+      const locks = navigator.locks as ReturnType<typeof createFakeLocks>;
+      const other: { release: (() => void) | null } = { release: null };
+      // Another window takes it once the sale's own wait ended.
+      const { result, confirmed, txHash } = await late(h, {}, async () => {
+        other.release = await webLock(locks, LOCK());
+        expect(other.release).not.toBeNull();
+      });
+      // Confirmed at once, not behind that window: the floor waits instead.
+      expect(result).toEqual({ status: "confirmed", txHash });
+      expect(confirmed).toBe(1);
+      expect(localStorage.getItem(KEY())).toBeNull();
+      expect(locks.waiting(LOCK())).toBe(1);
+      // Before letting it go, that window records an approval it hands its wallet, with a floor of its own.
+      const newer = { at: 1, attempt: "other", leg: "cap", hash: `0x${"9".repeat(64)}`, floor: "3" };
+      localStorage.setItem(KEY(), JSON.stringify(newer));
+      other.release!();
+      await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY())!)).toEqual({ ...newer, floor: "20" }));
+      expect(locks.waiting(LOCK())).toBe(0);
+      expect(locks.held.has(LOCK())).toBe(false);
+    });
+
+    it("never lowers a newer floor", async () => {
+      const h = await manaSale();
+      expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+      const progress = statusOf(h);
+      h.chain.receipts.set(progress.txHash!.toLowerCase(), "success");
+      localStorage.setItem(KEY(), JSON.stringify({ floor: "30" }));
+      expect(await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 30n, 20n).reader } }, progress)).toMatchObject({ status: "confirmed" });
+      expect(localStorage.getItem(KEY())).toBe(JSON.stringify({ floor: "30" }));
+    });
+
+    it("writes nothing without Web Locks, never unlocked: the sale is confirmed all the same, once", async () => {
+      const h = await manaSale();
+      const { result, confirmed } = await late(h, { locks: null });
+      expect(result).toMatchObject({ status: "confirmed" });
+      expect(confirmed).toBe(1);
+      expect(directRecords()).toEqual([]);
+    });
+
+    it("leaves a record it can't read as it is: the sale is confirmed all the same, once", async () => {
+      const h = await manaSale();
+      expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+      const progress = statusOf(h);
+      h.chain.receipts.set(progress.txHash!.toLowerCase(), "success");
+      localStorage.setItem(KEY(), "{held");
+      const dispatch = vi.spyOn(h.store, "dispatch");
+      expect(await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } }, progress)).toMatchObject({ status: "confirmed" });
+      expect(dispatch.mock.calls.filter(([, event]) => event.type === "confirmed")).toHaveLength(1);
+      expect(localStorage.getItem(KEY())).toBe("{held");
+    });
+
+    it("confirms it once, with no rejection left unhandled, when the request queued behind another window fails", async () => {
+      const h = await manaSale();
+      const refusing = {
+        request: (_name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) =>
+          options.ifAvailable ? Promise.resolve(callback(null)) : Promise.reject(new DOMException("The request was aborted.", "AbortError")),
+      } as unknown as LockManager;
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        const { result, confirmed } = await late(h, { locks: refusing });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(result).toMatchObject({ status: "confirmed" });
+        expect(confirmed).toBe(1);
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+      expect(directRecords()).toEqual([]);
+    });
+
+    it("raises nothing for a sale still pending, nor one that reverted", async () => {
+      const h = await manaSale();
+      expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+      const progress = statusOf(h);
+      const at20 = { ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } };
+      expect(await watchGroup(at20, progress)).toMatchObject({ status: "pending" });
+      h.chain.receipts.set(progress.txHash!.toLowerCase(), "reverted");
+      expect(await watchGroup(at20, progress)).toMatchObject({ status: "failed" });
+      expect(directRecords()).toEqual([]);
+    });
+
+    it("raises nothing for a MANA sale the relay runs, nor for a Credits purchase", async () => {
+      // On a Polygon deployment the relay runs the Polygon sale.
+      const relayed = await harness({ method: "mana", confirm: "none" });
+      relayed.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      Object.defineProperty(navigator, "locks", { value: createFakeLocks(), configurable: true });
+      expect(await runGroup(relayed.deps, relayed.group, relayed.resolved)).toMatchObject({ status: "pending" });
+      const sent = statusOf(relayed);
+      relayed.chain.receipts.set(sent.txHash!.toLowerCase(), "success");
+      expect(await watchGroup({ ...relayed.deps, ctx: { ...relayed.deps.ctx, reader: node(relayed, 20n, 20n).reader } }, sent)).toMatchObject({ status: "confirmed" });
+      expect(directRecords()).toEqual([]);
+      // A Credits purchase off the relay's chain, sent from the wallet.
+      const credits = await harness();
+      amoyDeployment();
+      expect(await runGroup(credits.deps, credits.group, credits.resolved)).toMatchObject({ status: "pending" });
+      const used = statusOf(credits);
+      credits.chain.receipts.set(used.txHash!.toLowerCase(), "success");
+      expect(await watchGroup({ ...credits.deps, ctx: { ...credits.deps.ctx, reader: node(credits, 20n, 20n).reader } }, used)).toMatchObject({ status: "confirmed" });
+      expect(directRecords()).toEqual([]);
+    });
+
+    it("raises the floor of a store mint's own approval, the store's, and leaves the marketplace's alone", async () => {
+      // The line set to MANA: a store sale.
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      const store = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();
+      expect(h.group.key).toMatchObject({ method: "mana", chainId: CHAIN.POLYGON, call: { kind: "storeBuy" } });
+      expect(h.group.key.contract.toLowerCase()).toBe(store);
+      h.chain.allowances.set(`137:${BOOK.buyer}:${store}`, 10n ** 20n);
+      const { result, confirmed, txHash } = await late(h);
+      expect(result).toEqual({ status: "confirmed", txHash });
+      expect(confirmed).toBe(1);
+      const storeAuth: ShopAuthorization = { ...AUTH(), spenderAddress: store };
+      expect(localStorage.getItem(directGrantKey(storeAuth, BOOK.buyer))).toBe(JSON.stringify({ floor: "20" }));
+      expect(localStorage.getItem(KEY())).toBeNull();
+    });
+
+    describe("a group restored from storage that names no approval here", () => {
+      /** A pending MANA sale off the relay's chain, its group's key as `key` makes it, once its receipt `ends` (or never). */
+      async function restored(key: (k: GroupProgress["key"]) => unknown, ends: "success" | "reverted" | null) {
+        const h = await manaSale();
+        expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+        const sent = statusOf(h);
+        if (ends) h.chain.receipts.set(sent.txHash!.toLowerCase(), ends);
+        const progress = { ...sent, key: key(sent.key) } as GroupProgress;
+        const asked = h.wallet.requests.length;
+        const dispatch = vi.spyOn(h.store, "dispatch");
+        const result = await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } }, progress);
+        const terminal = dispatch.mock.calls.filter(([, event]) => event.type === "confirmed" || event.type === "failed").map(([, event]) => event.type);
+        dispatch.mockRestore();
+        expect(h.wallet.requests).toHaveLength(asked);
+        expect(directRecords()).toEqual([]);
+        return { h, sent, result, terminal };
+      }
+      const unknownChain = (k: GroupProgress["key"]) => ({ ...k, chainId: 999 });
+      const notAString = (k: GroupProgress["key"]) => ({ ...k, contract: 42 });
+      const noContract = (k: GroupProgress["key"]) => ({ ...k, contract: undefined });
+
+      it.each([
+        ["a chain the book doesn't have", unknownChain],
+        ["a spender that isn't a string", notAString],
+        ["no spender", noContract],
+      ])("follows %s to its receipt all the same, its floor alone skipped: confirmed, reverted or pending", async (_name, key) => {
+        const ok = await restored(key, "success");
+        expect(ok.result).toEqual({ status: "confirmed", txHash: ok.sent.txHash });
+        expect(ok.terminal).toEqual(["confirmed"]);
+        const bad = await restored(key, "reverted");
+        expect(bad.result).toMatchObject({ status: "failed", failure: { kind: "reverted" } });
+        expect(bad.terminal).toEqual(["failed"]);
+        const open = await restored(key, null);
+        expect(open.result).toEqual({ status: "pending", txHash: open.sent.txHash });
+        expect(open.terminal).toEqual([]);
+      });
+
+      it.each([
+        ["no key", () => undefined],
+        ["a chain that isn't a number", (k: GroupProgress["key"]) => ({ ...k, chainId: "137" })],
+      ])("leaves %s pending, no chain guessed, and a valid group after it is still followed", async (_name, key) => {
+        const { h, sent, result, terminal } = await restored(key, "success");
+        expect(result).toEqual({ status: "pending", txHash: sent.txHash });
+        expect(terminal).toEqual([]);
+        expect(await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } }, sent)).toEqual({ status: "confirmed", txHash: sent.txHash });
+        expect(localStorage.getItem(KEY())).toBe(JSON.stringify({ floor: "20" }));
+      });
+    });
   });
 
   it("a web3 wallet's Credits group sends its useCredits from the wallet, never relayed", async () => {

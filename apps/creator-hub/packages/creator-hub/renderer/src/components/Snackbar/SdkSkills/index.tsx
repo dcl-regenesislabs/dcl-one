@@ -1,13 +1,10 @@
 import { useCallback } from 'react';
-import { NotificationImportantIcon, CloseIcon } from '/@/atoms/icons-material';
-import Button from '/@/atoms/Button';
-import IconButton from '/@/atoms/IconButton';
 
 import type { Project } from '/shared/types/projects';
 import { t } from '/@/modules/store/translation/utils';
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
-import { SnackbarAlert } from '../Alert';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 
 export function SdkSkills({
   project,
@@ -27,26 +24,15 @@ export function SdkSkills({
 
   return (
     <SnackbarAlert
-      icon={<NotificationImportantIcon tone="secondary" />}
       severity="info"
       action={
-        <>
-          <Button
-            variant="text"
-            onClick={handleClickAction}
-          >
-            {installed
-              ? t('snackbar.sdk_skills.outdated.action')
-              : t('snackbar.sdk_skills.missing.action')}
-          </Button>
-          <IconButton
-            aria-label={t('modal.close')}
-            onClick={onClose}
-          >
-            <CloseIcon tone="secondary" />
-          </IconButton>
-        </>
+        <SnackbarAction onClick={handleClickAction}>
+          {installed
+            ? t('snackbar.sdk_skills.outdated.action')
+            : t('snackbar.sdk_skills.missing.action')}
+        </SnackbarAction>
       }
+      onClose={onClose}
     >
       {installed ? t('snackbar.sdk_skills.outdated.title') : t('snackbar.sdk_skills.missing.title')}
     </SnackbarAlert>

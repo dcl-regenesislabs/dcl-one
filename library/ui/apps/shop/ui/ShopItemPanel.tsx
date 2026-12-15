@@ -7,12 +7,11 @@
 
 import type { CardPrice } from '@shop/discovery/cardPrice'
 import { formatMana, formatManaPrice, type ManaWei } from '@shop/model/money'
-import { GeneralClose, GeneralFavorites, GeneralFavoritesFilled, GeneralPolygonMana, MaskIcon, ShopDiscountBadge } from '@dcl/one-ui'
+import { GeneralClose, GeneralFavorites, GeneralFavoritesFilled, GeneralPolygonMana, MaskIcon, ShopDiscountBadge, pressedWith, type PressedWith } from '@dcl/one-ui'
 import hiddenIcon from '@hud/assets/backpack/icon-hidden.webp'
 import cartIcon from '../assets/cart.svg'
 import externalIcon from '../assets/external.svg'
 import { buyableInWorld, PriceTag } from './PriceTag'
-import { pressedWith, type PressedWith } from './pressedWith'
 import styles from './ShopItemPanel.module.css'
 
 /** A part the item hides on the avatar, as its chip shows it. */

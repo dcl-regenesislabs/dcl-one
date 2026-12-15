@@ -503,10 +503,9 @@ pub fn process_network_message(
                         destination_identities,
                     };
 
-                    let local_participant = room.local_participant();
-                    room.publishes.push(livekit_runtime.spawn(async move {
-                        local_participant.publish_data(packet).await.map(|()| size)
-                    }));
+                    let room = &mut *room;
+                    room.publisher
+                        .publish(&room.room, &livekit_runtime, packet, size);
                 }
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => {
@@ -651,25 +650,14 @@ fn unsubscribe_to_voice(
     }
 }
 
-fn verify_room_tasks(rooms: Query<&mut LivekitRoom>, livekit_runtime: LivekitRuntimeRes) {
+fn verify_room_tasks(rooms: Query<&mut LivekitRoom>) {
     for mut room in rooms {
-        let mut i = 0;
-        while i < room.publishes.len() {
-            if room.publishes[i].is_finished() {
-                let task = room.publishes.swap_remove(i);
-
-                let res = livekit_runtime.block_on(task);
-                match res {
-                    Ok(Ok(size)) => room.traffic.record_sent(size),
-                    Ok(Err(err)) => {
-                        error!("Failed to complete room task due to {err}.");
-                    }
-                    Err(err) => {
-                        debug_panic!("Failed to pull RoomTask due to '{err}'.");
-                    }
+        while let Some(sent) = room.publisher.try_recv_sent() {
+            match sent {
+                Ok(size) => room.traffic.record_sent(size),
+                Err(err) => {
+                    error!("Failed to complete room task due to {err}.");
                 }
-            } else {
-                i += 1;
             }
         }
     }

@@ -114,6 +114,13 @@ describe('the tiles, the edge fade and the menu width', () => {
     expect(view.container.querySelector(handle)).not.toBeNull()
   })
 
+  it('draws the rimmed handle with the class the layout places it by', () => {
+    const view = render(<ReelGrid photos={reel(2)} layout={{ ...LAYOUT, scrollThumb: 'outline', thumbClassName: 'placed' }} menu={null} onOpen={vi.fn()} onVisibleIndex={vi.fn()} aria-label="Photos" />)
+    expect(screen.getByLabelText('Photos').className).toContain('bare')
+    expect(view.container.querySelector('[data-tone="solid"]')).toBeNull()
+    expect(view.container.querySelector('.placed[data-tone="outline"][data-axis]')).not.toBeNull()
+  })
+
   it('opens the photo menu 186 wide', async () => {
     render(<ReelGrid photos={reel(1)} layout={LAYOUT} menu={{ showDelete: true, onSetPublic: vi.fn(async () => true) }} onOpen={vi.fn()} onVisibleIndex={vi.fn()} />)
     fireEvent.load(screen.getByRole('button', { name: 'Open photo' }).querySelector('img') as HTMLImageElement)

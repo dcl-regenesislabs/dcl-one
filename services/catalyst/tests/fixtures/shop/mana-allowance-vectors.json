@@ -1,0 +1,58 @@
+{
+  "vectors": [
+    {
+      "name": "a MANA price is the sale's amount",
+      "amount": "12000000000000000000",
+      "usdPegged": false,
+      "allowance": "12000000000000000000"
+    },
+    {
+      "name": "a USD-pegged price allows 2% more",
+      "amount": "12000000000000000000",
+      "usdPegged": true,
+      "allowance": "12240000000000000000"
+    },
+    {
+      "name": "a USD-pegged price whose 2% is not a whole wei floors",
+      "amount": "12345678901234567891",
+      "usdPegged": true,
+      "allowance": "12592592479259259248"
+    },
+    {
+      "name": "one wei pegged floors to itself",
+      "amount": "1",
+      "usdPegged": true,
+      "allowance": "1"
+    },
+    {
+      "name": "99 wei pegged floors to 100",
+      "amount": "99",
+      "usdPegged": true,
+      "allowance": "100"
+    },
+    {
+      "name": "nothing pegged is nothing",
+      "amount": "0",
+      "usdPegged": true,
+      "allowance": "0"
+    },
+    {
+      "name": "the largest pegged amount whose 2% fits in 256 bits",
+      "amount": "1135216561150158778662460637340077527973235143780789843524093960861893427842",
+      "usdPegged": true,
+      "allowance": "1157920892373161954235709850086879078532699846656405640394575840079131296398"
+    },
+    {
+      "name": "one wei past it keeps its amount, as the node does on overflow",
+      "amount": "1135216561150158778662460637340077527973235143780789843524093960861893427843",
+      "usdPegged": true,
+      "allowance": "1135216561150158778662460637340077527973235143780789843524093960861893427843"
+    },
+    {
+      "name": "the largest MANA price is itself",
+      "amount": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "usdPegged": false,
+      "allowance": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    }
+  ]
+}

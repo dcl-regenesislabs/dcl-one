@@ -190,6 +190,14 @@ impl<T: Send + Sync + 'static> Permission<'_, '_, T> {
         self.pending.retain(|(_, pending_ty, ..)| *pending_ty != ty);
     }
 
+    /// Withdraws the questions of type `ty` still waiting for the player whose scene has gone, as
+    /// [`Self::withdraw_all`] does.
+    pub fn withdraw_gone_scenes(&mut self, ty: PermissionType) {
+        let scenes = &self.scenes;
+        self.pending
+            .retain(|(_, pending_ty, scene, ..)| *pending_ty != ty || scenes.contains(*scene));
+    }
+
     pub fn check_unique(
         &mut self,
         ty: PermissionType,

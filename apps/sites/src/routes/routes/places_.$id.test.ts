@@ -2,9 +2,17 @@ import { RouterContextProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CatalystError } from "@/data/lib/catalyst/client";
+import { destination } from "@/data/lib/catalyst/places/destination.fixture";
+import { fetchDestinations } from "@/data/lib/catalyst/places/destinations";
 import { loadPlace } from "@/data/lib/catalyst/places/index.server";
 import { loader } from "./places_.$id";
 
+vi.mock("@/data/lib/catalyst/places/destinations", () => ({ fetchDestinations: vi.fn() }));
+vi.mock("@/data/lib/catalyst/places/live-players.server", () => ({ loadLivePlayers: async () => 3, isMobileRequest: () => false }));
+vi.mock("@/data/lib/catalyst/places/world-scenes", () => ({
+  loadPlaceTravel: async () => ({ playBase: "/play/", jumpHref: "/play/?position=34%2C17" }),
+  loadWorldScenes: async () => [],
+}));
 vi.mock("@/data/lib/catalyst/places/index.server", () => ({ loadPlace: vi.fn() }));
 vi.mock("@/core/lib/telemetry/track", () => ({ track: vi.fn() }));
 vi.mock("@/core/lib/telemetry/page-loader", () => ({
@@ -34,7 +42,10 @@ async function run(path: string, id: string) {
   return loader({ request: new Request(`https://sites.test${path}`), params: { id }, context: new RouterContextProvider() } as never);
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(fetchDestinations).mockResolvedValue({ data: [], total: 0, copy: null });
+});
 
 describe("/places/:id", () => {
   it("serves a place under its own id", async () => {
@@ -43,6 +54,53 @@ describe("/places/:id", () => {
     expect(result.init.status).toBe(200);
     expect(result.data.place.id).toBe(CANONICAL);
     expect(result.init.headers.get("Vary")).toBe("User-Agent");
+  });
+
+  describe("when opening a populated place directly without event data on the place row", () => {
+    beforeEach(() => {
+      vi.mocked(loadPlace).mockResolvedValueOnce(place(CANONICAL) as never);
+    });
+
+    it("should return the current event and keep the canonical place details", async () => {
+      const event = destination({ id: CANONICAL, live: true, live_event_name: "Encore" });
+      vi.mocked(fetchDestinations).mockResolvedValueOnce({ data: [event], total: 1, copy: null });
+      const result = await run(`/places/${CANONICAL}`, CANONICAL);
+      expect(fetchDestinations).toHaveBeenCalledWith({ ids: CANONICAL, limit: 1 }, expect.anything());
+      expect(result).toMatchObject({
+        data: { place: { id: CANONICAL, title: "New Scene 12", live: true, live_event_name: "Encore" }, livePlayers: 3, mobile: false },
+        init: { status: 200 },
+      });
+    });
+
+    it.each([
+      ["a different place", [destination({ id: PARCEL_ALIAS, live: true, live_event_name: "Elsewhere" })]],
+      ["an ended event", [destination({ id: CANONICAL, live: false, live_event_name: "Ended" })]],
+      ["no matches", []],
+    ] as const)("should keep the jump-in card when the lookup returns %s", async (_, rows) => {
+      vi.mocked(fetchDestinations).mockResolvedValueOnce({ data: [...rows], total: rows.length, copy: null });
+      expect(await run(`/places/${CANONICAL}`, CANONICAL)).toMatchObject({
+        data: { place: { id: CANONICAL, live: false, live_event_name: null }, livePlayers: 3 },
+      });
+    });
+
+    it("should propagate cancellation while looking up the event", async () => {
+      const controller = new AbortController();
+      const request = new Request(`https://sites.test/places/${CANONICAL}`, { signal: controller.signal });
+      const cancellation = new Error("navigation cancelled");
+      vi.mocked(fetchDestinations).mockImplementationOnce(async () => {
+        controller.abort(cancellation);
+        throw cancellation;
+      });
+      await expect(loader({ request, params: { id: CANONICAL }, context: new RouterContextProvider() } as never)).rejects.toBe(cancellation);
+    });
+
+    it("should preserve travel when the optional event lookup fails", async () => {
+      vi.mocked(fetchDestinations).mockRejectedValueOnce(new Error("offline"));
+      expect(await run(`/places/${CANONICAL}`, CANONICAL)).toMatchObject({
+        data: { place: { id: CANONICAL, live: false }, travel: { jumpHref: "/play/?position=34%2C17" } },
+        init: { status: 200 },
+      });
+    });
   });
 
   it("redirects a derive-era parcel id to the canonical place URL, keeping the query", async () => {

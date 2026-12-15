@@ -303,8 +303,8 @@ export type CreatorHubEvents = {
     duration_ms: number;
     flow: "add_items" | "item_file_change";
     item_type: "emote" | "wearable" | null;
-    outcome: "error" | "ok" | "timeout";
-    renderer: "babylon" | "unity" | null;
+    outcome: "error" | "ok" | "timeout" | "unavailable";
+    renderer: "bevy" | "none" | "unity" | null;
   };
   bd_item_previewed: {
     item_id: null | string;
@@ -500,8 +500,8 @@ export type CreatorHubEvents = {
   };
   bd_preview_renderer_picked: {
     measured_mbps: null | number;
-    reason: "connection-ok" | "flag-off" | "gpu-capability" | "low-device-memory" | "optimistic-default" | "save-data" | "slow-connection" | "url-override";
-    renderer: "babylon" | "unity";
+    reason: "bevy-default" | "connection-ok" | "flag-off" | "gpu-capability" | "low-device-memory" | "optimistic-default" | "save-data" | "slow-connection";
+    renderer: "bevy" | "none" | "unity";
   };
   bd_publish_collection_failed: {
     collection_id: string;

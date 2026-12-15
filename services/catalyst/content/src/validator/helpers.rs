@@ -39,6 +39,7 @@ pub(super) fn validates_up_to_adr290_optionality(
 pub(super) fn validate_profile_wearable_urns(
     metadata: &serde_json::Value,
     timestamp: Timestamp,
+    synced: bool,
 ) -> Result<(), String> {
     if let Some(avatars) = metadata.get("avatars").and_then(|v| v.as_array()) {
         for avatar in avatars {
@@ -66,6 +67,16 @@ pub(super) fn validate_profile_wearable_urns(
                                  The URN must include the tokenId."
                             ));
                         }
+                        if !synced
+                            && timestamp >= adr_timestamps::THIRD_PARTY_ITEM_URN
+                            && parsed.is_third_party_without_nft()
+                        {
+                            return Err(format!(
+                                "Wearable pointer {pointer} should be a third-party item linked \
+                                 to an NFT. The URN must include the NFT network, contract and \
+                                 tokenId."
+                            ));
+                        }
                     }
                 }
             }
@@ -77,6 +88,7 @@ pub(super) fn validate_profile_wearable_urns(
 pub(super) fn validate_profile_emote_urns(
     metadata: &serde_json::Value,
     timestamp: Timestamp,
+    synced: bool,
 ) -> Result<(), String> {
     if let Some(avatars) = metadata.get("avatars").and_then(|v| v.as_array()) {
         for avatar in avatars {
@@ -101,6 +113,15 @@ pub(super) fn validate_profile_emote_urns(
                             return Err(format!(
                                 "Emote pointer {urn} should be an item, not an asset. \
                                  The URN must include the tokenId."
+                            ));
+                        }
+                        if !synced
+                            && timestamp >= adr_timestamps::THIRD_PARTY_ITEM_URN
+                            && parsed.is_third_party_without_nft()
+                        {
+                            return Err(format!(
+                                "Emote pointer {urn} should be a third-party item linked to an \
+                                 NFT. The URN must include the NFT network, contract and tokenId."
                             ));
                         }
                     }
@@ -376,10 +397,10 @@ mod schema_27_2_tests {
         let metadata = serde_json::json!({"avatars": [{"avatar": {"emotes": [
             {"slot": 0, "urn": "urn:decentraland:off-chain:base-scene-emotes:wave"}
         ]}}]});
-        assert!(validate_profile_emote_urns(&metadata, 1_800_000_000_000).is_ok());
+        assert!(validate_profile_emote_urns(&metadata, 1_800_000_000_000, false).is_ok());
         let mut invalid = metadata;
         invalid["avatars"][0]["avatar"]["emotes"][0]["slot"] = serde_json::json!(10);
-        assert!(validate_profile_emote_urns(&invalid, 1_800_000_000_000).is_err());
+        assert!(validate_profile_emote_urns(&invalid, 1_800_000_000_000, false).is_err());
     }
 }
 
@@ -409,11 +430,11 @@ mod urn_rule_tests {
             "urn:decentraland:polygon:collections-v2:0x1:1:2",
         ] {
             assert!(
-                validate_profile_wearable_urns(&wearing(urn), AFTER_244).is_err(),
+                validate_profile_wearable_urns(&wearing(urn), AFTER_244, false).is_err(),
                 "{urn:?}"
             );
             assert!(
-                validate_profile_emote_urns(&emoting(urn), AFTER_244).is_err(),
+                validate_profile_emote_urns(&emoting(urn), AFTER_244, false).is_err(),
                 "{urn:?}"
             );
         }
@@ -431,11 +452,11 @@ mod urn_rule_tests {
             "hat".to_string(),
         ] {
             assert!(
-                validate_profile_wearable_urns(&wearing(&urn), AFTER_244).is_ok(),
+                validate_profile_wearable_urns(&wearing(&urn), AFTER_244, false).is_ok(),
                 "{urn}"
             );
             assert!(
-                validate_profile_emote_urns(&emoting(&urn), AFTER_244).is_ok(),
+                validate_profile_emote_urns(&emoting(&urn), AFTER_244, false).is_ok(),
                 "{urn}"
             );
         }
@@ -450,21 +471,60 @@ mod urn_rule_tests {
             "dcl://halloween_2019/bride_of_frankie_earring".to_string(),
         ] {
             assert!(
-                validate_profile_wearable_urns(&wearing(&urn), AFTER_244).is_err(),
+                validate_profile_wearable_urns(&wearing(&urn), AFTER_244, false).is_err(),
                 "{urn}"
             );
             assert!(
-                validate_profile_emote_urns(&emoting(&urn), AFTER_244).is_err(),
+                validate_profile_emote_urns(&emoting(&urn), AFTER_244, false).is_err(),
                 "{urn}"
             );
             assert!(
-                validate_profile_wearable_urns(&wearing(&urn), BEFORE_244).is_ok(),
+                validate_profile_wearable_urns(&wearing(&urn), BEFORE_244, false).is_ok(),
                 "{urn}"
             );
             assert!(
-                validate_profile_emote_urns(&emoting(&urn), BEFORE_244).is_ok(),
+                validate_profile_emote_urns(&emoting(&urn), BEFORE_244, false).is_ok(),
                 "{urn}"
             );
         }
+    }
+
+    #[test]
+    fn third_party_items_need_their_nft_from_the_cutoff() {
+        const FROM: Timestamp = adr_timestamps::THIRD_PARTY_ITEM_URN;
+        for urn in [
+            "urn:decentraland:matic:collections-thirdparty:tp:col:hat",
+            "urn:decentraland:matic:collections-thirdparty:tp:col",
+            "urn:decentraland:matic:collections-thirdparty:tp",
+        ] {
+            assert!(validate_profile_wearable_urns(&wearing(urn), FROM, true).is_ok());
+            assert!(validate_profile_emote_urns(&emoting(urn), FROM, true).is_ok());
+            assert_eq!(
+                validate_profile_wearable_urns(&wearing(urn), FROM, false),
+                Err(format!(
+                    "Wearable pointer {urn} should be a third-party item linked to an NFT. \
+                     The URN must include the NFT network, contract and tokenId."
+                ))
+            );
+            assert_eq!(
+                validate_profile_emote_urns(&emoting(urn), FROM, false),
+                Err(format!(
+                    "Emote pointer {urn} should be a third-party item linked to an NFT. \
+                     The URN must include the NFT network, contract and tokenId."
+                ))
+            );
+            assert!(
+                validate_profile_wearable_urns(&wearing(urn), FROM - 1, false).is_ok(),
+                "{urn}"
+            );
+            assert!(
+                validate_profile_emote_urns(&emoting(urn), FROM - 1, false).is_ok(),
+                "{urn}"
+            );
+        }
+        let linked =
+            format!("urn:decentraland:matic:collections-thirdparty:tp:col:hat:matic:{C}:5");
+        assert!(validate_profile_wearable_urns(&wearing(&linked), FROM, false).is_ok());
+        assert!(validate_profile_emote_urns(&emoting(&linked), FROM, false).is_ok());
     }
 }

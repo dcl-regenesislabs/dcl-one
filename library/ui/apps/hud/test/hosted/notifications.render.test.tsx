@@ -9,6 +9,7 @@ vi.mock('../../features/communities/CommunityModal', async (importOriginal) => (
 }))
 import { NotificationsPanel } from '../../features/notifications/NotificationsPanel'
 import type { AppNotification } from '@explorer-core/engine/protocol'
+import { pending, sessionId } from '@explorer-core/lib/analytics'
 import type { NotificationsState } from '../../features/session/useEngineSession'
 
 function panel(list: AppNotification[]): NotificationsState {
@@ -121,5 +122,20 @@ describe('NotificationsPanel rendering', () => {
     expect(entries[1]).toHaveTextContent('Starts in one hour')
     expect(entries[1]!.querySelector('[role="img"][aria-label="Unread"]')).toBeNull()
     expect(screen.getByText('Item sold').closest('[data-event-entry]')).toBeNull()
+  })
+
+  it("a community's new event opens that community's card; an event that names no community leads nowhere", async () => {
+    const list: AppNotification[] = [
+      { id: 'e1', type: 'event_created', timestamp: new Date().toISOString(), read: false, metadata: { title: 'Community Event Added', description: 'The Builders Community has added a new event.', eventId: 'ev1', communityId: 'c8', communityName: 'Builders' } },
+      { id: 'e2', type: 'event_created', timestamp: new Date().toISOString(), read: false, metadata: { title: 'Another event', description: 'Without a community.', eventId: 'ev2' } }
+    ]
+    render(<NotificationsPanel notifications={panel(list)} />)
+    expect(screen.getByText('Another event').closest('[role="button"]')).toBeNull()
+    const row = screen.getByText('Community Event Added').closest('[role="button"]') as HTMLElement
+    expect(row.querySelector('[data-event-entry="explorer"]')).not.toBeNull()
+    const first = pending().length
+    await userEvent.click(row)
+    // the card's opening is counted as a profile click on that community
+    expect(pending().slice(first).filter((event) => event.event === 'open_community_profile').map((event) => event.properties)).toEqual([{ community_id: 'c8', session_id: sessionId() }])
   })
 })

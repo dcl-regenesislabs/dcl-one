@@ -245,6 +245,7 @@ impl BatchSubject {
             point_at_x: self.fields[14],
             point_at_y: self.fields[15],
             point_at_z: self.fields[16],
+            scene_animation_changes: Vec::new(),
         }
     }
 

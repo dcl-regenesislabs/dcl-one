@@ -60,6 +60,7 @@ pub fn scene_stats_sample(
             "bytes_in": cur.comms_bytes_in.saturating_sub(base.comms_bytes_in),
             "msgs_out": cur.comms_msgs_out.saturating_sub(base.comms_msgs_out),
             "bytes_out": cur.comms_bytes_out.saturating_sub(base.comms_bytes_out),
+            "msgs_dropped": cur.comms_msgs_dropped.saturating_sub(base.comms_msgs_dropped),
         },
         "logs": {
             "dropped": cur.log_dropped.saturating_sub(base.log_dropped),

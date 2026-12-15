@@ -790,6 +790,43 @@ mod test {
         SCENE_MATERIAL_REVEAL_MESH_TAG_MASK,
     };
 
+    #[test]
+    fn scene_and_standard_materials_share_prepass_view_preparation() {
+        use bevy::{
+            app::{App, SubApp},
+            pbr::{PrepassPipeline, PrepassPipelinePlugin, PrepassViewBindGroup},
+            prelude::{Assets, Shader, StandardMaterial},
+            render::{render_resource::SpecializedMeshPipelines, Render, RenderApp},
+        };
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Shader>>();
+        app.insert_sub_app(RenderApp, SubApp::new());
+        app.add_plugins((
+            PrepassPipelinePlugin::<StandardMaterial>::default(),
+            PrepassPipelinePlugin::<crate::SceneMaterial>::default(),
+        ));
+
+        // The two material pipelines specialize independently, but only one
+        // system should prepare the shared view bindings in the render world.
+        let render = app.sub_app(RenderApp);
+        let world = render.world();
+        assert!(world.contains_resource::<PrepassViewBindGroup>());
+        assert!(world
+            .contains_resource::<SpecializedMeshPipelines<PrepassPipeline<StandardMaterial>>>());
+        assert!(world
+            .contains_resource::<SpecializedMeshPipelines<PrepassPipeline<crate::SceneMaterial>>>(
+            ));
+        let prepare_count = render
+            .get_schedule(Render)
+            .unwrap()
+            .graph()
+            .systems()
+            .filter(|(_, system, _)| system.name().contains("prepare_prepass_view_bind_group"))
+            .count();
+        assert_eq!(prepare_count, 1);
+    }
+
     /// the reveal height a shader reads back from a tag (reveal_discard in
     /// bound_material_effect.wgsl)
     fn decode(tag: u32) -> Option<f32> {

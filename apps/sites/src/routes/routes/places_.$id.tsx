@@ -1,14 +1,13 @@
 import { redirect, useFetcher, useLocation, useNavigate, useNavigation } from "react-router";
 import { useState } from "react";
 
-import { Button, PlaceDetail } from "@dcl/one-ui";
+import { Button, PlaceDetail, showsLiveScene } from "@dcl/one-ui";
 import { isPlaceholderThumbnail } from "@web-core/place-view";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
 
 import UpstreamUnavailable from "@/features/components/UpstreamUnavailable";
-import { openSignIn } from "@/features/components/auth/signin-store";
 import { useAuth } from "@/data/lib/auth/context";
-import { usePlaceViewer } from "@/features/places/usePlaceViewer";
+import { usePlaceDetailViewer } from "@/features/places/usePlaceViewer";
 import { loadPlace } from "@/data/lib/catalyst/places/index.server";
 import { sceneTravelHref } from "@/data/lib/catalyst/places/world-scenes";
 import { loadPlaceDetail } from "@/features/explorer/place-detail.server";
@@ -51,12 +50,6 @@ export function headers({ loaderHeaders, parentHeaders }: Route.HeadersArgs) {
   return headers;
 }
 
-// Likes and favorites are the visitor's own signed writes; signed out, they open sign-in and the button reverts.
-function signInFirst(): Promise<never> {
-  openSignIn();
-  return Promise.reject(new Error("Sign in to rate or save places."));
-}
-
 // A world's pane, which never joins a room (see `fetchSceneRoom`).
 const WORLD_CHAT: SceneChat = { status: "unavailable", messages: [] };
 
@@ -64,7 +57,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
   const { place, sid, unavailable, livePlayers, scenes, mobile } = loaderData;
   const { identity, isConnected } = useAuth();
   const signer = isConnected ? identity : null;
-  const { query: viewer, write } = usePlaceViewer(signer, place?.id);
+  const viewer = usePlaceDetailViewer(signer, place?.id);
   const [sceneId, setSceneId] = useState<string | null>(null);
   const navigate = useNavigate();
   const navigation = useNavigation();
@@ -76,10 +69,10 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
   // A picked scene of a world is where Jump in lands; until one is picked it is the world's own entry.
   const picked = sceneId === null ? undefined : scenes.find((s) => s.entityId === sceneId);
   const jumpHref = picked && place?.world_name ? sceneTravelHref(place.world_name, picked.base, travel?.playBase) : travel?.jumpHref;
-  // The chat joins the scene's room only where the live view renders it: a desktop visitor with players in the scene.
+  const live = place?.live === true;
   // It reads as a guest: the visitor's signer is for the like and favorite writes only. A world place never joins:
   // the node counts each participant of a world's scene rooms against the world's player limit.
-  const chat = useSceneChat(place && !place.world && place.base_position && !mobile && (livePlayers ?? 0) > 0 ? { location: place.base_position } : null);
+  const chat = useSceneChat(place && !place.world && place.base_position && showsLiveScene(mobile, livePlayers ?? 0, live) ? { location: place.base_position } : null);
   const creator = usePlaceDetailCreator(place);
   const chatView = usePlaceDetailChat(place?.world ? WORLD_CHAT : chat);
   usePageView(placePageView(place));
@@ -131,6 +124,12 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
                   worldName: place.world_name,
                   approval: place.like_rate == null ? null : Math.round(place.like_rate * 100),
                   favorites: place.favorites ?? 0,
+                  live,
+                  liveName: place.live_event_name,
+                  visits: place.user_visits,
+                  categories: place.categories,
+                  parcels: place.positions.length,
+                  updatedAt: place.updated_at,
                 }
               : undefined
           }
@@ -142,12 +141,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
           onCreator={(address) => navigate(`/profile/${address}`)}
           jumpHref={jumpHref}
           chat={chatView}
-          viewer={viewer.data ?? null}
-          viewerLoading={viewer.isFetching}
-          onViewerRetry={viewer.isError && !viewer.isFetching ? () => void viewer.refetch() : undefined}
-          account={signer?.signer ?? null}
-          onLike={(_, liked) => (signer ? write({ liked }) : signInFirst())}
-          onFavorite={(_, favorite) => (signer ? write({ favorite }) : signInFirst())}
+          {...viewer}
           onJumpIn={() => {
             if (!place) return;
             onTravel(place.id, jumpHref, launchError);

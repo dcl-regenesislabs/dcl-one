@@ -8,11 +8,7 @@ import {
   GeneralFavoritesFilled,
   GeneralLike,
   GeneralLikeFilled,
-  AnchoredMenu,
-  MenusShare,
-  SocialLink,
-  SocialX,
-  useShareMenu,
+  PlaceShareMenu,
   Spinner,
   type PlaceCardData,
 } from "@dcl/one-ui";
@@ -46,7 +42,6 @@ export function PlaceCardActions({
   const { query, write } = usePlaceViewer(identity, card.id, reached);
   const client = useQueryClient();
   const [waitingAction, setWaitingAction] = useState<Action | null>(null);
-  const { trigger: shareTrigger, menu: shareMenu } = useShareMenu(`Share ${card.title}`);
   const mutationKey = ["place-actions", identity?.signer.toLowerCase(), card.id];
   const saving = useIsMutating({ mutationKey }) > 0;
   const save = useMutation({
@@ -103,19 +98,7 @@ export function PlaceCardActions({
           />
         );
       })}
-      {/* The Share menu the Explorer HUD's place cards open: Share on X, or Copy link. */}
-      <CardActionButton appearance="toggle" size="lg" {...shareTrigger} icon={<MenusShare size={24} aria-hidden="true" />} />
-      <AnchoredMenu
-        {...shareMenu}
-        items={[
-          {
-            label: "Share on X",
-            icon: <SocialX size={18} aria-hidden="true" />,
-            onClick: () => window.open(`https://x.com/intent/post?text=${encodeURIComponent(card.title)}&url=${encodeURIComponent(url())}`, "_blank", "noopener"),
-          },
-          { label: "Copy link", icon: <SocialLink size={18} aria-hidden="true" />, onClick: () => void copyLink() },
-        ]}
-      />
+      <PlaceShareMenu title={card.title} url={url} onCopy={copyLink} />
     </>
   );
 }

@@ -8,6 +8,7 @@ check:
 	python3 tooling/ui_standards.py --token-floor
 	python3 tooling/ui_standards.py --shared-imports
 	python3 tooling/ui_standards.py --kit-ceiling
+	python3 tooling/ui_standards.py --control-ceiling
 
 # The development environment: on Linux and macOS the Nix development shell (docs/development.md);
 # on Windows, windoctor's check of this machine against tooling/versions.toml.

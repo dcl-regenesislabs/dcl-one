@@ -82,11 +82,16 @@ impl RpcCalls {
     /// propagates to its caller (`push(..)?`), so a scene spamming RPCs sees its own call fail
     /// rather than growing an unbounded outbound frame.
     pub fn push(&mut self, call: RpcCall) -> Result<(), anyhow::Error> {
-        if self.0.len() >= MAX_RPC_CALLS_PER_TICK {
+        if self.is_full() {
             anyhow::bail!("exceeded the per-tick RPC call limit ({MAX_RPC_CALLS_PER_TICK})");
         }
         self.0.push(call);
         Ok(())
+    }
+
+    /// True once this tick's queue is at `MAX_RPC_CALLS_PER_TICK`, so `push` would fail.
+    pub fn is_full(&self) -> bool {
+        self.0.len() >= MAX_RPC_CALLS_PER_TICK
     }
 }
 
@@ -309,6 +314,9 @@ pub struct SceneResourceCounters {
     pub ws_opened: u64,
     pub comms_msgs_out: u64,
     pub comms_bytes_out: u64,
+    /// Outbound messages dropped: binary sends over the size limit, and binary sends or topic
+    /// publishes past the per-tick send budget or with the tick's RPC queue full.
+    pub comms_msgs_dropped: u64,
     pub log_lines: u64,
     pub log_bytes: u64,
     pub log_dropped: u64,

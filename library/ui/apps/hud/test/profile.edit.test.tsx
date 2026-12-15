@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -55,7 +57,7 @@ const addLink = async (title: string, url: string): Promise<void> => {
   await userEvent.click(within(dialog).getByRole('button', { name: 'SAVE' }))
 }
 
-describe('editing About Me and the info fields', () => {
+describe('editing About and the info fields', () => {
   it('is offered on your own passport only', () => {
     const { unmount } = render(<ProfilePassport profile={profile} isSelf editing={editing()} onClose={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Edit profile' })).toBeInTheDocument()
@@ -91,7 +93,7 @@ describe('editing About Me and the info fields', () => {
 
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['OVERVIEW', 'BADGES', 'PHOTOS', 'CREATIONS'])
-    expect(screen.getByRole('heading', { name: 'About Me' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'About' })).toBeInTheDocument()
     // Its own pencil stands down while it is open; the links keep theirs.
     expect(screen.queryByRole('button', { name: 'Edit profile' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Edit links' })).toBeInTheDocument()
@@ -432,7 +434,7 @@ describe('the keyboard follows an editor open and shut', () => {
 })
 
 describe('editing the links', () => {
-  it('opens on its own pencil, beside the read-only About Me', async () => {
+  it('opens on its own pencil, beside the read-only About', async () => {
     await openLinks(editing())
     expect(screen.queryByLabelText('About me')).toBeNull()
     expect(screen.getByText('gm from the plaza')).toBeInTheDocument()
@@ -440,6 +442,39 @@ describe('editing the links', () => {
     // A link being edited is not a link to follow.
     expect(screen.queryByRole('link', { name: 'x' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit links' })).toBeNull()
+  })
+
+  it('draws a link being edited as its own outlined chip: the mark, the title, then the remove button', async () => {
+    await openLinks(editing())
+    const chip = screen.getByRole('button', { name: 'Remove link x' }).parentElement as HTMLElement
+    expect(chip.className).toMatch(/_chip_/)
+    expect(Array.from(chip.children).map((el) => el.tagName.toLowerCase())).toEqual(['svg', 'span', 'button'])
+    expect(chip.children[0]).toHaveAttribute('width', '20')
+    expect(chip.children[1]).toHaveTextContent('x')
+    expect(chip.children[1]!.className).toMatch(/_chipTitle_/)
+
+    const css = readFileSync(join(__dirname, '../features/profile/ProfileEditForm.module.css'), 'utf8')
+    const rule = /\n\.chip \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(rule).toMatch(/display: inline-flex;/)
+    expect(rule).toMatch(/align-items: center;/)
+    expect(rule).toMatch(/height: 40px;/)
+    expect(rule).toMatch(/border-radius: var\(--r-md\);/)
+    expect(rule).toMatch(/box-shadow: inset 0 0 0 1\.5px var\(--dcl-transparencies-white-40\);/)
+    expect(rule).toMatch(/font-size: var\(--type-14\);/)
+    expect(rule).toMatch(/font-weight: var\(--fw-semibold\);/)
+  })
+
+  it('names only classes its stylesheets define, its own and the passport\'s', () => {
+    const dir = join(__dirname, '../features/profile')
+    const source = readFileSync(join(dir, 'ProfileEditForm.tsx'), 'utf8')
+    const defined = (file: string): Set<string> => new Set(Array.from(readFileSync(join(dir, file), 'utf8').matchAll(/\.([A-Za-z][\w-]*)/g), (m) => m[1]!))
+    const used = (object: string): string[] => Array.from(new Set(Array.from(source.matchAll(new RegExp(`\\b${object}\\.([A-Za-z]\\w*)`, 'g')), (m) => m[1]!)))
+    const own = defined('ProfileEditForm.module.css')
+    const passport = defined('ProfilePassport.module.css')
+    expect(used('styles').length).toBeGreaterThan(0)
+    expect(used('styles').filter((name) => !own.has(name))).toEqual([])
+    expect(used('passportStyles').length).toBeGreaterThan(0)
+    expect(used('passportStyles').filter((name) => !passport.has(name))).toEqual([])
   })
 
   it('removes a link', async () => {

@@ -81,7 +81,7 @@ pub const fn permission(ty: PermissionType) -> PermissionValue {
     match ty {
         Fetch | Websocket => PermissionValue::Allow,
         Teleport | ChangeRealm | SpawnPortable | KillPortables | Web3 | CopyToClipboard
-        | OpenUrl => PermissionValue::Deny,
+        | OpenUrl | SendLocalFilePaths => PermissionValue::Deny,
         MovePlayer | ForceCamera | PlayEmote | SetLocomotion | HideAvatarsNametags
         | DisableVoice | OpenExplorerUi => AppConfig::default_permission(ty),
     }
@@ -100,7 +100,7 @@ mod tests {
             let expected = match ty {
                 Fetch | Websocket => PermissionValue::Allow,
                 Teleport | ChangeRealm | SpawnPortable | KillPortables | Web3 | CopyToClipboard
-                | OpenUrl => PermissionValue::Deny,
+                | OpenUrl | SendLocalFilePaths => PermissionValue::Deny,
                 _ => PermissionValue::Allow,
             };
             assert_eq!(permission(ty), expected, "{ty:?}");

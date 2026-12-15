@@ -112,6 +112,7 @@
 
   /* ---- modal (the shared violet design-system dialog: permissions, communities, etc.) ---- */
   --modal-bg: linear-gradient(160deg, #3a1660 0%, #25103f 55%, #1a0c2e 100%);
+  --community-card-bg: linear-gradient(160deg, #5d2b8f 0%, #3e0c65 30%, #4b087d 65%, #2f043f 100%);
   /* a soft round glow, as an alpha mask (an ellipse in a non-square box) */
   --glow-mask: radial-gradient(
     closest-side,
@@ -553,16 +554,12 @@
   --place-chip: var(--dcl-transparencies-white-10); /* a category on the place detail */
   --explore-modal-scrim: rgba(0, 0, 0, 0.85); /* behind the lobby's Map, Places and Events modal */
   --passport-scrim: rgba(0, 0, 0, 0.98); /* the passport's backdrop */
-  /* The passport's overlays are designed for linear-space blending, which reads lighter than the same
-     alpha here: black at 50%, 40% and 20% comes to about 29%, 22% and 10%, and white at 3%, 10% and 20% to
-     about 15%, 26% and 40%. */
-  --passport-card: rgba(20, 2, 34, 0.3); /* a passport card: the design's black at 50% */
-  --passport-card-light: rgba(20, 2, 34, 0.22); /* the lighter cards (badges, photos, creations), a badge's card, a tier button: black at 40% */
-  --passport-link-bg: rgba(0, 0, 0, 0.1); /* a passport link: black at 20% */
-  --passport-link-hover: rgba(87, 194, 255, 0.16); /* ...under the pointer: its mark's blue at 5%, worked out over the card */
+  /* These passport overlays are designed for linear-space blending, which reads lighter than the same
+     alpha here: black at 40% comes to about 22%, and white at 3%, 10% and 20% to about 15%, 26% and 40%.
+     The Overview's cards (About, Equipped Items, Badges) are plain black at 40% (--black-40). */
+  --passport-card-light: rgba(20, 2, 34, 0.22); /* the one card of the Badges, Photos and Creations tabs, a badge's card, a tier button: black at 40% */
   --passport-film: rgba(255, 255, 255, 0.15); /* a badge card or tier under the pointer: white at 3% */
   --passport-rule: rgba(255, 255, 255, 0.4); /* the line under a badge category: white at 20% */
-  --passport-link: #57c2ff; /* a passport link, its mark and its title: 8.5:1 on its chip where the Overview draws it, 4.7:1 at the panel's foot, where the gradient is lightest */
   --passport-divider: rgba(255, 255, 255, 0.26); /* the line over an editor's CANCEL and SAVE: white at 10%, worked out over the card */
   --passport-achieved: #1a7f0b; /* a badge's achieved marks: a green its white capitals reach 5:1 on */
   /* ---- community form ---- the create and edit form and its NAME gate */

@@ -5,8 +5,6 @@
 // clock is from the servers' and lets signing correct for it, so a wrong device clock no longer locks the
 // creator out.
 import { catalystUrl } from '../../catalyst/bases'
-import { config } from '../config'
-import { isDecentralandHost } from '../config/env'
 
 /**
  * Drift below this is left alone: it fits inside the servers' 60s window with room for latency, and a
@@ -40,13 +38,8 @@ export function serverNow(): number {
   return Date.now() + offsetMs
 }
 
-/**
- * The public time source (`currentTime`, CORS-enabled) of whoever checks the signatures here.
- * @returns the environment peer's on a Decentraland host, where its services sign; elsewhere the node serving
- *   the page, which is the one that refuses a signature off its clock
- */
-export const clockUrl = (host = typeof window === 'undefined' ? '' : window.location.host) =>
-  isDecentralandHost(host) ? `${config.get('PEER_URL')}/lambdas/status` : `${catalystUrl()}/lambdas/status`
+/** The public time source (`currentTime`, CORS-enabled) of the node serving the page, which checks the signatures. */
+export const clockUrl = () => `${catalystUrl()}/lambdas/status`
 
 /** Reads the time source and returns the offset it implies. */
 async function measureOffset(): Promise<number | null> {

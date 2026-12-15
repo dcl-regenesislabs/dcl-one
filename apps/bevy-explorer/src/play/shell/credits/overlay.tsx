@@ -13,7 +13,7 @@ export function createTopUpOverlay(restoreFocus: () => void): ShellTopUpUi {
     show(view, handlers, how) {
       host.show(
         (quiet) => (
-          <ShellDialog step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
+          <ShellDialog title="Buy Credits" step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
             <CreditsTopUpPanel view={view} handlers={handlers} />
           </ShellDialog>
         ),

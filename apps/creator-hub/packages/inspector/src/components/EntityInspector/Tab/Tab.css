@@ -1,18 +1,37 @@
+/* A tab with an optional 14px icon before its label (label/xs-caps, bold). The
+   resting tab is Silver; the active one is Snow, underlined 1.5px edge to edge. */
 .Tab {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-bottom: 1px solid transparent;
-  cursor: default;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 4px 8.5px;
+  border-bottom: 1.5px solid transparent;
+  color: var(--palette-neutral-gray3);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
-  padding-bottom: 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.Tab .TabIcon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
 }
 
 .Tab.active {
-  border-bottom: 1px solid white;
+  color: var(--palette-neutral-softWhite);
+  border-bottom-color: var(--palette-neutral-softWhite);
 }
 
 .Tab:not(.active):hover {
+  color: var(--palette-neutral-gray4);
   cursor: pointer;
 }

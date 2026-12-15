@@ -472,6 +472,43 @@ describe('Dropdown', () => {
       expect(onChange).toHaveBeenCalledWith('cheapest')
       expect(screen.queryByRole('listbox')).toBeNull()
     })
+
+    it('hides the label inside the trigger with labelHidden and keeps it as the accessible name', () => {
+      render(<Dropdown variant="secondary" label="Sort by" labelHidden options={SORTS} value="cheapest" onChange={() => {}} />)
+      expect(combobox('Sort by')).toHaveTextContent(/^Cheapest$/)
+    })
+
+    it('shows the chosen value, not the placeholder, once a value is chosen', () => {
+      render(
+        <Dropdown variant="secondary" label="Sort by" placeholder="Choose" options={SORTS} value="cheapest" onChange={() => {}} />
+      )
+      expect(combobox('Sort by')).toHaveTextContent('Sort byCheapest')
+      expect(combobox('Sort by')).not.toHaveTextContent('Choose')
+    })
+
+    it('reports expanded only while the list is open, closing on Escape, a choice and an outside press', async () => {
+      const user = userEvent.setup()
+      render(
+        <>
+          <Dropdown variant="secondary" label="Sort by" options={SORTS} value="newest" onChange={() => {}} />
+          <button type="button">Outside</button>
+        </>
+      )
+      const trigger = combobox('Sort by')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await user.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await user.keyboard('{Escape}')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await user.click(option('Cheapest'))
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await user.click(trigger)
+      await user.click(screen.getByRole('button', { name: 'Outside' }))
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
   })
 
   describe('when semi-transparent', () => {
@@ -621,6 +658,21 @@ describe('Dropdown', () => {
 })
 
 describe('when the Dropdown is the white dropdown-field', () => {
+  it('keeps the chosen value visible and the control disabled when disabled', () => {
+    render(<Dropdown variant="white" label="Sort by" options={SORTS} value="cheapest" disabled onChange={() => {}} />)
+    expect(combobox('Sort by')).toBeDisabled()
+    expect(combobox('Sort by')).toHaveTextContent('Cheapest')
+  })
+
+  it('shows the placeholder only while nothing is chosen, and nothing when no placeholder is given', () => {
+    const { rerender } = render(
+      <Dropdown variant="white" label="Sort by" placeholder="Choose" options={SORTS} value={null} disabled onChange={() => {}} />
+    )
+    expect(combobox('Sort by')).toHaveTextContent('Choose')
+    rerender(<Dropdown variant="white" label="Sort by" options={SORTS} value={null} disabled onChange={() => {}} />)
+    expect(combobox('Sort by')).toHaveTextContent(/^$/)
+  })
+
   const MEMBERSHIP: DropdownOption[] = [
     { value: 'public', label: 'Public', detail: 'Anyone can become a member' },
     { value: 'private', label: 'Private', detail: 'Membership by request' }

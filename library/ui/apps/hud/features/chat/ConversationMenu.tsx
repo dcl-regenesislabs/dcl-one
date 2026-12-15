@@ -12,7 +12,7 @@ import { track } from '@explorer-core/lib/analytics'
 import { autoTranslates, setAutoTranslate } from '@explorer-core/features/chat/translation'
 import { GeneralLeftArrow, MenusDelete, MenusNotifications, MenusTranslate } from '@dcl/one-ui'
 import { ContextMenu, type ContextMenuItem } from '../../design'
-import { pressedWith, releasePointerFocus } from '../../lib/pressedWith'
+import { releasePointerFocus, useMenuOpener, type PressedWith } from '../../lib/pressedWith'
 import { KebabDots } from './ChatIcons'
 import { PING_MODES, clearPingMode, setPingMode, usePingPrefs } from './ping'
 import { useTranslationPrefs } from './useTranslation'
@@ -36,9 +36,10 @@ export const CHAT_MENU_WIDTH = 260
 /** Marks the menu's layer, so the chat knows that focus moving into it has not left the chat. */
 export const MENU_LAYER = 'data-chat-menu'
 
-/** Told whether one of the chat's menus is open: an open menu keeps the chat active, though one the
- *  pointer opened holds no focus. */
-export const ChatMenuOpen = createContext<(open: boolean) => void>(() => {})
+/** Tells the chat that one of its menus opened (`true`) or closed (`false`): while any is open the chat stays
+ *  active, though a menu the pointer opened holds no focus. Each menu reports its own open and close, so two
+ *  menus open at once keep the chat active until both have closed. */
+export const SetChatMenuOpen = createContext<(open: boolean) => void>(() => {})
 
 /** A menu anchored to the button that opens it, painted in its own layer (the chat panel clips
  *  what it paints). `anchor` places the menu from the button's rectangle and the HUD's scale; the
@@ -55,38 +56,41 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
   menu: React.RefObject<HTMLDivElement | null>
   toggle: (event: React.MouseEvent<HTMLElement>) => void
   close: () => void
-  /** Whether the keyboard opened the menu. */
-  byKeyboard: React.RefObject<boolean>
+  /** How the open menu was opened; null while it is closed. */
+  openedWith: PressedWith | null
   place: () => void
 } {
-  const [open, setOpen] = useState(false)
+  const opener = useMenuOpener()
+  const open = opener.openedWith != null
+  const byKeyboard = opener.openedWith === 'keyboard'
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-  const byKeyboard = useRef(false)
-  const reportOpen = useContext(ChatMenuOpen)
+  const reportOpen = useContext(SetChatMenuOpen)
   const anchorRef = useRef(anchor)
   anchorRef.current = anchor
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
+  const closeOpener = opener.close
   const dismiss = useCallback(() => {
-    setOpen(false)
+    closeOpener()
     dismissRef.current?.()
-  }, [])
+  }, [closeOpener])
   const close = useCallback(() => {
-    if (byKeyboard.current && menu.current?.contains(document.activeElement)) button.current?.focus()
+    if (byKeyboard && menu.current?.contains(document.activeElement)) button.current?.focus()
     dismiss()
-  }, [dismiss])
+  }, [byKeyboard, dismiss])
   const place = useCallback(() => {
     const r = button.current?.getBoundingClientRect()
     setAt(r != null ? anchorRef.current(r, getHudScale()) : { left: 0, top: 0 })
   }, [])
   const toggle = (event: React.MouseEvent<HTMLElement>): void => {
-    releasePointerFocus(event)
-    if (open) return close()
-    byKeyboard.current = pressedWith(event) === 'keyboard'
+    if (open) {
+      releasePointerFocus(event)
+      return close()
+    }
     place()
-    setOpen(true)
+    opener.press(event)
   }
   useEffect(() => {
     if (!open) return
@@ -104,9 +108,9 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
   }, [open, reportOpen])
   // keyboard focus moves into the menu when it opens
   useEffect(() => {
-    if (!open || !byKeyboard.current) return
+    if (!byKeyboard) return
     menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
-  }, [open])
+  }, [byKeyboard])
   // Tab leaves the menu from its button, so the browser's Tab moves on from there
   useEffect(() => {
     const layer = menu.current
@@ -134,7 +138,7 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
       off()
     }
   }, [open, close, dismiss])
-  return { open, at, button, menu, toggle, close, byKeyboard, place }
+  return { open, at, button, menu, toggle, close, openedWith: opener.openedWith, place }
 }
 
 // 46px left of the kebab and 13px above it, in the HUD's scaled pixels
@@ -144,12 +148,13 @@ export function ConversationMenu({ channel, entries = [] }: { channel: string; e
   const [page, setPage] = useState<'root' | 'ping'>('root')
   const prefs = usePingPrefs()
   const translating = autoTranslates(useTranslationPrefs(), channel)
-  const { open, at, button, menu, toggle, close, byKeyboard } = useAnchoredMenu(besideKebab, () => setPage('root'))
+  const { open, at, button, menu, toggle, close, openedWith } = useAnchoredMenu(besideKebab, () => setPage('root'))
   // keyboard focus moves into the menu when its page changes
   useEffect(() => {
-    if (!open || !byKeyboard.current) return
+    if (openedWith !== 'keyboard') return
     menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
-  }, [open, page, menu, byKeyboard])
+    // `menu` is a ref
+  }, [openedWith, page])
   // the conversation's own setting; none means the default from the Chat settings tab applies
   const override = prefs.channels[channel]
   const items: ContextMenuItem[] =

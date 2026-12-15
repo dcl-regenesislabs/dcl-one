@@ -1,0 +1,16 @@
+# Signal review changes without secrets or checking out the pull request.
+name: Bevy Explorer / Review changed
+'on':
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Signal a pull request review change
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: 'true'

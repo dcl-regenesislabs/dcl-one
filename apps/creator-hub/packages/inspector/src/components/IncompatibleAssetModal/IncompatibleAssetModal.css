@@ -59,9 +59,8 @@
   margin-left: 4px;
 }
 
-.IncompatibleAssetModalBody p.IncompatibleAssetModalError {
+.IncompatibleAssetModalBody .IncompatibleAssetModalError {
   margin: 16px 0 0;
-  color: var(--error-light);
 }
 
 .IncompatibleAssetModalFooter {

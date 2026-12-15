@@ -404,7 +404,7 @@ jobs:
       keep: ${{ needs.creator-hub.outputs.version }}
   result:
     name: Creator Hub CI
-    if: always()
+    if: ${{ (!cancelled() || github.event_name != 'pull_request') }}
     needs: [ changes, build, lint, typechecking, tests, e2e, drop_pre_release, asset-packs, inspector, creator-hub, asset-packs-pr, inspector-pr, creator-hub-pr, prune_pre_releases ]
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     permissions: {}

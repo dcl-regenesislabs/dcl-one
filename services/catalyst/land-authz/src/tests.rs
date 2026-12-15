@@ -7440,7 +7440,14 @@ async fn live_pass_timeouts_keep_progress_release_locks_and_resume_publication()
             TOKEN_37_55,
         ));
         if sql_stall {
-            sqlx::raw_sql("CREATE FUNCTION public.slow_land_fold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(5); RETURN NEW; END $$;
+            // Sequence advances survive rollback, so we can prove the fold reached the stall.
+            sqlx::raw_sql("CREATE SEQUENCE public.land_fold_started;
+                CREATE FUNCTION public.slow_land_fold() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    PERFORM nextval('public.land_fold_started');
+                    PERFORM pg_sleep(5);
+                    RETURN NEW;
+                END $$;
                 CREATE TRIGGER slow_land_fold BEFORE INSERT OR UPDATE ON land_authz.token_right FOR EACH ROW EXECUTE FUNCTION public.slow_land_fold();")
                 .execute(&db.pool).await.unwrap();
         } else {
@@ -7460,8 +7467,8 @@ async fn live_pass_timeouts_keep_progress_release_locks_and_resume_publication()
         );
         assert_eq!(row.folded_block, previous, "timeout must not publish");
         assert_eq!(event_count(&db.pool).await, if sql_stall { 3 } else { 2 });
-        // A server still executing the abandoned fold would retain this
-        // transaction lock (and prevent the next pass from folding).
+        // The two-second wait bounds how long PostgreSQL can keep the fold lock
+        // after the pass returns, regardless of which timeout fired first.
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let mut tx = db.pool.begin().await.unwrap();
@@ -7471,15 +7478,33 @@ async fn live_pass_timeouts_keep_progress_release_locks_and_resume_publication()
                 if free { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-        }).await.expect("abandoned SQL must release fold lock within the live budget");
+        }).await.expect("abandoned SQL must release the fold lock within two seconds");
         if sql_stall {
-            assert!(error.contains("folding the log"), "{error}");
+            let started: bool =
+                sqlx::query_scalar("SELECT is_called FROM public.land_fold_started")
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap();
+            assert!(started, "pass ended before the SQL stall: {error}");
+            // The pass deadline can fire before PostgreSQL reports the statement timeout.
+            assert!(
+                error.contains("folding the log")
+                    || error.contains("exceeded its publication deadline"),
+                "{error}"
+            );
+            sqlx::raw_sql(
+                "DROP TRIGGER slow_land_fold ON land_authz.token_right;
+                DROP FUNCTION public.slow_land_fold();
+                DROP SEQUENCE public.land_fold_started;",
+            )
+            .execute(&db.pool)
+            .await
+            .unwrap();
         } else {
-            assert!(error.contains("publication deadline"), "{error}");
-        }
-        if sql_stall {
-            sqlx::raw_sql("DROP TRIGGER slow_land_fold ON land_authz.token_right; DROP FUNCTION public.slow_land_fold();").execute(&db.pool).await.unwrap();
-        } else {
+            assert!(
+                error.contains("exceeded its publication deadline"),
+                "{error}"
+            );
             chain.block_number_release.notify_one();
         }
         assert!(indexer::run_pass(&state, &ctx).await.unwrap().published);

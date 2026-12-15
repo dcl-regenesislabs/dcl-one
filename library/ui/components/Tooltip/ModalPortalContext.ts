@@ -70,3 +70,14 @@ export function OverlayLayer({
 }) {
   return createElement(ModalPortalContext.Provider, { value: layer }, children)
 }
+
+// Given by the shared Modal alone: an overlay layer gives ModalPortalContext too, without a modal dialog of its own.
+const InsideModalContext = createContext(false)
+
+/** Marks its children as inside the shared Modal's dialog. Only Modal renders it. */
+export const InsideModalProvider = InsideModalContext.Provider
+
+/** Whether this renders inside the shared Modal, whose dialog is then the modal one: a card inside it is not. */
+export function useInsideModal(): boolean {
+  return useContext(InsideModalContext)
+}

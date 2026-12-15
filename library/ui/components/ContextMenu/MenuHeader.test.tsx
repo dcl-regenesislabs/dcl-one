@@ -182,4 +182,32 @@ describe("the Explorer's header on another player", () => {
     menu(<button type="button">Remove Friend</button>)
     expect(screen.getByRole('button', { name: 'Remove Friend' })).toBeInTheDocument()
   })
+
+  it("draws the player's picture before the name, and none without one", () => {
+    const head = (avatar?: React.ReactNode) => (
+      <ContextMenu
+        aria-label="Player menu"
+        items={[{ kind: 'header', type: 'profile', name: 'Mojito', address: WALLET, copyName: 'Mojito', addressLook: 'line', avatar }]}
+      />
+    )
+    const view = render(head())
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    view.rerender(head(<img alt="Mojito's picture" src="mojito.png" />))
+    const picture = screen.getByRole('img', { name: "Mojito's picture" })
+    const name = screen.getByRole('menuitem', { name: 'Copy name' })
+    expect(picture.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps the name, its tag and its badge together, apart from the copy icon', () => {
+    render(
+      <ContextMenu
+        aria-label="Player menu"
+        items={[{ kind: 'header', type: 'profile', name: 'Mojito', tag: '#a7a9', verified: true, copyName: 'Mojito#a7a9', addressLook: 'line' }]}
+      />
+    )
+    const run = screen.getByText('Mojito').parentElement as HTMLElement
+    expect(run).toHaveTextContent('Mojito#a7a9')
+    expect(run).toContainElement(screen.getByRole('img', { name: 'Verified' }))
+    expect(run.parentElement).toBe(screen.getByRole('menuitem', { name: 'Copy name' }))
+  })
 })

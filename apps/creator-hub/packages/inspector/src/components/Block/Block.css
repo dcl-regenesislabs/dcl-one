@@ -7,13 +7,13 @@
 
 .Block > .Label,
 .Block > .Block-label-row {
-  margin-bottom: var(--label-margin-bottom);
+  margin-bottom: 6px;
 }
 
 .Block-label-row {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .Block-label-row > .Label {

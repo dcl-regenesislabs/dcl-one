@@ -13,7 +13,7 @@ import { useReelList } from './useReelList'
 import { useOwnReelActions } from './useOwnReelActions'
 import { ZIP_WARN_OVER, deleteReels, dismissDeleteRetry, downloadOneReel, followReelBatches, downloadReels, useReelBatchBusy } from './reelBatch'
 import type { GalleryState, ProfileState, TravelOutcome } from '../session/useEngineSession'
-import { REEL_MESSAGES, confirmReelDelete, reelToast, type PhotoPlace } from './reelActions'
+import { GALLERY_TOAST_PLACE, REEL_MESSAGES, confirmReelDelete, placeReelToasts, reelToast, type PhotoPlace } from './reelActions'
 import type { ChatUser } from '../chat/ProfileCardPresentation'
 import styles from './GalleryPage.module.css'
 
@@ -58,6 +58,9 @@ export function GalleryPage({
     if (active && !reportedOpen.current) track('open_camera_reel')
     reportedOpen.current = active
   }, [active])
+  // The full page's notices show on its header band; the lobby's compact one leaves them at the top of the screen.
+  const ownsToasts = gallery.open && compact == null
+  useEffect(() => (ownsToasts ? placeReelToasts(GALLERY_TOAST_PLACE) : undefined), [ownsToasts])
   const [index, setIndex] = useState<number | null>(null)
   // The page stays mounted while closed, so each open resets it and reads the reel from the top:
   // photos taken since the last open show up.

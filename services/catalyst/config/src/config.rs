@@ -160,7 +160,7 @@ impl Config {
     pub fn resolve_secret_files(&mut self) -> anyhow::Result<()> {
         for (name, slot) in self.secret_slots() {
             let from_file = std::env::var_os(format!("{name}_FILE")).is_some_and(|p| !p.is_empty());
-            Self::refuse_plain_signing_key(name, slot.as_deref(), from_file)?;
+            Self::refuse_plain_file_only_secret(name, slot.as_deref(), from_file)?;
             Self::read_secret_file(name, slot)?;
             Self::refuse_short_operator_secret(name, slot.as_deref())?;
         }
@@ -298,7 +298,7 @@ impl Config {
         Ok(())
     }
 
-    fn refuse_plain_signing_key(
+    fn refuse_plain_file_only_secret(
         name: &str,
         value: Option<&str>,
         from_file: bool,
@@ -308,7 +308,7 @@ impl Config {
             && value.is_some_and(|v| !v.trim().is_empty())
         {
             anyhow::bail!(
-                "{name} is a signing key and is read from {name}_FILE alone (a LoadCredential or agenix file), never from the plain {name} environment variable"
+                "{name} is read from {name}_FILE alone (a LoadCredential or agenix file), never from the plain {name} environment variable"
             );
         }
         Ok(())
@@ -334,7 +334,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 94] {
+    pub(crate) fn secret_slots(&mut self) -> [(&'static str, &mut Option<String>); 95] {
         [
             ("SEGMENT_SIGNING_KEY", &mut self.social.segment_signing_key),
             ("ETH_RPC_URL", &mut self.content.eth_rpc_url),
@@ -345,6 +345,7 @@ impl Config {
             ("LIVEKIT_API_KEY", &mut self.social.livekit_api_key),
             ("LIVEKIT_API_SECRET", &mut self.social.livekit_api_secret),
             ("SLACK_BOT_TOKEN", &mut self.social.referral_slack_token),
+            ("SHOP_SLACK_BOT_TOKEN", &mut self.shop.shop_slack_bot_token),
             (
                 "ANALYTICS_API_TOKEN",
                 &mut self.social.social_analytics_api_token,
@@ -604,14 +605,14 @@ impl Config {
         ]
     }
 
-    /// The signing keys: each signs value on this node's behalf (treasury
-    /// credit claims, the calls a credit pays for, relayed transactions, Wert
-    /// card purchases), so each is
-    /// read from `<NAME>_FILE` alone (a `LoadCredential` or agenix file). A
+    /// The Shop bot token and the keys signing treasury claims, purchases,
+    /// relayed transactions and Wert payments are read from `<NAME>_FILE`
+    /// alone (a `LoadCredential` or agenix file). A
     /// plain environment variable would sit in `/proc/<pid>/environ`,
     /// `systemctl show` and, set through a unit's `environment`, the unit
     /// file in the world-readable nix store.
-    pub const FILE_ONLY_SECRETS: [&'static str; 6] = [
+    pub const FILE_ONLY_SECRETS: [&'static str; 7] = [
+        "SHOP_SLACK_BOT_TOKEN",
         "CREDITS_SIGNER_KEY",
         "CREDITS_REVOKER_KEY",
         "CREDITS_EXTERNAL_CALL_SIGNER_KEY",
@@ -1105,6 +1106,7 @@ mod tests {
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
         "SLACK_BOT_TOKEN",
+        "SHOP_SLACK_BOT_TOKEN",
         "ANALYTICS_API_TOKEN",
         "OPEN_AI_API_KEY",
         "SENDGRID_API_KEY",
@@ -1167,6 +1169,26 @@ mod tests {
         "TRANSLATE_LLM_API_KEY",
         "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL",
     ];
+
+    #[test]
+    fn shop_debug_omits_credentials() {
+        let (mut config, _) =
+            Config::parse_with_matches_for_tests(&["catalyst", "--database-url", "postgres://x/y"])
+                .unwrap();
+        let sentinel = "shop-test-credential";
+        config.shop.shop_slack_bot_token = Some(sentinel.into());
+        config.shop.credits_alerts_slack_webhook =
+            Some(format!("https://example.invalid/{sentinel}"));
+        config.shop.stripe_secret_key = Some(sentinel.into());
+        for output in [
+            format!("{:?}", config.shop),
+            format!("{:#?}", config.shop),
+            format!("{config:?}"),
+            format!("{config:#?}"),
+        ] {
+            assert!(!output.contains(sentinel));
+        }
+    }
 
     /// A new secret slot is classified here: an inbound operator secret is length-checked.
     #[test]
@@ -1307,7 +1329,7 @@ mod tests {
     #[test]
     fn a_signing_key_is_read_from_its_file_alone() {
         for key in Config::FILE_ONLY_SECRETS {
-            let err = Config::refuse_plain_signing_key(key, Some("0xfeedface"), false)
+            let err = Config::refuse_plain_file_only_secret(key, Some("0xfeedface"), false)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -1315,12 +1337,12 @@ mod tests {
                 "{err}"
             );
             assert!(
-                Config::refuse_plain_signing_key(key, Some("0xfeedface"), true).is_ok(),
+                Config::refuse_plain_file_only_secret(key, Some("0xfeedface"), true).is_ok(),
                 "the file's value"
             );
-            assert!(Config::refuse_plain_signing_key(key, None, false).is_ok());
+            assert!(Config::refuse_plain_file_only_secret(key, None, false).is_ok());
         }
-        assert!(Config::refuse_plain_signing_key("SESSION_SECRET", Some("x"), false).is_ok());
+        assert!(Config::refuse_plain_file_only_secret("SESSION_SECRET", Some("x"), false).is_ok());
     }
 
     #[test]

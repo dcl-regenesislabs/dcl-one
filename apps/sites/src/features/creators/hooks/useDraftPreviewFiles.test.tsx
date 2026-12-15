@@ -13,12 +13,6 @@ import { useWallet } from '../store/wallet'
 const api = vi.hoisted(() => ({ fetchContent: vi.fn() }))
 vi.mock('@/data/lib/creators/builder', async importOriginal => ({ ...(await importOriginal<object>()), ...api }))
 
-const page = vi.hoisted(() => ({ onDecentralandHost: false }))
-vi.mock('@/data/lib/creators/config/env', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/data/lib/creators/config/env')>()
-  return { ...actual, isDecentralandHost: () => page.onDecentralandHost }
-})
-
 const { useDraftPreviewFiles } = await import('./useDraftPreviewFiles')
 
 const CREATOR = '0x00000000000000000000000000000000000000c1'
@@ -55,7 +49,6 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 )
 
 beforeEach(() => {
-  page.onDecentralandHost = false
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
   api.fetchContent.mockReset().mockImplementation(async (hash: string) => new Blob([hash]))
   useWallet.setState({ session: { address: CREATOR } as unknown as Session, restored: true })
@@ -173,18 +166,6 @@ describe('when several drafts are worn', () => {
     const { result } = renderHook(() => useDraftPreviewFiles([item(false), other], FEMALE), { wrapper })
     await waitFor(() => expect(result.current.cap?.isError).toBe(true))
     await waitFor(() => expect(result.current.hat.files).toBeDefined())
-  })
-})
-
-describe('when the page is on a Decentraland host, where stored files are served to anyone', () => {
-  beforeEach(() => {
-    page.onDecentralandHost = true
-  })
-
-  it('should read nothing, as the preview loads the draft from the storage address', () => {
-    const { result } = renderHook(() => useDraftPreviewFiles([item(false)], FEMALE), { wrapper })
-    expect(result.current).toEqual({})
-    expect(api.fetchContent).not.toHaveBeenCalled()
   })
 })
 

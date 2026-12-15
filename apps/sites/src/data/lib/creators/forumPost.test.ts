@@ -85,7 +85,7 @@ describe('openForumPost', () => {
 describe('buildAssigneeReply', () => {
   it('links the assignee profile by name, or names the address, or says it was unassigned', () => {
     expect(buildAssigneeReply(OWNER, 'Curator')).toMatch(
-      /assigned to <a .*href=".*\/profile\/accounts\/0x0+aa">Curator<\/a>/
+      /assigned to <a .*href="https?:\/\/[^/]+\/profile\/0x0+aa">Curator<\/a>/
     )
     expect(buildAssigneeReply(OWNER)).toBe(`The collection has been assigned to ${OWNER}`)
     expect(buildAssigneeReply(null)).toBe('The collection has been unassigned.')

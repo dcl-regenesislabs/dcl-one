@@ -67,9 +67,9 @@ describe("a join request card's menu", () => {
   })
 
   it.each([
-    ['none', 'ADD FRIEND'],
-    ['incoming', 'ACCEPT FRIEND'],
-    ['requested', 'Request Sent, Cancel Request']
+    ['none', 'Add Friend'],
+    ['incoming', 'Accept Friend'],
+    ['requested', 'Request Sent Cancel Request']
   ] as const)('offers a %s member the friendship step %s in its header', (rel, name) => {
     open(REQUEST_CARD, (s) => {
       if (rel === 'incoming') s.friends.received = [{ address: MEMBER.address, name: 'Plain' } as never]
@@ -82,7 +82,7 @@ describe("a join request card's menu", () => {
     const s = open(REQUEST_CARD, (s) => {
       s.friends.sent = [{ address: MEMBER.address, name: 'Plain' } as never]
     })
-    await userEvent.click(screen.getByRole('button', { name: 'Request Sent, Cancel Request' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Request Sent Cancel Request' }))
     expect(s.friends.act).toHaveBeenCalledWith('cancel', MEMBER.address)
     expect(screen.queryByRole('menu')).toBeNull()
   })
@@ -91,7 +91,7 @@ describe("a join request card's menu", () => {
     open(REQUEST_CARD, (s) => {
       s.friends.loading = true
     })
-    expect(screen.queryByRole('button', { name: /ADD FRIEND/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add Friend/i })).toBeNull()
   })
 })
 
@@ -100,6 +100,6 @@ describe("a community card member's menu", () => {
     open()
     await screen.findByRole('menuitem', { name: 'Gift' })
     expect(layout()).toEqual(['—', 'View Profile', 'Chat', 'Call', 'Gift', '—', 'Block', 'Report', 'Invite to Community'])
-    expect(screen.queryByRole('button', { name: /ADD FRIEND/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add Friend/i })).toBeNull()
   })
 })

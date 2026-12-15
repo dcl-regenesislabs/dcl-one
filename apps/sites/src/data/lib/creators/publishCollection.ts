@@ -18,7 +18,7 @@ import { config } from './config'
 import { toBytes32 } from './bytes32'
 import { erc721BaseUri } from './catalyst'
 import { serverNow, type ContractCall } from './auth'
-import { BuilderServerError, COLLECTION_LOCKED_STATUS, isRefusedRequest, servedByUpstream } from './builder'
+import { BuilderServerError, COLLECTION_LOCKED_STATUS, isRefusedRequest } from './builder'
 import { isCollectionLocked, type Collection } from './collections'
 import type { CollectionCuration } from './curation'
 import { CreditsServerError, type ExternalCall, type PublicationAuthorization } from './credits'
@@ -427,8 +427,7 @@ const CHAIN_UNKNOWN = "The collection's chain state is not available. Try again 
 
 const isNotIndexedYet = (error: unknown): boolean =>
   error instanceof BuilderServerError &&
-  ((error.status === 401 && servedByUpstream()) ||
-    (error.status === 503 && error.message === CHAIN_UNKNOWN) ||
+  ((error.status === 503 && error.message === CHAIN_UNKNOWN) ||
     (error.status === 409 && error.message === NOT_PUBLISHED))
 
 /** Syncs a published collection's item token ids, polling `POST /collections/:id/publish` while `isNotIndexedYet`. */

@@ -107,6 +107,12 @@ export type ShopPaymentMethodStepProps = {
   onClose(): void
   /** Something to read before confirming, above Buy: a price that changed, what Buy waits for. */
   notice?: ReactNode
+  /**
+   * `false` inside a dialog whose own header holds the title, the balance and the close button (the web Shop's purchase
+   * modal, Figma `shop-purchase-modal` item-mana): the step draws no heading or close button of its own, and the dialog
+   * pads it. Defaults to `true`.
+   */
+  header?: boolean
 }
 
 export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
@@ -185,19 +191,25 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
   const hasC = picked.has('credits')
   const hasM = picked.has('mana')
   return (
-    <div className={styles.step} data-testid="payment-method-step">
-      <div className={styles.head}>
-        <h2 className={styles.title}>{TEXT.title}</h2>
-        <button
-          type="button"
-          className={styles.close}
-          onClick={props.onClose}
-          aria-label={TEXT.close}
-          data-testid="buy-modal-close"
-        >
-          <GeneralClose aria-hidden="true" className={styles.closeIco} />
-        </button>
-      </div>
+    <div
+      className={styles.step}
+      data-bare={props.header === false || undefined}
+      data-testid="payment-method-step"
+    >
+      {props.header === false ? null : (
+        <div className={styles.head}>
+          <h2 className={styles.title}>{TEXT.title}</h2>
+          <button
+            type="button"
+            className={styles.close}
+            onClick={props.onClose}
+            aria-label={TEXT.close}
+            data-testid="buy-modal-close"
+          >
+            <GeneralClose aria-hidden="true" className={styles.closeIco} />
+          </button>
+        </div>
+      )}
 
       <div className={styles.asset} data-testid="payment-method-asset">
         <div className={styles.thumb} style={tile}>

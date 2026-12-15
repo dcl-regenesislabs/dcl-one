@@ -5,6 +5,24 @@
   font-size: var(--type-12);
   color: var(--text-dim);
 }
+.faces {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .face + .face {
   margin-left: -8px;
+}
+/* The passport's row: the faces, then the count in semibold, in the wallet line's size. */
+.emphasis {
+  gap: 6px;
+  font-size: var(--type-16);
+  color: var(--pearl);
+}
+/* Each face covers 8px of the one before it. */
+.emphasis .faces {
+  gap: 0;
+}
+.emphasis .count {
+  font-weight: var(--fw-semibold);
 }

@@ -5,16 +5,19 @@ use std::sync::Arc;
 use crate::protocol::pulse::decentraland::pulse::{
     EmoteStarted, EmoteStopReason, EmoteStopped, PlayerJoined, PlayerLeft,
     PlayerProfileVersionsAnnounced, PlayerState, PlayerStateDeltaBatch, PlayerStateDeltaTier0,
-    PlayerStateFull, ServerMessage, TeleportPerformed, server_message,
+    PlayerStateFull, SceneAnimation, SceneAnimationChange, SceneContentKey, ServerMessage,
+    TeleportPerformed, server_message,
 };
 use crate::pulse::batch::{BatchSubject, SeqEncoding};
+use crate::pulse::hardening::{SCENE_CONTENT_BURST, SCENE_CONTENT_RATE_PER_SEC, TokenBucket};
 use crate::pulse::interest::{
     InterestCollector, InterestEntry, PeerViewSimulationTier, SceneListenerState,
     SpatialAreaOfInterest,
 };
 use crate::pulse::realm_grids::RealmSpatialGrids;
 use crate::pulse::snapshot::{
-    EmoteState, IdentityBoard, PeerSnapshot, ProfileBoard, SnapshotBoard, TickBoards,
+    ChangeMoment, EmoteState, IdentityBoard, PeerSnapshot, ProfileBoard, SceneAnimationState,
+    SceneClip, SceneContent, SnapshotBoard, TickBoards,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,18 @@ pub struct PeerToPeerView {
     pub last_sent_seq: u32,
     pub last_sent_wallet_id: Option<String>,
     pub last_sent_tier: PeerViewSimulationTier,
+    pub content_keys: ContentKeys,
+}
+
+/// The keys of a subject's scene files one observer is sent: no faster than the subject may
+/// register files, however many it names again once the observer has forgotten them.
+#[derive(Debug, Clone, Default)]
+pub struct ContentKeys {
+    budget: TokenBucket,
+    /// A key past the budget was not sent. Until the observer holds the keys of the state last
+    /// sent to it, each sweep of the subject sends them as the budget allows: a change that names
+    /// one waits for it, and the subject may change nothing more to bring it.
+    owed: bool,
 }
 
 pub fn create_delta_message(
@@ -212,7 +227,249 @@ pub fn create_delta_message(
     delta
 }
 
-fn create_player_state(snapshot: &PeerSnapshot) -> PlayerState {
+/// The scene files one observer has been sent the key of, by id.
+#[derive(Default)]
+struct ContentTold {
+    ids: std::collections::HashSet<u32>,
+    /// The ids in the order they were told, oldest first.
+    order: std::collections::VecDeque<u32>,
+}
+
+impl ContentTold {
+    /// Whether the observer is counted as holding the key of `content`.
+    fn holds(&self, content: &SceneContent) -> bool {
+        self.ids.contains(&content.id)
+    }
+
+    /// Whether `content` is news to the observer; it is told from now on. Past
+    /// [`MAX_SCENE_CONTENT_TOLD`] the key told longest ago is forgotten, and told again when a
+    /// state next names it.
+    fn tell(&mut self, content: &SceneContent) -> bool {
+        if !self.ids.insert(content.id) {
+            return false;
+        }
+        self.order.push_back(content.id);
+        if self.order.len() > MAX_SCENE_CONTENT_TOLD
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.ids.remove(&oldest);
+        }
+        true
+    }
+}
+
+/// A delta as every observer on the same baseline is sent it, with the scene files its animation
+/// changes name: an observer is told a file's key before the first delta that names it.
+struct CachedDelta {
+    delta: PlayerStateDeltaTier0,
+    content: Vec<Arc<SceneContent>>,
+}
+
+/// The two snapshots a delta leads between, and the history the changes on the way are read from.
+struct DeltaSpan<'a> {
+    board: &'a SnapshotBoard,
+    baseline: &'a PeerSnapshot,
+    target: &'a PeerSnapshot,
+}
+
+/// The most scene-animation changes one delta lists. Past it the oldest are left out, and the
+/// first one listed states what differs from the baseline.
+pub const MAX_SCENE_ANIMATION_CHANGES: usize = 8;
+
+/// The most scene file keys an observer is counted as holding: the last ones it was told, in the
+/// order they were told (`SceneContentKey`).
+pub const MAX_SCENE_CONTENT_TOLD: usize = 1024;
+
+/// What the changes of one delta may take, encoded, so the delta stays within one datagram.
+pub const MAX_SCENE_ANIMATION_CHANGE_BYTES: usize = 900;
+
+/// Every change of a subject's animation between two snapshots, oldest first, each with how long
+/// before `to` the server took it in and the subject's pose then, with the scene files they name.
+/// Read from the subject's snapshot history, so an observer sent only every few ticks still
+/// receives each change. Every tier: the clip is visible at any distance, and it changes far less
+/// often than the pose.
+pub fn scene_animation_changes(
+    board: &SnapshotBoard,
+    subject_id: u32,
+    from: &PeerSnapshot,
+    to: &PeerSnapshot,
+) -> (Vec<SceneAnimationChange>, Vec<Arc<SceneContent>>) {
+    if Arc::ptr_eq(&from.scene_animation, &to.scene_animation) {
+        return Default::default();
+    }
+    let mut moments: Vec<&PeerSnapshot> = Vec::new();
+    let mut held = &from.scene_animation;
+    let mut seq = from.seq.wrapping_add(1);
+    while seq < to.seq {
+        if let Some(snapshot) = board.try_read_seq(subject_id, seq)
+            && !Arc::ptr_eq(held, &snapshot.scene_animation)
+        {
+            held = &snapshot.scene_animation;
+            moments.push(snapshot);
+        }
+        seq += 1;
+    }
+    if !Arc::ptr_eq(held, &to.scene_animation) {
+        moments.push(to);
+    }
+
+    let mut kept = moments.len().min(MAX_SCENE_ANIMATION_CHANGES);
+    loop {
+        let cut = moments.len() - kept;
+        let listed = &moments[cut..];
+        let left_out = cut
+            .checked_sub(1)
+            .map(|last| &*moments[last].scene_animation);
+        let (changes, content) = chain_animation_changes(from, left_out, listed, to);
+        let bytes: usize = changes.iter().map(|change| change.encoded_len()).sum();
+        if kept <= 1 || bytes <= MAX_SCENE_ANIMATION_CHANGE_BYTES {
+            return (changes, content);
+        }
+        kept -= 1;
+    }
+}
+
+/// The scene files a subject's animation names: its clip and its latest sounds.
+fn animation_content(state: &SceneAnimationState) -> impl Iterator<Item = &Arc<SceneContent>> {
+    state
+        .clip
+        .iter()
+        .map(|clip| &clip.content)
+        .chain(&state.sounds)
+}
+
+/// `moments` as changes, each stating what differs from the one before it (from `from`, for the
+/// first), with the scene files they name: each one's clip, and the sounds it lists. A moment that
+/// is `to` itself carries no pose: the delta states it. A change that waited for a registration
+/// carries the time and pose its input asked for it at.
+///
+/// `left_out` is the animation of the last change left out ahead of `moments`, if one was. A seek
+/// or sounds it brought would be late at the first listed change's time, so that change states
+/// their counts without them, as a full state does.
+fn chain_animation_changes(
+    from: &PeerSnapshot,
+    left_out: Option<&SceneAnimationState>,
+    moments: &[&PeerSnapshot],
+    to: &PeerSnapshot,
+) -> (Vec<SceneAnimationChange>, Vec<Arc<SceneContent>>) {
+    let mut held = &from.scene_animation;
+    let mut changes = Vec::with_capacity(moments.len());
+    let mut content = Vec::new();
+    for (at, moment) in moments.iter().enumerate() {
+        let animation = scene_animation_delta(held, &moment.scene_animation);
+        held = &moment.scene_animation;
+        let Some(mut animation) = animation else {
+            continue;
+        };
+        if let Some(left_out) = left_out.filter(|_| at == 0) {
+            if left_out.seek_count == moment.scene_animation.seek_count {
+                animation.playback_time = None;
+            }
+            if left_out.sound_count == moment.scene_animation.sound_count {
+                animation.sounds.clear();
+            }
+        }
+        content.extend(
+            moment
+                .scene_animation
+                .clip
+                .iter()
+                .map(|clip| clip.content.clone()),
+        );
+        if !animation.sounds.is_empty() {
+            content.extend(moment.scene_animation.sounds.iter().cloned());
+        }
+        let made = moment
+            .animation_moment
+            .or_else(|| (moment.seq != to.seq).then(|| ChangeMoment::of_snapshot(moment)));
+        let mut change = SceneAnimationChange {
+            age_ms: to
+                .server_tick
+                .wrapping_sub(made.map_or(to.server_tick, |made| made.server_tick)),
+            animation: Some(animation),
+            ..Default::default()
+        };
+        if let Some(made) = made {
+            change.parcel_index = Some(made.parcel);
+            change.position_x = Some(made.position_x);
+            change.position_y = Some(made.position_y);
+            change.position_z = Some(made.position_z);
+            change.velocity_x = Some(made.velocity_x);
+            change.velocity_y = Some(made.velocity_y);
+            change.velocity_z = Some(made.velocity_z);
+            change.rotation_y = Some(made.rotation_y);
+        }
+        changes.push(change);
+    }
+    (changes, content)
+}
+
+/// A subject's animation as a full state carries it: absent while no clip plays. The counts of
+/// seeks and sounds ride without the seek or the sounds: one a delta has not brought is late.
+fn scene_animation_full(state: &SceneAnimationState) -> Option<SceneAnimation> {
+    let clip = state.clip.as_ref()?;
+    Some(SceneAnimation {
+        clip: Some(clip.content.id),
+        speed: Some(clip.speed),
+        transition_seconds: Some(clip.transition_seconds),
+        flags: Some(clip.flags),
+        tilt_pitch: Some(clip.tilt_pitch),
+        tilt_roll: Some(clip.tilt_roll),
+        playback_time: None,
+        seek_count: Some(state.seek_count),
+        sounds: Vec::new(),
+        sound_count: Some(state.sound_count),
+    })
+}
+
+/// What changed in a subject's animation between two of its states, or `None` when nothing an
+/// observer plays did. An ended clip is `clip` 0; a new seek or set of sounds is sent with its
+/// count, and only while a clip plays.
+fn scene_animation_delta(
+    from: &SceneAnimationState,
+    to: &SceneAnimationState,
+) -> Option<SceneAnimation> {
+    let mut delta = SceneAnimation::default();
+    let Some(clip) = &to.clip else {
+        return from.clip.is_some().then(|| SceneAnimation {
+            clip: Some(0),
+            ..Default::default()
+        });
+    };
+    let held = from.clip.as_ref();
+    let differs =
+        |same: fn(&SceneClip, &SceneClip) -> bool| held.is_none_or(|held| !same(held, clip));
+    if differs(|a, b| a.content.id == b.content.id) {
+        delta.clip = Some(clip.content.id);
+    }
+    if differs(|a, b| a.speed == b.speed) {
+        delta.speed = Some(clip.speed);
+    }
+    if differs(|a, b| a.transition_seconds == b.transition_seconds) {
+        delta.transition_seconds = Some(clip.transition_seconds);
+    }
+    if differs(|a, b| a.flags == b.flags) {
+        delta.flags = Some(clip.flags);
+    }
+    if differs(|a, b| a.tilt_pitch == b.tilt_pitch) {
+        delta.tilt_pitch = Some(clip.tilt_pitch);
+    }
+    if differs(|a, b| a.tilt_roll == b.tilt_roll) {
+        delta.tilt_roll = Some(clip.tilt_roll);
+    }
+    if from.seek_count != to.seek_count {
+        delta.seek_count = Some(to.seek_count);
+        delta.playback_time = Some(to.playback_time);
+    }
+    if from.sound_count != to.sound_count {
+        delta.sound_count = Some(to.sound_count);
+        delta.sounds = to.sounds.iter().map(|sound| sound.id).collect();
+    }
+    (delta != SceneAnimation::default()).then_some(delta)
+}
+
+/// `animation`: whether the observer reads the scene-driven animation (`FEATURE_SCENE_ANIMATION`).
+fn create_player_state(snapshot: &PeerSnapshot, animation: bool) -> PlayerState {
     PlayerState {
         parcel_index: snapshot.parcel,
         position_x: snapshot.position_x,
@@ -232,15 +489,18 @@ fn create_player_state(snapshot: &PeerSnapshot) -> PlayerState {
         point_at_x: snapshot.point_at_x,
         point_at_y: snapshot.point_at_y,
         point_at_z: snapshot.point_at_z,
+        scene_animation: animation
+            .then(|| scene_animation_full(&snapshot.scene_animation))
+            .flatten(),
     }
 }
 
-fn create_full_state(subject_id: u32, snapshot: &PeerSnapshot) -> PlayerStateFull {
+fn create_full_state(subject_id: u32, snapshot: &PeerSnapshot, animation: bool) -> PlayerStateFull {
     PlayerStateFull {
         subject_id,
         sequence: snapshot.seq,
         server_tick: snapshot.server_tick,
-        state: Some(create_player_state(snapshot)),
+        state: Some(create_player_state(snapshot, animation)),
     }
 }
 
@@ -294,7 +554,11 @@ pub struct PeerSimulation {
     delta_batch_legacy: Vec<PlayerStateDeltaTier0>,
 
     tick_scan_cache: HashMap<(u32, u32), Arc<IntermediateScan>>,
-    tick_delta_cache: HashMap<(u32, u32, u8), Arc<PlayerStateDeltaTier0>>,
+    tick_delta_cache: HashMap<(u32, u32, u8, bool), Arc<CachedDelta>>,
+    /// The scene files each observer has been sent the key of.
+    scene_content_told: HashMap<u32, ContentTold>,
+    /// The time of the tick being simulated.
+    now_ms: u32,
 }
 
 pub const DEFAULT_PENDING_AUTH_CLEAN_TIMEOUT_MS: u32 = 30_000;
@@ -323,6 +587,8 @@ impl PeerSimulation {
             delta_batch_legacy: Vec::new(),
             tick_scan_cache: HashMap::new(),
             tick_delta_cache: HashMap::new(),
+            scene_content_told: HashMap::new(),
+            now_ms: 0,
         }
     }
 
@@ -347,6 +613,7 @@ impl PeerSimulation {
         tick_counter: u32,
         now_ms: u32,
     ) {
+        self.now_ms = now_ms;
         self.expired.clear();
         self.tick_scan_cache.clear();
         self.tick_delta_cache.clear();
@@ -591,6 +858,7 @@ impl PeerSimulation {
                 resync.as_deref_mut(),
             );
             view.last_sent_snapshot = last_sent_state;
+            self.tell_owed_keys(observer_id, &mut view);
             view.last_seen_tick = tick_counter;
             self.observer_views
                 .entry(observer_id)
@@ -667,13 +935,19 @@ impl PeerSimulation {
                 .to_string()
         };
 
+        let mut content_keys = ContentKeys::default();
+        self.tell_clip(observer_id, &mut content_keys, latest);
         self.send(
             observer_id,
             ServerMessage {
                 message: Some(server_message::Message::PlayerJoined(PlayerJoined {
                     user_id: user_id.clone(),
                     profile_version,
-                    state: Some(create_full_state(subject_id, latest)),
+                    state: Some(create_full_state(
+                        subject_id,
+                        latest,
+                        self.sends_scene_animation(),
+                    )),
                     realm: latest.realm.as_deref().unwrap_or_default().to_string(),
                 })),
             },
@@ -690,6 +964,7 @@ impl PeerSimulation {
             last_sent_seq: latest.seq,
             last_seen_tick: 0,
             last_sent_tier: tier,
+            content_keys,
         };
 
         match latest.emote.clone().filter(|e| e.emote_id.is_some()) {
@@ -869,8 +1144,11 @@ impl PeerSimulation {
                 observer_id,
                 view,
                 entry,
-                &last_sent_state,
-                latest,
+                DeltaSpan {
+                    board,
+                    baseline: &last_sent_state,
+                    target: latest,
+                },
                 PacketMode::UnreliableSequenced,
             );
             return latest.clone();
@@ -888,8 +1166,11 @@ impl PeerSimulation {
                     observer_id,
                     view,
                     entry,
-                    &known_snapshot,
-                    latest,
+                    DeltaSpan {
+                        board,
+                        baseline: &known_snapshot,
+                        target: latest,
+                    },
                     PacketMode::Reliable,
                 );
                 crate::pulse::metrics::resync_seq_gap(
@@ -911,6 +1192,68 @@ impl PeerSimulation {
         latest.clone()
     }
 
+    /// Whether the observer being simulated reads the scene-driven animation.
+    fn sends_scene_animation(&self) -> bool {
+        self.observer_features & crate::pulse::server::FEATURE_SCENE_ANIMATION != 0
+    }
+
+    /// Send the observer the key of a scene file, unless it has been sent it or does not read
+    /// the animation. A key past the subject's budget (`keys`) is not sent, nor counted as told:
+    /// the observer holds the change that names it until the key goes out on a later sweep
+    /// ([`Self::tell_owed_keys`]).
+    fn tell_scene_content(
+        &mut self,
+        observer_id: u32,
+        keys: &mut ContentKeys,
+        content: &Arc<SceneContent>,
+    ) {
+        if !self.sends_scene_animation() {
+            return;
+        }
+        let told = self.scene_content_told.entry(observer_id).or_default();
+        if told.holds(content) {
+            return;
+        }
+        if !keys
+            .budget
+            .try_take(SCENE_CONTENT_RATE_PER_SEC, SCENE_CONTENT_BURST, self.now_ms)
+        {
+            keys.owed = true;
+            return;
+        }
+        told.tell(content);
+        self.send(
+            observer_id,
+            ServerMessage {
+                message: Some(server_message::Message::SceneContentKey(SceneContentKey {
+                    id: content.id,
+                    scene_hash: content.scene_hash.to_string(),
+                    content_hash: content.content_hash.to_string(),
+                })),
+            },
+            PacketMode::Reliable,
+        );
+    }
+
+    /// Send the observer the key of the clip a full state of `snapshot` names.
+    fn tell_clip(&mut self, observer_id: u32, keys: &mut ContentKeys, snapshot: &PeerSnapshot) {
+        if let Some(clip) = &snapshot.scene_animation.clip {
+            self.tell_scene_content(observer_id, keys, &clip.content);
+        }
+    }
+
+    /// Send the observer the keys a budget held back: those of the files the state last sent to
+    /// it names, its clip and its latest sounds. The newest change it was sent names no other, and
+    /// once it can play it supersedes the changes before it that still wait.
+    fn tell_owed_keys(&mut self, observer_id: u32, view: &mut PeerToPeerView) {
+        if !std::mem::take(&mut view.content_keys.owed) {
+            return;
+        }
+        for content in animation_content(&view.last_sent_snapshot.scene_animation) {
+            self.tell_scene_content(observer_id, &mut view.content_keys, content);
+        }
+    }
+
     fn send_full_state(
         &mut self,
         observer_id: u32,
@@ -918,12 +1261,15 @@ impl PeerSimulation {
         subject_id: u32,
         snapshot: &PeerSnapshot,
     ) {
+        self.tell_clip(observer_id, &mut view.content_keys, snapshot);
         view.last_sent_seq = snapshot.seq;
         self.send(
             observer_id,
             ServerMessage {
                 message: Some(server_message::Message::PlayerStateFull(create_full_state(
-                    subject_id, snapshot,
+                    subject_id,
+                    snapshot,
+                    self.sends_scene_animation(),
                 ))),
             },
             PacketMode::Reliable,
@@ -937,6 +1283,7 @@ impl PeerSimulation {
         subject_id: u32,
         snapshot: &PeerSnapshot,
     ) {
+        self.tell_clip(observer_id, &mut view.content_keys, snapshot);
         view.last_sent_seq = snapshot.seq;
         self.send(
             observer_id,
@@ -945,7 +1292,7 @@ impl PeerSimulation {
                     subject_id,
                     sequence: snapshot.seq,
                     server_tick: snapshot.server_tick,
-                    state: Some(create_player_state(snapshot)),
+                    state: Some(create_player_state(snapshot, self.sends_scene_animation())),
                     realm: snapshot.realm.as_deref().unwrap_or_default().to_string(),
                 })),
             },
@@ -961,6 +1308,7 @@ impl PeerSimulation {
         snapshot: &PeerSnapshot,
         emote: &EmoteState,
     ) {
+        self.tell_clip(observer_id, &mut view.content_keys, snapshot);
         view.last_sent_seq = snapshot.seq;
         self.send(
             observer_id,
@@ -970,7 +1318,7 @@ impl PeerSimulation {
                     sequence: snapshot.seq,
                     server_tick: emote.start_tick,
                     emote_id: emote.emote_id.as_deref().unwrap_or_default().to_string(),
-                    player_state: Some(create_player_state(snapshot)),
+                    player_state: Some(create_player_state(snapshot, self.sends_scene_animation())),
                     mask: emote.mask,
                 })),
             },
@@ -986,6 +1334,7 @@ impl PeerSimulation {
         snapshot: &PeerSnapshot,
         reason: EmoteStopReason,
     ) {
+        self.tell_clip(observer_id, &mut view.content_keys, snapshot);
         view.last_sent_seq = snapshot.seq;
         self.send(
             observer_id,
@@ -995,7 +1344,7 @@ impl PeerSimulation {
                     server_tick: snapshot.server_tick,
                     reason: reason as i32,
                     sequence: snapshot.seq,
-                    player_state: Some(create_player_state(snapshot)),
+                    player_state: Some(create_player_state(snapshot, self.sends_scene_animation())),
                 })),
             },
             PacketMode::Reliable,
@@ -1007,36 +1356,56 @@ impl PeerSimulation {
         observer_id: u32,
         view: &mut PeerToPeerView,
         entry: InterestEntry,
-        baseline: &PeerSnapshot,
-        target: &PeerSnapshot,
+        span: DeltaSpan<'_>,
         mode: PacketMode,
     ) {
+        let DeltaSpan {
+            board,
+            baseline,
+            target,
+        } = span;
         let (subject_id, tier) = (entry.subject, entry.tier);
         if baseline.seq == target.seq {
             return;
         }
+        let animation = self.sends_scene_animation();
         let delta = self
             .tick_delta_cache
-            .entry((subject_id, baseline.seq, tier.value()))
-            .or_insert_with(|| Arc::new(create_delta_message(subject_id, baseline, target, tier)))
+            .entry((subject_id, baseline.seq, tier.value(), animation))
+            .or_insert_with(|| {
+                let mut delta = create_delta_message(subject_id, baseline, target, tier);
+                let (changes, content) = if animation {
+                    scene_animation_changes(board, subject_id, baseline, target)
+                } else {
+                    Default::default()
+                };
+                delta.scene_animation_changes = changes;
+                Arc::new(CachedDelta { delta, content })
+            })
             .clone();
+        for content in &delta.content {
+            self.tell_scene_content(observer_id, &mut view.content_keys, content);
+        }
+        let delta = &delta.delta;
         debug_assert_eq!(
             delta.new_seq, target.seq,
             "cached delta built for a different target snapshot"
         );
         view.last_sent_seq = target.seq;
 
+        // A batch has no place for the animation changes.
         if mode == PacketMode::UnreliableSequenced
+            && delta.scene_animation_changes.is_empty()
             && (self.observer_features
                 & (crate::pulse::server::FEATURE_DELTA_BATCH
                     | crate::pulse::server::FEATURE_DELTA_BATCH_BASELINE
                     | crate::pulse::server::FEATURE_DELTA_BATCH_DICTIONARY))
                 != 0
         {
-            let subject = BatchSubject::from_delta(&delta, target.animation_flags.cast_unsigned());
+            let subject = BatchSubject::from_delta(delta, target.animation_flags.cast_unsigned());
             if subject.is_representable() {
                 self.delta_batch_buffer.push(subject);
-                self.delta_batch_legacy.push(*delta);
+                self.delta_batch_legacy.push((*delta).clone());
                 return;
             }
         }
@@ -1044,7 +1413,7 @@ impl PeerSimulation {
         self.send(
             observer_id,
             ServerMessage {
-                message: Some(server_message::Message::PlayerStateDelta(*delta)),
+                message: Some(server_message::Message::PlayerStateDelta((*delta).clone())),
             },
             mode,
         );
@@ -1099,7 +1468,7 @@ impl PeerSimulation {
                 .iter()
                 .map(|delta| {
                     ServerMessage {
-                        message: Some(server_message::Message::PlayerStateDelta(*delta)),
+                        message: Some(server_message::Message::PlayerStateDelta(delta.clone())),
                     }
                     .encoded_len()
                 })
@@ -1110,7 +1479,7 @@ impl PeerSimulation {
                         observer_id,
                         ServerMessage {
                             message: Some(server_message::Message::PlayerStateDelta(
-                                self.delta_batch_legacy[index],
+                                self.delta_batch_legacy[index].clone(),
                             )),
                         },
                         PacketMode::UnreliableSequenced,
@@ -1158,6 +1527,7 @@ impl PeerSimulation {
     /// Forget the departing observer's view and return everyone who retained it as a subject.
     pub fn cleanup_observer_views(&mut self, peer_id: u32) -> Vec<u32> {
         self.observer_views.remove(&peer_id);
+        self.scene_content_told.remove(&peer_id);
         self.observer_views
             .iter_mut()
             .filter_map(|(&observer, views)| views.remove(&peer_id).map(|_| observer))

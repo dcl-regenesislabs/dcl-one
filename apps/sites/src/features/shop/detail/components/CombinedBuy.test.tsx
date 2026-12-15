@@ -94,6 +94,15 @@ function QueryProbe() {
 
 const MANA = 10n ** 18n;
 
+/**
+ * Matches the one element that holds `text` whole, where the approval step tells it with MANA's mark before each MANA: the
+ * mark splits its words across elements, which a plain text match reads one at a time.
+ */
+function whole(text: string | RegExp) {
+  const holds = (el: Element) => (typeof text === "string" ? el.textContent === text : text.test(el.textContent ?? ""));
+  return (_: string, el: Element | null) => !!el && holds(el) && ![...el.children].some(holds);
+}
+
 /** The useCredits arguments a relayed CreditsManager meta-transaction carries. */
 function relayedUseCredits(body: unknown): { maxCreditedValue: bigint; maxUncreditedValue: bigint } {
   const data = (body as { transactionData: { params: [string, Hex] } }).transactionData.params[1];
@@ -754,7 +763,7 @@ describe("a split whose outcome is not known", () => {
     const approve = await screen.findByTestId("authorize-step-action");
     holdFromAnotherTab(line);
     await act(async () => fireEvent.click(approve));
-    expect(await screen.findByText("A purchase of this item with Credits and MANA is still confirming. Nothing was charged here.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(whole("A purchase of this item with Credits and MANA is still confirming. Nothing was charged here."), {}, { timeout: 5000 })).toBeTruthy();
     // Not even the approve went out (it would have set the allowance from under the other purchase); found under the lock,
     // before the wallet was asked.
     expect(signatures(demo)).toBe(0);
@@ -778,7 +787,7 @@ describe("a split whose outcome is not known", () => {
     };
     localStorage.setItem(holdKey(line), JSON.stringify({ at: Date.now() - 20 * 60 * 1000, attempt: "another", txHash: null, chainId: CHAIN.POLYGON, creditId: OTHER, creditExpiresAt: expiresAt }));
     await act(async () => fireEvent.click(approve));
-    expect(await screen.findByText("A purchase of this item with Credits and MANA is still confirming. Nothing was charged here.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(whole("A purchase of this item with Credits and MANA is still confirming. Nothing was charged here."), {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(0);
     expect(authorizations(demo)).toBe(0);
     // Such a proof never lets this item's hold go, so its credit's expiry isn't even asked.
@@ -847,7 +856,7 @@ describe("a split whose outcome is not known", () => {
     }) as typeof demo.wallet.request;
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(IN_FLIGHT, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(whole(IN_FLIGHT), {}, { timeout: 5000 })).toBeTruthy();
     // Signed, but neither recorded nor sent: it would have set the allowance from under the other purchase.
     expect(signatures(demo)).toBe(1);
     expect(demo.relay.posts).toHaveLength(0);
@@ -867,7 +876,7 @@ describe("a split whose outcome is not known", () => {
     again();
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(IN_FLIGHT, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(whole(IN_FLIGHT), {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(relayedApproval(demo.relay.posts[0])).not.toBeNull();
     expect(authorizations(demo)).toBe(0);
@@ -910,7 +919,7 @@ describe("a split whose outcome is not known", () => {
     // While the approval is shown, another item's split shows up, its credit past its expiry on this browser's clock only.
     anotherItemHeld(line, { creditExpiresAt: nowSeconds() - 60 });
     await act(async () => fireEvent.click(approve));
-    expect(await screen.findByText(IN_FLIGHT, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(whole(IN_FLIGHT), {}, { timeout: 5000 })).toBeTruthy();
     expect(signal?.aborted).toBe(true);
     // No lock waited on the chain, and none is left held: another window can take the grant's lock and try.
     expect(heldDuringRead).toEqual([]);
@@ -1525,7 +1534,7 @@ describe("a split whose outcome is not known", () => {
     const auth = getManaSpendingAuthorization(CHAIN.POLYGON, requireContracts(CHAIN.POLYGON).creditsManager!.address);
     (demo.services.locks as ReturnType<typeof createFakeLocks>).held.add(exactGrantLock(auth, BOOK.buyer));
     await act(async () => fireEvent.click(approve));
-    expect(await screen.findByText("A MANA approval is already in progress in another window. Try again in a moment.")).toBeTruthy();
+    expect(await screen.findByText(whole("A MANA approval is already in progress in another window. Try again in a moment."))).toBeTruthy();
     expect(screen.queryByText(/Your approval was sent/)).toBeNull();
     expect(demo.wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);
     expect(demo.relay.posts).toHaveLength(0);
@@ -1538,7 +1547,7 @@ describe("a split whose outcome is not known", () => {
     (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
     try {
       await act(async () => fireEvent.click(approve));
-      expect(await screen.findByText(/The MANA approval can't be sent from here right now, so nothing was sent\. Try again later\./)).toBeTruthy();
+      expect(await screen.findByText(whole(/^The MANA approval can't be sent from here right now, so nothing was sent\. Try again later\.$/))).toBeTruthy();
     } finally {
       delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
     }

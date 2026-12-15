@@ -1,0 +1,2412 @@
+{
+ "through": {
+  "date": "2026-12-11",
+  "note": "engine PRs reviewed by the code owner up to this date are in history.jsonl"
+ },
+ "baseline": {
+  "rules_tree": "db5b880a64a13f0425bbd4e4f9c7b8d9dbf104be",
+  "model": "claude-sonnet-5-5",
+  "judged": [
+   {
+    "pr": 325,
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "yes",
+      "partial",
+      "partial",
+      "no",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 472,
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 525,
+    "runs": [
+     [
+      "yes",
+      "no",
+      "partial"
+     ],
+     [
+      "partial",
+      "no",
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 563,
+    "runs": [
+     [
+      "no",
+      "partial",
+      "no",
+      "yes"
+     ],
+     [
+      "no",
+      "yes",
+      "partial",
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 731,
+    "runs": [
+     [
+      "partial",
+      "no",
+      "no",
+      "yes",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
+      "no",
+      "yes",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 770,
+    "runs": [
+     [
+      "yes",
+      "partial",
+      "yes",
+      "partial",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "partial",
+      "partial",
+      "partial",
+      "no",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 771,
+    "runs": [
+     [
+      "partial",
+      "no",
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "no",
+      "partial"
+     ]
+    ]
+   },
+   {
+    "pr": 902,
+    "runs": [
+     [
+      "partial"
+     ],
+     [
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 957,
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 1802,
+    "runs": [
+     [
+      "no",
+      "no",
+      "yes"
+     ],
+     [
+      "no",
+      "no",
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 1803,
+    "runs": [
+     [
+      "yes",
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "yes",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 1937,
+    "runs": [
+     [
+      "partial",
+      "partial",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "partial"
+     ]
+    ]
+   },
+   {
+    "pr": 2188,
+    "runs": [
+     [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "no",
+      "partial"
+     ]
+    ]
+   },
+   {
+    "pr": 2331,
+    "runs": [
+     [
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 2444,
+    "runs": [
+     [
+      "yes"
+     ],
+     [
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 3007,
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "partial",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+      "partial",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 3220,
+    "runs": [
+     [
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 3744,
+    "runs": [
+     [
+      "no",
+      "no",
+      "partial",
+      "partial"
+     ],
+     [
+      "partial",
+      "partial",
+      "partial",
+      "partial"
+     ]
+    ]
+   },
+   {
+    "pr": 3922,
+    "runs": [
+     [
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "no"
+     ]
+    ]
+   },
+   {
+    "pr": 3979,
+    "runs": [
+     [
+      "partial"
+     ],
+     [
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 3983,
+    "runs": [
+     [
+      "yes"
+     ],
+     [
+      "yes"
+     ]
+    ]
+   },
+   {
+    "pr": 4032,
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "partial",
+      "yes",
+      "partial"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "partial"
+     ]
+    ]
+   },
+   {
+    "pr": 4323,
+    "runs": [
+     [
+      "partial",
+      "no",
+      "yes",
+      "yes",
+      "no"
+     ],
+     [
+      "no",
+      "yes",
+      "yes",
+      "yes",
+      "partial"
+     ]
+    ]
+   }
+  ]
+ },
+ "cases": [
+  {
+   "pr": 325,
+   "title": "bevy: interaction raycasting",
+   "head": "6d28f0385e29c2bc84671a435491ca39f897b962",
+   "base": "ec1f809877133d9158f716fa3d7969a4120811f2",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Raycast budget must not cap the system scene, portables or active scenes (movement-scene RS_AVATAR rays); cap only other scenes nearest then oldest, and drop the starved tier, deferred_since, player-f",
+     "duplicate": false
+    },
+    {
+     "finding": "Make the cap 10% of the target frame, read from frame_target_duration in run_scene_loop (stored on SceneUpdates) rather than a fixed 2 ms or a re-derived value",
+     "duplicate": true
+    },
+    {
+     "finding": "Remove the RaycastBudgetSetting player setting; keep debug panel section plus a console override for e2e",
+     "duplicate": false
+    },
+    {
+     "finding": "Provide measured evidence (/raycast_stats from a real multi-scene area, impact on unrelated callers) as contributing.md requires for a shared budget",
+     "duplicate": false
+    },
+    {
+     "finding": "Remove the 100 m cursor ray cap (CURSOR_RAY_MAX_DISTANCE, beyond 100 m diagnosis and its uses in tests/docs)",
+     "duplicate": false
+    },
+    {
+     "finding": "raycast-budget.test.ts must keep the player outside the storm scene, and decisions/interaction/running/readme docs updated for the new tiers",
+     "duplicate": false
+    },
+    {
+     "finding": "Fill in the blank PR description template",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/scene_inspector",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/src",
+    "source/src/automation"
+   ]
+  },
+  {
+   "pr": 472,
+   "title": "feat(explorer): ban & block status service",
+   "head": "81fa6d2dbd00e55bc3350837e0b8d3e2a814eb93",
+   "base": "1fc86e97ae599d2193510089f733eb858a6e32ef",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "No per-frame work: emit_ban_block_events diffs a Local copy every frame, cross_feed and check_platform_ban wake every frame; gate each on existing change signals (SocialStateChanged / client apply poi",
+     "duplicate": true
+    },
+    {
+     "finding": "Chat already answers blocked-either-way (dm_state::blocked_either_way, blocked_authors, direction reads); move them onto BanBlock in this PR and delete chat copies, since the new crate has no reader",
+     "duplicate": true
+    },
+    {
+     "finding": "BanBlockEvent LocalUserBlockedBy/UnblockedBy restates existing social::BlockUpdateEvent; keep one",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop pub apply_social_updates ordering and the contains_resource::<SocialClient>() branch that silently depends on plugin order",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the periodic 300 s platform-ban poll; keep sign-in, realm change, refusal and manual refresh",
+     "duplicate": false
+    },
+    {
+     "finding": "A refusal-sourced platform ban is overwritten by the next 'not banned' check, so platformBan and sceneAdmission contradict; keep it while admission is still that refusal",
+     "duplicate": false
+    },
+    {
+     "finding": "Run the manual steps on native and web (debug section via HUD, web JS listener and wasm binding) and say so in the description",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/ban_block",
+    "source/crates/comms",
+    "source/crates/platform",
+    "source/crates/social",
+    "source/src",
+    "source/src/headless"
+   ]
+  },
+  {
+   "pr": 525,
+   "title": "fix: tighten the web scene sandbox",
+   "head": "0224f56918ffa47bf9fab5d022a49ba38e1ea522",
+   "base": "dfef8e7db0a7eef4168f9f0602a7488ba16dbdae",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Scrub is a deny-list of known names; invert it into an allow-list of the worker global, its prototype chain and navigator, driven by the one existing allowListES2020 surface, with a test that the visi",
+     "duplicate": false
+    },
+    {
+     "finding": "sandbox_worker.js:20-22 repeats deleteFromPrototypeChain from scene_global.js; export and reuse the helper",
+     "duplicate": true
+    },
+    {
+     "finding": "routeSceneRequest is a second copy of the routing step in start(), used only by tests; remove it and test routing through createSceneFetch",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/e2e"
+   ]
+  },
+  {
+   "pr": 563,
+   "title": "feat: sandbox the scene host on the headless server",
+   "head": "e0c3c9b2beeb0bf88d9b2d91e667dfd6332bb864",
+   "base": "e3c79db1979f4e32f58ae2ad216d89a42eda46d7",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Export one exit-status constant (78) from dcl_deno_ipc instead of HOST_EXIT_SANDBOX and headless EXIT_UNAVAILABLE both restating it",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop the SceneHostSandbox clap enum; parse scene_host_sandbox::Mode directly via its existing FromStr",
+     "duplicate": true
+    },
+    {
+     "finding": "Remove DCL_SCENE_HOST_SANDBOX from init_runtime() and the CI sandbox-required rerun: nothing under test calls init_runtime, the rerun repeats tests unchanged, and the variable only affects desktop/ava",
+     "duplicate": false
+    },
+    {
+     "finding": "Rebase onto main as a shared-host-only change on top of #550's sandbox crate: drop per-scene pool parts and the drifted squashed copy of #550's crate",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_wasm",
+    "source/crates/dcl_wasmtime",
+    "source/crates/scene_host_sandbox",
+    "source/crates/scene_runner",
+    "source/deploy/headless",
+    "source/docs",
+    "source/src/bin",
+    "source/src/headless"
+   ]
+  },
+  {
+   "pr": 731,
+   "title": "feat(bevy): read the landscape distance from the config and displace far hills",
+   "head": "f993deaf285b5e0e88c486a3a743d2b8364b72eb",
+   "base": "6409a6a97580a254c323014b6e2b32ac4fb7ef6f",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Clamp landscape_distance where the config is read (unbounded: >12 km hills hit mesh edge, zero/negative removes cliffs and sea, NaN hides sea)",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop sea culling: one cheap quad, no fog so it pops, measured from camera so turning flips it; revert decisions.md entry",
+     "duplicate": false
+    },
+    {
+     "finding": "Remove text left over from the slider in tests, terrain.rs, decisions.md and wrong PR cross-references in the description",
+     "duplicate": false
+    },
+    {
+     "finding": "Revert ground_origin to the existing vec3_to_parcel helper and drop the Rust ring_origin copy and its test",
+     "duplicate": true
+    },
+    {
+     "finding": "Reword prose naming a constant's origin (Unity default) and history phrasing ('always followed', 'always did')",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/visuals",
+    "source/src"
+   ]
+  },
+  {
+   "pr": 770,
+   "title": "feat(bevy): place unity-explorer's baked trees, bushes and rocks",
+   "head": "cce8357b4921f2c224d3cb117f8e3df311004dba",
+   "base": "0dc3a255f4534f55fde6a6d0742d8c870f019013",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Remove the test-only `test-support` cargo feature and `SceneLoopSchedule::empty()`; give `SceneLoopSchedule` a plain `Default` instead",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the embedded Genesis City occupancy snapshots: `ScenePointers` already fetches that live, the snapshots go stale, and other realms wrongly get .org's city",
+     "duplicate": true
+    },
+    {
+     "finding": "Move the Landscape Distance slider to its own PR, fix its description and the struct doc (it does not move the trees), and map it in the Graphics presets",
+     "duplicate": false
+    },
+    {
+     "finding": "Re-snap trees only when heights change (not on every parcel crossed), return early when nothing changed, and measure main against the PR in release, native and web",
+     "duplicate": false
+    },
+    {
+     "finding": "Re-record the 17 visual references from the head merged with main",
+     "duplicate": false
+    },
+    {
+     "finding": "Two duplicates: the shell-texturing pipeline test repeats `landscape_tree_shader_compiles`, and `solids.rs`'s `built` map is a second copy of `Solid.0.len()`",
+     "duplicate": true
+    },
+    {
+     "finding": "Stone capsule colliders float above the rocks; restore mesh-shaped stone colliders through the existing `set_physics_shape` path",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals"
+   ]
+  },
+  {
+   "pr": 771,
+   "title": "feat(bevy): draw distant landscape trees as impostors, cross-faded with their models",
+   "head": "40eefdf4c1fbfece39bff083b8594c620d36aedb",
+   "base": "7f8ecd41a2e1f8d9f67973162239fe57f77abe24",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Use boimp (extended where needed) instead of a second impostor bake/atlas/shader pipeline, or prove with side-by-side and numbers that it can't match",
+     "duplicate": true
+    },
+    {
+     "finding": "update_lods decides spawning from lod.reference (8-17 m above base) while ranges measure from the instance origin; at height the model dithers out with no impostor spawned. Measure spawn distance from",
+     "duplicate": false
+    },
+    {
+     "finding": "desired_trees lists out to the whole Landscape Distance (up to 303k instances) though nothing past ~1.2 km draws; clamp listing radius to farthest drawable range and post lod_pass_cost release + web p",
+     "duplicate": false
+    },
+    {
+     "finding": "/bake_landscape_impostors console command ships in every native client, writes/deletes files under any path; drop it and keep the ignored test, or gate to development builds",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/visuals"
+   ]
+  },
+  {
+   "pr": 902,
+   "title": "fix(web): resume the audio context on the first gesture",
+   "head": "cd0a4080d917279464421a2e65977ed5d8653a5c",
+   "base": "6ce54969d2cab029315cbcf35da9ba5538aa0406",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Fold the new document gesture listener into one shared helper with the existing media host listener (crates/media/src/html/host.rs), e.g. media::html::on_page_gesture, with one unified event list (poi",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/av"
+   ]
+  },
+  {
+   "pr": 957,
+   "title": "fix: send the segment events behind client-event badges",
+   "head": "3ff8afe95cf6460c312657917c0ebcc1f166acd2",
+   "base": "1992311a1080893517d9995fdf1ecd9892c81184",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Second parcel-change detector (report_move_to_parcel in scene_runner) beside analytics primary_player_parcel_position_system; fold into one detector with scene_runner firing an event and analytics han",
+     "duplicate": true
+    },
+    {
+     "finding": "Merge rewrote data_definition.rs and lib.rs from CRLF to LF; restore CRLF",
+     "duplicate": false
+    },
+    {
+     "finding": "wallet.is_guest() || wallet.is_guest_account() should use existing Wallet::is_any_guest()",
+     "duplicate": true
+    },
+    {
+     "finding": "own_velocity duplicates own_displacement; do the footing checks on displacement and drop own_velocity",
+     "duplicate": false
+    },
+    {
+     "finding": "UNAUTHENTICATED declared twice (badges.rs and data_definition.rs); make the data_definition one pub(crate) and reuse it",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/user_input",
+    "source/react-web"
+   ]
+  },
+  {
+   "pr": 1802,
+   "title": "feat(bevy-explorer): walk the player from the console and read its pose in one reply",
+   "head": "4308ff2f3ae8793606e23b5a139156b11d117e4f",
+   "base": "8a172bb2fa80d3d279c394a21cb767fe9dc99fae",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "/walk is not needed: /press_key --state down/up holds keys through the same input script, /walk_player_to walks to a point, /player_position or /movement_state read the result; drop /walk (and its ADR",
+     "duplicate": true
+    },
+    {
+     "finding": "--ignore-input-modifiers engine override and preview gate are unnecessary: /delete_component player InputModifier already does it in every build",
+     "duplicate": true
+    },
+    {
+     "finding": "/player_state duplicates readers already on main (/player_position, /movement_state, /camera_state, /inspect_component on player/camera, /photo_mode); drop it",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/console",
+    "source/crates/user_input",
+    "source/src",
+    "source/src/automation"
+   ]
+  },
+  {
+   "pr": 1803,
+   "title": "feat(bevy-explorer): report the scene's sound from the console",
+   "head": "8764c418d4265583a35ec86b2d10879711a5081c",
+   "base": "8db1a033c8503ad4bebd06b80e6d1d528f532b6b",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Hold the PR until #2646 / #271 (AudioSource parity: AudioEvent and playing:false write-back) is settled, then rework on top of it instead of a second emitter state model",
+     "duplicate": true
+    },
+    {
+     "finding": "Reduce to what the CRDT lacks: gain and clip position as fields on the existing /media_state clip rows; drop --audio, --only-playing, the second reply, EmitterEnded and emitter_state",
+     "duplicate": true
+    },
+    {
+     "finding": "Write EmitterPlayback only for emitters with a SceneEntity (avatar, emote, voice emitters are unread and it changes every frame)",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the #1202 history paragraph from the PR description",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/av"
+   ]
+  },
+  {
+   "pr": 1937,
+   "title": "feat(explorer): jump, fall, landing, glide and emote animation states in the movement scene",
+   "head": "cc67778450ec26cb014849195cbca7481a2e74bf",
+   "base": "079b16f8d81531e3fc5eb0edd66affedbe2e8e58",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Make the new facing/turn law frame-rate independent (f = min(TURN_RATE*tickTime,1) is linear in the tick, snaps at <=10 fps); use an exponential law or fixed 1/60 s substeps",
+     "duplicate": false
+    },
+    {
+     "finding": "One gait classification: jump tier now comes from key-based moveBlend while the ground clip still comes from walkRunThreshold/sprintThreshold in locomotionAnimation; drive both from one source (Moveme",
+     "duplicate": true
+    },
+    {
+     "finding": "Record the five kept divergences (dominant clip vs blending, no jump with glider open, Gliding_End before loop, Gliding_*_Jump_EndRig landings, emote waiting through a blended-into jump state) in docs",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/movement-scene"
+   ]
+  },
+  {
+   "pr": 2188,
+   "title": "feat(explorer): cap each scene's tick rate by distance band",
+   "head": "f7fda8df9df6521a4d66c5d7537fe05c7b37e3d0",
+   "base": "797f9e8a36b7bfddcb71c5f99310f444433bc963",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Replace the band table, behind cap and tick_rate_allows/queue_age with a threshold on the existing scene_tick_key in update_scene_priority",
+     "duplicate": true
+    },
+    {
+     "finding": "Make throttling a player setting (Performance enum Off/Normal/High next to Scene Threads), Off for the imposter bake binary, replacing /scene_tick_rate_caps",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the backlog release (sent/delivered counters in comms, SceneMessagesDelivered, shared capacity constant); the aging tick key already makes held scenes tick again soon",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop the steep-camera change to Partition::is_behind",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the debug-panel section and the caps switch",
+     "duplicate": false
+    },
+    {
+     "finding": "Drop the new ADR; a paragraph in scheduling.md covers a setting",
+     "duplicate": false
+    },
+    {
+     "finding": "Global-update subscription at spawn changes loading for every scene; send it as its own PR",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_js",
+    "source/crates/dcl_scene_wasm",
+    "source/crates/dcl_types",
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 2331,
+   "title": "fix(bevy): depth of field keeps the sky sharp and fades distant geometry into it",
+   "head": "0a5e75f0b924481df32a330ecb5085920d934c72",
+   "base": "d405f92cd4bce261936007288070d1a12d7b0c1f",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "The two new spread passes add about 65-80 texture loads per pixel every frame on every preset, web included; cut those reads and add a main-vs-PR measurement (release, native and web) to the descripti",
+     "duplicate": false
+    },
+    {
+     "finding": "Stars now draw before depth of field, so the late focus-texture path is no longer needed: move depth-of-field views onto the existing early stars path and drop StarsNode<false>, the focus key and layo",
+     "duplicate": true
+    },
+    {
+     "finding": "DepthOfFieldParams is declared twice (dof.wgsl and dof_coc.wgsl): keep the documented copy in dof_coc.wgsl and remove the unused one from dof.wgsl.",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/visuals"
+   ]
+  },
+  {
+   "pr": 2444,
+   "title": "feat: pay scene credits from the authoritative headless server",
+   "head": "4f63524702666b61aff61956b7f95a2dc0ca0ec4",
+   "base": "de3fb2cd308d22767fc2c85e5e74a195238920ca",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Receipt validation (receipt id 1-128 visible ASCII, credits as positive canonical integer) is repeated in SceneCredits.js beside Rust's remote::receipt_id/interpret; validate in Rust only, JS passes t",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/restricted_actions",
+    "source/crates/system_api_types",
+    "source/crates/wallet",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 3007,
+   "title": "feat(explorer): ship the movement scene with the engine, like the bridge scene",
+   "head": "61a338144fc0efd2ed3f19f66e303ec5e30d37a0",
+   "base": "c57548b779902f641498032783ebebff377ff91a",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Take out the pinning rework: per-source pinning, linkServices, the kill/list/toggle changes and the boot.js override; startup portables, link-named ones included, must stay unmanageable by scenes",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the startup retries: the attempt state machine, the 5 s lookup limit and forget_failed_scene",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the broken-scene handling: a broken scene's movement, input modifier, locomotion settings and modifier areas stop applying",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the missing-movement-scene warning and the /movement_state controller fields",
+     "duplicate": false
+    },
+    {
+     "finding": "Revert the release-build search order change in src/bundled.rs and keep main's roots and order, since it also changes where the bridge scene is found",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the change that makes an empty ?portables= on web run nothing",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the dcl CLI join-link change",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out shipping the scene in the headless build, which the bridge scene does not do either",
+     "duplicate": false
+    },
+    {
+     "finding": "Take out the movement scene SDK bump (7.27.1 to 7.33.1) unless the export needs it, because it changes runtime behaviour",
+     "duplicate": false
+    },
+    {
+     "finding": "State in the description that merging puts the in-tree movement scene, including #1937's animation states, in front of players with the next release",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/user_input",
+    "source/crates/visuals",
+    "source/deploy/web",
+    "source/movement-scene",
+    "source/react-web",
+    "source/react-web/src",
+    "source/scripts",
+    "source/src",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 3220,
+   "title": "feat(explorer): offer to report a freeze or a low frame rate",
+   "head": "2bc605fe6017eec2fa637d3244aa680a3619fa73",
+   "base": "53c2df51b19897011b47a0136ee445b183af7aae",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "B1: decide low frame rate on the existing PerformanceSnapshot (mean_fps < 15, re-arm on a healthy snapshot) instead of a second 10 s window accumulator beside PerformancePopulatingSample; drop window ",
+     "duplicate": true
+    },
+    {
+     "finding": "B2: one definition of a sampled frame: move the 60 s suspend rule from the detector into PerformancePopulatingSample::advance so the analytics sample does not carry suspend frames and the detector rea",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src",
+    "source/src/perf"
+   ]
+  },
+  {
+   "pr": 3744,
+   "title": "fix(explorer): draw the HUD's avatar previews with no post-processing",
+   "head": "280eaad9af30c656b9bd7cebc3dc4356b8e37643",
+   "base": "06763a281f3229b7cd071a92a03695e30f5478bb",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Make the HUD cut-outs unprocessed through the existing PBPostProcessing component (TONEMAP_NONE at the three transparent cameras, SDK bump) instead of the engine's is_hud_cutout/unprocessed rule, whic",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop layer_ambient_setting, its test and decisions entry: the player's ambient setting must still reach the previews and the minimap",
+     "duplicate": false
+    },
+    {
+     "finding": "Remove the skinned-prop NoFrustumCulling and its test; emote-prop culling is decided in #3747",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop /own_emote: Shop try-on previewEmote and /emote <urn> already cover checking emotes; make it its own PR if still needed",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/system_bridge",
+    "source/crates/system_ui",
+    "source/crates/texture_camera",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 3922,
+   "title": "feat(explorer): report native scene host RPC reply pressure",
+   "head": "8070b2a87e880368de08049adada88b41a0dffb8",
+   "base": "b0c437764c5eb157015470ffb3411e2291aba475",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Keep one copy of the thresholds: derive 61,440/65,536 from dcl_types::MAX_SCENE_IPC_CHANNELS (15x, 16x) with a comment on what they stand for; the supervisor's literal match silently drops other value",
+     "duplicate": true
+    },
+    {
+     "finding": "Report how high the count went (running maximum, re-reported when it grows, rate-limited, or at exit) instead of latching the first crossing, which is always about equal to the threshold",
+     "duplicate": false
+    },
+    {
+     "finding": "Fix the PR description: a one-scene pod is always ended at 4,096 and can never reach 61,440",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/dcl_deno_ipc",
+    "source/src",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 3979,
+   "title": "fix(explorer): a refused scene message no longer drops the rest of the tick",
+   "head": "920832d76d1890451a9134a0db82948a30109cdb",
+   "base": "12cb26c3d066aad3a08bb5f78cbb0965bdee2fba",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "RpcCalls::is_full repeats push's limit check (len >= MAX_RPC_CALLS_PER_TICK written twice); if they drift the push(..)? brings back the batch-ending bug. Have push call self.is_full().",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_types",
+    "source/crates/dcl_wasm",
+    "source/crates/scene_runner",
+    "source/src/headless"
+   ]
+  },
+  {
+   "pr": 3983,
+   "title": "feat(explorer): `AvatarAttach` on the server engine",
+   "head": "610f0ac9166c5ef30ea7c5cfaa4eaacc29fb010d",
+   "base": "6c9cb0a94e5e7a7d5e430376d983dcdfec1860a5",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "stand_in_attach_points is a second constructor beside AttachPoints::new (copies nametag 2.2, position anchor) and builds bone anchors without the client's Y-pi rotation; build stand-ins from AttachPoi",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/comms",
+    "source/crates/scene_runner",
+    "source/src/headless"
+   ]
+  },
+  {
+   "pr": 4032,
+   "title": "fix(explorer): check a link's world before entering, and recover a refused one",
+   "head": "c978f3b35523ff85fe954ce0742b106dd3a6cc42",
+   "base": "69bd80c802dbd82aa96bbf2fa0074581021948c2",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Hold a World link with the existing held-link path (realm_awaits_consent/realm_held, heldDest, releaseLink, web holdForTerms) instead of BootWorldRealm/enter_boot_world/PendingRealmChange/identity sup",
+     "duplicate": true
+    },
+    {
+     "finding": "Report a refused link through the existing travel reply; drop WorldEntryRefused, WorldAccessEvent::Denied and replay, the 30 s wait, the HUD worldLink tracker and 250 ms timer",
+     "duplicate": true
+    },
+    {
+     "finding": "Remove the 10 s /about timeout on every realm (or justify it separately); it fails slow non-World boots",
+     "duplicate": false
+    },
+    {
+     "finding": "A launch without the React HUD must stay exempt from the hold, as realm_awaits_consent exempts it",
+     "duplicate": false
+    },
+    {
+     "finding": "List as behaviour changes in the description that a World with no identity and a World on another deployment are now refused",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/src"
+   ]
+  },
+  {
+   "pr": 4323,
+   "title": "feat(explorer): move the player camera as unity-explorer's does",
+   "head": "8572fab79c48b9d869b689f0afb7ed48a596b340",
+   "base": "9eb46456c316aef840f0a33093b3f9914018c0b6",
+   "split": "held-out",
+   "blocking": [
+    {
+     "finding": "Remove PrimaryCamera::sensitivity (always 5, only the preview command writes it), its console command, debug row and the sensitivity/5 scale; DEFAULT_SENSITIVITY copies PrimaryCamera's default; Pointe",
+     "duplicate": true
+    },
+    {
+     "finding": "CameraZoom::left_aims duplicates BlendSource::Held.aims; keep left_aims, have the back-out path read it, held blend only records which levels were left",
+     "duplicate": true
+    },
+    {
+     "finding": "tween::ease_in_out and Blend::weight are the same smoothstep; make the tween fn public and call it from Blend::weight",
+     "duplicate": true
+    },
+    {
+     "finding": "Running FOV widening decided by engine reading the run key disagrees with the movement scene's gait decision (e.g. run disabled by modifier); move the decision to the movement scene via a render-only ",
+     "duplicate": true
+    },
+    {
+     "finding": "Mouse turns ~3x slower; measure Unity vs bevy mouse units side by side on Windows, macOS, web before shipping the new gain; keep old mouse speed until then",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/camera_reel",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/input_manager",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/tween",
+    "source/crates/user_input"
+   ]
+  },
+  {
+   "pr": 2209,
+   "title": "feat(explorer): report changed settings at startup, on change and on crash",
+   "head": "31b489f1fef1614bc2ea7416589d00e376523852",
+   "base": "4ad2ce93983fdb3a3a9408da2d71d10513738705",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "number() in settings_snapshot.rs is a copy of panel_number() in system_bridge debug_quality.rs; make one shared helper in system_bridge::settings and use it fro",
+     "duplicate": true
+    },
+    {
+     "finding": "REPORTED copies each setting's title() as a string; list setting types (fn title pointers) so the compiler checks it, and drop missing(), its debug field, test ",
+     "duplicate": true
+    },
+    {
+     "finding": "Report settings on change (debounced, with a startup/changed reason field) and put the changed map in the crash snapshot/crash event in crash.rs",
+     "duplicate": false
+    },
+    {
+     "finding": "Nit: report_snapshot should take Res<Settings>/Res<SegmentConfig> (both always exist) and drop nothing_is_sent_before_the_settings_exist",
+     "duplicate": false
+    },
+    {
+     "finding": "Nit: consider a short exclusion list so new settings are reported by default, since the inclusion rule is only in the analytics README",
+     "duplicate": false
+    },
+    {
+     "finding": "Nit: event goes out before login with no wallet; add a README line that analysis joins on session_id",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/analytics"
+   ]
+  },
+  {
+   "pr": 733,
+   "title": "feat(bevy): evict the web content cache by last use",
+   "head": "7603eaa90d0608b45f086db3afa95427dc4b3446",
+   "base": "6409a6a97580a254c323014b6e2b32ac4fb7ef6f",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Report pending_uses, indexed_entries and #732's counters as Bevy diagnostics (DiagnosticPath/register_diagnostic) instead of statics read only by the debug sect",
+     "duplicate": true
+    },
+    {
+     "finding": "platforms.md entry: cut the inserted parenthetical and broken line wrap down to the contributor rule (all writes go through web_cache::store/put) and point to w",
+     "duplicate": false
+    },
+    {
+     "finding": "parse_trim_reply hand-reads another field; deserialize the trim reply with a #[derive(Deserialize)] struct via serde_wasm_bindgen::from_value instead of stringi",
+     "duplicate": true
+    },
+    {
+     "finding": "Debug label 'entries ordered by recorded use' also counts unrecorded usedNow keys; rename to 'entries with a use'",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/ipfs",
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 789,
+   "title": "feat(explorer): load abgen glb variants with BC textures kept",
+   "head": "e1f69c23e90340d2e337d006f76225c472cf5494",
+   "base": "b0f89a5ce97cb9addda47ae71b5ba6ca1ccc176d",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Drop the GLB rewrite (glb.rs, bc_glb_dds call, glbImages): the glTF loader already unwraps embedded BC KTX2 through the installed host transcoder transcode_ktx2",
+     "duplicate": true
+    },
+    {
+     "finding": "Fix the docs (ADR, running.md, readme, module docs) that claim the loader reads DDS but not KTX2; say the loader decodes embedded KTX2 via the host transcoder",
+     "duplicate": false
+    },
+    {
+     "finding": "Rebase onto #865: conflicts in mod.rs and debug_panel.rs; Gltf fallback goes in BevyVariantsPlugin::finish, new field in BevyVariantsDebugPanelPlugin",
+     "duplicate": false
+    },
+    {
+     "finding": "Re-run the Genesis Plaza check without the rewrite: glb variants loaded, BC7 in memory, no fallbacks",
+     "duplicate": false
+    },
+    {
+     "finding": "Draco GLB variants always fail, costing a fetch, fallback and reload and inflating fallbacksByFormat; abgen should skip Draco sources",
+     "duplicate": false
+    },
+    {
+     "finding": "Any g* prefix maps to glb; ADR should say a non-BC embedded format needs a new letter",
+     "duplicate": false
+    },
+    {
+     "finding": "fail() re-parses Variant::from_path for the format although callers already hold the Variant",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/ipfs"
+   ]
+  },
+  {
+   "pr": 2130,
+   "title": "feat(bevy-explorer): press any scene input action with /click_entity and read the pointer target from /debug_pointer",
+   "head": "655a72ac1da6532a79ee9f6d0311e91998a3b720",
+   "base": "8db1a033c8503ad4bebd06b80e6d1d528f532b6b",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "hoverText top-level field uses its own picking rule, disagrees with the tooltip (show_feedback, tier-2 winner); drop it or read ToolTips under a name like toolt",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop cursorLocked: pointer lock already readable via /inspect_component camera PointerLock",
+     "duplicate": true
+    },
+    {
+     "finding": "BUTTONS 14-row table plus pinning test: derive from InputAction::from_str_name + IA_ prefix, refuse IaAny, .to_common(), error list from from_i32",
+     "duplicate": true
+    },
+    {
+     "finding": "hasPointerEvents/withinRange are one-liners over entries; drop them (or note hasPointerEvents counts cursor entries only)",
+     "duplicate": false
+    },
+    {
+     "finding": "Document in interaction.md that container is a neighbouring scene's real id while hit.container gives 4294967295",
+     "duplicate": false
+    },
+    {
+     "finding": "Screen-UI target reports 0 distances and inPlayerScene true; null would be more honest",
+     "duplicate": false
+    },
+    {
+     "finding": "Overlay should print from PointerReading instead of building its own string from the same target",
+     "duplicate": true
+    },
+    {
+     "finding": "PR description wrongly claims hasPointerEvents/withinRange/hoverText are in /click_entity's reply shape; only entries is",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/scene_runner",
+    "source/src/automation"
+   ]
+  },
+  {
+   "pr": 3255,
+   "title": "fix(explorer): draw emote props with scene materials, and the glider single-sided",
+   "head": "a8a2643702058e1e8d86e78dc73e03f4808470ac",
+   "base": "2d17457a1401c967cd482d58292b3a3f52e5f185",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Render emote props with SceneMaterial (avatar bounds, capsule dither, avatar opacity) in ensure_prop, built by the GltfContainer scene-glb material rule pulled ",
+     "duplicate": true
+    },
+    {
+     "finding": "Make the movement scene's 7 glider glbs single-sided so they skip the cull_mode None pipeline variant; check open edges in a client",
+     "duplicate": false
+    },
+    {
+     "finding": "Measure the first glide on a fresh profile; if the fix above is enough, replace the warm-up or close the PR",
+     "duplicate": false
+    },
+    {
+     "finding": "Prop-scene rule copied from Emote::prop_scene; share it through a &Gltf helper",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop the dedupe and re-adoption machinery (WarmedProps, warming set, live_preloads, wait-then-adopt, under_hidden_part walk, four tests): a startup portable nev",
+     "duplicate": false
+    },
+    {
+     "finding": "Set the scale to Vec3::splat(f32::EPSILON) directly instead of relying on the transform patch",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/avatar"
+   ]
+  },
+  {
+   "pr": 3416,
+   "title": "fix(explorer): an avatar texture follows its profile's face",
+   "head": "7ca5606462bc74c9f4e3cae2d5f06ba7281c0d45",
+   "base": "a71138bf30216c54eaf3eab0f4f44761601aadf0",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "ProfileEntry::held_face_url repeats get_compact's choice of source (full profile face else compact row); get_image should read held_face_url() after its missing",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 1453,
+   "title": "fix(explorer): settle Passport and Backpack saves in the engine",
+   "head": "4df5bfd56bc136e6ade626056a1761ca07c5c1d0",
+   "base": "14f0cf655f265681e98eeb66ba671cfc54107518",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Required: drop the bridge write queue (avatarSaves.ts, 4-minute deadline, isCancelled) and fix the reply in the engine, which already tracks each deploy's versi",
+     "duplicate": true
+    },
+    {
+     "finding": "Apply every SetAvatar in a frame with its own version, not only .last() (mod.rs:1870); earlier senders are dropped without a reply",
+     "duplicate": false
+    },
+    {
+     "finding": "Make the failure typed (Result<u32, SetAvatarFailed>) carrying the last known good peer_profile, so the HUD shows it on failure instead of its own revert copy",
+     "duplicate": false
+    },
+    {
+     "finding": "Report only deployed changes for the local player: profileChanged on the server-held version going up, getUserProfile serving peer_profile()",
+     "duplicate": false
+    },
+    {
+     "finding": "Note: preserve_name adds a new wire field where base already treats empty body_shape_urn/absent colours as unchanged; an empty name should follow the same rule",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/comms",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 689,
+   "title": "feat(hud): community announcements with the official mark",
+   "head": "7800f832889a37810ae0cfb7cb2b3e6810b750af",
+   "base": "870e0fab6d55f4f0075b9af9ed8b98cfbcb83d76",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Drop the new feature-flags service (Service::FeatureFlags, override, gateway prefix, docs row, officialWallets.ts second fetch path the first page waits on); ha",
+     "duplicate": true
+    },
+    {
+     "finding": "Branch conflicts with main in shared-inputs.json and tsconfig.json; merge main and regenerate the manifest",
+     "duplicate": false
+    },
+    {
+     "finding": "Finish emoji-suggestion extraction: Chat.tsx keeps its own suggestAt/selection wrap copies beside the shared EmojiSuggestList helpers; .emojiBtn CSS copied; del",
+     "duplicate": true
+    },
+    {
+     "finding": "Code comment in useEngineSession.ts names a Unity class; drop it",
+     "duplicate": false
+    },
+    {
+     "finding": "One-line race fixes: apply like +/-1 only when likedByMe differs; failed delete clears all pending deletes, filter by postId",
+     "duplicate": false
+    },
+    {
+     "finding": "Update the PR description (official-wallets bullets, web testing note, private card visual baseline re-record)",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 2870,
+   "title": "fix(explorer): the movement scene takes a playing emote out over 0.25 s when its animation turns non-idle",
+   "head": "790c3db0908773558db74e4c8d9c0efc887cf5e7",
+   "base": "cfc327e1e31288e62380b994f521786452158dc9",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Preferred approach: do the 0.25 s emote exit in the movement scene (transitions ending at the 0.25 s mark while an emote plays, detected via activeAnimationStat",
+     "duplicate": true
+    },
+    {
+     "finding": "Blocking: the fade is a second full-body blend beside AnimationTransitions (paused-main side effect, hand weighting with masked_weight, play_from); put the rele",
+     "duplicate": true
+    },
+    {
+     "finding": "Why only the local player? Remote avatars take the same scene_cancels path; apply to every avatar and drop the branch",
+     "duplicate": false
+    },
+    {
+     "finding": "Comments say 'movement input' but the trigger is the scene animation turning non-idle (also airborne, movePlayerTo)",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/avatar"
+   ]
+  },
+  {
+   "pr": 2699,
+   "title": "fix(explorer): end the player's emote request not played within 1.5 s",
+   "head": "93d6e823c3271e7eb70284cc1989c4755e9f87b5",
+   "base": "2d17457a1401c967cd482d58292b3a3f52e5f185",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Remove the scene-only emote path (SceneEmoteRequest, SceneEmoteDropped, track_scene_emote_request, drop branch in animate) and the engine input check drop_scene",
+     "duplicate": true
+    },
+    {
+     "finding": "Fix the late play at its real cause, animate's hold of a request while the movement animation is non-idle: cap the hold for the local player (~1 s), ending an u",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/user_input"
+   ]
+  },
+  {
+   "pr": 2187,
+   "title": "feat(explorer): route Bevy variants by a remote feature flag",
+   "head": "e104b0736843bbdd9dc0c9cb19c86c1253d94f4b",
+   "base": "e62139c3539e913f7fb565411b76050c01830dd0",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Blocking: settle the variants base once after the flags read (Pending/Off/On state, requests wait on it) instead of switching it live mid-session; the switch ma",
+     "duplicate": false
+    },
+    {
+     "finding": "Blocking: FlagDefaultBase holds a second copy of the base already passed to set_bevy_variants_base; make it a unit marker / read fallback from the client (or Pe",
+     "duplicate": true
+    },
+    {
+     "finding": "Before merge: open an issue to rationalise the many host checks (is_decentraland_base = device_identifier_domain + port/query, decentraland_domain, set_services",
+     "duplicate": true
+    },
+    {
+     "finding": "Note: base source set by a separate set_bevy_variants_source call with free-text labels; failed launch URL reads base null with source 'launch option'; fold sou",
+     "duplicate": false
+    },
+    {
+     "finding": "Note: pinning uses service_override(AbgenCdn) not endpoint_override; once gateway gets an abgen route a gateway session would follow the flag; add a comment if ",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/src"
+   ]
+  },
+  {
+   "pr": 576,
+   "title": "feat(explorer): scene topic messaging through CommsApi",
+   "head": "805b5cbc9681d9a7935bb2e8c5f56d19a739fbe8",
+   "base": "4557a2968586296eb0438a6afa388551f4f619f4",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "One scene-room check for all scene messages: add a single comms helper built on the existing SceneRoomConnection/ServerSceneRooms lookups; fold publish_scene_to",
+     "duplicate": true
+    },
+    {
+     "finding": "publish_scene_topics doc comment justifies authoritative-scene broadcast by pointing at the other client; state the constraint itself per the public-prose rule",
+     "duplicate": false
+    },
+    {
+     "finding": "Update the PR description (squash record): inbox is 630 messages sized by bytes, comms_api has 20 tests, tick_limits tests and each_tick_drains_the_topic_inbox ",
+     "duplicate": false
+    },
+    {
+     "finding": "Run the two-client check with at least one web (Chrome) client before merge and record the result in the description",
+     "duplicate": false
+    },
+    {
+     "finding": "Not for this PR: move the string and binary buses' Local<HashMap> subscribers onto the scene-root component shape topics use",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_types",
+    "source/crates/dcl_wasm"
+   ]
+  },
+  {
+   "pr": 772,
+   "title": "feat(bevy): texture the ground and cliffs, and scatter grass, flowers and reeds",
+   "head": "351fc305a6107ef68221e19e638431f365608c0e",
+   "base": "4bb738e33fc6ae19ae5522f2536865bf6f8633a7",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "4.1 MAX_REACH (180 m) exceeds the VisibilityRange cutoff (100 m + half diagonal), so about 40% of built grass meshes are never drawn; set MAX_REACH = FADE_END +",
+     "duplicate": false
+    },
+    {
+     "finding": "4.2 No before/after screenshots for a rendering change (R21)",
+     "duplicate": false
+    },
+    {
+     "finding": "4.3 scene_runner gets a pub configure_post_update_sets only for a visuals test; revert and build TransformAndParentPlugin with a default SceneLoopSchedule as #7",
+     "duplicate": true
+    },
+    {
+     "finding": "4.4 Blade-mask coverage-preserving mip chain copies trees/leaves.rs and add_mips is another box-filter chain beside coast/ripples; one shared mip helper",
+     "duplicate": true
+    },
+    {
+     "finding": "4.5 Shader/Rust constants that can drift (FADE vs FADE_END, MASK_CUTOFF vs CUT); pass them as shader defs like GROUND_SPLAT_METRES",
+     "duplicate": true
+    },
+    {
+     "finding": "4.6 splat_size_is_shared_with_the_shader greps shader source (R20); drop it",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals"
+   ]
+  },
+  {
+   "pr": 2347,
+   "title": "feat(explorer): three camera zoom levels with drone view and shoulder swap",
+   "head": "00cac355283dab63d9fd8e0d2f6cf6b3e48fd8e7",
+   "base": "319c8dfb5ac46324ac88f949ca7f06d83f27074d",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Head IK pitch still uses the orbit input (-options.pitch) instead of the final camera rotation; derive head_sync yaw/pitch from the camera's real forward",
+     "duplicate": false
+    },
+    {
+     "finding": "Out-of-world branch does not write ViewUserValue, leaving a stale fade focus that discards much of the scene after teleport; write ViewUserValue(Vec4::ZERO) as ",
+     "duplicate": false
+    },
+    {
+     "finding": "CAMERA_CURSOR_LOCK restates the 'camera' lock literal used in scene_runner pointer_lock.rs; put one const beside CursorLocks and use it on both sides",
+     "duplicate": true
+    },
+    {
+     "finding": "Ground clamp removal left PlayerTerrainHeight and the player_height system with no reader; remove them and note the clamp's removal in the description (clamp it",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/avatar",
+    "source/crates/camera_reel",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/user_input",
+    "source/react-web"
+   ]
+  },
+  {
+   "pr": 1712,
+   "title": "feat(explorer): run the global portable experiences the flag lists",
+   "head": "51d58e8694858f40324c541acf23a8414365ab85",
+   "base": "1292e780311cc46ffe90fe4ba2f85a746a7dbd0d",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "portable_names hand-rolls a world-name check; reuse is_world_name in restricted_actions/src/world_access.rs (make pub(crate), move .eth suffix and empty-label r",
+     "duplicate": true
+    },
+    {
+     "finding": "flagged_portables does not check payload kind == csv, unlike Unity's TryGetCsvPayload and fill_official_wallets",
+     "duplicate": true
+    },
+    {
+     "finding": "add_flagged_portables (and process_startup_scenes) registered outside a plugin; move into RestrictedActionsPlugin (follow-up ok)",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/src",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 4235,
+   "title": "fix(explorer): toggle nametags with their key outside photo mode",
+   "head": "0aa040578dd2cb2139a04dbb526a6c2e248de4a1",
+   "base": "ef7cab2fb94436e3ed84dac7b6e108baea3812b2",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Two readers of SystemAction::HideNames flip NametagsVisible (read_photo_mode_keys at Ui and new toggle_nametags_on_key at Scene with a PhotoMode guard); remove ",
+     "duplicate": true
+    },
+    {
+     "finding": "Drop photo mode's save/restore of the nametags value (nametags_visible_before in mode.rs) so N behaves the same in photo mode and in the world instead of tempor",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/avatar"
+   ]
+  },
+  {
+   "pr": 2542,
+   "title": "feat(explorer): one ring per scene loading band, set by the graphics presets",
+   "head": "c1ee1c1ed8cfd467b85b154b9e03187da2291ee5",
+   "base": "86b0862a172b8c5b5580dbddf110e246f2736114",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "Above the imposter tile edge the Far LOD Ring only changes far_lods_cap; ring values past ~18/30 move nothing. End FAR_LOD_RINGS at 30 and derive the count from",
+     "duplicate": false
+    },
+    {
+     "finding": "Three rules in initialize_scene.rs decide how far scenes are resolved (loads_by_distance, new ring radius, ring_on); they disagree, the radius is recomputed onl",
+     "duplicate": true
+    },
+    {
+     "finding": "near_lods_budget / far_lods_budget are set only by tests; drop them and have lod_visual_changes take the caps as parameters like visual_changes does",
+     "duplicate": false
+    },
+    {
+     "finding": "--distance / --unload launch flags are written into AppConfig and saved for good with no slider to undo; read them only for the session where SceneLoadDistance ",
+     "duplicate": false
+    },
+    {
+     "finding": "Live Scene Ring on web: High's ring 2 unmeasured and max 5 exceeds Chrome wasm memory limits; cap the live ring on web or keep max at 4, and add a web run on Hi",
+     "duplicate": false
+    },
+    {
+     "finding": "Migration drops a saved Max Far LODs 0 (the old way to turn far LODs off); note it in the description",
+     "duplicate": false
+    },
+    {
+     "finding": "Imposter Ring: description should say Low is why it exists; top value 150 stands for no limit and shows '150' for infinity (use a separate toggle like Unlimited",
+     "duplicate": false
+    },
+    {
+     "finding": "Stale prose: ImposterTiling::Off and far_lod_fits docs, decisions.md heading, ADR history wording, leftovers in graphicsPresets.ts, flow-map/explorer.ts, shadow",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/imposters",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src"
+   ]
+  },
+  {
+   "pr": 2920,
+   "title": "feat(explorer): Connection Error and Session Ended when an entry can't finish",
+   "head": "059fd101be99471f7d5b2845075973caa1972cf5",
+   "base": "fd59c6a97c8cb9648819f7bce73d9fbbf0687a96",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "2-minute loading timeout counts total time instead of time without progress, so it fires on slow but healthy loads (and in-world teleports); base it on stalled ",
+     "duplicate": false
+    },
+    {
+     "finding": "sample_connectivity's new `exempt` list repeats most of the `suppressed` predicate; compute the shared no_multiplayer part once and build both from it",
+     "duplicate": true
+    },
+    {
+     "finding": "FeatureFlags::answered is a public constructor only tests use; set flags via the existing FeatureFlagsPlugin { overrides } route instead",
+     "duplicate": true
+    },
+    {
+     "finding": "teleport.rs tests: world.init_resource::<TestingData>() appears twice in a row in the first harness",
+     "duplicate": false
+    },
+    {
+     "finding": "The 'nothing to wait for' cases live in two places (autopilot in comms, test mode in handle_out_of_world); understandable, add a one-line pointer at each site",
+     "duplicate": false
+    },
+    {
+     "finding": "HUD: new bevy-shell:lobby handlers set signedOut=true without signing out; mount.ts comment updated but react-web shell/main.ts copy was not",
+     "duplicate": false
+    },
+    {
+     "finding": "HUD: an in-world teleport past 2 minutes with connection lost can show Connection Lost and Connection Error stacked together",
+     "duplicate": false
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/restricted_actions",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 1412,
+   "title": "feat(explorer): settings report a disabled state; Depth of Field is disabled under MSAA",
+   "head": "c08b64e2be0f19ecf4b85b2022b8bf3559e3a92a",
+   "base": "c231af713fb298e5a70e6592547edda853b0f19d",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "PR contradicts the VSync model #1242 already implements (VSync caps at min(target, refresh), /fps and --fps keep working); rebase onto #1242, drop applied_fps_t",
+     "duplicate": true
+    },
+    {
+     "finding": "On the web VSync duplicates Target Frame Rate's Uncapped option (present mode does nothing, winit falls back to UNCAPPED_FPS, scene loop pinned to 60 fps); keep",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/src",
+    "source/src/bin",
+    "source/src/perf"
+   ]
+  },
+  {
+   "pr": 2460,
+   "title": "fix(explorer): an Animator clip plays only when asked and tells its scene when it ends",
+   "head": "3c4b7a52ed05e3e41d5a7eeea292765f05a3bbfd",
+   "base": "8245ee7bd9d036357c28337cc9c897792aa9f631",
+   "split": "tuning",
+   "blocking": [
+    {
+     "finding": "A stopped state with shouldReset must still rewind (animation.rs:320 gates reset on playing), contradicting the SDK's stopAllAnimations/playSingleAnimation; kee",
+     "duplicate": false
+    },
+    {
+     "finding": "is_playing helper duplicates the prost-generated getter state.playing(); use the getter and remove the helper",
+     "duplicate": true
+    }
+   ],
+   "areas": [
+    "source",
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 3552,
+   "title": "fix(explorer): show a scene camera's instant cut at the current frame's pose",
+   "head": "81e80371a2d858bc31bf63caac2e547507af2313",
+   "base": "da1cd4156414bdc0604e06ee652adfb0acd221e0",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/tween"
+   ]
+  },
+  {
+   "pr": 925,
+   "title": "feat(explorer): a Streaming Volume setting controls videos and streams",
+   "head": "d3b044023e25f5f980e790261046e9de11d065a7",
+   "base": "0ab142087b9a7cbab05ea2ee0705cce7c2d7dd1d",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/av",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/system_bridge"
+   ]
+  },
+  {
+   "pr": 572,
+   "title": "fix(explorer): take a peer's profile only for its own address; keep getUserProfile to the system scene",
+   "head": "03c757006b60437c05439a07aae2984f9bb60ebe",
+   "base": "6d71e403b60cb96ba3bd564680541b8f0a436f28",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/comms",
+    "source/crates/dcl_js"
+   ]
+  },
+  {
+   "pr": 4117,
+   "title": "fix(explorer): retry a missing profile picture as unity-explorer does",
+   "head": "eb89be391e51e38580e317f3c0099cae20a2a242",
+   "base": "3d1ec77fa6b103a8dda9fa9257e30376280d7719",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/comms",
+    "source/react-web"
+   ]
+  },
+  {
+   "pr": 2260,
+   "title": "perf(explorer): keep the IPFS overlay's file grid empty while it is hidden",
+   "head": "559ca1fb1e1d51ab587319c06e2fd5c165df67b6",
+   "base": "27be15ea07ade5b18401805bd3eabdfbee81628a",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/ipfs"
+   ]
+  },
+  {
+   "pr": 3606,
+   "title": "perf(comms): stop copying movement and emotes to the scene server over livekit",
+   "head": "aeeac2b6a68230d168b02ed4b226768da91cc460",
+   "base": "451ac6ab927666abc32ea8a170c0c2299888d72a",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
+  },
+  {
+   "pr": 1076,
+   "title": "feat(explorer): read spring-bone parameters from wearable metadata",
+   "head": "5bd770306b6c04e0a364199c5f2753b1cb59f25d",
+   "base": "018d50646c077c6ad09db87609aa2b9d667ab3eb",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/collectibles"
+   ]
+  },
+  {
+   "pr": 4250,
+   "title": "fix(explorer): the player's own avatar is no pointer target (point-at over it works)",
+   "head": "b7cd4f596e954a3582fae92cb6fbb197e3ef5c7e",
+   "base": "28c3a4ee6a642f51453ca152cda1ef0ec6d0e301",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 1079,
+   "title": "feat(explorer): simulate spring bones on the nearest avatars, behind a setting",
+   "head": "6829646e68a1a9a34e591b34c150494ea5ff04f9",
+   "base": "9e0f19812d505b768eec5de7ffb38fa27c72fd90",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge"
+   ]
+  },
+  {
+   "pr": 507,
+   "title": "feat(bevy): Unity's lighting, fog, ambient, grading and bloom",
+   "head": "090ef8bde076941cea0c8ad377023e60b6815760",
+   "base": "3dcba9d8bd15c3bc3e81d09663c626319b4e816a",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/platform",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals",
+    "source/react-web/bridge-scene"
+   ]
+  },
+  {
+   "pr": 2491,
+   "title": "fix: enable only the upstream ops a loaded script calls",
+   "head": "bfcb89f15bc701f099f94b7e2178b085af9be343",
+   "base": "48d1e1e7dc1bfbc4adfc8c3a302997b45a2bc848",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
+  },
+  {
+   "pr": 1265,
+   "title": "feat(explorer): open the call mic on a short mic key press",
+   "head": "1c605904557df479b68152e210188a89df3512eb",
+   "base": "8b07053192bc43d4a7b49c9c9f9b4e42658ad18b",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
+  },
+  {
+   "pr": 368,
+   "title": "chore(bevy-explorer): fix the build warnings the 1.99 toolchain raises",
+   "head": "29129a666d6c1642a5d2de483d90e546421a82bd",
+   "base": "9be1476492d1d4041f68ceca8e49dbe978a77c21",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "bevy",
+    "source/crates/avatar",
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 1535,
+   "title": "fix: sample the default glTF pose when SDK Animator control changes",
+   "head": "1b2c7a5b9463a30c000fadcd2470ae72dcf90d4f",
+   "base": "644c08d7c37c1cfe2f65797e4a54a82dc0a9aba5",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 3687,
+   "title": "fix(explorer): a change of a model's collision masks keeps the model",
+   "head": "497015848623e9c93a9b139b361440b2bcbb1db1",
+   "base": "66494b926e87a50f82c3680a1f05bd1334c100cd",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 2309,
+   "title": "feat(explorer): the permissions popover lists what is in force in the scene",
+   "head": "52a5c747c63ffbf41c0ac1c958e38ee4996e43d4",
+   "base": "e7889885e845445e5fbd45e7a7d7fd8ec1e42bc0",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_ui",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 3020,
+   "title": "fix(explorer): make native scene setImmediate yield",
+   "head": "98d35851d42f3c28167f00a6ee28efaa6ebaf947",
+   "base": "0cc77862a490368bc55f99df338ca336e7baa79c",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
+  },
+  {
+   "pr": 4065,
+   "title": "fix(explorer): keep a scene avatar's emote while its scene moves it",
+   "head": "257ecc08e4b23812ab1a217f60e5652300e0f85b",
+   "base": "69d6358979ae0df3812b1c232ad834661d716196",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar"
+   ]
+  },
+  {
+   "pr": 570,
+   "title": "fix: terminate a scene over its heap limit instead of the process",
+   "head": "63a910c86f58c8b024224b31936cf56d9d074823",
+   "base": "28f1dfac09b138878d0f18587c04729eeffdd92b",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
+  },
+  {
+   "pr": 2693,
+   "title": "fix(explorer): clip fallback imposters to their requested tiles",
+   "head": "cb03a2ef4786356f433bc6ed3805b10b17789a27",
+   "base": "003494d00b859c1fac9e0faac73f7d88e0925d66",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/imposters",
+    "source/crates/pipeline_test"
+   ]
+  },
+  {
+   "pr": 1382,
+   "title": "chore(explorer): forbid unsafe_code in crates without unsafe",
+   "head": "d20bafa0f45c7bca6b332961b7feeef1975a137f",
+   "base": "a34d315f21a29c2e54a84c017433c26bb3442103",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/assets",
+    "source/crates/av",
+    "source/crates/avatar",
+    "source/crates/ban_block",
+    "source/crates/camera_reel",
+    "source/crates/collectibles",
+    "source/crates/common",
+    "source/crates/console",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/image_processing",
+    "source/crates/imposters",
+    "source/crates/input_manager",
+    "source/crates/livestream_manager",
+    "source/crates/nft",
+    "source/crates/particle_system",
+    "source/crates/perf_output",
+    "source/crates/pipeline_test",
+    "source/crates/platform",
+    "source/crates/restricted_actions",
+    "source/crates/scene_inspector",
+    "source/crates/scene_material",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/crates/system_ui",
+    "source/crates/texture_camera",
+    "source/crates/tween",
+    "source/crates/ui_core",
+    "source/crates/user_input",
+    "source/crates/visuals",
+    "source/crates/wallet",
+    "source/crates/world_ui",
+    "source/local-harness"
+   ]
+  },
+  {
+   "pr": 1446,
+   "title": "fix(explorer): make the debug panel launcher opt-in",
+   "head": "89a972d2f10e01d4bcce33b44f31f766a2f10ca8",
+   "base": "14f0cf655f265681e98eeb66ba671cfc54107518",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/react-web",
+    "source/react-web/src",
+    "source/src"
+   ]
+  },
+  {
+   "pr": 1815,
+   "title": "fix(lobby): solid floor over stage props, Backpack modal fit and outfit pictures",
+   "head": "20d3967794139c42510b2ccbce06f74cfbfc21aa",
+   "base": "d33e4ff474a60d9613b60486f8bf8967d7df0789",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/system_ui",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 4275,
+   "title": "test(explorer): replay remote avatar movement and animation under simulated network conditions",
+   "head": "0f12187623445eb929a9cd8f810ddaa6cd6b4d78",
+   "base": "67476fb0941b4b833b23d043f307085564b42ce9",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/comms"
+   ]
+  },
+  {
+   "pr": 1444,
+   "title": "fix(explorer): stop repeated teleports after an early scene test load failure",
+   "head": "3683ea8d4c78989498c38170cc6ab3ebd083781a",
+   "base": "644c08d7c37c1cfe2f65797e4a54a82dc0a9aba5",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 3325,
+   "title": "feat(explorer): run SDK6 scenes through an embedded, pinned adapter",
+   "head": "474d278f03626ee7bf4b2e2fdfea0259ada4d297",
+   "base": "3df6f9eb41d10a755a64db60d40ec0b98d1f2821",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 3357,
+   "title": "fix(explorer): a right click frees the locked cursor when its release arrives late or with its press",
+   "head": "024a360cb85d5d3eecb33e71fc3df6140493f6f2",
+   "base": "6f789e01118349803cead08aed5d34fccd2f87fd",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 3320,
+   "title": "feat(explorer): ban notifications open Support or check the ban again",
+   "head": "a2062599b016b2eb917758f0560d26a8084c1bc7",
+   "base": "694cf4855eb4a654ad9abd405c1fbff8a0c34f40",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/ban_block",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene"
+   ]
+  },
+  {
+   "pr": 1175,
+   "title": "fix(explorer): read ADR-215's collider mask extra and keep the container's masks",
+   "head": "2a5b5d97569bd6bcd2556458c10691b3ad0cd46e",
+   "base": "a17cfb2463b7df6c9c5e8b2ae7c60cd400596ed8",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
+  },
+  {
+   "pr": 2668,
+   "title": "fix(hud): list chat bubbles and reactions under Chat settings",
+   "head": "2bb4dd0ec68f0be6a20762d909503fbf9c8c7401",
+   "base": "de3fb2cd308d22767fc2c85e5e74a195238920ca",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/system_bridge",
+    "source/react-web"
+   ]
+  },
+  {
+   "pr": 3026,
+   "title": "fix(explorer): skip canceled scene Credits grants before dispatch",
+   "head": "6a7e33ee2d59687155d62813d11fbce99ecbdfe3",
+   "base": "5373b781462416b58dd87460ec3710d7e8df63f9",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/restricted_actions"
+   ]
+  },
+  {
+   "pr": 1110,
+   "title": "feat(bevy-explorer): ring settings for live scenes and LODs",
+   "head": "ee3c851dc6ea2c2b41e15f7a14a113813005310a",
+   "base": "6789ad321084ec22b4ca40f9348195652747b62b",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/imposters",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/src/headless"
+   ]
+  },
+  {
+   "pr": 1283,
+   "title": "feat(explorer): export measured CPU and GPU hiccups",
+   "head": "19754a038eae85180763c3fb824f78c75541b953",
+   "base": "6b2b0cc7d7acf10e8fb165f6aeda21671b50b083",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/analytics"
+   ]
+  },
+  {
+   "pr": 4398,
+   "title": "fix(explorer): nearby voice fades out by 16 m and pans from the player, not the camera",
+   "head": "76c4119bb081be84ceb78e7fbbc282bedefc9b54",
+   "base": "c9e18e0d7eb5286640798df702e94a26a58f733f",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/av",
+    "source/crates/common",
+    "source/crates/comms"
+   ]
+  },
+  {
+   "pr": 1410,
+   "title": "feat(explorer): adjust render resolution in 10% steps",
+   "head": "22f38ebd86aee578ece93a836dd69c5cb5c0efb0",
+   "base": "c231af713fb298e5a70e6592547edda853b0f19d",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/system_bridge"
+   ]
+  },
+  {
+   "pr": 3207,
+   "title": "fix(explorer): the IK rigs' bone search skips the emote props under the avatar",
+   "head": "f5f04309e80c556d9e6af2c3c7789d74c9d80e64",
+   "base": "2d17457a1401c967cd482d58292b3a3f52e5f185",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar"
+   ]
+  },
+  {
+   "pr": 1206,
+   "title": "fix: stop rebuilding the listener aoi on every headless frame",
+   "head": "6783b5068160949fd907d78d01582bfe4042e71e",
+   "base": "d40d63e3eacd7233d5fb1e565611b3439aa23ecb",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/src/bin"
+   ]
+  },
+  {
+   "pr": 1000,
+   "title": "fix(explorer): repeat a clip change so one lost packet cannot leave a stale clip",
+   "head": "d2588ac7f7136a0468c43e17e59287b4ab6d0781",
+   "base": "4bee668c25a367babbfc16039ee824f614c70fdf",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
+  },
+  {
+   "pr": 1136,
+   "title": "chore(explorer): act on review notes for the content request changes",
+   "head": "d6fe0364eaf1f9d409622394f07c7cad458cecf1",
+   "base": "90e08cfc6d7c541446ec0a2ddd0d598f3eb02d18",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source/crates/image_processing",
+    "source/crates/ipfs",
+    "source/crates/scene_inspector",
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/src"
+   ]
+  },
+  {
+   "pr": 1279,
+   "title": "feat(explorer): scene map pins of portable experiences on the map and the minimap",
+   "head": "2e58afed0df15a7cb3390ec1002550ac6c674ea6",
+   "base": "8e3014adf546d5c2edc62da329a61dd796509997",
+   "split": "approved",
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/dcl_component",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene"
+   ]
+  }
+ ]
+}

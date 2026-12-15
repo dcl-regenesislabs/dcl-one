@@ -129,7 +129,7 @@ fn movement_packets(batch: bool, tick: u32) -> Vec<Vec<u8>> {
     } else {
         expected
             .iter()
-            .copied()
+            .cloned()
             .map(pulse::server_message::Message::PlayerStateDelta)
             .collect()
     };

@@ -2,12 +2,30 @@
 // footer), ModalShell (the three laid out) and ModalBackdrop (the layer that centres a card over the screen). Modal
 // is the dialog itself, with its own backdrop and focus.
 
-import { Children, Fragment, isValidElement, type HTMLAttributes, type ReactNode, type Ref } from 'react'
+import {
+  Children,
+  Fragment,
+  isValidElement,
+  type HTMLAttributes,
+  type ReactNode,
+  type Ref
+} from 'react'
+import { CloseButton } from '../CloseButton/CloseButton'
+import { useInsideModal } from '../Tooltip/ModalPortalContext'
 import styles from './ModalCard.module.css'
 
 export interface ModalCardProps {
   children: ReactNode
+  /** The card's width in px. Defaults to 420 in the `hud` look; the `explorer` look sizes itself. */
   width?: number
+  /**
+   * Both looks wear the design system's Explorer modal surface (`explorer-modal`): Brand/Purple Dark under the Modal
+   * Glow, 24px corners. `hud` (the default) keeps the HUD card's 28px padding and the width it is given. `explorer` is
+   * the Explorer modal's size: 600px wide (up to 800 when given a `width`), 48px above and below the content and 64px
+   * at the sides; below 640px it is 358px wide with 48px all round.
+   * The caller lays out the content and has no close button: the modal's buttons dismiss it.
+   */
+  look?: 'hud' | 'explorer'
   ariaLabel?: string
   role?: string
   /** `false` sets `aria-modal="false"`. */
@@ -16,23 +34,28 @@ export interface ModalCardProps {
 }
 
 /**
- * Not in Figma: the Explorer HUD's dialog card. It is presentational: whoever hosts it owns the scrim, the scale,
- * the entrance animation, the focus trap and Escape. A click on the card does not reach the host's scrim.
+ * The Explorer HUD's dialog card, on the surface of Figma's explorer-modal. It is presentational: whoever hosts it owns the scrim, the scale,
+ * the entrance animation, the focus trap and Escape. A click on the card does not reach the host's scrim. Inside the
+ * shared Modal (the `/play` shell's dialogs) that dialog is the modal one, so a `dialog` card is a named group there
+ * and no card sets `aria-modal`.
  */
 export function ModalCard({
   children,
-  width = 420,
+  width,
+  look = 'hud',
   ariaLabel,
   role = 'dialog',
   modal = true,
   className = ''
 }: ModalCardProps) {
+  const inDialog = useInsideModal()
   return (
     <div
       className={`${styles.card} ${className}`.trim()}
-      style={{ width }}
-      role={role}
-      aria-modal={modal}
+      style={{ width: width ?? (look === 'hud' ? 420 : undefined) }}
+      data-look={look === 'explorer' ? look : undefined}
+      role={inDialog && role === 'dialog' ? 'group' : role}
+      aria-modal={inDialog ? undefined : modal}
       aria-label={ariaLabel}
       onClick={(e) => e.stopPropagation()}
     >
@@ -49,7 +72,6 @@ export interface ModalTitleProps {
   onBack?: () => void
   closeLabel?: string
   backLabel?: string
-  closeSize?: number
   centered?: boolean
   className?: string
 }
@@ -62,7 +84,6 @@ export function ModalTitle({
   onBack,
   closeLabel = 'Close',
   backLabel = 'Back',
-  closeSize = 14,
   centered = false,
   className = ''
 }: ModalTitleProps) {
@@ -101,26 +122,12 @@ export function ModalTitle({
         {subtitle ? <div className={styles.subtitle}>{subtitle}</div> : null}
       </div>
       {onClose ? (
-        <button
-          type="button"
+        <CloseButton
+          variant="thick"
           className={styles.close}
           aria-label={closeLabel}
           onClick={onClose}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width={closeSize}
-            height={closeSize}
-            aria-hidden="true"
-          >
-            <path
-              d="M6 6l12 12M18 6L6 18"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        />
       ) : null}
     </header>
   )
@@ -230,7 +237,6 @@ export interface ModalShellProps {
   onBack?: () => void
   closeButton?: boolean
   centeredTitle?: boolean
-  closeSize?: number
   actions?: ReactNode
   actionsEqual?: boolean
   actionsDirection?: ActionsDirection
@@ -257,7 +263,6 @@ export function ModalShell({
   onBack,
   closeButton = true,
   centeredTitle = false,
-  closeSize,
   actions,
   actionsEqual = false,
   actionsDirection = 'row',
@@ -280,7 +285,6 @@ export function ModalShell({
         onBack={onBack}
         onClose={closeButton ? onClose : undefined}
         centered={centeredTitle}
-        closeSize={closeSize}
       />
     ) : null
 

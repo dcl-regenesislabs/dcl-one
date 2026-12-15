@@ -11,7 +11,7 @@ export function createGiftOverlay(restoreFocus: () => void): ShellGiftUi {
   return {
     show(view, handlers) {
       host.show((quiet) => (
-        <ShellDialog step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
+        <ShellDialog title="Send Gift" step={view.step} view={view} quiet={quiet} onEscape={handlers.onClose}>
           <GiftTransferPanel view={view} handlers={handlers} />
         </ShellDialog>
       ))

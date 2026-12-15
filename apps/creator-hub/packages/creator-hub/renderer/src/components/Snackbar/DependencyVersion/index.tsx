@@ -1,13 +1,10 @@
 import { useCallback } from 'react';
-import { NotificationImportantIcon, CloseIcon } from '/@/atoms/icons-material';
-import Button from '/@/atoms/Button';
-import IconButton from '/@/atoms/IconButton';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useEditor } from '/@/hooks/useEditor';
 import { useWorkspace } from '/@/hooks/useWorkspace';
 
-import { SnackbarAlert } from '../Alert';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 
 export function NewDependencyVersion({ onClose }: { onClose: () => void }) {
   const { project, isInstallingProject } = useEditor();
@@ -21,32 +18,18 @@ export function NewDependencyVersion({ onClose }: { onClose: () => void }) {
     onClose();
   }, [project, isInstallingProject]);
 
-  const renderActions = useCallback(
-    () => (
-      <>
-        <Button
-          variant="text"
+  return (
+    <SnackbarAlert
+      severity="info"
+      action={
+        <SnackbarAction
           onClick={handleClickUpdate}
           disabled={isInstallingProject}
         >
           {t('snackbar.new_dependency_version.actions.update')}
-        </Button>
-        <IconButton
-          aria-label={t('modal.close')}
-          onClick={onClose}
-        >
-          <CloseIcon tone="secondary" />
-        </IconButton>
-      </>
-    ),
-    [project, isInstallingProject, handleClickUpdate],
-  );
-
-  return (
-    <SnackbarAlert
-      icon={<NotificationImportantIcon tone="secondary" />}
-      severity="info"
-      action={renderActions()}
+        </SnackbarAction>
+      }
+      onClose={onClose}
     >
       {t('snackbar.new_dependency_version.title')}
     </SnackbarAlert>

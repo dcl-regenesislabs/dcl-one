@@ -16,9 +16,8 @@ import bannerGlowThin from '../assets/names/banner-glow-thin.svg'
 import bannerGlowTop from '../assets/names/banner-glow-top.svg'
 import bannerArt from '@hud/assets/backpack/outfits-name-banner.webp'
 import externalIcon from '../assets/external.svg'
-import { pressedWith, type PressedWith } from './pressedWith'
 import styles from './ShopNames.module.css'
-import { Button, MaskIcon } from '@dcl/one-ui'
+import { Button, MaskIcon, pressedWith, type PressedWith } from '@dcl/one-ui'
 
 /** What a World is, which the banner's "World" opens in the browser. */
 const WORLDS_DOCS_URL = 'https://docs.decentraland.org/creator/worlds/about/'

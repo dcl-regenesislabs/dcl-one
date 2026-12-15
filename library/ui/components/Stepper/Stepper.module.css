@@ -95,8 +95,9 @@
     white-space: nowrap;
   }
 
+  /* Narrow, the Stepper's own row keeps only its numbers: a Step down another list keeps its words. */
   @container (max-width: 399px) {
-    .label {
+    .steps .label {
       position: absolute;
       width: 1px;
       height: 1px;

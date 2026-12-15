@@ -128,7 +128,7 @@ mod tests {
             let wire = wire_animation(Vec3::new(0.0, -4.0, 6.0), &GAITS, false, motion, jumps);
             crate::global_crdt::remote_move_kind(
                 wire.glide_state(),
-                wire.jump_count,
+                wire.jump_count as u32,
                 wire.is_jumping || wire.is_long_jump,
                 wire.is_grounded,
             )

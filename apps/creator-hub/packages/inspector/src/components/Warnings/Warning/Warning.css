@@ -1,15 +1,50 @@
+/* The design system's toast in the tone of its severity: the shadow surface under a 10% wash of the tone, a
+   1px border and a 24px mark in the tone, radius 12px, 12 by 16px padding and body/sm-strong text in snow. */
 .Warning {
-  color: var(--white);
-  background-color: var(--tree-bg-color);
-  padding: 4px 8px;
-  border-radius: 4px;
+  --warning-tone: var(--dcl-system-orange);
+
   display: flex;
   align-items: center;
+  gap: var(--dcl-space-12);
+  box-sizing: border-box;
+  max-width: min(720px, calc(100% - 16px));
+  padding: var(--dcl-space-12) var(--dcl-space-16);
+  border: 1px solid var(--warning-tone);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-neutrals-shadow)
+    linear-gradient(
+      color-mix(in srgb, var(--warning-tone) 10%, transparent),
+      color-mix(in srgb, var(--warning-tone) 10%, transparent)
+    );
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12.5px);
+  color: var(--dcl-neutrals-snow);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.Warning[data-severity="info"] {
+  --warning-tone: var(--dcl-system-blue);
+}
+
+.Warning[data-severity="success"] {
+  --warning-tone: var(--dcl-system-green);
+}
+
+.Warning[data-severity="error"] {
+  --warning-tone: var(--dcl-system-red);
 }
 
 .Warning .icon {
-  color: var(--danger);
-  margin-right: 4px;
-  width: 16px;
-  height: 16px;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--warning-tone);
+}
+
+.Warning .message {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

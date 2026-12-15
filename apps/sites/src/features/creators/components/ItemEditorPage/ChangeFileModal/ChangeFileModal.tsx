@@ -456,8 +456,8 @@ export function ChangeFileModal({ item, lockedBodyShape, linked = false, onSave,
               setLoaded(null)
               // A timeout is already reported by the processor.
               reportError(
-                reason === 'timeout'
-                  ? new ItemFileError('preview_timeout')
+                reason === 'timeout' || reason === 'unavailable'
+                  ? new ItemFileError(reason === 'timeout' ? 'preview_timeout' : 'preview_unavailable')
                   : new Error('The preview could not process the model')
               )
             }}

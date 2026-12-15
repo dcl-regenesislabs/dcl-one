@@ -144,7 +144,9 @@ function makeDeps(overrides: Partial<PublishDeps> = {}): PublishDeps & { calls: 
   }
 }
 
-const onDecentralandHost = () => vi.stubGlobal('location', { ...window.location, host: 'decentraland.zone' })
+// The token metadata base of the golden calldata below, which the credits server co-signs byte for byte.
+const underLegacyLambdas = () =>
+  vi.stubGlobal('__DCL_PUBLIC__', { nodeLambdasUrl: 'https://peer.decentraland.zone/lambdas' })
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -253,8 +255,8 @@ describe('createCollection encoding', () => {
     )
   })
 
-  it('should encode the external call the credits server co-signs on a Decentraland host', () => {
-    onDecentralandHost()
+  it('should encode the external call the credits server co-signs', () => {
+    underLegacyLambdas()
     const args = buildCreateCollectionArgs(collection, items, ADDRESS, CHAIN_ID)
     const now = 1_700_000_000_000
     const call = buildCollectionManagerExternalCall(CHAIN_ID, args, now, '0x' + '22'.repeat(32))
@@ -436,7 +438,7 @@ describe('publishCollection', () => {
 
   describe("when the device's clock is behind the node's and the correction is known", () => {
     it("should date the call by the node's clock, which measures the window it accepts", async () => {
-      onDecentralandHost()
+      underLegacyLambdas()
       vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
       resetServerClock(90_000)
       const authorize = vi.fn().mockResolvedValue(authorization)
@@ -451,8 +453,8 @@ describe('publishCollection', () => {
     })
   })
 
-  it('should charge the fee in cents and send the useCredits transaction to the CreditsManager on a Decentraland host', async () => {
-    onDecentralandHost()
+  it('should charge the fee in cents and send the useCredits transaction to the CreditsManager', async () => {
+    underLegacyLambdas()
     vi.useFakeTimers({ now: 1_700_000_000_000, toFake: ['Date'] })
     const authorize = vi.fn().mockResolvedValue(authorization)
     const send = vi.fn().mockResolvedValue('0xtx')
@@ -581,8 +583,8 @@ describe('publishCollection', () => {
     })
   })
 
-  it('should pay with MANA by calling createCollection directly on a Decentraland host', async () => {
-    onDecentralandHost()
+  it('should pay with MANA by calling createCollection directly', async () => {
+    underLegacyLambdas()
     const send = vi.fn().mockResolvedValue('0xtx')
     const deps = makeDeps({ sendTransaction: send })
     await publishCollection({ ...params, paymentMethod: 'mana' }, deps)
@@ -630,8 +632,8 @@ describe('publishCollection', () => {
   })
 
   describe('when the collection is locked', () => {
-    const storedUnder = (host?: string) => {
-      if (host) vi.stubGlobal('location', { ...window.location, host })
+    const storedUnder = (legacyLambdas = false) => {
+      if (legacyLambdas) underLegacyLambdas()
       const address = getCollectionAddress(CHAIN_ID, SALT, buildCollectionInitializeData(collection, items, ADDRESS))
       vi.unstubAllGlobals()
       return address
@@ -659,7 +661,7 @@ describe('publishCollection', () => {
 
       beforeEach(() => {
         deps = makeDeps()
-        locked = { ...collection, lock: Date.now(), contractAddress: storedUnder('decentraland.zone') }
+        locked = { ...collection, lock: Date.now(), contractAddress: storedUnder(true) }
       })
 
       it('should refuse it as locked before recording the ToS or paying', async () => {
@@ -829,20 +831,13 @@ describe('syncPublishedItems', () => {
     expect(publish).toHaveBeenCalledTimes(2)
   })
 
-  describe("when the answer is a 401, which upstream builder-server sends while it hasn't indexed the block", () => {
+  describe('when the answer is a 401', () => {
     const refusal = new BuilderServerError('Unauthorized', 401)
 
-    it('should stop on a node, whose 401 only means the identity is unknown', async () => {
+    it('should stop, since a 401 only means the identity is unknown', async () => {
       const publish = vi.fn().mockRejectedValue(refusal)
       await expect(syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)).rejects.toBe(refusal)
       expect(publish).toHaveBeenCalledTimes(1)
-    })
-
-    it('should retry on a Decentraland host, where upstream serves the page', async () => {
-      onDecentralandHost()
-      const publish = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValueOnce({})
-      await syncPublishedItems('col-1', { publishCollectionItems: publish }, 3, 0)
-      expect(publish).toHaveBeenCalledTimes(2)
     })
   })
 

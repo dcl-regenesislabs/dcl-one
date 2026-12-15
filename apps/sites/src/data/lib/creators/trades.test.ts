@@ -235,18 +235,11 @@ describe('when choosing the marketplace API', () => {
 
     it("should be the marketplace-api of the node behind the page's origin", () => {
       expect(marketplaceUrl()).toBe(`${window.location.origin}/marketplace-api`)
-      expect(marketplaceUrl('dcl.example')).toBe(`${window.location.origin}/marketplace-api`)
     })
 
     it('should be the marketplace-api of the public node base the page names', () => {
       ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = 'https://node.example/'
       expect(marketplaceUrl()).toBe('https://node.example/marketplace-api')
-    })
-  })
-
-  describe('and the page is on a Decentraland host', () => {
-    it("should be that environment's marketplace-api", () => {
-      expect(marketplaceUrl('decentraland.zone')).toBe('https://marketplace-api.decentraland.zone')
     })
   })
 })

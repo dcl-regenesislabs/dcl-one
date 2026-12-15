@@ -43,7 +43,12 @@ const SocketConnection: React.FC = () => {
   }, [error, errorCount, dispatch]);
 
   if (!error) return null;
-  return <Warning title={mapError[error]} />;
+  return (
+    <Warning
+      severity={error === ErrorType.Reconnecting ? 'warning' : 'error'}
+      title={mapError[error]}
+    />
+  );
 };
 
 export default React.memo(SocketConnection);

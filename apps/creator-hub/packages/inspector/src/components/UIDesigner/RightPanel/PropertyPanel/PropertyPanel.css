@@ -237,13 +237,18 @@
   width: 56px;
 }
 
+/* The scale toggle: a 26px button with the design's 16px scale glyph, filled while the ratio is
+   kept. */
 .ui-designer-vec-lock {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
-  border-radius: var(--ui-designer-radius-field);
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  padding: 5px;
+  border-radius: var(--shape-borderRadius);
 }
 
 .ui-designer-vec-lock::before {
@@ -251,13 +256,13 @@
   width: 16px;
   height: 16px;
   background-color: currentColor;
-  mask-image: url("./icons/aspect-unlinked.svg");
+  mask-image: url("./icons/scale-off.svg");
   mask-position: center;
   mask-repeat: no-repeat;
 }
 
 .ui-designer-vec-lock[aria-pressed="true"]::before {
-  mask-image: url("./icons/aspect-linked.svg");
+  mask-image: url("./icons/scale-on.svg");
 }
 
 .ui-designer-string-array textarea {

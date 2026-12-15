@@ -540,9 +540,10 @@ pub mod broker {
 pub mod relay {
     //! The meta-transaction relay: a `useCredits` to a CreditsManager is
     //! decoded and judged as the operation it executes (a collection's
-    //! publication by `credits::publication::guard_relayed`, anything else by
-    //! the payment rule); every other target and every other manager
-    //! function spends no credit here.
+    //! publication by `credits::publication::guard_relayed`, a NAME route by
+    //! `credits::name_route::guard_relayed`, anything else by the payment
+    //! rule); every other target and every other manager function spends no
+    //! credit here.
 
     use super::*;
     use crate::evm::abi::decode_meta_tx_full;
@@ -684,6 +685,21 @@ pub mod relay {
                 .map_err(|why| {
                     ApiError::InvalidTransaction(format!(
                         "useCredits to createCollection is relayed only for the publication this node authorized: {why}"
+                    ))
+                });
+        }
+        if matches!(
+            decoded.call,
+            ExternalCall::Custom {
+                effect: CustomEffect::NameRoute,
+                ..
+            }
+        ) {
+            return crate::credits::name_route::guard_relayed(pool, chain, wallet, target, &decoded)
+                .await
+                .map_err(|why| {
+                    ApiError::InvalidTransaction(format!(
+                        "useCredits to the NAME executor is relayed only for a route this node co-signed: {why}"
                     ))
                 });
         }

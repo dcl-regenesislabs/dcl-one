@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 
 import { useContextMenu, Item } from 'react-contexify';
 import { IoIosArrowDown, IoIosArrowForward } from 'react-icons/io';
-import { IoEyeOutline as VisibleIcon, IoEyeOffOutline as InvisibleIcon } from 'react-icons/io5';
 import { AiFillDelete as DeleteIcon } from 'react-icons/ai';
 import {
   MdOutlineDriveFileRenameOutline as RenameIcon,
   MdContentCopy as DuplicateIcon,
 } from 'react-icons/md';
+import { EditorHide, EditorShow } from '@dcl/one-ui';
 import { cx } from '../../lib/utils/cx';
 import type { Entity } from '@dcl/ecs';
 
@@ -30,6 +30,7 @@ import { ContextMenu as Menu } from '../ContexMenu';
 import { useContextMenu as useContextMenuAction } from '../../hooks/sdk/useContextMenu';
 import { Edit } from '../Tree/Edit';
 import { InfoTooltip } from '../ui';
+import { EYE_GLYPH_VIEWBOX } from '../Icons/Design';
 
 import './PlayerTree.css';
 
@@ -42,7 +43,6 @@ type PlayerTreeProps = {
   onSelect: (entity: Entity, multiple?: boolean) => void;
 };
 
-const DISCLOSURE_SPACER_STYLE = { marginLeft: '12px' } as const;
 const getLevelStyles = (level: number) => ({ paddingLeft: `${level * 10}px` });
 
 const PlayerTree: React.FC<WithSdkProps & PlayerTreeProps> = ({ sdk, onSelect }) => {
@@ -317,7 +317,7 @@ const PlayerTree: React.FC<WithSdkProps & PlayerTreeProps> = ({ sdk, onSelect })
                   })}
                 >
                   <div className="item-area">
-                    <span style={DISCLOSURE_SPACER_STYLE} />
+                    <span className="Tree-disclosure-spacer" />
                     <div
                       onClick={() => handleCameraTargetClick(index)}
                       className="selectable-area"
@@ -428,12 +428,15 @@ function VisibilityIcon({
   isHidden: boolean;
   onClick: (e: React.MouseEvent) => void;
 }) {
-  const Icon = isHidden ? InvisibleIcon : VisibleIcon;
+  // The library names each eye by the action it offers: show on a hidden entity, hide on a visible one.
+  const Icon = isHidden ? EditorShow : EditorHide;
   const className = isHidden ? 'invisible-icon' : 'visible-icon';
   return (
     <Icon
       className={className}
-      size={16}
+      size={12}
+      viewBox={EYE_GLYPH_VIEWBOX}
+      aria-hidden
       onClick={onClick}
     />
   );
@@ -447,10 +450,15 @@ interface DisclosureWidgetProps {
 
 function DisclosureWidget({ enabled, isOpen, onOpen }: DisclosureWidgetProps) {
   if (!enabled) {
-    return <span style={DISCLOSURE_SPACER_STYLE} />;
+    return <span className="Tree-disclosure-spacer" />;
   }
   const Arrow = isOpen ? IoIosArrowDown : IoIosArrowForward;
-  return <Arrow onClick={onOpen} />;
+  return (
+    <Arrow
+      className="Tree-disclosure"
+      onClick={onOpen}
+    />
+  );
 }
 
 export default React.memo(withSdk(PlayerTree));

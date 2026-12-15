@@ -41,6 +41,7 @@ UPLOAD_STEP = 'Upload the complete web app'
 MAX_BYTES = 2 * 1024**3
 MAIN_PAGES = 10
 MAX_REJECTED = 5
+MAX_INCOMPATIBLE = 50  # Bound shallow fetches even when the caller has no polling deadline.
 
 
 def server_error(stderr):
@@ -193,6 +194,16 @@ def inputs_at(revision):
         return artifact.inputs(ROOT, revision)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def different_bindings(revision):
+    """pack() copies tracked bindings. Rule out known mismatches before downloading main's archive."""
+    try:
+        diff = subprocess.run(['git', 'diff', '--quiet', '--no-ext-diff', revision, 'HEAD', '--', artifact.BINDINGS],
+                              cwd=ROOT, capture_output=True, timeout=10)
+        return diff.returncode == 1
+    except (OSError, subprocess.SubprocessError):
+        return False  # Uncertain: let the full artifact verification decide.
 
 
 def commit_time(revision):
@@ -388,6 +399,17 @@ def fetch(wait=0, production=False, receipt=None):
     match_inputs = production or engine_changed(pr, base_inputs)
     # Only the PR's own runs build its engine change; an unreadable base makes engine_changed() a guess.
     own_only = match_inputs and base_inputs is not None
+    if not match_inputs:
+        cap = os.environ.get('FOUNDATION_PLAY_REUSE_WAIT_SECONDS', '').strip()
+        if cap:
+            try:
+                seconds = int(cap)
+                if seconds < 0:
+                    raise ValueError
+            except ValueError:
+                print('::warning::Ignoring invalid FOUNDATION_PLAY_REUSE_WAIT_SECONDS. Expected a non-negative integer.')
+            else:
+                wait = min(wait, seconds)
     deadline = time.monotonic() + wait
     read_deadline = deadline if wait > 0 else None
     # Only a non-engine PR takes main builds of other inputs; inputs_at() fetched its base.
@@ -395,6 +417,7 @@ def fetch(wait=0, production=False, receipt=None):
     poll_delay = min(60, max(2, wait // 4))
     checked = set()
     keys = {}
+    incompatible = 0
     # The newest Bevy run of this commit and why it cannot supply the build: named for a rerun.
     head = pr['head'] if pr else os.environ.get('GITHUB_SHA')
     newest, hint, rejected = 0, None, 0
@@ -421,6 +444,21 @@ def fetch(wait=0, production=False, receipt=None):
                 revision = pr['merge'] if run['event'] == 'pull_request' else run['head_sha']
                 if revision not in keys:
                     keys[revision] = inputs_at(revision)
+                    # A stacked PR's base can be newer than many incompatible main builds.
+                    # Exclude these before counting rejected downloads or polling pending jobs.
+                    if (not match_inputs and run['event'] != 'pull_request' and keys[revision] is not None
+                            and keys[revision] != expected and different_bindings(revision)):
+                        keys[revision] = None
+                        print(f'Skipping Bevy revision {revision[:8]}: incompatible tracked Sites bindings.', flush=True)
+                        if candidates is history:
+                            incompatible += 1
+                            if incompatible == MAX_INCOMPATIBLE:
+                                hint = (f'Stopped after {incompatible} main revisions with incompatible Sites bindings. '
+                                        'Rebase on main. If this PR edits the bindings, regenerate the tracked '
+                                        'Sites bindings with rendering/bevy-explorer/source/scripts/gen-ts-bindings.sh. ')
+                                break
+                            if read_deadline is not None and time.monotonic() >= read_deadline:
+                                raise TimeoutError
                 if keys[revision] is None or (match_inputs and keys[revision] != expected):
                     checked.add(attempt)
                     continue

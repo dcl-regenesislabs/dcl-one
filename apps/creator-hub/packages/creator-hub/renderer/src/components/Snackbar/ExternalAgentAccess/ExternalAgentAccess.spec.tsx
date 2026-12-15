@@ -60,20 +60,21 @@ describe('ExternalAgentAccess', () => {
     expect(screen.getByRole('button', { name: "Don't allow" })).toBeTruthy();
   });
 
-  // The snackbar sheet paints button text --dcl red at higher specificity than the button's own
-  // classes; on the contained Allow button that red is also the fill, which left it looking
-  // empty (#1718 QA). Selector matching, not computed style: happy-dom ignores specificity.
-  it('should keep the red text rule off the contained Allow button', () => {
-    renderNotice();
-    const redTextSelectors = [...snackbarCss.matchAll(/([^{}]+)\{[^}]*color:\s*var\(--dcl\)/g)].map(
-      ([, selector]) => selector.replace(/\/\*[\s\S]*?\*\//g, '').trim(),
-    );
+  // A notice's buttons are the design system's: never ruby text. Selector text, not computed style:
+  // happy-dom ignores specificity.
+  it('should paint no button text of a notice ruby', () => {
+    const rubyText = [
+      ...snackbarCss.matchAll(/(?:^|[;{\s])color:\s*var\(--dcl(?:-brand-ruby)?\)/g),
+    ];
 
-    const allow = screen.getByRole('button', { name: 'Allow' });
-    const deny = screen.getByRole('button', { name: "Don't allow" });
-    expect(redTextSelectors.length).toBeGreaterThan(0);
-    expect(redTextSelectors.some(selector => deny.matches(selector))).toBe(true);
-    expect(redTextSelectors.some(selector => allow.matches(selector))).toBe(false);
+    expect(rubyText).toEqual([]);
+  });
+
+  it("should show Don't allow as the secondary answer and Allow as the primary one", () => {
+    renderNotice();
+
+    expect(screen.getByRole('button', { name: "Don't allow" }).className).toContain('btn--ghost');
+    expect(screen.getByRole('button', { name: 'Allow' }).className).toContain('btn--primary');
   });
 
   it('should turn outside access on and close when Allow is clicked', () => {

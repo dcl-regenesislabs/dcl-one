@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { productionBrowser } from './production-browser.helpers'
 import { waitForFixture } from './fixture-state.helpers'
 
@@ -67,7 +67,6 @@ async function sample(): Promise<Sample> {
     const current = document.querySelector('[aria-roledescription="slide"]')
     const track = current.parentElement
     const c = current.closest('[aria-roledescription="carousel"]').getBoundingClientRect()
-    // A web EventCard frames its artwork, so measure the image rather than the surrounding slide.
     const s = current.querySelector('img').getBoundingClientRect()
     const left = Math.ceil(c.left), right = Math.floor(Math.min(c.right, innerWidth)) - 1
     return {
@@ -116,6 +115,70 @@ beforeEach(async () => {
   // No autoplay: the slides stay where the screenshot measures them.
   await browser.session.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  })
+})
+
+afterEach(async () => {
+  await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+  await browser.session.send('Emulation.setEmulatedMedia', { features: [] })
+  await browser.session.send('Emulation.clearDeviceMetricsOverride')
+})
+
+it('keeps a clear gap between the artwork and the hover ring without a slide shadow', async () => {
+  await show(1440)
+  const center = await browser.evaluate<{ x: number; y: number }>(`(() => {
+    const box = document.querySelector('[aria-roledescription="slide"] article').getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  })()`)
+  await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...center })
+  const frame = await browser.evaluate(`(() => {
+    const slide = document.querySelector('[aria-roledescription="slide"]')
+    const card = slide.querySelector('article')
+    const surface = getComputedStyle(slide.closest('section'))
+    const ring = getComputedStyle(card, '::before')
+    const image = card.querySelector('img').getBoundingClientRect()
+    const box = card.getBoundingClientRect()
+    return {
+      background: surface.backgroundColor,
+      backgroundImage: surface.backgroundImage,
+      shadows: [slide, card, card.querySelector('img').parentElement].map(node => getComputedStyle(node).boxShadow),
+      ringShadow: ring.boxShadow,
+      slideGap: getComputedStyle(slide.parentElement).columnGap,
+      outerRadius: ring.borderRadius,
+      artworkRadius: getComputedStyle(card.querySelector('img').parentElement).borderRadius,
+      opacity: ring.opacity,
+      gradient: ring.backgroundImage.includes('linear-gradient'),
+      gap: image.left - box.left - parseFloat(ring.paddingLeft)
+    }
+  })()`)
+  expect(frame).toEqual({
+    background: 'rgb(76, 20, 124)',
+    backgroundImage: 'none',
+    shadows: ['none', 'none', 'none'],
+    ringShadow: 'none',
+    slideGap: '24px',
+    outerRadius: '32px',
+    artworkRadius: '24px',
+    opacity: '1',
+    gradient: true,
+    gap: 4
+  })
+})
+
+describe('when a desktop scrollbar reduces the space available for the carousel', () => {
+  it('should fade across both visible neighbours at the desktop breakpoint', async () => {
+    const start = browser.session.runtimeErrors.length
+    await show(991)
+    await browser.evaluate("document.querySelector('section').style.width = '976px'")
+    const { ramps } = await sample()
+    expect(ramps).toHaveLength(2)
+    for (const ramp of ramps) {
+      expect(ramp[0]).toBeLessThanOrEqual(6)
+      const inner = ramp.at(-1)!
+      expect(inner).toBeGreaterThan(80)
+      expect(ramp[4]).toBeLessThan(inner * 0.75)
+    }
+    expect(browser.session.runtimeErrors.slice(start)).toEqual([])
   })
 })
 

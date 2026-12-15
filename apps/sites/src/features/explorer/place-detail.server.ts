@@ -3,9 +3,22 @@ import { data as withInit, redirect, type RouterContextProvider } from "react-ro
 import { pageLoaderWith } from "@/core/lib/telemetry/page-loader";
 import { playUrl } from "@/data/lib/catalyst/bases";
 import { CatalystError } from "@/data/lib/catalyst/client";
+import { fetchDestinations } from "@/data/lib/catalyst/places/destinations";
 import type { Place } from "@/data/lib/catalyst/places/index";
 import { isMobileRequest, loadLivePlayers } from "@/data/lib/catalyst/places/live-players.server";
 import { loadPlaceTravel, loadWorldScenes } from "@/data/lib/catalyst/places/world-scenes";
+
+// Only the destinations feed carries the current event. A missing decoration must not block travel.
+async function withLiveEvent(place: Place, signal: AbortSignal): Promise<Place> {
+  try {
+    const { data } = await fetchDestinations({ ids: place.id, limit: 1 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    const event = data.find((row) => row.id === place.id && row.live);
+    if (event) return { ...place, live: true, live_event_name: event.live_event_name };
+  } catch {
+    signal.throwIfAborted();
+  }
+  return { ...place, live: false, live_event_name: null };
+}
 
 /**
  * The scene page's data for the place `find` reads: travel, players in it now and, for a world, its scenes.
@@ -38,10 +51,13 @@ export async function loadPlaceDetail(request: Request, context: Readonly<Router
     return redirect(`${path}${url.search}`, 303);
   }
   const travel = resolvedTravel ?? (place ? { playBase: playUrl(), launchError: "Travel is temporarily unavailable. Please retry." } : null);
-  const livePlayers = place ? await loadLivePlayers(place, { signal: request.signal }) : 0;
+  const [detail, livePlayers] = await Promise.all([
+    place ? withLiveEvent(place, request.signal) : null,
+    place ? loadLivePlayers(place, { signal: request.signal }) : 0,
+  ]);
   const scenes = place?.world && place.world_name ? await loadWorldScenes(place.world_name, { signal: request.signal }) ?? [] : [];
   const response = wrap(
-    { place, sid, unavailable, travel, livePlayers, scenes, mobile: isMobileRequest(request) },
+    { place: detail, sid, unavailable, travel, livePlayers, scenes, mobile: isMobileRequest(request) },
     { status: place ? 200 : unavailable ? 503 : 404 },
   );
   // The layout (live view or the phone's Jump in card) follows the User-Agent: a shared cache keys on it.

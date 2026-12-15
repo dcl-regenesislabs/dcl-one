@@ -1,4 +1,6 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
@@ -1197,5 +1199,42 @@ describe('when a default Button sets neither round nor icon size', () => {
     const button = screen.getByRole('button', { name: 'Next' })
     expect(button).not.toHaveAttribute('data-round')
     expect(button).not.toHaveAttribute('data-icon-size')
+  })
+})
+
+describe('when a Button keeps its label as written', () => {
+  it('should mark the plain label style on a link, and nothing by default', () => {
+    render(
+      <>
+        <Button variant="tertiary" size="md" labelStyle="plain" href="/portfolio">
+          My portfolio
+        </Button>
+        <Button variant="tertiary" size="md">
+          Follow
+        </Button>
+      </>
+    )
+    expect(screen.getByRole('link', { name: 'My portfolio' })).toHaveAttribute(
+      'data-label-style',
+      'plain'
+    )
+    expect(screen.getByRole('button', { name: 'Follow' })).not.toHaveAttribute('data-label-style')
+  })
+
+  it('should draw that label in body/sm-strong without capitals, and 20px icons at md', () => {
+    const css = readFileSync(join(process.cwd(), 'components/Button/Button.module.css'), 'utf8')
+    const rule = (selector: string): string => {
+      const start = css.indexOf(`${selector} {`)
+      return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+    }
+    const plain = rule(".root[data-label-style='plain']")
+    expect(plain).toMatch(/text-transform: none;/)
+    expect(plain).toMatch(/letter-spacing: normal;/)
+    expect(plain).toMatch(/font-weight: 600;/)
+    expect(plain).toMatch(/font-size: var\(--dcl-font-size-body-sm-strong\);/)
+    expect(plain).toMatch(/line-height: 1\.5;/)
+    expect(rule(".root[data-label-style='plain'][data-size='md']")).toMatch(
+      /--button-icon-size: 20px;/
+    )
   })
 })

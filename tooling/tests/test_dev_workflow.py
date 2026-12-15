@@ -57,6 +57,22 @@ def runner_jobs(path):
 
 
 class DevelopmentWorkflowTest(unittest.TestCase):
+    def test_active_gates_reject_failed_or_cancelled_dependencies(self):
+        # Run the gates' actual scripts with the results an active workflow can receive.
+        for path, job, dependency in [(WORKFLOW, 'gate', 'smoke'), (CREATOR_HUB, 'result', 'lint'),
+                                      (WORKFLOW.with_name('bevy-explorer-ci.yml'), 'gate', 'clippy')]:
+            body = path.read_text().split(f'\n  {job}:\n', 1)[1]
+            script = textwrap.dedent(re.search(r'(?m)^        run: \|\n((?:          .*\n)+)', body).group(1))
+            for status in ('success', 'skipped', 'failure', 'cancelled'):
+                with self.subTest(workflow=path.name, status=status):
+                    env = dict(os.environ, GITHUB_EVENT_NAME='pull_request', ACTION='synchronize', HELD='false',
+                               CHANGES='success', RUST='success', CLIPPY='success', SMOKE=status,
+                               TOOLING='success', WEB='success', RESULTS=json.dumps({dependency: {'result': status}}))
+                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', script], env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0 if status in ('success', 'skipped') else 1,
+                                     result.stdout + result.stderr)
+
     def test_the_disk_step_deletes_the_unused_sdks_only_at_25_gb_free_or_less(self):
         steps = disk_steps()
         self.assertEqual(set(steps), {'rust', 'smoke', 'social-voice-release'})
@@ -674,6 +690,7 @@ class DevelopmentWorkflowTest(unittest.TestCase):
                       found['test_builds_ended'])
         self.assertIn('    needs: [ changes, creator-hub ]\n', found['prune_pre_releases'])
         self.assertIn('creator-hub, asset-packs-pr, inspector-pr, creator-hub-pr, prune_pre_releases ]', found['result'])
+        self.assertIn("if: ${{ (!cancelled() || github.event_name != 'pull_request') }}", found['result'])
         self.assertIn('any(.value.result == "failure" or .value.result == "cancelled")', found['result'])
         # No other job reads the label: the checks every pull request needs stay unconditional.
         conditions = {name: re.findall(r'(?m)^    if: (.*)$', job) for name, job in found.items()}

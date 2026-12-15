@@ -1,6 +1,7 @@
 # Engineering references
 
 - [Development](development.md)
+- [Website previews](website-previews.md)
 - [PR merge verification](pr-merge-verification.md)
 - [UI standards](ui-standards.md)
 - [UI component adoption](ui-components.md)
@@ -56,6 +57,7 @@
 - [The Explorer HUD imports the shared UI entry (proposed)](adr/2026-11-24-explorer-hud-shared-entry.md)
 - [Shared UI imports inside the package entry](adr/2026-12-04-shared-ui-internal-imports.md)
 - [Web app server state](adr/2026-11-04-web-app-server-state.md)
+- [Website previews run against dcl.dev](adr/2026-12-12-website-previews-on-dcl-dev.md)
 
 Verify compatibility, readiness and performance claims against evidence at the
 target revision. Return findings and measurements in the task report; follow the

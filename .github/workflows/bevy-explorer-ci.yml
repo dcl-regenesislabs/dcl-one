@@ -10,6 +10,7 @@
       - tooling/dev-regressions*
       - tooling/bevy-ci.py
       - tooling/bevy-dead-code-check.py
+      - tooling/bevy-lock-unwrap-check.py
       - tooling/ci_paths.py
       - tooling/bevy-mtimes.py
       - tooling/bevy-workspace-lints.py
@@ -104,6 +105,11 @@ jobs:
             -p 'test_run_unittest_parallel.py'
       - name: Reject suppressed dead code
         run: python3 tooling/bevy-dead-code-check.py
+      - name: Reject std locks taken with unwrap on added lines
+        env:
+          # A pull request compares its merge commit with the first parent; a push with the commit before it.
+          BASE_SHA: ${{ github.event.before }}
+        run: python3 tooling/bevy-lock-unwrap-check.py
       - name: Check the avatar preview boot contract
         run: node --experimental-vm-modules --test rendering/avatar-preview/tools/preview-*.test.mjs
       - name: Check the CI status comment scripts
@@ -425,10 +431,10 @@ jobs:
       - name: Test the patched Bevy crates
         run: |
           cp Cargo.lock ../bevy/Cargo.lock
-          cargo test --manifest-path ../bevy/Cargo.toml -p bevy_image -p bevy_gltf -p bevy_animation -p bevy_transform --lib \
+          cargo test --manifest-path ../bevy/Cargo.toml -p bevy_image -p bevy_gltf -p bevy_animation -p bevy_transform -p bevy_text --lib \
             --features bevy_gltf/dds,bevy_gltf/bevy_animation,bevy_image/ktx2,bevy_image/zstd --target-dir target/fork-tests \
             --no-run --message-format=json-render-diagnostics > target/cargo-messages/fork-tests.jsonl
-          cargo test --manifest-path ../bevy/Cargo.toml -p bevy_image -p bevy_gltf -p bevy_animation -p bevy_transform --lib \
+          cargo test --manifest-path ../bevy/Cargo.toml -p bevy_image -p bevy_gltf -p bevy_animation -p bevy_transform -p bevy_text --lib \
             --features bevy_gltf/dds,bevy_gltf/bevy_animation,bevy_image/ktx2,bevy_image/zstd --target-dir target/fork-tests
           cargo test --manifest-path ../bevy/Cargo.toml -p bevy_pbr --lib --target-dir target/fork-tests \
             --no-run --message-format=json-render-diagnostics > target/cargo-messages/fork-tests-pbr.jsonl
@@ -1352,6 +1358,8 @@ jobs:
         uses: ./.github/actions/bevy-explorer-scene-runtime
         with:
           place: --web
+      - name: Test the WebGPU cache
+        run: node --test deploy/web/scripts/gpu_cache.test.mjs
       - name: Build and test the local web app
         env:
           pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
@@ -1867,7 +1875,7 @@ jobs:
   gate:
     name: Explorer CI gate
     needs: [source, changes, fmt, toml, clippy, scene-runtime, test, relay-wake, movement-scene, headless-smoke, build-deploy-web, package-web, images-compile, images]
-    if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
+    if: ${{ (!cancelled() || github.event_name != 'pull_request') && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:

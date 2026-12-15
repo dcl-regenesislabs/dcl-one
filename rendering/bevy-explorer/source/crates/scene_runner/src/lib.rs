@@ -422,7 +422,7 @@ impl Plugin for SceneRunnerPlugin {
         app.init_resource::<HudFocus>();
         // shared by pointer results, trigger areas and the avatar crate — owned here so
         // trigger areas keep working when the pointer-result systems are skipped
-        app.init_resource::<update_scene::pointer_results::AvatarColliders>();
+        app.add_plugins(update_scene::pointer_results::AvatarColliderSetsPlugin);
         app.init_resource::<update_scene::pointer_results::PointerRay>();
         // Default false; the app entry overrides it from the --editor arg / boot param.
         app.init_resource::<EditorMode>();

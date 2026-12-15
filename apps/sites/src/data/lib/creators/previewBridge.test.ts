@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PreviewMessageType } from '@dcl/schemas'
 import { createPreviewBridge, type PreviewBridge } from './previewBridge'
 
-function mountIframe() {
+function mountIframe(src = 'https://wearable-preview.decentraland.zone/?profile=default') {
   const iframe = document.createElement('iframe')
-  iframe.src = 'https://wearable-preview.decentraland.zone/?profile=default'
+  iframe.src = src
   document.body.appendChild(iframe)
   const postMessage = vi.fn()
   Object.defineProperty(iframe, 'contentWindow', { value: { postMessage }, configurable: true })
@@ -44,6 +44,28 @@ describe('createPreviewBridge', () => {
       ORIGIN
     )
     expect(bridge.boots).toBe(1)
+  })
+
+  it("talks to the Bevy preview on the page's own site, telling it from the page and the site's other windows", () => {
+    const { iframe, postMessage } = mountIframe(`${window.location.origin}/avatar-preview/?profile=default`)
+    bridge = createPreviewBridge({ iframe })
+    bridge.update({ skin: 'aaaaaa' })
+    // The page itself, on the same origin, is not the preview.
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: PreviewMessageType.READY },
+        source: window,
+        origin: window.location.origin
+      })
+    )
+    ready(iframe, ORIGIN)
+    expect(postMessage).not.toHaveBeenCalled()
+
+    ready(iframe, window.location.origin)
+    expect(postMessage).toHaveBeenCalledWith(
+      { type: PreviewMessageType.UPDATE, payload: { options: { skin: 'aaaaaa' } } },
+      window.location.origin
+    )
   })
 
   it('coalesces a burst of changes into one post after the debounce', () => {

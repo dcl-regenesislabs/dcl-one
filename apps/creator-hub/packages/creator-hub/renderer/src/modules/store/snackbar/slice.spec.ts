@@ -14,6 +14,11 @@ import { fetchENSList } from '../ens';
 import { fetchLandList } from '../land';
 import { fetchManagedProjectsFiltered } from '../management';
 import { actions as snackbarActions } from './slice';
+import {
+  SUCCESS_DURATION_IN_MS,
+  createCustomNotification,
+  createGenericNotification,
+} from './utils';
 
 const projectWithOutdatedDeps = {
   path: '/tmp/scene',
@@ -91,7 +96,11 @@ describe('snackbar slice', () => {
       expect(skills.updateProject).toHaveBeenCalledWith(projectWithOutdatedDeps.path);
       expect(skillsToasts(store)).toEqual([]);
       expect(notifications).toContainEqual(
-        expect.objectContaining({ severity: 'success', message: 'AI skills are up to date' }),
+        expect.objectContaining({
+          severity: 'success',
+          message: 'AI skills are up to date',
+          duration: SUCCESS_DURATION_IN_MS,
+        }),
       );
     });
   });
@@ -369,6 +378,34 @@ describe('snackbar slice', () => {
       });
     });
 
+    describe('and it succeeded', () => {
+      beforeEach(() => {
+        store.dispatch(
+          deploymentActions.executeDeployment.fulfilled(
+            { info: {}, componentsStatus: {} } as never,
+            'request-1',
+            PATH,
+          ),
+        );
+      });
+
+      it('should show the deploy notification for a while, not until it is closed', () => {
+        expect(deployNotifications()).toEqual([
+          expect.objectContaining({ duration: SUCCESS_DURATION_IN_MS }),
+        ]);
+      });
+
+      describe('and the creator opens its details', () => {
+        beforeEach(() => {
+          store.dispatch(snackbarActions.holdSnackbar(PATH));
+        });
+
+        it('should keep the notification until it is closed', () => {
+          expect(deployNotifications()).toEqual([expect.objectContaining({ duration: 0 })]);
+        });
+      });
+    });
+
     describe('and it failed', () => {
       beforeEach(() => {
         reject(new DeploymentError('DEPLOYMENT_FAILED', { catalyst: 'idle', assetBundle: 'idle' }));
@@ -412,6 +449,135 @@ describe('snackbar slice', () => {
 
       it("should keep the previous account's failure off screen", () => {
         expect(toasts()).toEqual([]);
+      });
+    });
+  });
+
+  describe('when the creator closes the scene', () => {
+    const PATH = projectWithOutdatedDeps.path;
+    let store: ReturnType<typeof createTestStore>;
+
+    const push = (notification: Parameters<typeof snackbarActions.pushSnackbar>[0]) =>
+      store.dispatch(snackbarActions.pushSnackbar(notification));
+    const leave = () => store.dispatch(editorActions.leaveProject());
+    const notifications = () => store.getState().snackbar.notifications;
+
+    beforeEach(() => {
+      store = createTestStore();
+    });
+
+    describe('and it had notices about the scene', () => {
+      beforeEach(() => {
+        push(
+          createCustomNotification(
+            { type: 'new-dependency-version', project: projectWithOutdatedDeps },
+            { duration: 0 },
+          ),
+        );
+        push(
+          createCustomNotification(
+            { type: 'sdk-skills', project: projectWithOutdatedDeps, installed: true },
+            { duration: 0 },
+          ),
+        );
+        push(createCustomNotification({ type: 'realm-server-stopped', path: PATH }));
+        push(createCustomNotification({ type: 'bevy-unsupported-sdk', path: PATH }));
+        push(createGenericNotification('success', 'Dependencies updated', { scene: PATH }));
+        push(createGenericNotification('error', 'Preview failed', { scene: PATH, duration: 0 }));
+        leave();
+      });
+
+      it('should close them', () => {
+        expect(notifications()).toEqual([]);
+      });
+    });
+
+    describe('and it had notices about the app', () => {
+      beforeEach(() => {
+        push(createCustomNotification({ type: 'missing-scenes' }, { duration: 0 }));
+        push(createCustomNotification({ type: 'external-agent-access' }, { duration: 0 }));
+        push({
+          id: 'check-updates-error',
+          type: 'generic',
+          severity: 'error',
+          message: 'Could not check for updates',
+        });
+        leave();
+      });
+
+      it('should keep them', () => {
+        expect(notifications()).toEqual([
+          expect.objectContaining({ type: 'missing-scenes' }),
+          expect.objectContaining({ type: 'external-agent-access' }),
+          expect.objectContaining({ id: 'check-updates-error' }),
+        ]);
+      });
+    });
+
+    describe('and a deploy of the scene is still running', () => {
+      beforeEach(() => {
+        store.dispatch(deploymentActions.executeDeployment.pending('request-1', PATH));
+        leave();
+      });
+
+      it('should keep the deploy notice', () => {
+        expect(notifications()).toEqual([
+          expect.objectContaining({ type: 'deploy', path: PATH, running: true }),
+        ]);
+      });
+
+      describe('and the deploy ends', () => {
+        beforeEach(() => {
+          store.dispatch(
+            deploymentActions.executeDeployment.fulfilled(
+              { info: {}, componentsStatus: {} } as never,
+              'request-1',
+              PATH,
+            ),
+          );
+        });
+
+        it('should show its result in the same notice', () => {
+          expect(notifications()).toEqual([
+            expect.objectContaining({ id: PATH, type: 'deploy', duration: SUCCESS_DURATION_IN_MS }),
+          ]);
+        });
+      });
+    });
+
+    describe('and a deploy of the scene has ended', () => {
+      beforeEach(() => {
+        store.dispatch(deploymentActions.executeDeployment.pending('request-1', PATH));
+        store.dispatch(
+          deploymentActions.executeDeployment.rejected(
+            new DeploymentError('DEPLOYMENT_FAILED', { catalyst: 'idle', assetBundle: 'idle' }),
+            'request-1',
+            PATH,
+          ),
+        );
+        leave();
+      });
+
+      it('should close the deploy notice', () => {
+        expect(notifications()).toEqual([]);
+      });
+    });
+
+    describe('and the AI skills of the scene are still updating', () => {
+      beforeEach(() => {
+        store.dispatch(
+          workspaceActions.updateSdkSkills.pending('request-1', projectWithOutdatedDeps),
+        );
+        leave();
+      });
+
+      it('should keep the loading notice', () => {
+        expect(notifications()).toEqual([
+          expect.objectContaining({
+            severity: 'loading',
+            message: 'Installing the latest AI skills...',
+          }),
+        ]);
       });
     });
   });

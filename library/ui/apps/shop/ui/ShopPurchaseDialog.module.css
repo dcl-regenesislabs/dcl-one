@@ -151,6 +151,17 @@
   width: 57px;
   height: 60px;
 }
+.signIn {
+  left: 1px;
+  top: 0;
+  width: 59px;
+  height: 61px;
+}
+.pending {
+  inset: 0;
+  width: 60px;
+  height: 60px;
+}
 
 /* The items, 8px apart; past two rows they scroll in their height, the scrollbar hidden for the Shop's thumb 24px
    beyond the column's edge. */
@@ -672,12 +683,14 @@
   gap: 4px;
 }
 
-/* Confirm in your wallet's one button, loading: the primary button's face with the spinner in its middle. */
+/* Confirm in your wallet's primary button, loading: the button's face with the spinner in its middle. It keeps the
+   dialog buttons' 24px sides, so the row's two halves come out equal beside CANCEL. */
 .waiting {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 48px;
+  padding: 0 24px;
   border-radius: var(--r-md);
   background: var(--brand);
 }

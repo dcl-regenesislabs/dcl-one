@@ -1,5 +1,5 @@
 :root {
-  --slider-track-height: 6px;
+  --slider-track-height: 8px;
 }
 
 .Range.Field {
@@ -21,85 +21,105 @@
   width: 100%;
 }
 
+/* The design's editor-slider: an 8px White 10 track filled in System Blue Dark 2 (Dark 1 while
+   hovered or dragged), a 16px Snow handle with a White 20 ring while dragged, a White 60 outline
+   2px around the track on keyboard focus, and half opacity when disabled. */
 .Range.Field .RangeContainer .InputContainer .RangeInput {
+  --slider-fill: var(--system-blue-dark-2);
   width: 100%;
+  height: 16px;
+  margin: 0;
   appearance: none;
   background-color: transparent;
   outline: none;
+  cursor: pointer;
+}
+
+.Range.Field .RangeContainer .InputContainer .RangeInput:is(:hover, :active) {
+  --slider-fill: var(--palette-info-dark1);
 }
 
 .Range.Field .RangeContainer .InputContainer .RangeInput::-webkit-slider-runnable-track {
   height: var(--slider-track-height);
   appearance: none;
-  border-radius: 100px;
+  border-radius: 4px;
   background: linear-gradient(
     90deg,
-    var(--primary-main) var(--completionPercentage, 0%),
-    var(--palette-neutral-gray2) var(--completionPercentage, 0%)
-  );
-}
-
-.Range.Field .RangeContainer.disabled .InputContainer .RangeInput::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    90deg,
-    var(--base-12) var(--completionPercentage, 0%),
-    var(--base-11) var(--completionPercentage, 0%)
+    var(--slider-fill) var(--completionPercentage, 0%),
+    var(--white-10) var(--completionPercentage, 0%)
   );
 }
 
 .Range.Field .RangeContainer .InputContainer .RangeInput::-moz-range-track {
   height: var(--slider-track-height);
   appearance: none;
-  border-radius: 100px;
+  border-radius: 4px;
   background: linear-gradient(
     90deg,
-    var(--primary-main) var(--completionPercentage, 0%),
-    var(--palette-neutral-gray2) var(--completionPercentage, 0%)
+    var(--slider-fill) var(--completionPercentage, 0%),
+    var(--white-10) var(--completionPercentage, 0%)
   );
 }
 
-.Range.Field .RangeContainer.disabled .InputContainer .RangeInput::-moz-range-track {
-  background: linear-gradient(
-    90deg,
-    var(--base-12) var(--completionPercentage, 0%),
-    var(--base-11) var(--completionPercentage, 0%)
-  );
+.Range.Field
+  .RangeContainer
+  .InputContainer
+  .RangeInput:focus-visible::-webkit-slider-runnable-track {
+  outline: 1px solid var(--palette-whiteTransparent-backdrop);
+  outline-offset: 2px;
+}
+
+.Range.Field .RangeContainer .InputContainer .RangeInput:focus-visible::-moz-range-track {
+  outline: 1px solid var(--palette-whiteTransparent-backdrop);
+  outline-offset: 2px;
 }
 
 .Range.Field .RangeContainer .InputContainer .RangeInput::-webkit-slider-thumb {
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: calc((var(--slider-track-height) - 14px) / 2);
-  background: var(--primary-main);
+  width: 16px;
+  height: 16px;
+  margin-top: calc((var(--slider-track-height) - 16px) / 2);
+  background: var(--palette-neutral-softWhite);
   border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
   cursor: pointer;
 }
 
 .Range.Field .RangeContainer .InputContainer .RangeInput::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border: none;
-  background: var(--primary-main);
+  background: var(--palette-neutral-softWhite);
   border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
   cursor: pointer;
 }
 
-.Range.Field .RangeContainer .InputContainer .RangeInput:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px var(--focus-ring);
+.Range.Field .RangeContainer .InputContainer .RangeInput:active::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 5px var(--palette-whiteTransparent-soft),
+    0 2px 4px rgba(0, 0, 0, 0.15);
 }
 
-.Range.Field .RangeContainer .InputContainer .RangeInput:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 2px var(--focus-ring);
+.Range.Field .RangeContainer .InputContainer .RangeInput:active::-moz-range-thumb {
+  box-shadow:
+    0 0 0 5px var(--palette-whiteTransparent-soft),
+    0 2px 4px rgba(0, 0, 0, 0.15);
+}
+
+.Range.Field .RangeContainer.disabled .InputContainer .RangeInput {
+  --slider-fill: var(--system-blue-dark-2);
+  opacity: 0.5;
+  cursor: default;
 }
 
 .Range.Field .RangeContainer.disabled .InputContainer .RangeInput::-webkit-slider-thumb {
-  background: var(--base-12);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
   cursor: default;
 }
 
 .Range.Field .RangeContainer.disabled .InputContainer .RangeInput::-moz-range-thumb {
-  background: var(--base-12);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
   cursor: default;
 }
 

@@ -279,7 +279,7 @@ impl Sim {
                 self.next_frame = now + 16;
                 let send = self.pacer.should_send(seconds, Change::Edge);
                 if send {
-                    self.pacer.record_send(seconds);
+                    self.pacer.record_send(seconds, false);
                 }
                 send
             }

@@ -12,12 +12,14 @@
 //
 // Every layer is decoded and encoded again, and must come out byte for byte the same: nothing unread rides along.
 // A NAME bought with Credits is its own intent: the node signs its route (`customExternalCallSignature`), so the call
-// is held to the confirmed price and MANA, one credit.
+// is held to the confirmed price and MANA, one credit, and to a route for the confirmed NAME and account through the
+// executor the book pairs with the manager.
 //
 // The checks are pure: no reads, no clock, no memory of what was signed (`intentProvider.ts` keeps that).
 
-import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAbiItem, toFunctionSelector, type Hex } from "viem";
+import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAbiItem, keccak256, toFunctionSelector, type Hex } from "viem";
 
+import { parseNameLabel } from "../../model/asset";
 import type { ChainId } from "../../model/chain";
 import type { Quote } from "../../model/settlement";
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, MARKETPLACE_ABI } from "../../checkout/chain/abi";
@@ -95,6 +97,8 @@ export type NameIntent = {
   priceWei: bigint;
   /** The MANA the confirmed payment takes from the wallet, in wei: 0 with Credits alone. */
   manaWei: bigint;
+  /** The NAME as confirmed and as the route is asked for, exactly as typed: the route's salt binds it. */
+  name: string;
 };
 
 const USE_CREDITS = getAbiItem({ abi: CREDITS_MANAGER_ABI, name: "useCredits" });
@@ -135,6 +139,19 @@ const COLLECTION_MANAGERS: Partial<Record<number, string>> = {
 
 // The contracts as the Shop's book lists them: the CreditsManager's address is the intent's (the Shop's current one).
 const BOOK = createShopContracts(() => null);
+
+/** The NAME executor's `execute((address,bytes,bytes))`: the custom external call a NAME route runs. */
+export const NAME_ROUTE_SELECTOR = toFunctionSelector("execute((address,bytes,bytes))");
+const NAME_ROUTE_BINDING = [{ type: "string" }, { type: "string" }, { type: "address" }] as const;
+
+/**
+ * The first 16 bytes of `keccak256(abi.encode("dcl-one:name-route:v1", name, beneficiary))`, as `0x` and 32 hex digits:
+ * the half of a NAME route's signed salt that names what the route registers and for whom (the node's
+ * `name_route::route::binding`).
+ */
+export function nameRouteBinding(name: string, beneficiary: string): Hex {
+  return keccak256(encodeAbiParameters(NAME_ROUTE_BINDING, ["dcl-one:name-route:v1", name, beneficiary.toLowerCase() as Hex])).slice(0, 34) as Hex;
+}
 
 // The coupon's terms (CollectionDiscountCoupon) and the proofs its caller passes.
 const COUPON_DATA = [{ type: "uint256" }, { type: "uint256" }, { type: "bytes32" }] as const;
@@ -411,7 +428,7 @@ export function checkPurchase(intent: PurchaseIntent, typed: Record<string, unkn
 
 /** Throws `IntentMismatchError` unless `typed` is the NAME's `useCredits` as confirmed. */
 export function checkName(intent: NameIntent, typed: Record<string, unknown>): void {
-  if (!isAddress(intent.account) || !isAddress(intent.manager)) mismatch("intent");
+  if (!isAddress(intent.account) || !isAddress(intent.manager) || parseNameLabel(intent.name) === null) mismatch("intent");
   if (typeof intent.priceWei !== "bigint" || intent.priceWei <= 0n || typeof intent.manaWei !== "bigint" || intent.manaWei < 0n || intent.manaWei > intent.priceWei) {
     mismatch("intent");
   }
@@ -424,7 +441,16 @@ export function checkName(intent: NameIntent, typed: Record<string, unknown>): v
   if (args.maxCreditedValue !== intent.priceWei || args.maxUncreditedValue > intent.manaWei) mismatch("credits");
   if (emptyBytes(lower(args.customExternalCallSignature))) mismatch("credits");
   // The route is a call the manager checks the node's signature for: the custom path, never a venue call.
-  if (VENUE_SELECTORS.has(lower(args.externalCall.selector))) mismatch("call");
+  const call = args.externalCall;
+  if (VENUE_SELECTORS.has(lower(call.selector))) mismatch("call");
+  // The executor's `execute`, on the executor the book pairs with this manager; none paired, nothing signs.
+  const route = BOOK.chainContracts(intent.chainId)?.nameRoute ?? null;
+  if (!route || route.creditsManager !== manager.address) mismatch("call");
+  if (lower(call.target) !== route.executor || lower(call.selector) !== NAME_ROUTE_SELECTOR) mismatch("call");
+  // The node signs a route only once its bridge message registers this NAME for this account, and puts that pair's binding
+  // in the salt it signs; the manager runs the call only under that signature. So the binding is read here, never the
+  // bridge's own encoding.
+  if (lower(call.salt).slice(0, 34) !== nameRouteBinding(intent.name, intent.account)) mismatch("call");
 }
 
 /**

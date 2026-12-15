@@ -85,7 +85,7 @@ pub(super) fn app(players: usize) -> App {
             message: PlayerMessage::Joined,
             address: address(player),
         };
-        sender.try_send(update.into()).unwrap();
+        sender.send(update.into()).unwrap();
     }
     app.update();
     app

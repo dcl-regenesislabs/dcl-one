@@ -1,0 +1,73 @@
+name: Website preview cleanup
+
+# Closing a pull request removes its website previews, whichever paths it touched last.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+# Shared with the preview workflow, so the cleanup waits for an upload under way.
+concurrency:
+  group: sites-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEPLOYMENT_ENVIRONMENT: website-preview
+  COMMENT_MARKER: '<!-- sites-preview -->'
+
+jobs:
+  cleanup:
+    # Not gated on SITES_PREVIEW_ENABLED: a preview made before the switch went off is still removed.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      deployments: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WORKER: ${{ vars.SITES_PREVIEW_WORKER || 'dcl-one-sites-preview' }}
+      PREVIEW: pr-${{ github.event.pull_request.number }}
+      PR: ${{ github.event.pull_request.number }}
+      PREVIEWS_ENABLED: ${{ vars.SITES_PREVIEW_ENABLED }}
+      WRANGLER: wrangler@4.173.1
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Removes every upload of the pull request, whatever its comment says; one that never got a preview has none.
+      - name: Remove the pull request's preview from the Worker
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            [ "$PREVIEWS_ENABLED" != true ] || { echo "CLOUDFLARE_API_TOKEN is not set, so the preview stays public"; exit 1; }
+            echo "::notice::No Cloudflare token: previews were never set up here, or their token was removed."
+            exit 0
+          fi
+          if ! corepack pnpm@12.21.0 dlx "$WRANGLER" preview delete --name "$PREVIEW" --worker-name "$WORKER" 2>&1 | tee "$RUNNER_TEMP/delete.log"; then
+            grep -q "Preview not found" "$RUNNER_TEMP/delete.log"
+          fi
+      # Only after every preview is gone, so a failed removal stays visible on the pull request.
+      - name: Retire the pull request's GitHub deployments
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
+            --jq ".[] | select(.payload.pr == $PR) | .id" |
+          while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
+          done
+      - name: Mark the pull request's comment as removed
+        run: |
+          body=$(printf '%s\n### 🌐 Website preview\n\nRemoved when the pull request closed.\n' "$COMMENT_MARKER")
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" |
+          while read -r id; do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          done

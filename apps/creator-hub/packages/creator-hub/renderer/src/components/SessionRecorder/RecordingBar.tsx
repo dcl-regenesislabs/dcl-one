@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import IconButton from '/@/atoms/IconButton';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import closeIcon from '/assets/images/recording/close-thick.svg';
 import sendIcon from '/assets/images/recording/send.svg';
@@ -104,6 +105,7 @@ export function RecordingBar({
     >
       {onDiscard !== undefined && (
         <Tooltip
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('editor.recording.discard')}
           side="top"
           portal
@@ -120,6 +122,7 @@ export function RecordingBar({
       )}
       <Waveform />
       <Tooltip
+        {...LIGHT_REGULAR_TOOLTIP}
         label={t('editor.recording.stop')}
         side="top"
         portal
@@ -137,6 +140,7 @@ export function RecordingBar({
       </Tooltip>
       {onSend !== undefined && (
         <Tooltip
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('editor.recording.send')}
           side="top"
           portal

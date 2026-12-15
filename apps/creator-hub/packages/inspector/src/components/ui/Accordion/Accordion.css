@@ -1,55 +1,75 @@
 .Accordion {
   width: 100%;
-  border-radius: 4px;
-  margin-bottom: 2px;
-  padding: 12px 8px;
 }
 
 .Accordion.border {
-  border-radius: 4px;
-  border: 1px solid var(--base-14);
+  border-radius: var(--shape-borderRadius);
+  border: 1px solid var(--white-10);
 }
 
+/* The section header: chevron and title, ruled off from the section above. */
 .Accordion .header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 2px 10px;
+  border-top: 1px solid var(--white-10);
   cursor: pointer;
   user-select: none;
 }
 
-.Accordion.open .header {
-  border-bottom: 1px solid var(--base-12);
-  padding-bottom: 12px;
+.Accordion .header:hover {
+  background-color: var(--palette-whiteTransparent-faint);
+}
+
+.Accordion:not(.open) > .header {
+  border-bottom: 1px solid var(--white-10);
+}
+
+.Accordion:not(.open) + .Accordion > .header {
+  border-top-color: transparent;
 }
 
 .Accordion .left-content {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .Accordion .right-content {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-1);
 }
 
 .Accordion .icon {
-  font-size: 16px;
-  color: var(--text-light);
-  min-width: 16px;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--palette-neutral-gray4);
+}
+
+.Accordion .icon.collapsed {
+  transform: rotate(-90deg);
 }
 
 .Accordion .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
-  font-weight: 500;
-  color: var(--text-light);
-  text-transform: uppercase;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--palette-neutral-gray4);
 }
 
 .Accordion > .content {
-  padding-top: 12px;
+  padding: var(--s-1) 10px var(--s-3);
 }
 
 /* Checkbox styling */

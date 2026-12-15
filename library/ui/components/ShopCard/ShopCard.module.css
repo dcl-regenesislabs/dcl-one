@@ -770,107 +770,71 @@
     }
   }
 
-  /* The tile variant (a profile's item grids): a short card, the name and the rarity label under the
-     thumbnail. One with a price or actions lifts on hover or keyboard focus: it grows by a tenth from its
-     top edge, over the cards around it, and a dark panel inside the ring holds the price and the 40px
-     actions under the card. The panel hangs below the card, so the grid keeps its rows; the frame adds up
-     its fixed rooms, 32px for the price line and 48px for the actions. The ring sits 6px off the card,
-     3px wide, over a ruby and lavender glow, and takes in the panel only while the card is lifted. The
-     panel answers the pointer while it shows, so its actions can be reached from the card. The 20px label
-     height, the 3px ring, the glow and the 100ms lift have no tokens. */
-  .tile {
-    --shop-card-price-room: 0px;
-    --shop-card-actions-room: 0px;
-    --shop-card-panel: calc(var(--shop-card-price-room) + var(--shop-card-actions-room));
-
-    transform-origin: 50% 0;
-    transition: transform 100ms linear;
-  }
-
-  .tile.priced {
-    --shop-card-price-room: 32px;
-  }
-
-  .tile.hasActions {
-    --shop-card-actions-room: 48px;
-  }
-
-  .tile::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: -6px -6px calc(-6px - var(--shop-card-panel));
-    border-radius: calc(var(--dcl-radius-lg) + 6px);
-    background: color-mix(in srgb, var(--dcl-brand-purple-dark) 35%, var(--dcl-neutrals-black));
-    box-shadow:
-      0 -2px 12px color-mix(in srgb, var(--dcl-brand-ruby) 60%, transparent),
-      0 2px 12px color-mix(in srgb, var(--dcl-brand-lavender) 60%, transparent);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .tile::after {
-    inset: -6px;
-    padding: 3px;
-    border-radius: calc(var(--dcl-radius-lg) + 6px);
-    transition: none;
-  }
-
+  /* The tile variant (a profile's item grids): the design's explorer-shop-card at size=md, 150px wide in the
+     passport's grid. The info is 104px high (space/12 around the body/sm-strong name, space/8, then the 26px
+     rarity-tag and the body/sm-strong price space/4 under it), so every tile is 254px, the design's card with a
+     price: the design's card without one hugs its tag at 229px, and the tile keeps the one height so a row stays
+     even and nothing moves under the pointer. Hover or keyboard focus draws the card's ring and swaps the tag and
+     the price for the 32px actions, at the info's bottom. The 104px and 32px have no tokens. */
   .tile .info {
-    gap: var(--dcl-space-4);
-    min-height: 0;
-    padding: var(--dcl-space-8) var(--dcl-space-8) var(--dcl-space-12);
+    min-height: 104px;
+    padding: var(--dcl-space-12);
   }
 
-  .tile .rarity {
-    display: inline-flex;
-    box-sizing: border-box;
-    align-items: center;
-    height: 20px;
-    padding: 0 var(--dcl-space-4);
-    background: color-mix(in srgb, var(--shop-card-rarity) 10%, transparent);
+  /* Its item-card is the design's size=regular drawn at 150px: the CategoryFlap about 56.6px, its 20px glyph 5px
+     from the corner (the 45px flap and its 16px glyph at 4px, a quarter larger). The sizes have no tokens. */
+  .tile .flap {
+    width: 56.6px;
+    height: 56.4px;
+    padding: 5px 0 0 5px;
   }
 
-  /* The label stays: the actions have the panel, not its row. */
-  .tile.hasActions:is(:hover, :has(:focus-visible)) .meta {
-    opacity: 1;
-  }
-
-  .panel {
-    position: absolute;
-    z-index: 2;
-    top: 100%;
-    right: 0;
-    left: 0;
-    display: flex;
-    box-sizing: border-box;
-    flex-direction: column;
-    gap: var(--dcl-space-8);
-    padding: 0 var(--dcl-space-8) var(--dcl-space-8);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .tile .price {
-    height: 24px;
-    font-size: var(--dcl-font-size-heading-4);
-    line-height: 24px;
-  }
-
-  .tile .price > span {
-    gap: var(--dcl-space-8);
-  }
-
-  .tile .price svg {
+  .tile .flapIcon {
     width: 20px;
     height: 20px;
   }
 
-  /* In the panel's flow; the panel shows and hides them. The first action takes the row's spare width. */
+  /* The base item-card: a lilac ground under Neutrals/Gray from the bottom right and Neutrals/Snow from the top
+     left, each at 90%, the rim in Neutrals/Gray, and the flap in Rarities/Base, which is Neutrals/Silver. The
+     lilac has no token. The other rarities take their tag's colours (set on the card, see ShopCard.tsx). */
+  .tile[data-rarity='base'] {
+    --shop-card-rarity: var(--dcl-neutrals-silver);
+  }
+
+  .tile[data-rarity='base'] > .thumb {
+    background:
+      radial-gradient(62% 62% at 29% 30%, color-mix(in srgb, var(--dcl-neutrals-snow) 90%, transparent) 0%, transparent 100%),
+      radial-gradient(60% 60% at 76% 76%, color-mix(in srgb, var(--dcl-neutrals-gray) 90%, transparent) 0%, transparent 100%),
+      #b48cd7;
+  }
+
+  .tile .meta {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: var(--dcl-space-4);
+  }
+
+  .tile .meta > .price {
+    margin-left: 0;
+  }
+
+  .rarityTag {
+    display: inline-flex;
+    max-width: 100%;
+  }
+
+  .tile .price {
+    font-size: var(--dcl-font-size-body-sm-strong);
+    line-height: 1.5;
+  }
+
+  /* The first action takes the row's spare width. */
   .tile .actions {
-    position: static;
-    opacity: 1;
-    pointer-events: inherit;
+    right: var(--dcl-space-12);
+    bottom: var(--dcl-space-12);
+    left: var(--dcl-space-12);
+    height: 32px;
   }
 
   .tile .actions > * {
@@ -882,23 +846,8 @@
     min-width: 0;
   }
 
-  .tile.lifts:is(:hover, :has(:focus-visible)) {
-    z-index: 2;
-    transform: scale(1.1);
-  }
-
-  .tile.lifts:is(:hover, :has(:focus-visible))::before,
-  .tile.lifts:is(:hover, :has(:focus-visible)) .panel {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .tile.lifts:is(:hover, :has(:focus-visible))::after {
-    inset: -6px -6px calc(-6px - var(--shop-card-panel));
-  }
-
-  /* A tile with nothing to show does not answer the pointer; keyboard focus and selection still ring it. */
-  .tile:not(.lifts):hover:not(.selected, :has(:focus-visible))::after {
+  /* A tile with no actions does not answer the pointer; keyboard focus and selection still ring it. */
+  .tile:not(.hasActions):hover:not(.selected, :has(:focus-visible))::after {
     opacity: 0;
   }
 
@@ -1023,14 +972,13 @@
     }
   }
 
-  /* Reduced motion: every state shows at once in its final place; nothing lifts or slides. */
+  /* Reduced motion: every state shows at once in its final place; nothing slides. */
   @media (prefers-reduced-motion: reduce) {
     .sheen {
       animation: none;
     }
 
     .card::after,
-    .tile,
     .catalogue .actions,
     .catalogue .creator,
     .catalogue .meta {

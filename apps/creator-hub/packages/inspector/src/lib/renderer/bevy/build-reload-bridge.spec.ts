@@ -13,6 +13,7 @@ const ENTITY_NAMES = 'assets/scene/entity-names.ts';
 const CODE = 'src/index.ts';
 const UI_ROOT = 'src/ui/root.tsx';
 const QUIET_MS = 300;
+const BUILD_WAIT_MS = 5000;
 
 describe('isEditorOutput', () => {
   it('should recognise the autosave outputs in any slash style', () => {
@@ -257,6 +258,107 @@ describe('createBuildReloadBridge', () => {
       vi.advanceTimersByTime(QUIET_MS * 10);
 
       expect(reload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a reload is requested', () => {
+    describe('and no rebuild is under way', () => {
+      it('should reload once the quiet window passes, even while frozen', () => {
+        running = false;
+        bridge.requestReload('restored');
+        vi.advanceTimersByTime(QUIET_MS);
+
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(reload).toHaveBeenCalledWith('restored');
+      });
+
+      it('should reload on the bundle of a rebuild that starts within the quiet window', () => {
+        bridge.requestReload('restored');
+        emit({ kind: 'rebuild', file: COMPOSITE });
+        vi.advanceTimersByTime(QUIET_MS * 10);
+        expect(reload).not.toHaveBeenCalled();
+
+        emit({ kind: 'bundle-saved' });
+        vi.advanceTimersByTime(QUIET_MS);
+        expect(reload).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('and a rebuild is under way', () => {
+      it("should wait for that rebuild's bundle and reload once", () => {
+        emit({ kind: 'rebuild', file: COMPOSITE });
+        bridge.requestReload('restored');
+        bridge.requestReload('restored again');
+        vi.advanceTimersByTime(QUIET_MS * 10);
+        expect(reload).not.toHaveBeenCalled();
+
+        emit({ kind: 'bundle-saved' });
+        vi.advanceTimersByTime(QUIET_MS);
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(reload).toHaveBeenCalledWith('restored');
+      });
+    });
+
+    describe('and a reload is already scheduled', () => {
+      it('should reload once', () => {
+        cycle(CODE);
+        bridge.requestReload('restored');
+        vi.advanceTimersByTime(QUIET_MS * 10);
+
+        expect(reload).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('and the rebuild under way fails', () => {
+      // sdk-commands prints no "Bundle saved" line for a failed build.
+      it('should stop waiting and reload the last bundle built', () => {
+        emit({ kind: 'rebuild', file: COMPOSITE });
+        bridge.requestReload('restored');
+        vi.advanceTimersByTime(BUILD_WAIT_MS - 1);
+        expect(reload).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1 + QUIET_MS);
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(reload).toHaveBeenCalledWith('restored');
+      });
+    });
+
+    describe('and a bundle queued behind the reload lands with no trigger of its own', () => {
+      it('should not reload again', () => {
+        cycle(COMPOSITE);
+        bridge.requestReload('restored');
+        vi.advanceTimersByTime(QUIET_MS);
+        expect(reload).toHaveBeenCalledTimes(1);
+
+        emit({ kind: 'bundle-saved' });
+        vi.advanceTimersByTime(QUIET_MS * 10);
+        expect(reload).toHaveBeenCalledTimes(1);
+      });
+
+      it('should not reload again after waiting for a rebuild that started in the quiet window', () => {
+        bridge.requestReload('restored');
+        cycle(COMPOSITE);
+        vi.advanceTimersByTime(QUIET_MS);
+        expect(reload).toHaveBeenCalledTimes(1);
+
+        emit({ kind: 'bundle-saved' });
+        vi.advanceTimersByTime(QUIET_MS * 10);
+        expect(reload).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('and the rebuild under way holds a Script edit while frozen', () => {
+      it('should reload on its bundle instead of waiting for Play', () => {
+        running = false;
+        bridge.noteScriptEdit();
+        emit({ kind: 'rebuild', file: COMPOSITE });
+        bridge.requestReload('restored');
+        emit({ kind: 'bundle-saved' });
+        vi.advanceTimersByTime(QUIET_MS);
+
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(bridge.takeDeferredReload()).toBe(false);
+      });
     });
   });
 

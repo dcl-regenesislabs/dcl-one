@@ -8,7 +8,7 @@ use futures_util::{pin_mut, select, FutureExt};
 use http::HeaderValue;
 use platform::IntoClientRequest;
 use prost::Message;
-use tokio::sync::mpsc::{Receiver, Sender};
+use tokio::sync::mpsc::{Receiver, UnboundedSender};
 
 use common::util::{dcl_assert, AsH160, TaskExt};
 use dcl_component::proto_components::kernel::comms::{
@@ -187,7 +187,7 @@ async fn websocket_room_handler(
     remote_address: String,
     wallet: Wallet,
     mut receiver: Receiver<NetworkMessage>,
-    sender: Sender<NetworkUpdate>,
+    sender: UnboundedSender<NetworkUpdate>,
     health: ConnectionHealth,
 ) -> (Receiver<NetworkMessage>, anyhow::Error) {
     let _health_lifetime = health.reset_on_drop();
@@ -208,7 +208,7 @@ async fn websocket_room_handler_inner(
     remote_address: String,
     wallet: Wallet,
     receiver: &mut Receiver<NetworkMessage>,
-    sender: Sender<NetworkUpdate>,
+    sender: UnboundedSender<NetworkUpdate>,
     health: &ConnectionHealth,
 ) -> Result<(), anyhow::Error> {
     debug!("connecting websocket room");
@@ -316,7 +316,6 @@ async fn websocket_room_handler_inner(
                 }
                 .into(),
             )
-            .await
             .map_err(|_| anyhow!("Send error"))?;
     }
 
@@ -376,7 +375,6 @@ async fn websocket_room_handler_inner(
                                 }
                                 .into(),
                             )
-                            .await
                             .map_err(|_| anyhow!("Send error"))?;
                     } else {
                         warn!("failed to parse hash: {}", peer.address);
@@ -394,7 +392,6 @@ async fn websocket_room_handler_inner(
                                 transport_id,
                                 address,
                             })
-                            .await
                             .map_err(|_| anyhow!("Send error"))?;
                     }
                 }
@@ -430,7 +427,6 @@ async fn websocket_room_handler_inner(
                             }
                             .into(),
                         )
-                        .await
                         .map_err(|_| anyhow!("Send error"))?;
                 }
                 ws_packet::Message::PeerKicked(_) => {

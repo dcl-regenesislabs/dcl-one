@@ -3,13 +3,15 @@
 // announcement and an author their own (asked first), and anyone who sees the list likes and
 // unlikes. Pages of 10 load as the list's end comes into view; failures are toasted by the session.
 
-import { Button, DclLogo, MaskIcon, Spinner } from '@dcl/one-ui'
+import { Button, DclLogo, EmptyState, MaskIcon, Skeleton, Spinner } from '@dcl/one-ui'
 import { useRef, useState } from 'react'
 import { Avatar, TextArea, Trash, VerifiedBadge, showConfirm } from '../../design'
 import heartOutline from '../../assets/communities/favourite-outline.png'
 import heartSolid from '../../assets/communities/favourite-solid.png'
+import emptyImage from '../../assets/communities/announcements-img.png'
 import { splitName } from '@explorer-core/lib/identity'
 import type { CommunityPost } from '@explorer-core/engine/protocol'
+import { CharRing } from '../chat/CharRing'
 import { EmojiButton } from '../chat/EmojiButton'
 import { EmojiPicker, useCloseEmojiPanelOnOutsidePress } from '../chat/EmojiPicker'
 import { EmojiSuggestList, emojiSuggestionAt, moveSelection, type EmojiSuggestion } from '../chat/EmojiSuggestList'
@@ -63,47 +65,54 @@ function AnnouncementCard({
   }
   return (
     <article className={styles.card} aria-label={`Announcement by ${name}`}>
-      <Avatar src={post.authorPicture} name={name} color={knownUserColor(post.authorAddress, post.author)} size={36} />
+      <Avatar src={post.authorPicture} name={name} color={knownUserColor(post.authorAddress, post.author)} size={40} />
       <div className={styles.body}>
         <div className={styles.head}>
-          <span className={styles.author}>{name}</span>
-          {post.hasClaimedName ? <VerifiedBadge size={14} /> : <span className={styles.tag}>#{post.authorAddress.slice(-4)}</span>}
-          {post.official && (
-            <span className={styles.official} title="Official" aria-label="Official">
-              <DclLogo size={14} />
+          <span className={styles.name}>
+            <span className={styles.author} style={{ color: knownUserColor(post.authorAddress, post.author) }}>
+              {name}
             </span>
-          )}
-          <span className={styles.age}>· {postAge(post.timestamp)}</span>
+            {post.hasClaimedName ? <VerifiedBadge size={14} /> : <span className={styles.tag}>#{post.authorAddress.slice(-4)}</span>}
+            {post.official && (
+              <span className={styles.official} title="Official" aria-label="Official">
+                <DclLogo size={14} />
+              </span>
+            )}
+          </span>
+          <span className={styles.dot} aria-hidden="true" />
+          <span className={styles.age}>{postAge(post.timestamp)}</span>
+          <span className={styles.actions}>
+            <Button
+              appearance="hud"
+              size="bare"
+              variant="clear"
+              className={styles.like}
+              aria-label={post.likedByMe ? 'Unlike' : 'Like'}
+              aria-pressed={post.likedByMe}
+              disabled={liking}
+              onClick={() => {
+                if (!post.likedByMe) setBurst((n) => n + 1)
+                onLike(!post.likedByMe)
+              }}
+            >
+              <span className={`${styles.heart} ${post.likedByMe ? styles.liked : ''}`.trim()}>
+                <MaskIcon src={post.likedByMe ? heartSolid : heartOutline} size={18} />
+                {burst > 0 && (
+                  <span key={burst} className={styles.burst}>
+                    <MaskIcon src={heartSolid} size={18} />
+                  </span>
+                )}
+              </span>
+              {post.likes}
+            </Button>
+            {canDelete && (
+              <Button appearance="hud" size="bare" variant="clear" className={styles.delete} aria-label="Delete announcement" disabled={deleting} onClick={askDelete}>
+                <Trash size={20} />
+              </Button>
+            )}
+          </span>
         </div>
         <p className={styles.text}>{post.text}</p>
-        <div className={styles.foot}>
-          <button
-            type="button"
-            className={`${styles.like} ${post.likedByMe ? styles.liked : ''}`.trim()}
-            aria-label={post.likedByMe ? 'Unlike' : 'Like'}
-            aria-pressed={post.likedByMe}
-            disabled={liking}
-            onClick={() => {
-              if (!post.likedByMe) setBurst((n) => n + 1)
-              onLike(!post.likedByMe)
-            }}
-          >
-            <span className={styles.heart}>
-              <MaskIcon src={post.likedByMe ? heartSolid : heartOutline} size={16} />
-              {burst > 0 && (
-                <span key={burst} className={styles.burst}>
-                  <MaskIcon src={heartSolid} size={16} />
-                </span>
-              )}
-            </span>
-            {post.likes}
-          </button>
-          {canDelete && (
-            <button type="button" className={styles.delete} aria-label="Delete announcement" disabled={deleting} onClick={askDelete}>
-              <Trash size={16} />
-            </button>
-          )}
-        </div>
       </div>
     </article>
   )
@@ -179,11 +188,12 @@ function Composer({
   const myName = me != null ? splitName(me.name).base : ''
   return (
     <div className={styles.composer}>
-      <Avatar src={me?.picture} name={myName} color={me != null ? knownUserColor(me.address, me.name) : undefined} size={36} />
+      <Avatar src={me?.picture} name={myName} color={me != null ? knownUserColor(me.address, me.name) : undefined} size={40} />
       <div className={styles.compose}>
         <TextArea
-          className={styles.field}
-          rows={3}
+          variant="bare"
+          resize="none"
+          rows={1}
           value={draft}
           maxLength={ANNOUNCEMENT_MAX}
           placeholder={PLACEHOLDER}
@@ -210,13 +220,15 @@ function Composer({
           </div>
         )}
         <div className={styles.composeFoot}>
-          <EmojiButton ref={emojiRef} open={picker} onToggle={() => setPicker((p) => !p)} />
           {draft.length > 0 && (
             <span className={styles.count}>
               {draft.length}/{ANNOUNCEMENT_MAX}
+              <CharRing len={draft.length} max={ANNOUNCEMENT_MAX} size={20} />
             </span>
           )}
-          <Button appearance="hud" size="sm" disabled={draft.trim() === '' || posting} onClick={() => {
+          <EmojiButton ref={emojiRef} open={picker} onToggle={() => setPicker((p) => !p)} />
+          <span className={styles.footDivider} aria-hidden="true" />
+          <Button size="md" className={styles.post} disabled={draft.trim() === '' || posting} onClick={() => {
               setPicker(false)
               onPost(draft.trim())
             }} aria-label="Post announcement">
@@ -250,7 +262,15 @@ export function Announcements({
   locked?: boolean
 }): React.JSX.Element | null {
   if (locked) return null
-  if (posts == null || posts.loading) return <div className={styles.empty}>Loading…</div>
+  if (posts == null || posts.loading) {
+    return (
+      <div className={styles.list} role="status" aria-label="Loading" aria-busy="true">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} tone="overlay" className={styles.loadingCard} />
+        ))}
+      </div>
+    )
+  }
   const canPost = role === 'owner' || role === 'moderator'
   const mine = (address: string): boolean => me != null && me.address.toLowerCase() === address.toLowerCase()
   return (
@@ -258,7 +278,11 @@ export function Announcements({
       {canPost && <Composer me={me} posting={posts.posting} posted={posts.posted} onPost={onPost} />}
       {canPost && posts.total > 0 && <hr className={styles.separator} />}
       {/* a first page that could not be read is toasted, not shown as an empty list */}
-      {posts.posts.length === 0 && !canPost && posts.failed !== true && <div className={styles.empty}>{NO_ANNOUNCEMENTS}</div>}
+      {posts.posts.length === 0 && posts.failed !== true && (
+        <div className={styles.empty}>
+          <EmptyState icon={<img src={emptyImage} alt="" className={styles.emptyImage} />} title={NO_ANNOUNCEMENTS} />
+        </div>
+      )}
       {posts.posts.map((p) => (
         <AnnouncementCard
           key={p.id}

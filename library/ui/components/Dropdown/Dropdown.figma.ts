@@ -6,10 +6,10 @@
 import figma from 'figma'
 const instance = figma.selectedInstance
 
-// The trigger is the closed field of the light Dropdown; its text is the placeholder shown before a choice, and Open
-// is the look it draws while its list is open. The
-// semi-transparent theme, the trigger icon and the mobile size have no Dropdown contract yet, so they stay unmapped.
-const theme = instance.getEnum('Theme', { White: '' })
+// The White trigger is Dropdown's `white` variant, the 48px field. Its text is the chosen option's label, which a
+// disabled trigger keeps showing, and the placeholder before a choice. Open is the look it draws while its list is
+// open. The semi-transparent theme, the trigger icon and the mobile size have no contract on this mapping.
+const theme = instance.getEnum('Theme', { White: ' variant="white"' })
 const state = instance.getEnum('State', { Default: '', Hover: '', Open: '', Disabled: ' disabled' })
 const viewport = instance.getEnum('Viewport', { Desktop: '' })
 const label = instance.getString('Label#16855:27')

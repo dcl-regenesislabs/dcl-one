@@ -8,7 +8,7 @@ import type { Place } from "../schema";
 import { reportSchemaDrift } from "../schema-drift";
 
 export type DestinationParams = {
-  limit?: number; offset?: number; categories?: string; search?: string; owner?: string;
+  ids?: string; limit?: number; offset?: number; categories?: string; search?: string; owner?: string;
   only_favorites?: boolean; only_highlighted?: boolean; world_names?: string;
   order_by?: "most_active";
 };

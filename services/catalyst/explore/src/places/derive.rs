@@ -22,7 +22,8 @@
 //! Source: `content.deployments` (active, `entity_type = 'scene'`) with
 //! `content.content_files` (the navmap thumbnail) and `content.local_entities`.
 //! Committed world edits queue targeted refreshes. A full reconciliation runs
-//! every `PLACES_DERIVE_INTERVAL_SECS`; a pass stamps
+//! every `PLACES_DERIVE_INTERVAL_SECS`, and sooner when an operator asks
+//! ([`super::derive_control`]); a pass stamps
 //! `fetched_at` on every row it derives and prunes the derived rows it did not
 //! stamp (a scene undeployed, overwritten or unpublished). Rebuild: the same
 //! pass (every derived row is recomputed from its deployment; the operator's
@@ -1202,7 +1203,9 @@ pub fn spawn_job(
         async move {
             let next_full = tokio::time::sleep(full_pass.first_delay(JOB_NAME));
             let next_update = tokio::time::sleep(WORLD_UPDATE_INTERVAL);
-            tokio::pin!(next_full, next_update);
+            let next_request = tokio::time::sleep(super::derive_control::POLL_INTERVAL);
+            tokio::pin!(next_full, next_update, next_request);
+            let mut requests = super::derive_control::Requests::new(full_pass.interval);
             let mut failures: u32 = 0;
             let mut update_delay = WORLD_UPDATE_INTERVAL;
             let mut full_poi_repair = needs_poi_repair(None);
@@ -1211,11 +1214,13 @@ pub fn spawn_job(
                     biased;
                     _ = ctx.cancel.cancelled() => return Ok(()),
                     _ = &mut next_full => {
+                        let requested = requests.begin(&pool).await;
                         let result = run_full_pass(&pool, scope, &url, storage.as_deref(), notices.as_ref(), full_poi_repair).await;
                         full_poi_repair = needs_poi_repair(Some(&result));
                         let wait = match result {
                             Ok((out, poi)) => {
                                 failures = 0;
+                                requests.finish(&pool, &ctx, requested).await;
                                 let poi = match poi {
                                     Ok(poi) => format!(", poi category {} added, {} removed", poi.added, poi.removed),
                                     Err(error) => {
@@ -1229,6 +1234,7 @@ pub fn spawn_job(
                             }
                             Err(error) => {
                                 failures = failures.saturating_add(1);
+                                requests.failed();
                                 tracing::warn!(%error, "place catalogue reconciliation failed");
                                 ctx.error(error.to_string());
                                 if notices.is_some()
@@ -1268,6 +1274,17 @@ pub fn spawn_job(
                             }
                         };
                         next_update.as_mut().reset(tokio::time::Instant::now() + wait);
+                    }
+                    // An operator's request brings the next full pass forward, unless
+                    // the last one failed. Below the world refresh, so a due refresh
+                    // runs between two requested passes.
+                    _ = &mut next_request => {
+                        if let Some(at) = requests.due(&pool, &ctx).await
+                            && at < next_full.deadline()
+                        {
+                            next_full.as_mut().reset(at);
+                        }
+                        next_request.as_mut().reset(tokio::time::Instant::now() + super::derive_control::POLL_INTERVAL);
                     }
                 }
             }

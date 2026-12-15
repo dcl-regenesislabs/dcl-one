@@ -60,24 +60,6 @@
   outline-color: #ffffff;
 }
 
-.AccountTooltip {
-  background-color: #2d2a33 !important;
-  border-radius: 8px !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-}
-
-/* This tip uses a font list that does not start with Inter, and its own line height. */
-.AccountTooltip.tt__tip {
-  font-family: Roboto, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-}
-
-/* The ui3 tip opens 12px below its anchor; this tip is 10px below. */
-.AccountTooltip.tt__tip--bottom {
-  margin-top: -2px;
-}
-
 /*
  * The ui3 Menu stops 8px from the window edge. This menu always meets that edge, and its place is
  * 16px from it.

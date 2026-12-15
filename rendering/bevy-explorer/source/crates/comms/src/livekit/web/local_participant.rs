@@ -1,6 +1,8 @@
+use std::future::Future;
+
 use crate::livekit::web::{
-    request, DataPacket, LivekitCommand, LocalTrack, LocalTrackPublication, ParticipantIdentity,
-    ParticipantSid, Reply, RoomError, RoomId, RoomResult, TrackPublishOptions,
+    request, send_request, DataPacket, LivekitCommand, LocalTrack, LocalTrackPublication,
+    ParticipantIdentity, ParticipantSid, Reply, RoomError, RoomId, RoomResult, TrackPublishOptions,
 };
 
 /// The local participant of a room, as of the connect.
@@ -13,19 +15,22 @@ pub struct LocalParticipant {
 }
 
 impl LocalParticipant {
-    pub async fn publish_data(&self, data: DataPacket) -> RoomResult<()> {
+    /// Sends the packet to the page when called, so packets keep their call order; the returned
+    /// future waits for the outcome.
+    pub fn publish_data(&self, data: DataPacket) -> impl Future<Output = RoomResult<()>> {
         let room = self.room;
-        match request(|request| LivekitCommand::PublishData {
+        let reply = send_request(move |request| LivekitCommand::PublishData {
             request,
             room,
             packet: data,
-        })
-        .await?
-        {
-            Reply::PublishData(result) => result.map_err(RoomError::from),
-            other => Err(RoomError::from(format!(
-                "unexpected reply to publish_data: {other:?}"
-            ))),
+        });
+        async move {
+            match reply.await? {
+                Reply::PublishData(result) => result.map_err(RoomError::from),
+                other => Err(RoomError::from(format!(
+                    "unexpected reply to publish_data: {other:?}"
+                ))),
+            }
         }
     }
 

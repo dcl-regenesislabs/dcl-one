@@ -74,7 +74,7 @@ describe('passport creations', () => {
     await openCreations()
     await screen.findByText('Neon Hat')
     const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
-    expect(titles).toEqual(['Wearables:', 'Emotes:'])
+    expect(titles).toEqual(['Wearables', 'Emotes'])
 
     const hat = screen.getByText('Neon Hat').closest('article') as HTMLElement
     // the Shop card's Credits price: the coin, the amount, and "credits" for a screen reader
@@ -83,12 +83,11 @@ describe('passport creations', () => {
     // The Shop page's own link: the deployment's /shop on dcl-one, the marketplace upstream.
     expect(within(hat).getByRole('link', { name: 'Buy' }).getAttribute('href')).toBe(marketplaceUrl(HAT as unknown as ShopItem))
     expect(within(hat).getByRole('link', { name: 'Open Neon Hat on the web' }).getAttribute('href')).toBe(marketplaceUrl(HAT as unknown as ShopItem))
-    expect(within(hat).getByText('On sale')).toBeInTheDocument()
+    expect(within(hat).queryByText('On sale')).toBeNull()
 
     const shirt = screen.getByText('Old Shirt').closest('article') as HTMLElement
     expect(within(shirt).queryByText(/credits/i)).toBeNull()
     expect(within(shirt).getByRole('link', { name: 'View' })).toBeInTheDocument()
-    expect(within(shirt).queryByText('On sale')).toBeNull()
     expect(within(shirt).getAllByRole('link')).toHaveLength(1)
 
     // On sale without a Credits price: Buy, but no price line.
@@ -117,8 +116,8 @@ describe('passport creations', () => {
     stubCatalog({ wearable: [], emote: [DANCE] })
     await openCreations()
     await screen.findByText('Robot Dance')
-    expect(screen.queryByRole('heading', { name: 'Wearables:' })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Emotes:' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Wearables' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Emotes' })).toBeInTheDocument()
   })
 
   it('says so when the player has created nothing', async () => {

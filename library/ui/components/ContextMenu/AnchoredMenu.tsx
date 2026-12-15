@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useModalEscape } from '../Tooltip/ModalPortalContext'
 import { ContextMenu, FIRST_ROW, type ContextMenuItem, type MenuWhileOpen } from './ContextMenu'
 import styles from './ContextMenu.module.css'
+import type { PressedWith } from './pressedWith'
 
 const OFFSET_X = 11
 const OFFSET_Y = 18
@@ -55,10 +56,9 @@ export interface AnchoredMenuProps {
   /**
    * How the menu was opened (`pressedWith` of the opener's click). From the keyboard or a screen reader (the
    * default), its first entry takes the focus, which returns to the opener as the menu closes, and Tab closes it,
-   * moving on from the opener. From the pointer, it takes and gives back none: the Explorer HUD passes it, where a
-   * later key press is the game's and Chrome would ring the focused entry.
+   * moving on from the opener. From the pointer, it takes and gives back none, so a later key press rings no entry.
    */
-  openedWith?: 'keyboard' | 'pointer'
+  openedWith?: PressedWith
   /** The surface's width in px, as `ContextMenu` takes it. Unset, it fits its rows. */
   width?: number
   'aria-label'?: string

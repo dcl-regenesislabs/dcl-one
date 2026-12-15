@@ -407,7 +407,8 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
         const managed = wallet.session.kind !== "web3";
         const creditsChain = creditsChainFor(landChainId());
         const manager = chainContracts(creditsChain)?.creditsManager?.address ?? null;
-        // The NAME's useCredits is signed only as confirmed here: its price credited, and no more MANA than this rail shows.
+        // The NAME's useCredits is signed only as confirmed here: its price credited, no more MANA than this rail shows, and
+        // a route for this NAME and this account.
         const confirmed =
           manager &&
           confirmIntent({
@@ -417,6 +418,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
             manager,
             priceWei: NAME_PRICE_WEI,
             manaWei: rail === "mixed" && mixed ? mixed.manaWei : 0n,
+            name,
           });
         const unbound = wallet.provider ?? wallet.host?.provider?.() ?? null;
         const signerProvider = unbound && confirmed ? intentProvider(unbound, confirmed, () => review.live()) : unbound;

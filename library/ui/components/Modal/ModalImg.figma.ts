@@ -6,7 +6,7 @@ import figma from 'figma'
 
 // The Explorer modal without a title bar: an image, the text and two actions. The slot is the caller's content.
 export default {
-  example: figma.tsx`<Modal title={title} description={description} image={image} actions={actions} onClose={onClose} closeButton={false}>{content}</Modal>`,
+  example: figma.tsx`<Modal title={title} description={description} image={image} actions={actions} onClose={onClose} closeButton={false} variant="explorer">{content}</Modal>`,
   imports: ["import { Modal } from '@dcl/one-ui'"],
   id: 'explorer-modal/no-title-bar/image/two-buttons/desktop'
 }

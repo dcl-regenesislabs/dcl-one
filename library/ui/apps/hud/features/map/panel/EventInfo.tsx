@@ -6,7 +6,8 @@ import type { EventData } from '@explorer-core/engine/protocol'
 import type { EventView } from '@explorer-core/features/map/navmap'
 import { calendarLink, eventSchedule, eventShareLinks, upcomingDates } from '@explorer-core/features/map/shareLinks'
 import { PANEL_ART } from '../mapArt'
-import { ShareMenu, useShareMenu } from './ShareMenu'
+import { useMenuOpener } from '../../../lib/pressedWith'
+import { ShareMenu } from './ShareMenu'
 import { TextWithLinks } from './TextWithLinks'
 import styles from './MapPanel.module.css'
 import { CardActionButton, MaskIcon } from '@dcl/one-ui'
@@ -23,7 +24,7 @@ export function EventInfo({
   onJumpIn: (event: EventData) => void
 }): React.JSX.Element {
   const { event, place } = view
-  const share = useShareMenu()
+  const share = useMenuOpener()
   const current = useRef(event)
   current.current = event
   const reminds = useRef(0)
@@ -91,7 +92,7 @@ export function EventInfo({
           )}
           <span className={styles.shareAnchor}>
             <CardActionButton className={`${styles.action} ${styles.eventShareLarge}`} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press} icon={<MaskIcon src={PANEL_ART.share} size={22} />} />
-            {share.openedWith != null && <ShareMenu links={eventShareLinks(event, referrer)} openedWith={share.openedWith} onClose={share.close} />}
+            {share.openedWith != null && <ShareMenu links={eventShareLinks(event, referrer)} menu={share} />}
           </span>
         </div>
         <hr className={styles.rule} />

@@ -696,6 +696,36 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
     }, 30_000)
   }
 
+  for (const mode of ['inbox=long', 'inbox=empty', 'portal']) {
+    it(`should fill the phone below the navbar and scroll only overflowing notifications (${mode})`, async () => {
+      await session.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true
+      })
+      await session.navigate(origin + '?surface-proof&' + mode)
+      const bell = 'button[aria-label="Notifications, 1 unread"]'
+      await expect.poll(() => evaluate(`!!document.querySelector('${bell}')`)).toBe(true)
+      await click(bell)
+      expect(
+        await evaluate(`(() => {
+        const dialog = document.querySelector('dialog[open]')
+        const region = dialog.querySelector('[role=region]')
+        const header = dialog.querySelector('header')
+        const top = header.getBoundingClientRect().top
+        region.scrollTop = region.scrollHeight
+        const rect = dialog.getBoundingClientRect()
+        return [rect.top - document.querySelector('header').getBoundingClientRect().bottom,
+          rect.width, rect.bottom, region.scrollTop > 0, header.getBoundingClientRect().top === top,
+          region.lastElementChild.getBoundingClientRect().bottom <= region.getBoundingClientRect().bottom + 1]
+      })()`)
+      ).toEqual([0, 390, 844, mode === 'inbox=long', true, true])
+      await click('dialog button[aria-label="Close"]')
+      expect(await evaluate("!!document.querySelector('dialog[open]')")).toBe(false)
+    })
+  }
+
   it('should hand header notification activation to the actual portalled native dialog', async () => {
     await session.send('Emulation.setDeviceMetricsOverride', {
       width: 390,

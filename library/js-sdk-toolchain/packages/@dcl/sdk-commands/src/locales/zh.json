@@ -64,12 +64,18 @@
       "tsconfig_required": "此场景没有必需的文件 {{tsconfig}}",
       "no_input_files": "没有要构建的输入文件：{{entrypointSource}}",
       "rebuild_failed": "无法重新构建包：{{error}}",
+      "composite_failed": "无法构建场景的主 composite（{{composites}}），因此未写入 main.crdt。请修复后重新构建。",
       "type_checker_failed": "类型检查器退出，代码为 {{code}}。"
     },
     "code_to_composite": {
       "build_failed": "构建场景失败：{{error}}",
       "bundle_not_found": "在 {{bundlePath}} 找不到打包的场景",
       "execution_failed": "执行场景代码失败：{{error}}"
+    }
+  },
+  "warnings": {
+    "bundle": {
+      "main_crdt_kept": "由于无法构建场景的主 composite，main.crdt 未更新。在修复该 composite 之前，场景将保留之前的 main.crdt。"
     }
   }
 }

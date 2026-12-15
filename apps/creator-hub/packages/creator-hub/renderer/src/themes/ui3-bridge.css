@@ -107,13 +107,38 @@
     0px 3px 5px -1px rgba(0, 0, 0, 0.2), 0px 6px 10px 0px rgba(0, 0, 0, 0.14),
     0px 1px 18px 0px rgba(0, 0, 0, 0.12);
   --z-toast: 1400;
-  --tooltip-bg: rgba(97, 97, 97, 0.92);
-  --tooltip-text: #fff;
-  --tooltip-shadow: none;
-  --tooltip-radius: 6px;
-  --tooltip-pad: 4px 8px;
-  --tooltip-size: 11px;
-  --tooltip-weight: 500;
+}
+
+/* The DCL-ONE Design System values that the shared tooltip's surface, the notices and the alerts read
+   (library/ui/foundations, colors.css and spacing.css). The renderer loads no foundations stylesheet. */
+:root {
+  --dcl-neutrals-shadow: #161518;
+  --dcl-neutrals-snow: #fcfcfc;
+  --dcl-neutrals-onix: #35333b;
+  --dcl-brand-ruby: #ff2d55;
+  --dcl-brand-yellow: #ffc95b;
+  --dcl-system-blue: #2196f3;
+  --dcl-system-green: #34ce77;
+  --dcl-system-orange: #fe9c2a;
+  --dcl-system-red: #fb3b3b;
+  --dcl-transparencies-white-10: rgba(255, 255, 255, 0.1);
+  --dcl-transparencies-white-40: rgba(255, 255, 255, 0.4);
+  --dcl-space-8: 8px;
+  --dcl-space-12: 12px;
+  --dcl-space-16: 16px;
+  --dcl-space-24: 24px;
+  --dcl-radius-sm: 8px;
+  --dcl-radius-md: 12px;
+}
+
+/* The Figma tooltip light-regular, every Creator Hub tooltip (LIGHT_REGULAR_TOOLTIP in tooltip.ts): the Onix
+   surface and regular text. It goes with surface="dark-bold", which draws the shape and the peak. */
+.tt__tip.tooltip-light-regular {
+  background: var(--dcl-neutrals-onix);
+  font-weight: 400;
+  line-height: 20px;
+  text-align: start;
+  overflow-wrap: break-word;
 }
 
 /* U08 editor and settings: the filled box of a checked checkbox with the mark cut out, as a mask. */

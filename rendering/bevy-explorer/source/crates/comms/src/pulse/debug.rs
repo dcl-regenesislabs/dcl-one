@@ -42,6 +42,7 @@ impl Plugin for PulseDebugPlugin {
                 fields: &[
                     ("Transport state", "state"),
                     ("Authenticated", "authenticated"),
+                    ("Scene animation carried by Pulse", "sceneAnimation"),
                     ("Outbound payload (B/s)", "sentBytes"),
                     ("Inbound payload (B/s)", "receivedBytes"),
                     ("Outbound packets/s", "sentPackets"),
@@ -99,6 +100,7 @@ fn pulse_state(
     session: Option<Res<PulseSession>>,
     no_render: Option<Res<common::structs::NoRenderApp>>,
     lookup: Res<PeerLookup>,
+    scene_animation: Res<crate::global_crdt::PulseCarriesSceneAnimation>,
     time: Res<Time>,
 ) {
     if let Some(Ok(_)) = input.take() {
@@ -155,6 +157,7 @@ fn pulse_state(
             "receivedPackets": traffic.received.packets, "resyncs": resyncs,
             "pendingResyncs": session.as_ref().map_or(0, |s| s.decoder.pending_resync.len()),
             "wallet": lookup.0.map(|wallet| format!("{wallet:#x}")), "emote": emote, "uplink": uplink,
+            "sceneAnimation": scene_animation.0,
             "unavailable": unavailable,
         }).to_string());
     }

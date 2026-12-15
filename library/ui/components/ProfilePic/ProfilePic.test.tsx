@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -103,6 +105,26 @@ describe('ConnectionStatus', () => {
   ] as const)('names the %s dot', (status, name) => {
     render(<ConnectionStatus status={status} />)
     expect(screen.getByRole('img', { name })).toHaveAttribute('data-status', status)
+  })
+
+  it('marks the dot that leads a name, and no other', () => {
+    render(
+      <>
+        <ConnectionStatus status="online" variant="name" data-testid="name" />
+        <ConnectionStatus status="away" data-testid="picture" />
+      </>
+    )
+    expect(screen.getByTestId('name')).toHaveAttribute('data-variant', 'name')
+    expect(screen.getByTestId('picture')).not.toHaveAttribute('data-variant')
+  })
+
+  it('draws the dot that leads a name 12px across, its 1.5px Snow rim inside that', () => {
+    const css = readFileSync(join(process.cwd(), 'components/ProfilePic/ConnectionStatus.module.css'), 'utf8')
+    const start = css.indexOf(".root[data-variant='name'] {")
+    const rule = start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+    expect(rule).toMatch(/--connection-status-size: 12px;/)
+    expect(rule).toMatch(/box-sizing: border-box;/)
+    expect(rule).toMatch(/border: 1\.5px solid var\(--dcl-neutrals-snow\);/)
   })
 
   it('is hidden from assistive technology with an empty label', () => {

@@ -9,7 +9,9 @@
    Upstream draws both on its dark surface, which is the only one ported here. The dialogs render in a portal outside
    `.shop-chrome`; their root carries `data-shop-tokens`, which gives them the same token scope (shoptheme.css). */
 
-.root {
+/* The dialog is `Modal`'s purchase layout (its card, header, close button and backdrop). Its content and the screens
+   below carry the kit's own colours, read from the Shop's tokens (`data-shop-tokens` on the dialog). */
+.content {
   --ckm-accent: var(--shop-accent, #691fa9);
   --ckm-soft-white: var(--shop-soft-white, #fcfcfc);
   --ckm-gray4: var(--shop-gray-4, #cfcdd4);
@@ -21,117 +23,45 @@
   --ckm-buy: var(--shop-buy-btn, linear-gradient(180.93deg, #ff7439 2.82%, #ff2d55 97.47%));
   --ckm-white: var(--shop-white, #ffffff);
   --ckm-progress: linear-gradient(90deg, var(--ckm-red) 0%, var(--shop-flare-amber, #ffbc5b) 100%);
-  position: fixed;
-  inset: 0;
-  z-index: 10000;
-  display: flex;
-  overflow-y: auto;
-  padding: 20px;
-  box-sizing: border-box;
-  font-family: var(--shop-sans, "Inter", system-ui, sans-serif);
-}
-/* The dialog takes focus when it opens (for its Escape and its reader), which draws no ring of its own. */
-.root:focus {
-  outline: none;
-}
-.root *,
-.root *::before,
-.root *::after {
-  box-sizing: border-box;
-}
-
-/* Fixed, not absolute: the overlay scrolls, and the scrim must keep dimming the whole viewport. */
-.scrim {
-  position: fixed;
-  inset: 0;
-  background: rgba(22, 21, 24, 0.45);
-}
-
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Wide enough for the four credit packs in one row; never taller than the viewport, the body scrolls instead. */
-.card {
   position: relative;
-  z-index: 1;
-  margin: auto;
-  width: 100%;
-  max-width: 700px;
-  min-width: 0;
-  max-height: 100%;
-  overflow: hidden;
-  background: var(--ckm-accent);
-  border-radius: 16px;
-  padding: 12px 16px 16px;
-  box-shadow: 0 24px 60px rgba(22, 21, 24, 0.28);
-  animation: pop-in 0.16s ease;
   display: flex;
   flex-direction: column;
   gap: 32px;
   color: var(--ckm-soft-white);
+  font-family: var(--shop-sans, "Inter", system-ui, sans-serif);
 }
-.card[data-tall] {
-  min-height: 379px;
-  justify-content: space-between;
+.content *,
+.content *::before,
+.content *::after {
+  box-sizing: border-box;
+}
+/* The processing and loading screens keep the card's full height (379px, the header and the card's padding included). */
+.content[data-tall] {
+  min-height: 243px;
+  justify-content: center;
 }
 
-.head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 16px;
-  border-bottom: 2px solid var(--ckm-glass);
+/* Figma `shop-purchase-modal` item no-funds: the card widens to 791px for the four credit packs in one row. */
+.wide {
+  width: min(791px, calc(100vw - 32px));
 }
-.headrow {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-.title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.6;
-  color: var(--ckm-soft-white);
-}
-.x {
-  flex-shrink: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ckm-white);
-  cursor: pointer;
-  padding: 2px;
-  line-height: 0;
-}
+
+/* The balance line in the header (Figma `shop-modal-header`): the label in the header's secondary text and the amount
+   in the primary one, both body/sm-strong, its icon 12px. */
 .balance {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
 }
-.balanceLabel {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ckm-gray4);
-}
 .balanceIco {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 .balanceValue {
-  font-size: 14px;
-  color: var(--ckm-soft-white);
+  color: var(--dcl-text-primary);
 }
-/* A Credits balance is the shared amount (ShopCatalogueCreditsAmount): its coin sits 4px from the figure, as the head's
-   items do, in the head's own weight. */
+/* A Credits balance is the shared amount (ShopCatalogueCreditsAmount): its coin sits 4px from the figure, in the line's
+   own weight. */
 .balanceAmount {
   gap: 4px;
   font-weight: inherit;
@@ -622,7 +552,6 @@
 
 /* The pop-in, the spinner and the progress bar hold still for a reader who asked for less motion. */
 @media (prefers-reduced-motion: reduce) {
-  .card,
   .spinner,
   .progressFill {
     animation: none;

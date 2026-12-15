@@ -37,7 +37,7 @@ describe('opening a conversation focuses the chat input', () => {
     expect(session().chat.open).toBe(true)
     expect(screen.getByRole('textbox')).not.toHaveFocus()
     act(() => void openProfileCard(BOB, 10, 10))
-    await userEvent.click(await screen.findByRole('button', { name: 'Chat' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Chat' }))
     expect(session().chat.channel).toBe(BOB)
     expect(screen.getByPlaceholderText('Write a message')).toHaveFocus()
   })

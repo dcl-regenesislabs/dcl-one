@@ -455,7 +455,11 @@ export async function capture(
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const query = [backdrop ? 'backdrop' : '', search.replace(/^\?/, '')].filter(Boolean).join('&')
     const address = `${origin}/${query ? `?${query}` : ''}`
-    session = await openSession(await findBrowser(), { args: REPEATABLE_RASTER })
+    // Chrome's default new-tab page can still request scripts while its tab is closing.
+    // Start it blank so browser-wide interception sees only traffic from the capture.
+    session = await openSession(await findBrowser(), {
+      args: [...REPEATABLE_RASTER, 'about:blank']
+    })
     const opened = session
     // Read synchronously: the network's lists are read once it is held, before the first page loads.
     const marks = (): Marks => ({

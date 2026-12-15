@@ -1,5 +1,6 @@
 import { createRendererConformanceSuite } from '../conformance';
 import { BevyRenderer } from './BevyRenderer';
+import type { SceneRestartOptions } from './BevyRenderer';
 import type { EngineWindow } from './console';
 
 /**
@@ -154,7 +155,7 @@ describe('BevyRenderer scene run/freeze', () => {
 
   it('should reset by invoking the resetter and landing on frozen', async () => {
     let resets = 0;
-    renderer.setSceneResetter(async player => {
+    renderer.setSceneResetter(async ({ player }) => {
       expect(player).toBe('spawn');
       resets++;
     });
@@ -168,6 +169,30 @@ describe('BevyRenderer scene run/freeze', () => {
     expect(resets).toBe(1);
     expect(renderer.sceneRun.isRunning()).toBe(false); // reset lands on frozen
     expect(seen).toEqual([false]); // subscribers told it's frozen again
+  });
+
+  describe('when a paused scene is reset or reloaded', () => {
+    let received: SceneRestartOptions[];
+
+    beforeEach(async () => {
+      received = [];
+      renderer.setSceneResetter(async options => {
+        received.push(options);
+      });
+      await renderer.sceneRun.reset({ paused: true });
+      await renderer.sceneRun.reset();
+      await renderer.sceneRun.reload({ paused: true });
+      await renderer.sceneRun.reload();
+    });
+
+    it('should pass whether it lands paused to the resetter, with where the player lands', () => {
+      expect(received).toEqual([
+        { player: 'spawn', paused: true },
+        { player: 'spawn' },
+        { player: 'kept', paused: true },
+        { player: 'kept' },
+      ]);
+    });
   });
 
   describe('when a Play waits on a hot reload', () => {
@@ -207,7 +232,7 @@ describe('BevyRenderer scene run/freeze', () => {
 
   it('should reload by invoking the resetter with the player kept, landing on frozen', async () => {
     const players: string[] = [];
-    renderer.setSceneResetter(async player => {
+    renderer.setSceneResetter(async ({ player }) => {
       players.push(player);
     });
     renderer.sceneRun.setRunning(true);

@@ -2,7 +2,6 @@ import type { CollectionCuration, CurationFilters, CurationRequestStatus } from 
 import type { Collection, PaginatedResource } from '../collections'
 import type { RejectReasonCode } from '../events'
 import type { ItemCuration } from '../linkedItemStatus'
-import { isDecentralandHost } from '../config/env'
 import { fromRemoteCollection, fromRemoteCuration, fromRemoteItemCuration, toCurationQueryString } from './mappers'
 import { toValidationLimitError } from './review'
 import { BuilderServerError, UNPUBLISHED_COLLECTION_STATUS, request } from './transport'
@@ -170,19 +169,15 @@ export async function pushItemCuration(address: string, itemId: string): Promise
 /**
  * Sets a linked item curation's status: PATCH /items/{id}/curation. Creators send `pending` to refresh a pending
  * request with the item's current hash; committee members approve, naming the content hash they approve, or reject.
- * The hash goes only to the node's own builder: builder-server's schema closes the body and refuses it, and there
- * the approval's own hash check stands for it.
  */
 export async function updateItemCuration(
   address: string,
   itemId: string,
   status: CurationRequestStatus,
-  contentHash?: string,
-  host = typeof window === 'undefined' ? '' : window.location.host
+  contentHash?: string
 ): Promise<ItemCuration> {
-  const named = contentHash !== undefined && !isDecentralandHost(host)
   const remote = await request<RemoteItemCuration>(address, 'PATCH', `/items/${itemId}/curation`, '', {
-    curation: named ? { status, contentHash } : { status }
+    curation: contentHash !== undefined ? { status, contentHash } : { status }
   } satisfies RemoteItemCurationBody)
   return fromRemoteItemCuration(remote)
 }

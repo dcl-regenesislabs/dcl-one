@@ -197,13 +197,26 @@
   min-height: 0;
 }
 
+/* Section header row (GUIS, NODES): 28px, framed by White 10 hairlines, with the
+   label in label/xs-caps Gray. Hovering the row lights it with White 5; the "+"
+   gets its own White 10 fill on hover. Hover is instant. */
 .ui-designer-rail-header {
   flex-shrink: 0;
-  font-size: 11px;
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-top: 1px solid var(--white-10);
+  border-bottom: 1px solid var(--white-10);
+  color: var(--palette-neutral-gray4);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: rgba(255, 255, 255, 0.5);
-  padding: 8px 12px 4px;
+}
+
+.ui-designer-rail-header:hover {
+  background: var(--hover-row);
 }
 
 .ui-designer-rail-handle {
@@ -229,11 +242,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 1px solid var(--ui-designer-control-border);
-  border-radius: 4px;
+  border: none;
+  border-radius: var(--shape-borderRadius);
   touch-action: manipulation;
 }
 
@@ -241,13 +254,12 @@
    the button and fading. Purely a confirmation that the click landed — the GUI or
    node it creates is the real feedback — so it never loops.
 
-   Scale is capped at 2: the ripple is 22px (the 20px button plus `inset: -1px`)
-   and the button sits 12px from the rail's edge, which `overflow: hidden` clips.
-   (22*2 - 20)/2 = 12px is exactly as far as it can travel without being cut.
-   Only transform/opacity animate. */
+   Scale is capped at 1.9: the ripple is the 22px button and the button sits
+   10px from the rail's edge, which `overflow: hidden` clips. (22*1.9 - 22)/2 =
+   9.9px stays inside it. Only transform/opacity animate. */
 .ui-designer-rail-add-ripple {
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border-radius: 50%;
   background: var(--ui-designer-control-accent-21);
   pointer-events: none;
@@ -261,7 +273,7 @@
   }
 
   to {
-    transform: scale(2);
+    transform: scale(1.9);
     opacity: 0;
   }
 }
@@ -276,50 +288,47 @@
 
 .ui-designer-rail-add svg {
   position: relative;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .ui-designer-right-rail-tabs {
   display: flex;
   flex: 0 0 auto;
-  background: var(--tree-bg-color);
-  border-bottom: 1px solid var(--ui-designer-hairline);
+  background: var(--base-20);
+  border-bottom: 1px solid var(--white-10);
 }
 
-/* The Figma's tab bar is a 36px band on Neutrals/Shadow (= --base-20) with the
-   active tab underlined edge to edge and its label brighter + heavier than the
-   resting one. The underline is the tab's own bottom border, so it spans exactly
-   the tab it belongs to at any rail width.
-
-   The resting label holds at 50% white rather than the design's White 40: at 40%
-   over this band it composites to 3.75:1, under the 4.5:1 a tab label needs. */
+/* A 36px band on Neutrals/Shadow (= --base-20) with the active tab underlined
+   edge to edge in Pearl and the resting label in Silver. The underline is the
+   tab's own bottom border, so it spans exactly the tab it belongs to at any rail
+   width. The 2D | 3D switcher (ModeSwitcher.css) draws the same bar. */
 .ui-designer-right-rail-tab {
   flex: 1 1 0;
   box-sizing: border-box;
-  min-height: 36px;
-  padding: 9px 12px;
+  min-height: 35px;
+  padding: 10px 4px 8px;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--palette-neutral-gray3);
   font-family: var(--font-family);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.5px;
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .ui-designer-right-rail-tab:hover {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--palette-neutral-gray4);
 }
 
 .ui-designer-right-rail-tab.active {
-  color: var(--ui-designer-text);
-  border-bottom-color: var(--ui-designer-text);
-  font-weight: 600;
+  color: var(--pearl);
+  border-bottom-color: var(--pearl);
 }
 
 .ui-designer-right-rail-tab:focus-visible {
@@ -369,7 +378,6 @@
   display: flex;
   flex-shrink: 0;
   padding: var(--uid-space-2);
-  border-bottom: 1px solid var(--ui-designer-hairline);
 }
 
 .ui-designer-rail-search .LeftIcon {

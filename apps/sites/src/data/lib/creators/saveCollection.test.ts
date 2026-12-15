@@ -115,8 +115,8 @@ describe('buildCollectionInitializeData', () => {
     expect(decoded[7][0][3]).toBe('1:w:Pirate Hat:Yarr:hat:BaseMale')
   })
 
-  it('should encode the exact calldata builder-server derives the contract address from on a Decentraland host', () => {
-    vi.stubGlobal('location', { ...window.location, host: 'decentraland.zone' })
+  it('should encode the exact calldata builder-server derives the contract address from', () => {
+    vi.stubGlobal('__DCL_PUBLIC__', { nodeLambdasUrl: 'https://peer.decentraland.zone/lambdas' })
     const collection = buildNewCollection('Pirate Hats', OWNER)
     expect(buildCollectionInitializeData(collection, [makeItem()], OWNER)).toBe(
       '0xd14fee77' +

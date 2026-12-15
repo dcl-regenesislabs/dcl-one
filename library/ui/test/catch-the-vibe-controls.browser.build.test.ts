@@ -133,3 +133,21 @@ describe('when a narrow Home clip is playing with keyboard focus', () => {
     expect(await browser.evaluate(`${slide}.querySelector("video").paused`)).toBe(true)
   })
 })
+
+it.each([390, 1440])('renders Catch the Vibe on a flat brand surface at %ipx', async (width) => {
+  await browser.session.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false
+  })
+  await browser.session.navigate(browser.origin)
+  await until('clip section', 'document.querySelector("section")')
+  expect(
+    await browser.evaluate(`(() => {
+    const section = document.querySelector('section')
+    const style = getComputedStyle(section)
+    return [style.backgroundColor, style.backgroundImage, section.querySelector(':scope > img') !== null]
+  })()`)
+  ).toEqual(['rgb(76, 20, 124)', 'none', false])
+})

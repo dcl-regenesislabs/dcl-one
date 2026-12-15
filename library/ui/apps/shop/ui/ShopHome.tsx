@@ -3,8 +3,7 @@
 // catalogue. What it shows comes in as props; the page reads it (homeQuery) and draws each row's card.
 
 import { ChevronRight } from '@hud/design'
-import { pressedWith, type PressedWith } from './pressedWith'
-import { Button, EmptyState, PagedRail, ShopCardSkeleton } from '@dcl/one-ui'
+import { Button, EmptyState, PagedRail, ShopCardSkeleton, pressedWith, type PressedWith } from '@dcl/one-ui'
 import styles from './ShopHome.module.css'
 
 /** A row shows five whole cards and the sixth's edge, so it pages five at a time. */

@@ -1,13 +1,13 @@
 import React, { useCallback } from 'react';
-import { IoEyeOutline as VisibleIcon, IoEyeOffOutline as InvisibleIcon } from 'react-icons/io5';
-import { MdOutlineLock as LockIcon, MdOutlineLockOpen as UnlockIcon } from 'react-icons/md';
 import type { Entity } from '@dcl/ecs';
+import { EditorHide, EditorShow } from '@dcl/one-ui';
 
 import type { WithSdkProps } from '../../../hoc/withSdk';
 import { withSdk } from '../../../hoc/withSdk';
 import { useHasComponent } from '../../../hooks/sdk/useHasComponent';
 import { CAMERA, PLAYER, ROOT } from '../../../lib/sdk/tree';
 import { InfoTooltip } from '../../ui';
+import { EYE_GLYPH_VIEWBOX, LockedIcon, UnlockIcon } from '../../Icons/Design';
 
 import './ActionArea.css';
 import { Event, analytics } from '../../../lib/logic/analytics';
@@ -79,14 +79,14 @@ const ActionArea: React.FC<WithSdkProps & Props> = ({ sdk, ...props }) => {
         onClick={handleToggleLockComponent}
       >
         {isEntityLocked ? (
-          <LockIcon
+          <LockedIcon
             className="lock-icon"
-            size={16}
+            size={12}
           />
         ) : (
           <UnlockIcon
             className="unlock-icon"
-            size={16}
+            size={12}
           />
         )}
       </div>
@@ -101,15 +101,20 @@ const ActionArea: React.FC<WithSdkProps & Props> = ({ sdk, ...props }) => {
         aria-label={isEntityHidden ? 'Show item' : 'Hide item'}
         onClick={handleToggleHideComponent}
       >
+        {/* Each eye is named by the action it offers. */}
         {isEntityHidden ? (
-          <InvisibleIcon
+          <EditorShow
             className="invisible-icon"
-            size={16}
+            size={12}
+            viewBox={EYE_GLYPH_VIEWBOX}
+            aria-hidden
           />
         ) : (
-          <VisibleIcon
+          <EditorHide
             className="visible-icon"
-            size={16}
+            size={12}
+            viewBox={EYE_GLYPH_VIEWBOX}
+            aria-hidden
           />
         )}
       </div>

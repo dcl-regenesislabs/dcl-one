@@ -1,52 +1,144 @@
-/* A snackbar alert: the card surface, white text and a centred row.
-   The clear gradient changes no colour: a centred notice can start on a part of a pixel, and a surface with a
-   background image keeps its edges sharp there. */
-.alert.alert {
+/* The design system's toast: the shadow surface with a 1px white-10 border, radius 12px, 12 by 16px padding
+   (24px across for a notice with actions), a 24px mark and body/sm-strong text in snow.
+   The surface paints its colour under a gradient, the tone's wash: a centred notice can start on a part of a
+   pixel, and a surface with a background image keeps its edges sharp there. */
+.toast {
+  --toast-tone: var(--dcl-transparencies-white-10);
+  --toast-wash: transparent;
+  --toast-mark: var(--dcl-neutrals-snow);
+
+  display: flex;
   align-items: center;
-  border: 0;
-  background: var(--card) linear-gradient(rgba(255, 255, 255, 0), rgba(255, 255, 255, 0));
-  color: var(--white);
+  gap: var(--dcl-space-12);
+  box-sizing: border-box;
+  max-width: min(720px, calc(100vw - 16px));
+  padding: var(--dcl-space-12) var(--dcl-space-16);
+  border: 1px solid var(--toast-tone);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-neutrals-shadow) linear-gradient(var(--toast-wash), var(--toast-wash));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12.5px);
+  color: var(--dcl-neutrals-snow);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
-/* The icon box. */
-.alert > span {
-  font-size: 22px;
-  opacity: 0.9;
+.toast[data-rich] {
+  gap: var(--dcl-space-24);
+  padding-inline: var(--dcl-space-24);
+}
+
+/* The tone of the severity: its colour on the border and the mark, and a 10% wash. */
+.toast[data-tone="info"] {
+  --toast-tone: var(--dcl-system-blue);
+}
+.toast[data-tone="success"] {
+  --toast-tone: var(--dcl-system-green);
+}
+.toast[data-tone="warning"] {
+  --toast-tone: var(--dcl-system-orange);
+}
+.toast[data-tone="error"] {
+  --toast-tone: var(--dcl-system-red);
+}
+
+.toast:not([data-tone="neutral"]) {
+  --toast-wash: color-mix(in srgb, var(--toast-tone) 10%, transparent);
+  --toast-mark: var(--toast-tone);
+}
+
+.icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--toast-mark);
+  font-size: 24px;
 }
 
 .glyph {
-  display: inline-block;
-  flex-shrink: 0;
-  width: 1em;
-  height: 1em;
-  fill: currentColor;
+  width: 24px;
+  height: 24px;
 }
 
-/* A filled button keeps its own label colour: its fill is --dcl too.
-   The attribute keeps this selector readable by the spec that matches it against the buttons.
-   The second selector keeps the colour on a disabled button. */
-[data-snackbar-alert] button:not([class~="btn--primary"]),
-[data-snackbar-alert] button[class~="btn"]:not([class~="btn--primary"]):disabled {
-  color: var(--dcl);
+.message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.alert [class~="btn"]:not([class~="hub-button"]) {
-  min-width: 64px;
+.title {
+  margin-bottom: 4px;
 }
 
-/* The medium button of the notices: the brand fill and 0.4px between letters. */
-.alert [class~="btn--md"]:not([class~="hub-button"]) {
-  --brand-cta: var(--dcl);
-
-  letter-spacing: 0.4px;
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dcl-space-16);
 }
 
-/* A button that follows another button keeps a 10px margin. */
-.alert [class~="btn"] + [class~="btn"] {
-  margin-left: 10px;
+/* The 22px round close button: a white-10 fill and a 14px thick cross in snow, on every notice. */
+.toast .close {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--dcl-transparencies-white-10);
+  color: var(--dcl-neutrals-snow);
 }
 
-/* A button without a fill: the text button of the notices. */
-.alert [class~="btn"]:not([class~="btn--primary"]):not([class~="hub-button"]) {
-  padding: 6px 8px;
+.toast .close:hover {
+  background: var(--dcl-transparencies-white-40);
+}
+
+.toast .close svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The design system's small buttons: 32px high, 12px across, radius 8px, 12px Semi Bold capitals. Secondary
+   has a 1.5px white-40 outline; primary is ruby with white text. */
+.toast .action {
+  --brand-cta: var(--dcl-brand-ruby);
+  --on-brand: #ffffff;
+
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--dcl-space-12);
+  border-radius: var(--dcl-radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.toast .action:not([class~="btn--primary"]) {
+  border-color: var(--dcl-transparencies-white-40);
+  color: var(--dcl-neutrals-snow);
+}
+
+.toast .action:not([class~="btn--primary"]):not(:disabled):hover {
+  border-color: var(--dcl-neutrals-snow);
+  background: var(--dcl-transparencies-white-10);
+}
+
+.toast .action[class~="btn--primary"]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--dcl-brand-ruby) 85%, #ffffff);
+}
+
+.toast .action:disabled {
+  background: transparent;
+  color: var(--dcl-neutrals-snow);
+  opacity: 0.4;
+}
+
+.toast .action[class~="btn--primary"]:disabled {
+  background: var(--dcl-brand-ruby);
+  color: #ffffff;
 }

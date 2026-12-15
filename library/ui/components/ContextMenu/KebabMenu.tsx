@@ -59,7 +59,8 @@ export interface KebabMenuProps {
  * A kebab button that opens a ContextMenu below it, right-aligned, moved right when that would cross the viewport's
  * left edge. It closes on a press outside. Without a host's cancel (`whileOpen`), Down or Up on the button opens it on
  * its first or last row, and outside a dialog a pointer press also moves the focus to its first row. With one, as in
- * the Explorer HUD, a pointer press leaves the focus on the button and the arrow keys on a closed menu stay the host's.
+ * a host that keeps the game's keys behind the page, a pointer press leaves the focus on the button and the arrow keys on a
+ * closed menu stay the host's.
  */
 export function KebabMenu({
   label,

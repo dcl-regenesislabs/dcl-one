@@ -4,6 +4,11 @@
   scheduling, code style, platforms, the bevy fork, and the things that look like bugs but
   aren't.
 - To review an engine change, apply [the review bar](docs/guidelines/review.md).
+- To update the review rules from the code owner's recent reviews, or to measure a change to
+  them, run [engine-review-learn](../../.claude/skills/engine-review-learn/SKILL.md).
+- Before writing a new engine feature or mechanism, write a design note with
+  [engine-design-note](../../.claude/skills/engine-design-note/SKILL.md); before requesting the
+  code owner's review, apply [engine-pr-ready](../../.claude/skills/engine-pr-ready/SKILL.md).
 - For changes to service routing, scene network capabilities or request instrumentation,
   apply the [security rules](docs/guidelines/security.md) and the
   [test requirements](docs/guidelines/contributing.md#tests).

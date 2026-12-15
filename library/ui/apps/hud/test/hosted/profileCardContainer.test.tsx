@@ -73,19 +73,19 @@ describe('ProfileCard container — action wiring', () => {
 
   it('Mention fires session.chat.mention', async () => {
     const s = renderWithSession(card('0xabc'), asAlice)
-    await userEvent.click(screen.getByRole('button', { name: /Mention/i }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Mention/i }))
     expect(s.chat.mention).toHaveBeenCalledWith('Alice')
   })
 
   it('View Profile opens the passport popup for the user', async () => {
     renderWithSession(card('0xabc'), asAlice)
-    await userEvent.click(screen.getByRole('button', { name: /View Profile/i }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /View Profile/i }))
     expect(openPassport).toHaveBeenCalledWith('0xabc')
   })
 
   it('Hush mutes the user through the session, and a muted user gets Hear', async () => {
     const s = renderWithSession(card('0xabc'), asAlice)
-    await userEvent.click(screen.getByRole('button', { name: 'Hush' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Hush' }))
     expect(s.nearbyMutes.set).toHaveBeenCalledWith('0xabc', true)
   })
 
@@ -93,7 +93,7 @@ describe('ProfileCard container — action wiring', () => {
     const s = renderWithSession(card('0xABC'), (session) => {
       session.nearbyMutes.muted = new Set(['0xabc'])
     })
-    await userEvent.click(screen.getByRole('button', { name: 'Hear' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Hear' }))
     expect(s.nearbyMutes.set).toHaveBeenCalledWith('0xABC', false)
   })
 
@@ -105,7 +105,7 @@ describe('ProfileCard container — action wiring', () => {
       </>,
       asAlice
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Block' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Block' }))
     const confirm = screen.getByText('Are you sure you want to block Alice?').closest('[role="dialog"]') as HTMLElement
     await userEvent.click(within(confirm).getByRole('button', { name: 'BLOCK' }))
     await vi.waitFor(() => expect(s.friends.act).toHaveBeenCalled())

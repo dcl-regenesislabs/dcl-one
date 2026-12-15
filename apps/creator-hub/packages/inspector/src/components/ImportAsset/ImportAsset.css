@@ -81,7 +81,7 @@
   flex-direction: row;
   align-items: end;
   width: 100%;
-  gap: 4px;
+  gap: 6px;
 }
 
 .ImportAssetField .ImportAssetFieldContainer > input {
@@ -92,26 +92,33 @@
   min-width: 0;
 }
 
+/* The link and folder buttons after the field: 22px, a 16px glyph in Silver, White 10 on hover. */
 .ImportAssetField .ImportAssetFieldContainer .ImportAssetFieldButton {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   cursor: pointer;
   background-color: transparent;
-  border-color: transparent;
-  border-width: 1px;
-  border-style: solid;
-  border-radius: 4px;
-  color: var(--base-01);
+  border: none;
+  /* Centred on the 26px field the row ends with. */
+  margin-bottom: 2px;
+  border-radius: var(--shape-borderRadius);
+  color: var(--palette-neutral-gray3);
 }
 
 .ImportAssetField .ImportAssetFieldContainer .ImportAssetFieldButton:hover {
-  border-color: var(--base-09);
+  background-color: var(--white-10);
+  color: var(--palette-neutral-softWhite);
 }
 
-.ImportAssetField .ImportAssetFieldContainer .ImportAssetFieldButton:focus {
-  border-color: var(--base-01);
+.ImportAssetField .ImportAssetFieldContainer .ImportAssetFieldButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .ImportAssetField .ImportAssetFieldContainer.disabled .ImportAssetFieldButton {

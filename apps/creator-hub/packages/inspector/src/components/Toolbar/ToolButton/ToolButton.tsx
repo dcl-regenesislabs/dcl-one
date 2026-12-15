@@ -14,7 +14,8 @@ type Props = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 
 
 /**
  * A 26px cell of the Bevy viewport toolbar (Figma "toolbar-button"), with a hover
- * hint. Its child is the glyph, drawn in the button's text colour.
+ * hint, the Figma tooltip light-regular-sm. Its child is the glyph, drawn in the
+ * button's text colour.
  */
 const ToolButton: React.FC<Props> = ({ label, hideHint, className, children, ...rest }) => (
   <Tooltip
@@ -24,7 +25,8 @@ const ToolButton: React.FC<Props> = ({ label, hideHint, className, children, ...
     enterDelay={300}
     keepInViewport
     disabled={hideHint}
-    tipClassName={styles.tip}
+    surface="dark-bold"
+    tipClassName={styles.hint}
   >
     <button
       type="button"

@@ -72,10 +72,10 @@ describe('saved mutes for nearby voice', () => {
   it('the menu offers Hush after Call, and closes on it', async () => {
     const onSetHushed = vi.fn()
     const { onClose } = renderCard({ onCall: vi.fn(), onMention: vi.fn(), onSetHushed })
-    const rows = screen.getAllByRole('button').map((b) => b.textContent)
+    const rows = screen.getAllByRole('menuitem').map((b) => b.textContent)
     expect(rows.indexOf('Hush')).toBe(rows.indexOf('Call') + 1)
-    expect(screen.queryByRole('button', { name: 'Hear' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Hush' }))
+    expect(screen.queryByRole('menuitem', { name: 'Hear' })).toBeNull()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Hush' }))
     expect(onClose).toHaveBeenCalled()
     expect(onSetHushed).toHaveBeenCalledWith(expect.objectContaining({ address: '0xalice' }), true)
   })
@@ -83,24 +83,24 @@ describe('saved mutes for nearby voice', () => {
   it('a hushed user gets Hear instead', async () => {
     const onSetHushed = vi.fn()
     renderCard({ hushed: true, onSetHushed })
-    expect(screen.queryByRole('button', { name: 'Hush' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Hear' }))
+    expect(screen.queryByRole('menuitem', { name: 'Hush' })).toBeNull()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Hear' }))
     expect(onSetHushed).toHaveBeenCalledWith(expect.objectContaining({ address: '0xalice' }), false)
   })
 
   it('a blocked user can still be hushed', () => {
     renderCard({ relationship: 'blocked', onSetHushed: vi.fn() })
-    expect(screen.getByRole('button', { name: 'Hush' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Hush' })).toBeInTheDocument()
   })
 
   it('the own card and the other menus offer neither', () => {
     const onSetHushed = vi.fn()
     const { unmount } = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xALICE' }} onSetHushed={onSetHushed} onClose={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: 'Hush' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Hush' })).toBeNull()
     unmount()
     for (const context of ['request', 'blocked'] as const) {
       const card = render(<ProfileCardPresentation user={ALICE} x={0} y={0} me={{ address: '0xme' }} context={context} onViewProfile={vi.fn()} onSetHushed={onSetHushed} onClose={vi.fn()} />)
-      expect(screen.queryByRole('button', { name: 'Hush' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: 'Hush' })).toBeNull()
       card.unmount()
     }
   })

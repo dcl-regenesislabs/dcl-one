@@ -38,7 +38,7 @@ export const VariablePicker: React.FC<VariablePickerProps> = ({
 }) => {
   const { bindingSurface } = useCodeState();
   const popoverRef = useRef<HTMLDivElement>(null);
-  const pos = usePopoverPosition({ anchorRef, popoverRef, open: true, onDismiss, width: 200 });
+  const pos = usePopoverPosition({ anchorRef, popoverRef, open: true, onDismiss, width: 240 });
 
   const suggested = field.path.replace(/[^A-Za-z0-9_$]/g, '_') || 'variable';
   const [adding, setAdding] = useState(false);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import './test/setup'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContractNetwork } from '@dcl/schemas'
 import {
   TEST_SIGNER,
@@ -500,24 +500,8 @@ describe('publishLinkedItems', () => {
     expect(result.itemCurations).toEqual(publishedResult.itemCurations)
   })
 
-  describe('and upstream builder-server does not list this run’s registration yet', () => {
-    afterEach(() => vi.unstubAllGlobals())
-
-    it('should retry the publish on a Decentraland host, where upstream answers the 401', async () => {
-      vi.stubGlobal('location', { ...window.location, host: 'decentraland.zone' })
-      const publish = vi
-        .fn<PublishLinkedDeps['publishLinkedItems']>()
-        .mockRejectedValueOnce(serverError(401, 'Unauthorized'))
-        .mockResolvedValueOnce(publishedResult)
-      const deps = makeDeps({ publishLinkedItems: publish })
-
-      const result = await publishLinkedItems(makeParams(), deps)
-
-      expect(publish).toHaveBeenCalledTimes(2)
-      expect(result.itemCurations).toEqual(publishedResult.itemCurations)
-    })
-
-    it('should stop on a node, whose 401 only means the identity is unknown', async () => {
+  describe('and the node answers a 401', () => {
+    it('should stop, since a 401 only means the identity is unknown', async () => {
       const publish = vi
         .fn<PublishLinkedDeps['publishLinkedItems']>()
         .mockRejectedValue(serverError(401, 'Unauthorized'))

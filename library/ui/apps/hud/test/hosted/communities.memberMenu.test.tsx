@@ -101,7 +101,7 @@ describe('community member menu', () => {
     open({}, (s) => {
       s.friends.list = [{ address: MEMBER.address, name: 'Plain', status: 'online' }]
     })
-    expect(within(screen.getByRole('menu')).getByRole('button', { name: 'Friend, Remove Friend' })).toBeInTheDocument()
+    expect(within(screen.getByRole('menu')).getByRole('button', { name: 'Friend Remove Friend' })).toBeInTheDocument()
     cleanup()
     resetPopups()
     open()

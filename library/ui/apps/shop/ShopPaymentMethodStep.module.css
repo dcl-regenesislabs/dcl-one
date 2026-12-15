@@ -34,6 +34,11 @@
     overflow-y: auto;
     font-family: var(--shop-sans, 'Inter', system-ui, sans-serif);
   }
+  /* Inside a dialog that pads it and scrolls (header={false}). */
+  .step[data-bare] {
+    padding: 0;
+    overflow-y: visible;
+  }
 
   .head {
     display: flex;

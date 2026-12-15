@@ -11,3 +11,18 @@
   transform-origin: top center;
   pointer-events: none;
 }
+/* Each notice's own element: no box of its own in the stack at the top. */
+.slot {
+  display: contents;
+}
+/* A notice at a place of its own: its centre, in canvas px from the screen's top middle. The host starts 16px
+   down and is scaled from its top middle, so the place is counted from there. `--toast-shift` (set by the host)
+   is half the notice's height up, or the room the notices already on its row take. */
+.placed {
+  display: block;
+  position: absolute;
+  top: calc(var(--toast-y) - 16px + var(--toast-shift, 0px));
+  left: calc(50% + var(--toast-dx, 0px));
+  width: max-content;
+  transform: translateX(-50%);
+}

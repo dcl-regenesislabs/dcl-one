@@ -265,7 +265,7 @@ describe('the purchase dialog’s avatar window', () => {
     await act(async () => ui.show({ step: 'confirm', items: [hat], balance: 700 }, { onClose: vi.fn(), onConfirm: vi.fn() }))
     const moved = { ...WINDOW, y: 150 }
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ ...moved, left: moved.x, top: moved.y, right: moved.x + moved.width, bottom: moved.y + moved.height, toJSON: () => null } as DOMRect)
-    await act(async () => void dialogRoot().querySelector('[role="dialog"]')!.dispatchEvent(new Event('scroll')))
+    await act(async () => void dialogRoot().querySelector('[role="group"]')!.dispatchEvent(new Event('scroll')))
     expect(opened(l)).toMatchObject({ rect: moved })
     const lower = { ...WINDOW, y: 260 }
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ ...lower, left: lower.x, top: lower.y, right: lower.x + lower.width, bottom: lower.y + lower.height, toJSON: () => null } as DOMRect)

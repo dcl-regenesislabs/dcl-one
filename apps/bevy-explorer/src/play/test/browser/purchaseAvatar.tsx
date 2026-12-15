@@ -5,6 +5,7 @@ import '@dcl/one-ui/foundations/colors/colors.css'
 import '@dcl/one-ui/foundations/spacing/spacing.css'
 import '@dcl/one-ui/foundations/layout/layout.css'
 import { SHOP_PREVIEW_INPUT, type ShopPreviewEvent, type ShopPreviewHand, type ShopPreviewInput, type ShopPreviewState } from '@dcl/one-ui/apps/shop/purchasePreview'
+import type { ShopPurchaseStep } from '@dcl/one-ui/apps/shop/ui'
 import { createShopOverlay } from '../../shell/shop/overlay'
 import type { ShopPreviewLink } from '../../shell/shop/purchaseAvatar'
 
@@ -24,6 +25,8 @@ type Probe = {
 const probe = window as unknown as Probe & {
   renderPurchase: (kind: 'hat' | 'emote') => void
   showMethod: (name?: string) => void
+  /** Any other step, in the same dialog. */
+  showStep: (view: ShopPurchaseStep) => void
   /** The app's answer for the avatar last asked for: a passport taking the stage is `failed`, its avatar back `ready`. */
   answer: (state: 'ready' | 'failed') => void
 }
@@ -80,6 +83,7 @@ probe.renderPurchase = (kind) => {
       { step: 'method', items: [{ ...item, name: name ?? item.name }], credits: { price: 13, balance: 82, pays: true }, mana: { price: 25n * 10n ** 18n, balance: 318n * 10n ** 18n, pays: true } },
       { onClose: () => {}, onPay: () => {} }
     )
+  probe.showStep = (view) => ui.show(view, { onClose: () => {} })
   // The page under the dialog, added after it opened so it is not made inert: only the dialog keeps a press off it.
   const app = Object.assign(document.createElement('button'), { id: 'app', textContent: 'app' })
   app.style.cssText = 'position:fixed;inset:0;z-index:0'

@@ -8,7 +8,10 @@ export type MetaTxStyle = "functionData" | "functionSignature";
 export type ContractInfo = {
   address: EvmAddress;
   chainId: ChainId;
+  /** The contract's own name, its EIP-712 domain's: what a signature names, never changed for display. */
   name: string;
+  /** The name a person reads, where `name` is a technical one (one word, the network in it). */
+  displayName?: string;
   version: string;
   metaTx: MetaTxStyle | null;
   label: string;
@@ -16,6 +19,18 @@ export type ContractInfo = {
 
 export type OffChainMarketplace = ContractInfo & {
   couponManager: EvmAddress | null;
+};
+
+/**
+ * The NAME route's executor (a RegisterNameCrossChainExecutor) and the one CreditsManager it is wired to: the target of the
+ * custom external call that registers a NAME bought with Credits. Listed only so that call can be pinned (`checkName`).
+ * It is never a spender, an approval target or a signing domain, so `allContracts` and `contractAt` leave it out. The
+ * registry's `RegisterNameCrossChainExecutor_DCL_ONE` with its `CreditsManager_DCL_ONE`, the pair the node signs routes
+ * for; null while the registry lists no such executor.
+ */
+export type NameRoute = {
+  executor: EvmAddress;
+  creditsManager: EvmAddress;
 };
 
 export type ChainContracts = {
@@ -27,6 +42,7 @@ export type ChainContracts = {
   legacyMarketplace: ContractInfo | null;
   bids: ContractInfo | null;
   rentals: ContractInfo | null;
+  nameRoute: NameRoute | null;
 };
 
 const c = (
@@ -40,6 +56,7 @@ const c = (
 
 const market = (chainId: ChainId, label: string, address: string, name: string, couponManager: string | null): OffChainMarketplace => ({
   ...c(chainId, label, address, name, "1.0.0", "functionData"),
+  displayName: "Decentraland Marketplace",
   couponManager: couponManager ? evmAddress(couponManager) : null,
 });
 
@@ -63,6 +80,7 @@ const POLYGON: ChainContracts = {
   legacyMarketplace: c(CHAIN.POLYGON, "MarketplaceV2", "0x480a0f4e360e8964e68858dd231c2922f1df45ef", "Decentraland Marketplace", "2", "functionSignature"),
   bids: c(CHAIN.POLYGON, "BidV2", "0xb96697fa4a3361ba35b774a42c58daccaad1b8e1", "Decentraland Bid", "2", "functionSignature"),
   rentals: null,
+  nameRoute: null,
 };
 
 const AMOY: ChainContracts = {
@@ -85,6 +103,7 @@ const AMOY: ChainContracts = {
   legacyMarketplace: c(CHAIN.AMOY, "MarketplaceV2", "0x0c8ad1f6aadf89d2eb19f01a100a6143108fe2b0", "Decentraland Marketplace", "2", "functionSignature"),
   bids: c(CHAIN.AMOY, "BidV2", "0x4b66eab79cc03a96fb6275cfcdf23c0db431606d", "Decentraland Bid", "2", "functionSignature"),
   rentals: null,
+  nameRoute: null,
 };
 
 const ETHEREUM: ChainContracts = {
@@ -100,6 +119,7 @@ const ETHEREUM: ChainContracts = {
   legacyMarketplace: c(CHAIN.ETHEREUM, "Marketplace", "0x8e5660b4ab70168b5a6feea0e0315cb49c8cd539", "Decentraland Marketplace", "1", null),
   bids: c(CHAIN.ETHEREUM, "Bid", "0xe479dfd9664c693b2e2992300930b00bfde08233", "Decentraland Bid", "1", null),
   rentals: c(CHAIN.ETHEREUM, "Rentals", "0x3a1469499d0be105d4f77045ca403a5f6dc2f3f5", "Rentals", "1", null),
+  nameRoute: null,
 };
 
 const SEPOLIA: ChainContracts = {
@@ -115,6 +135,7 @@ const SEPOLIA: ChainContracts = {
   legacyMarketplace: null,
   bids: c(CHAIN.SEPOLIA, "Bid", "0x2c2835b95852fd975e087b3b25297322728792e2", "Decentraland Bid", "1", null),
   rentals: c(CHAIN.SEPOLIA, "Rentals", "0xe70db6319e9cee3f604909bdade58d1f5c1cf702", "Rentals", "1", null),
+  nameRoute: null,
 };
 
 const BOOK: Record<number, ChainContracts> = {
@@ -126,16 +147,24 @@ const BOOK: Record<number, ChainContracts> = {
 
 export const COLLECTION_V2_DOMAIN = { name: "Decentraland Collection", version: "2" } as const;
 
-export function createShopContracts(configuredCreditsManager: (chainId: ChainId) => string | null) {
+/**
+ * The Shop's contracts. `listedNameRoute` is the NAME route each chain lists: the book's own unless a test pairs one.
+ */
+export function createShopContracts(
+  configuredCreditsManager: (chainId: ChainId) => string | null,
+  listedNameRoute: (chainId: ChainId) => NameRoute | null = (chainId) => BOOK[chainId]?.nameRoute ?? null,
+) {
   /**
    * A chain's contracts. The CreditsManager is the deployment's own when the build names one for this chain
    * (`configuredCreditsManager`; same contract, so same EIP-712 domain): it is the manager the server signs
    * credits for, the only one a credit may be spent through, and so the spender of a combined purchase's MANA.
    */
   function chainContracts(chainId: ChainId): ChainContracts | null {
-    const book = BOOK[chainId] ?? null;
+    const entry = BOOK[chainId] ?? null;
+    if (!entry) return null;
+    const book = { ...entry, nameRoute: listedNameRoute(chainId) };
     const manager = configuredCreditsManager(chainId);
-    if (!book?.creditsManager || !manager) return book;
+    if (!book.creditsManager || !manager) return book;
     return { ...book, creditsManager: { ...book.creditsManager, address: evmAddress(manager) } };
   }
 

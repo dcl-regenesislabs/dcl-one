@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use common::{sets::SceneSets, structs::MonotonicTimestamp};
+use comms::global_crdt::CrdtContexts;
 use dcl_component::{
     proto_components::{
         common::Vector3,
@@ -14,7 +15,7 @@ use dcl_types::interface::{ComponentPosition, CrdtType};
 
 use crate::{
     renderer_context::RendererSceneContext,
-    update_scene::pointer_results::{AvatarColliders, PointerRay},
+    update_scene::pointer_results::{AvatarColliderSet, PointerRay},
     update_world::{
         mesh_collider::{
             add_collider_systems, ColliderId, ColliderType, HasCollider, MeshCollider,
@@ -268,6 +269,8 @@ impl TriggerReport<'_, '_, '_> {
 /// collider is on its own mask's layers. So while the stamps for the mask, the mask, the collider
 /// and the ray hold, the queries would return what they returned last time: the overlaps are
 /// reused, and an area whose scene has not ticked since has nothing to report.
+///
+/// An area sees only the players of its scene's crdt context.
 pub(super) fn update_triggers(
     mut commands: Commands,
     mut trigger_areas: Query<(
@@ -283,7 +286,8 @@ pub(super) fn update_triggers(
         &mut SceneColliderData,
         &GlobalTransform,
     )>,
-    mut avatar_colliders: ResMut<AvatarColliders>,
+    mut avatar_sets: Query<&mut AvatarColliderSet>,
+    crdt_contexts: Res<CrdtContexts>,
     transforms: Query<&'static GlobalTransform>,
     pointer_ray: Res<PointerRay>,
     timestamp: Res<MonotonicTimestamp<PbTriggerAreaResult>>,
@@ -299,15 +303,18 @@ pub(super) fn update_triggers(
         };
 
         let mask = trigger_def.collision_mask;
+        // a scene's context outlives it, so no set is a scene not routed yet: its players wait
+        let mut avatar_colliders = (mask & PLAYER_LAYERS != 0)
+            .then(|| crdt_contexts.try_for_scene_hash(&scene.hash))
+            .flatten()
+            .and_then(|context| avatar_sets.get_mut(context).ok());
         let inputs = OverlapInputs {
             scene: container.root,
             collision_mask: mask,
             scene_layers: colliders.layers_version(mask),
-            avatar_layers: if mask & PLAYER_LAYERS != 0 {
-                avatar_colliders.collider_data.layers_version(mask)
-            } else {
-                0
-            },
+            avatar_layers: avatar_colliders
+                .as_ref()
+                .map_or(0, |avatars| avatars.collider_data.layers_version(mask)),
             pointer_ray: pointer_ray.0.filter(|_| mask & POINTER_LAYER != 0),
         };
         let previous = maybe_active.as_deref().unwrap_or(&no_triggers);
@@ -351,24 +358,26 @@ pub(super) fn update_triggers(
         );
 
         // get avatar colliders
-        let new_avatars = if mask & PLAYER_LAYERS != 0 {
-            let new_avatars = (!avatars_known).then(|| {
-                colliders
-                    .get_collider(&collider.0)
-                    .map(|c| avatar_colliders.collider_data.intersect_collider(c, mask))
-                    .unwrap_or_default()
-            });
-            report.events(
-                &mut scene,
-                &avatar_colliders.collider_data,
-                OverlapSource::Avatar,
-                &previous.avatars,
-                previous.tick,
-                new_avatars.as_deref().unwrap_or(&previous.avatars),
-            );
-            new_avatars
-        } else {
-            Some(Vec::new())
+        let new_avatars = match avatar_colliders.as_deref_mut() {
+            Some(avatars) => {
+                let new_avatars = (!avatars_known).then(|| {
+                    colliders
+                        .get_collider(&collider.0)
+                        .map(|c| avatars.collider_data.intersect_collider(c, mask))
+                        .unwrap_or_default()
+                });
+                report.events(
+                    &mut scene,
+                    &avatars.collider_data,
+                    OverlapSource::Avatar,
+                    &previous.avatars,
+                    previous.tick,
+                    new_avatars.as_deref().unwrap_or(&previous.avatars),
+                );
+                new_avatars
+            }
+            None if mask & PLAYER_LAYERS != 0 => None,
+            None => Some(Vec::new()),
         };
 
         // get pointer ray

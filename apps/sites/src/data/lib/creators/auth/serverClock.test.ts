@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import '../test/setup'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { config } from '../config'
 import { clockUrl, resetServerClock, resyncServerClock, serverClockOffset, serverNow } from './serverClock'
 
 const NOW = 1_794_700_000_000
@@ -145,13 +144,4 @@ describe('when choosing the clock to measure against', () => {
       expect(clockUrl()).toBe('https://decentraland.zone/lambdas/status')
     })
   })
-
-  describe.each(['decentraland.org', 'decentraland.today', 'decentraland.zone'])(
-    'when the page is on %s, where the environment signs for the services',
-    host => {
-      it("should be the environment peer's lambdas status, which answers there", () => {
-        expect(clockUrl(host)).toBe(`${config.get('PEER_URL')}/lambdas/status`)
-      })
-    }
-  )
 })

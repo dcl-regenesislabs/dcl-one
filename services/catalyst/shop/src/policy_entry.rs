@@ -20,8 +20,9 @@
 //! `acceptWithCoupon`, the CollectionStore `buy`, anything else is a custom
 //! call whose `data` the contract never decodes. Of those we decode one, the
 //! CollectionManager's `createCollection`
-//! ([`CustomEffect::CollectionPublication`]); every other is
-//! [`CustomEffect::Opaque`].
+//! ([`CustomEffect::CollectionPublication`]), and `execute` on dcl-one's own
+//! NAME executor ([`CustomEffect::NameRoute`], its route left to the relay
+//! guard); every other is [`CustomEffect::Opaque`].
 
 use std::sync::LazyLock;
 
@@ -665,6 +666,14 @@ pub fn decode_use_credits(
             }
         } else {
             opaque()
+        }
+    } else if selector == EXECUTOR_EXECUTE_SELECTOR
+        && crate::credits::name_route::registry_executors(chain_id.0).contains(&target)
+    {
+        ExternalCall::Custom {
+            venue,
+            selector,
+            effect: CustomEffect::NameRoute,
         }
     } else if target == routes.collection_manager {
         if selector == crate::credits::publication::createCollectionCall::SELECTOR {

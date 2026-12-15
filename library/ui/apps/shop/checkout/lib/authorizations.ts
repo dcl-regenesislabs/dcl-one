@@ -41,11 +41,25 @@ export function readProvider(): ChainReader {
   return shopChainReader();
 }
 
+/** What `owner` lets `auth`'s spender move of its token now (an allowance's `auth`). */
+export async function readAllowance(auth: ShopAuthorization, owner: string, reader: ChainReader = readProvider(), signal?: AbortSignal): Promise<bigint> {
+  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, allowanceData(auth, owner), signal) });
+}
+
+/** `readAllowance` as of block `block` (the reader's `callAt`): a reader that can't pin a call fails the read. */
+export async function readAllowanceAt(auth: ShopAuthorization, owner: string, reader: ChainReader, block: bigint, signal?: AbortSignal): Promise<bigint> {
+  if (!reader.callAt) throw new Error("This reader can't read as of a block");
+  return decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.callAt(auth.chainId, auth.contractAddress, allowanceData(auth, owner), block, signal) });
+}
+
+function allowanceData(auth: ShopAuthorization, owner: string): Hex {
+  return encodeFunctionData({ abi: ERC20_ABI, functionName: "allowance", args: [owner as Hex, auth.spenderAddress as Hex] });
+}
+
 export async function getAuthorizationStatus(auth: ShopAuthorization, owner: string, requiredWei?: bigint, reader: ChainReader = readProvider()): Promise<boolean> {
   switch (auth.kind) {
     case AuthorizationKind.Allowance: {
-      const data = encodeFunctionData({ abi: ERC20_ABI, functionName: "allowance", args: [owner as Hex, auth.spenderAddress as Hex] });
-      const allowance = decodeFunctionResult({ abi: ERC20_ABI, functionName: "allowance", data: await reader.call(auth.chainId, auth.contractAddress, data) });
+      const allowance = await readAllowance(auth, owner, reader);
       return requiredWei == null || requiredWei <= 0n ? allowance > 0n : allowance >= requiredWei;
     }
     case AuthorizationKind.Approval: {
@@ -248,7 +262,7 @@ export async function exactAllowanceReady(auth: ShopAuthorization, account: stri
 }
 
 /** Runs `run` under the exact grant's lock, unless the caller holds it: none to take (or no Web Locks) sends nothing. */
-async function underGrantLock<T>(opts: AuthorizationContext & { auth: ShopAuthorization }, run: () => Promise<T>): Promise<T> {
+export async function underGrantLock<T>(opts: AuthorizationContext & { auth: ShopAuthorization }, run: () => Promise<T>): Promise<T> {
   if (opts.grantLockHeld) return run();
   const locks = opts.locks === undefined ? pageLocks() : opts.locks;
   if (!locks) throw new ExactGrantUnavailableError(NO_LOCKS);
@@ -504,7 +518,7 @@ async function ensureAuthorizationNow(opts: AuthorizationContext & { auth: ShopA
 }
 
 /** A review that ended inside a grant (read by the relay or the wallet's send) is the grant's cancellation, as its callers say it. */
-async function asGrantCancelled<T>(run: () => Promise<T>): Promise<T> {
+export async function asGrantCancelled<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {

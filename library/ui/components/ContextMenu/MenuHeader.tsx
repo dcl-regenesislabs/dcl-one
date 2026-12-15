@@ -9,8 +9,8 @@ import styles from './MenuHeader.module.css'
  * The head of a menu (Figma's `menu-header`). `user` names another player, as the design system's menu draws it:
  * an optional picture, the name, its tag and the shortened address. `profile` is the player's own menu, as the
  * Explorer Annex's me-panel draws it: the name centred, the wallet to copy and, with a link, INVITE FRIENDS to copy it.
- * The Explorer's menus on another player use the profile type too, with `copyName`, `addressLook: 'line'` and an
- * `action` (their friendship button).
+ * The Explorer's menus on another player use the profile type too, with `copyName`, `addressLook: 'line'`, an
+ * `avatar` (their picture, over the name) and an `action` (their friendship button).
  */
 export type MenuHeaderProps =
   | { type?: 'user'; name: ReactNode; tag?: ReactNode; address?: string; avatar?: ReactNode }
@@ -32,6 +32,8 @@ export type MenuHeaderProps =
       addressLook?: 'pill' | 'line'
       /** Drawn under the wallet across the header's width: a host's button on this player (a friendship). */
       action?: ReactNode
+      /** The player's picture, centred over the name. */
+      avatar?: ReactNode
     }
 
 function shortAddress(address: string): string {
@@ -67,7 +69,7 @@ export function MenuHeader({ tabbable = false, ...props }: MenuHeaderProps & {
       </div>
     )
   }
-  const { name, tag, verified = false, nameColor, inviteLink, copyName, addressLook = 'pill', action } = props
+  const { name, tag, verified = false, nameColor, inviteLink, copyName, addressLook = 'pill', action, avatar } = props
   // an empty wallet is no wallet: nothing to copy
   const address = props.address || undefined
   const line = addressLook === 'line'
@@ -81,6 +83,7 @@ export function MenuHeader({ tabbable = false, ...props }: MenuHeaderProps & {
   )
   return (
     <div className={line ? `${styles.profile} ${styles.profileLine}` : styles.profile}>
+      {avatar != null && <div className={styles.picture}>{avatar}</div>}
       {copyName != null ? (
         <CopyFeedback
           value={copyName}
@@ -100,7 +103,7 @@ export function MenuHeader({ tabbable = false, ...props }: MenuHeaderProps & {
               aria-label="Copy name"
               onClick={copy}
             >
-              {state === 'copied' ? <span className={styles.copiedText}>Name copied!</span> : nameParts}
+              {state === 'copied' ? <span className={styles.copiedText}>Name copied!</span> : <span className={styles.nameRun}>{nameParts}</span>}
               <GeneralCopy size={16} className={styles.lineIcon} aria-hidden="true" />
             </button>
           )}

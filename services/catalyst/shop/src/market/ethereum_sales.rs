@@ -25,19 +25,19 @@ pub const NAME_CONTROLLERS: [&str; 2] = [BURNING_NAME_CONTROLLER, NAME_CONTROLLE
 pub const TOPIC_NAME_BOUGHT: &str =
     "0xb8c56202a5ae8b00edfcd57a54ec6c3fb8d2f6deb3067a7ba11408a7bd014a3e";
 
-pub(super) struct NamePurchase {
+pub(crate) struct NamePurchase {
     venue: String,
     block: i64,
     index: i32,
     time: i64,
-    caller: String,
-    beneficiary: String,
-    price: String,
-    name: String,
+    pub(crate) caller: String,
+    pub(crate) beneficiary: String,
+    pub(crate) price: String,
+    pub(crate) name: String,
     tx_hash: String,
 }
 
-pub(super) fn decode_name(log: &RpcLog, time: i64) -> anyhow::Result<NamePurchase> {
+pub(crate) fn decode_name(log: &RpcLog, time: i64) -> anyhow::Result<NamePurchase> {
     let (block, index) = chain_walk::log_position(log);
     ensure!(
         log.topics.len() == 3 && log.topics[0].eq_ignore_ascii_case(TOPIC_NAME_BOUGHT),

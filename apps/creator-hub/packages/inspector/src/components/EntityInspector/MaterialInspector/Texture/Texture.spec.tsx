@@ -68,7 +68,7 @@ describe('when the texture is a uiTexture', () => {
     const type = selector('Type');
     expect(type.getAttribute('aria-disabled')).toBe('true');
     expect(type.textContent).toContain('UiTexture');
-    const canvas = screen.getByLabelText('UI canvas entity') as HTMLInputElement;
+    const canvas = screen.getByLabelText('UI Canvas Entity') as HTMLInputElement;
     expect(canvas.disabled).toBe(true);
     expect(canvas.value).toBe('513');
   });

@@ -2,12 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { Env, createEnvConfig, isNodeEnvUnknown, resolveEnv } from './env'
 
 describe('resolveEnv', () => {
-  it('ignores ?env= on a production hostname', () => {
-    expect(resolveEnv({ host: 'decentraland.org', search: '?env=dev' }, Env.STAGING)).toBe(Env.PRODUCTION)
-    expect(resolveEnv({ host: 'play.decentraland.org:443', search: '?env=dev' }, Env.STAGING)).toBe(Env.PRODUCTION)
-    expect(resolveEnv({ host: 'decentraland.org.', search: '?env=dev' }, Env.STAGING)).toBe(Env.PRODUCTION)
-  })
-
   it('honours ?env= where development runs, on a local host', () => {
     expect(resolveEnv({ host: 'localhost:5212', search: '?env=dev' }, Env.STAGING)).toBe(Env.DEVELOPMENT)
     expect(resolveEnv({ host: '127.0.0.1:5212', search: '?env=dev' }, Env.STAGING)).toBe(Env.DEVELOPMENT)
@@ -16,12 +10,6 @@ describe('resolveEnv', () => {
 
   it('honours ?env= with no host at all, which is how a build names its own environment', () => {
     expect(resolveEnv({ host: '', search: '?env=dev' }, Env.STAGING)).toBe(Env.DEVELOPMENT)
-  })
-
-  it('follows the Decentraland host, which ?env= may switch outside production', () => {
-    expect(resolveEnv({ host: 'decentraland.zone', search: '' }, Env.PRODUCTION)).toBe(Env.DEVELOPMENT)
-    expect(resolveEnv({ host: 'decentraland.today', search: '' }, Env.PRODUCTION)).toBe(Env.STAGING)
-    expect(resolveEnv({ host: 'decentraland.zone', search: '?env=prod' }, Env.STAGING)).toBe(Env.PRODUCTION)
   })
 
   it('falls back to the default environment anywhere else', () => {
@@ -35,7 +23,18 @@ describe('when the page is on a host served by a node', () => {
   const MAINNET = 1
   const SEPOLIA = 11155111
 
-  describe.each(['dcl.dev', 'dcl.live', 'create.dcl.dev', 'dcl.live:443', 'dcl.dev.', 'creators.example.org'])(
+  describe.each([
+    'dcl.dev',
+    'dcl.live',
+    'create.dcl.dev',
+    'dcl.live:443',
+    'dcl.dev.',
+    'creators.example.org',
+    'decentraland.org',
+    'play.decentraland.org:443',
+    'decentraland.today',
+    'decentraland.zone'
+  ])(
     'and the host is %s',
     host => {
       it("should be production when the node's network is mainnet", () => {
@@ -77,8 +76,6 @@ describe('when the page is on a host that serves no node', () => {
     '192.168.1.24:5212',
     'node-host.local:5212',
     'dev-box:5212',
-    'decentraland.org',
-    'decentraland.zone',
     undefined
   ])(
     'should never report the environment as unknown on %s',
@@ -110,12 +107,6 @@ describe('when the page is on a host that serves no node', () => {
       expect(resolveEnv({ host, search: '?env=stg' }, Env.PRODUCTION, SEPOLIA)).toBe(Env.DEVELOPMENT)
     }
   )
-
-  it("should not follow the node on Decentraland's own hosts", () => {
-    expect(resolveEnv({ host: 'decentraland.org', search: '' }, Env.STAGING, SEPOLIA)).toBe(Env.PRODUCTION)
-    expect(resolveEnv({ host: 'decentraland.today', search: '' }, Env.PRODUCTION, SEPOLIA)).toBe(Env.STAGING)
-    expect(resolveEnv({ host: 'decentraland.zone', search: '?env=prod' }, Env.STAGING, SEPOLIA)).toBe(Env.PRODUCTION)
-  })
 })
 
 describe('createEnvConfig', () => {

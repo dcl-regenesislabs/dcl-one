@@ -474,7 +474,12 @@ export async function participant_is_local(participant) {
     return participant.isLocal;
 }
 
+/** Per local participant, the last publish of each reliability (`true`/`false`). */
+const publishTails = new WeakMap();
+
 /**
+ * Publishes after the participant's previous publish of the same reliability settled, so packets
+ * leave in call order without relying on how the SDK handles concurrent `publishData` calls.
  *
  * @param {livekit.LocalParticipant} local_participant
  * @param {Uint8Array} payload
@@ -482,12 +487,24 @@ export async function participant_is_local(participant) {
  * @param {string | undefined} topic
  * @param {string[]} destination_identities
  */
-export async function local_participant_publish_data(local_participant, payload, reliable, topic, destination_identities) {
-    await local_participant.publishData(payload, {
-        reliable,
-        topic: topic ?? undefined,
-        destinationIdentities: destination_identities,
-    });
+export function local_participant_publish_data(local_participant, payload, reliable, topic, destination_identities) {
+    // the bytes are a view of wasm memory; the publish may run after the caller moved on
+    const data = payload.slice();
+    let tails = publishTails.get(local_participant);
+    if (!tails) {
+        tails = new Map();
+        publishTails.set(local_participant, tails);
+    }
+    const published = (tails.get(reliable) ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => local_participant.publishData(data, {
+            reliable,
+            topic: topic ?? undefined,
+            destinationIdentities: destination_identities,
+        }))
+        .then(() => {});
+    tails.set(reliable, published);
+    return published;
 }
 
 /**

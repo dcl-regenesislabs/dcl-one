@@ -137,11 +137,12 @@ export function emptySlotCount(occupancy: number): number {
 export const SCROLL_ARROWS_OCCUPANCY = 1.5
 
 
-const CAMPAIGN = 'utm_campaign=discover'
-const out = (url: string): string => `${withUtm(url)}&${CAMPAIGN}`
+const out = (url: string, campaign = 'discover'): string => `${withUtm(url)}&utm_campaign=${campaign}`
 
-export function createEventUrl(): string {
-  return out(`https://${BASE_DOMAIN}/whats-on/new-event`)
+/** The site's new-event form; with `communityId`, the form for an event that community holds. */
+export function createEventUrl(communityId?: string): string {
+  const form = `https://${BASE_DOMAIN}/whats-on/new-event`
+  return communityId == null ? out(form) : out(`${form}?community_id=${encodeURIComponent(communityId)}`, 'communities')
 }
 
 /** The link that drops a visitor at the event's place, crediting `referrer` (the sharer's address). */

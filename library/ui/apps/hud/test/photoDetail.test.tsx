@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { pending } from '@explorer-core/lib/analytics'
 import type { GalleryPhoto, GalleryPhotoMeta, Wearable } from '@explorer-core/engine/protocol'
 import { PhotoDetail } from '../features/gallery/PhotoDetail'
-import { photoDate, photoDestination, travelToPhoto } from '../features/gallery/reelActions'
+import { photoDate, photoDestination, reelToastPlace, travelToPhoto } from '../features/gallery/reelActions'
+import { keepInfoPanelOpen } from '../features/gallery/photoInfoPanel'
 import { receiveProfile, resetProfileStore } from '../features/session/profileStore'
-import { ToastHost, resetPopups } from '../design'
+import { ToastHost, openPopup, resetPopups } from '../design'
 
 const photos: GalleryPhoto[] = [
   { id: 'a', url: 'https://img/a.jpg', dateTime: '1709856000', isPublic: false },
@@ -55,6 +56,7 @@ const sent = (): string[] => pending().slice(queuedBefore).map((e) => e.event)
 beforeEach(() => {
   queuedBefore = pending().length
   resetProfileStore()
+  keepInfoPanelOpen(true)
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -127,6 +129,42 @@ describe('PhotoDetail', () => {
     await userEvent.click(toggle)
     expect(screen.getByRole('button', { name: 'Show photo info' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('complementary', { name: 'Photo info', hidden: true })).toHaveAttribute('inert')
+  })
+
+  it('opens the next photo with the info panel as it was left, shown or hidden', async () => {
+    const first = render(<PhotoDetail {...viewer()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Hide photo info' }))
+    first.unmount()
+    const second = render(<PhotoDetail {...viewer({ index: 2 })} />)
+    const toggle = screen.getByRole('button', { name: 'Show photo info' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('complementary', { name: 'Photo info', hidden: true })).toHaveAttribute('inert')
+    await userEvent.click(toggle)
+    second.unmount()
+    render(<PhotoDetail {...viewer()} />)
+    expect(screen.getByRole('button', { name: 'Hide photo info' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it("places the camera reel's notices 44px down on the photo's middle, which the open info panel moves left", async () => {
+    expect(reelToastPlace()).toBeUndefined()
+    const view = render(<PhotoDetail {...viewer()} />)
+    expect(reelToastPlace()).toEqual({ y: 44, dx: -240 })
+    await userEvent.click(screen.getByRole('button', { name: 'Hide photo info' }))
+    expect(reelToastPlace()).toEqual({ y: 44, dx: 0 })
+    view.unmount()
+    expect(reelToastPlace()).toBeUndefined()
+  })
+
+  it("leaves the camera reel's notices to the stack at the top while another popup is over the photo", () => {
+    render(<PhotoDetail {...viewer()} />)
+    expect(reelToastPlace()).toEqual({ y: 44, dx: -240 })
+    let close = (): void => undefined
+    act(() => {
+      close = openPopup(() => null)
+    })
+    expect(reelToastPlace()).toBeUndefined()
+    act(() => close())
+    expect(reelToastPlace()).toEqual({ y: 44, dx: -240 })
   })
 
   it('covers the panel with its shimmer until the metadata arrives', () => {

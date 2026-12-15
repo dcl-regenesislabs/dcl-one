@@ -13,7 +13,7 @@ import type { ChainId } from "@shop/model/chain";
 import { gaslessEnabled } from "../chain/config";
 import type { ContractInfo } from "../chain/contracts";
 import { GaslessUnavailableError, readMetaTxNonce, relayMetaTransaction, type MetaTxTarget, type SignedCall } from "../chain/metatx";
-import { defaultSleep, waitForReceipt, type ChainReader } from "../chain/rpc";
+import { defaultSleep, waitForReceipt, type ChainReader, type TxReceipt } from "../chain/rpc";
 import { TxRevertedError } from "../chain/wallet";
 import { buildGroupUseCreditsArgs, groupPurchases, keepBuilt, type AnyPurchase, type BuiltUseCredits, type OnBuilt } from "./credits";
 import type { UseCreditsArgs } from "./encoding";
@@ -83,10 +83,11 @@ export async function waitForSettlement(
   chainId: ChainId,
   txHash: string,
   opts: { timeoutMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
-): Promise<void> {
+): Promise<TxReceipt> {
   const receipt = await waitForReceipt(reader, chainId, txHash, { timeoutMs: opts.timeoutMs ?? 120_000, ...opts });
   if (!receipt) throw new SettlementPendingError(txHash);
   if (receipt.status === "reverted") throw new TxRevertedError(receipt, "The purchase");
+  return receipt;
 }
 
 /** Relay an already-built useCredits (a NAME registration's server-signed external call too). */

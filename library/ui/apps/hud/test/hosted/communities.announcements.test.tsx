@@ -32,14 +32,18 @@ const post = (n: number, over: Partial<CommunityPost> = {}): CommunityPost => ({
 const posts = (list: CommunityPost[], over: Partial<CommunityPosts> = {}): CommunityPosts => ({ id: 'c1', posts: list, total: list.length, loading: false, loadingMore: false, posting: false, posted: 0, liking: [], deleting: [], ...over })
 const community = (role: string, privacy = 'public'): Community => ({ id: 'c1', name: 'Builders', description: '', membersCount: 3, role, ownerName: 'Owner', privacy })
 
+// the card's events, read and none: only the announcements are loading here
+const NO_EVENTS_READ = { id: 'c1', events: [], total: 0, loading: false, loadingMore: false }
+
 function renderCard(role: string, state: CommunityPosts | null, privacy = 'public') {
   const props = { onPost: vi.fn(), onDeletePost: vi.fn(), onLikePost: vi.fn(), onLoadMorePosts: vi.fn() }
   const view = render(
     <>
       <CommunityModal
         community={community(role, privacy)}
-        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [] }}
+        detail={{ kind: 'communityDetail', id: 'c1', places: [] }}
         me={{ address: ME, name: 'Me' }}
+        events={NO_EVENTS_READ}
         posts={state}
         {...props}
         onJoin={vi.fn()}
@@ -56,8 +60,9 @@ function renderCard(role: string, state: CommunityPosts | null, privacy = 'publi
     <>
       <CommunityModal
         community={community(role, privacy)}
-        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [] }}
+        detail={{ kind: 'communityDetail', id: 'c1', places: [] }}
         me={{ address: ME, name: 'Me' }}
+        events={NO_EVENTS_READ}
         posts={next}
         {...props}
         onJoin={vi.fn()}
@@ -185,6 +190,32 @@ describe('announcements tab', () => {
     expect(screen.queryByText(NO_ANNOUNCEMENTS)).toBeNull()
   })
 
+  it('says there are none under the composer too, until there is one', () => {
+    const card = renderCard('owner', posts([]))
+    expect(screen.getByRole('textbox', { name: 'New announcement' })).toBeInTheDocument()
+    expect(screen.getByText(NO_ANNOUNCEMENTS)).toBeInTheDocument()
+    card.rerender(posts([post(1)]))
+    expect(screen.queryByText(NO_ANNOUNCEMENTS)).toBeNull()
+  })
+
+  it('shows placeholders, marked as loading, until the first page is read', () => {
+    const card = renderCard('member', posts([], { loading: true }))
+    expect(screen.getByRole('status', { name: 'Loading' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryByText(NO_ANNOUNCEMENTS)).toBeNull()
+    card.rerender(posts([post(1)]))
+    expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull()
+  })
+
+  it('puts like and delete in the header row, before the text', () => {
+    renderCard('owner', posts([post(1)]))
+    const card = screen.getByRole('article', { name: 'Announcement by Kimbo' })
+    const like = within(card).getByRole('button', { name: 'Like' })
+    const remove = within(card).getByRole('button', { name: 'Delete announcement' })
+    const text = within(card).getByText('Announcement 1')
+    expect(like.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(remove.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('holds a delete while it runs', () => {
     renderCard('owner', posts([post(1)], { deleting: ['p1'] }))
     expect(screen.getByRole('button', { name: 'Delete announcement' })).toBeDisabled()
@@ -222,6 +253,17 @@ describe('announcements tab', () => {
     expect(screen.getByRole('textbox', { name: 'New announcement' })).toHaveValue('Hello all')
     card.rerender(posts([], { posted: 1 }))
     expect(screen.getByRole('textbox', { name: 'New announcement' })).toHaveValue('')
+  })
+
+  it('shows the count and its ring only once something is written, and draws no grip on the field', async () => {
+    renderCard('owner', posts([]))
+    const field = screen.getByRole('textbox', { name: 'New announcement' })
+    expect(field.className).toMatch(/hudAreaBare/)
+    expect(field.className).toMatch(/hudAreaFixed/)
+    expect(screen.queryByText(/\/500$/)).toBeNull()
+    await userEvent.type(field, 'Hi')
+    const count = screen.getByText('2/500')
+    expect(count.querySelector('svg')).not.toBeNull()
   })
 
   it('keeps POST off for a draft of only spaces and newlines', async () => {
@@ -328,7 +370,7 @@ describe('a private community', () => {
 
   it("shows a non-member no announcements, no composer and no loading", () => {
     renderCard('none', null, 'private')
-    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull()
     expect(screen.queryByText(NO_ANNOUNCEMENTS)).toBeNull()
   })
 })

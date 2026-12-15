@@ -1685,3 +1685,28 @@ fn baseline_realm_retirement_precedes_tier_pacing() {
         matches!(&sim.outbox[0].message.message, Some(server_message::Message::PlayerJoined(j)) if j.realm == "b")
     );
 }
+
+/// an observer is counted as holding only the latest keys it was told: one that gave way is told
+/// again when a state next names it, and one still counted is not
+#[test]
+fn a_key_past_the_latest_told_is_told_again() {
+    let file = |id: u32| SceneContent {
+        id,
+        scene_hash: Arc::from("scene"),
+        content_hash: Arc::from("file"),
+    };
+    let mut told = ContentTold::default();
+    assert!(told.tell(&file(1)));
+    assert!(!told.tell(&file(1)));
+    for id in (2..).take(MAX_SCENE_CONTENT_TOLD - 1) {
+        assert!(told.tell(&file(id)));
+    }
+    assert!(!told.tell(&file(1)), "still among the latest");
+    assert!(told.tell(&file(5000)));
+    assert!(told.tell(&file(1)), "the oldest gave way");
+    assert!(
+        !told.tell(&file(3)),
+        "the next oldest went for it, no other"
+    );
+    assert_eq!(told.ids.len(), MAX_SCENE_CONTENT_TOLD);
+}

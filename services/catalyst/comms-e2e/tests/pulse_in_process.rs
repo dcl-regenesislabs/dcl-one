@@ -122,7 +122,12 @@ async fn a_long_emote_is_refused_with_code_12(transport: Transport) {
     let state = messages::state_at(bot.grid(), HERE);
     // exactly the limit is fine
     bot.send(
-        messages::emote_start("wave", Some(DEFAULT_MAX_EMOTE_DURATION_MS), state, None),
+        messages::emote_start(
+            "wave",
+            Some(DEFAULT_MAX_EMOTE_DURATION_MS),
+            state.clone(),
+            None,
+        ),
         Channel::Reliable,
     );
     tokio::time::sleep(Duration::from_millis(300)).await;

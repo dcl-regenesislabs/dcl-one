@@ -4,7 +4,7 @@
   justify-content: space-between;
   padding: 0;
   /* width: 100% - (DropIconWidth + gap) */
-  width: calc(100% - 20px);
+  width: calc(100% - 18px);
 }
 
 /* The container already leaves room for the drop icon; the option inside it fills the rest. */
@@ -13,8 +13,18 @@
   min-width: 0;
 }
 
+/* Chips wrap onto more rows: the field grows from 26px and the chevron stays on the first row. */
 .Dropdown.Field .DropdownContainer:has(.SelectedOptionContainer > .MultipleOptionContainer) {
-  height: 100%;
+  height: auto;
+  min-height: var(--controlHeight-small);
+  padding: 3px 7px;
+  align-items: flex-start;
+}
+
+.Dropdown.Field
+  .DropdownContainer:has(.SelectedOptionContainer > .MultipleOptionContainer)
+  > .DropIcon {
+  margin-top: 4px;
 }
 
 .SelectedOptionContainer > .OptionContainer.SelectedOption > .OptionContent > .SelectedContent {

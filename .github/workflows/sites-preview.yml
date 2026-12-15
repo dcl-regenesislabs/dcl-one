@@ -1,0 +1,212 @@
+name: Website preview
+
+# A pull request that changes the website or the services gets its own website on a Cloudflare Worker,
+# connected to dcl.dev; a change to the Explorer alone gets only the Explorer preview.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'apps/sites/**'
+      - 'library/**'
+      - '!library/ui/apps/hud/**'
+      - '!library/explorer-core/**'
+      - 'services/**'
+      - 'schemas/**'
+      - '.github/workflows/sites-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sites-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  WRANGLER: wrangler@4.173.1
+  WRANGLER_SEND_METRICS: 'false'
+  # Every preview deployment of every pull request, so one pull request's link never hides another's.
+  DEPLOYMENT_ENVIRONMENT: website-preview
+  # The first line of the one comment the workflow keeps up to date on each pull request.
+  COMMENT_MARKER: '<!-- sites-preview -->'
+
+jobs:
+  build:
+    # Fork branches have no Cloudflare token; a draft waits until it is ready for review.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.SITES_PREVIEW_ENABLED == 'true'
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      # The site's images and fonts; the docs media comes from dcl.dev.
+      - run: git lfs pull --include 'library/ui/apps/sites/assets/**,library/ui/assets/**,library/ui/foundations/typography/fonts/**'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Restore the pnpm store
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: sites-preview-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/sites/pnpm-lock.yaml') }}
+          restore-keys: |
+            sites-preview-pnpm-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install the website's dependencies
+        working-directory: apps/sites
+        env:
+          pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
+        run: |
+          pnpm install --frozen-lockfile
+          ln -s "$PWD/node_modules" ../node_modules
+      # The workflow runs only on pull requests, so each one keeps its own store for its later pushes.
+      - name: Save the pnpm store
+        if: steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
+      - name: Build the website and its preview worker
+        working-directory: apps/sites
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          SITES_PREVIEW_BACKEND: ${{ vars.SITES_PREVIEW_BACKEND }}
+          SITES_PREVIEW_WORKER: ${{ vars.SITES_PREVIEW_WORKER }}
+        run: |
+          pnpm run build
+          pnpm exec vite build --config scripts/preview/vite.config.mts
+          node scripts/preview/assemble.mts "$RUNNER_TEMP/preview"
+      # Cloudflare's own runtime, so a module or a call it lacks fails here and not after the upload.
+      - name: Run the preview in Cloudflare's runtime
+        working-directory: ${{ runner.temp }}/preview
+        run: |
+          corepack pnpm@12.21.0 dlx "$WRANGLER" dev --ip 127.0.0.1 --port 8788 > "$RUNNER_TEMP/wrangler.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/apps/sites/scripts/preview/smoke.mts" http://127.0.0.1:8788 || { cat "$RUNNER_TEMP/wrangler.log"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sites-preview
+          path: |
+            ${{ runner.temp }}/preview/worker.js
+            ${{ runner.temp }}/preview/client/
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WORKER: ${{ vars.SITES_PREVIEW_WORKER || 'dcl-one-sites-preview' }}
+      # A pull request's uploads share one preview of the Worker, so it keeps one address.
+      PREVIEW: pr-${{ github.event.pull_request.number }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # The job runs none of the pull request's build scripts or dependencies: it uploads the files the build job wrote.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sites-preview
+          path: ${{ runner.temp }}/deploy
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Open a GitHub deployment for the pull request's head
+        id: open
+        run: |
+          id=$(jq -n --arg sha "$SHA" --arg env "$DEPLOYMENT_ENVIRONMENT" --argjson pr "$PR" \
+            '{ref: $sha, environment: $env, auto_merge: false, required_contexts: [], transient_environment: true,
+              production_environment: false, payload: {pr: $pr}, description: "Website preview"}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      # The artifact carries files only: a configuration from it could run a build command with this job's tokens.
+      - name: Check the artifact and write the Worker's configuration
+        working-directory: ${{ runner.temp }}/deploy
+        run: |
+          found=$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd ' ')
+          [ "$found" = "client worker.js" ] || { echo "The artifact holds $found, not only client and worker.js"; exit 1; }
+          # Keep in step with wranglerConfig in apps/sites/scripts/preview/assemble.mts (assemble.test.mts compares them).
+          cat > wrangler.toml <<EOF
+          name = "$WORKER"
+          main = "worker.js"
+          no_bundle = true
+          compatibility_date = "2026-09-01"
+          compatibility_flags = ["nodejs_compat"]
+          workers_dev = true
+          preview_urls = true
+
+          [assets]
+          directory = "client"
+          binding = "ASSETS"
+          run_worker_first = true
+
+          [previews]
+          EOF
+      - name: Upload to the preview Worker
+        id: upload
+        working-directory: ${{ runner.temp }}/deploy
+        run: |
+          corepack pnpm@12.21.0 dlx "$WRANGLER" preview --config wrangler.toml --name "$PREVIEW" --message "Pull request #$PR at ${SHA:0:7}" \
+            2>&1 | tee "$RUNNER_TEMP/upload.log"
+          url=$(grep -oE 'Preview URL: https://[^ ]+' "$RUNNER_TEMP/upload.log" | cut -d' ' -f3)
+          [ -n "$url" ] || { echo "Cloudflare gave the preview no address"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Website preview: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Link the preview on the pull request
+        if: always() && steps.open.outputs.id != ''
+        env:
+          ID: ${{ steps.open.outputs.id }}
+          URL: ${{ steps.upload.outputs.url }}
+          STATE: ${{ steps.upload.outcome == 'success' && 'success' || 'failure' }}
+          LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg state "$STATE" --arg url "$URL" --arg log "$LOG" \
+            '{state: $state, log_url: $log, auto_inactive: false} + (if $url == "" then {} else {environment_url: $url} end)' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" --input - > /dev/null
+      # Cloudflare keeps each earlier upload at its own address until the pull request closes; GitHub links only the newest.
+      - name: Retire the pull request's earlier GitHub deployments
+        if: steps.upload.outcome == 'success'
+        env:
+          ID: ${{ steps.open.outputs.id }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
+            --jq ".[] | select(.payload.pr == $PR and .id != $ID) | .id" |
+          while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
+          done
+      - name: Show the preview in the pull request's comment
+        if: always() && steps.open.outputs.id != ''
+        env:
+          URL: ${{ steps.upload.outputs.url }}
+          LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$URL" ]; then
+            line="**$URL**, built from \`${SHA:0:7}\`. The website is this pull request's; the services and the Explorer are dcl.dev's.
+
+          Use a throwaway wallet. Changes affect shared dcl.dev data and purchases spend real MANA."
+          else
+            line="The preview of \`${SHA:0:7}\` failed: [log]($LOG)."
+          fi
+          body=$(printf '%s\n### 🌐 Website preview\n\n%s\n' "$COMMENT_MARKER" "$line")
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi

@@ -5,6 +5,7 @@ mod admission_tests;
 mod creators;
 mod last_sale;
 mod settlements;
+pub(crate) use settlements::venue_event;
 mod trade_prices;
 
 use std::collections::{BTreeSet, HashMap};

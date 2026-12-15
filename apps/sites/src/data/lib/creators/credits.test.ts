@@ -7,7 +7,6 @@ import {
   authorizePublication,
   cancelCreditsOrder,
   createCreditsCheckout,
-  creditsCanPayPublication,
   creditsUrl,
   fetchCreditsBalance,
   pollCreditsOrder
@@ -192,26 +191,6 @@ describe('when choosing the credits server', () => {
       it("should be that node's credits, never a hosted credits service", () => {
         ;(window as Window & { __CATALYST_BASE__?: string }).__CATALYST_BASE__ = node
         expect(creditsUrl()).toBe(`${node.replace(/\/$/, '')}/credits`)
-      })
-    }
-  )
-})
-
-describe('creditsCanPayPublication', () => {
-  describe.each(['localhost:5212', 'dcl.dev', 'create.dcl.live', 'creators.example.org'])(
-    'when the page is on %s, where the node serving it also serves the builder',
-    host => {
-      it('should offer the credits of that node', () => {
-        expect(creditsCanPayPublication(host)).toBe(true)
-      })
-    }
-  )
-
-  describe.each(['decentraland.org', 'decentraland.today', 'decentraland.zone'])(
-    'when the page is on %s, where the drafts live in the environment\u2019s builder',
-    host => {
-      it('should leave the fee to MANA, since the node holds no draft to co-sign for', () => {
-        expect(creditsCanPayPublication(host)).toBe(false)
       })
     }
   )

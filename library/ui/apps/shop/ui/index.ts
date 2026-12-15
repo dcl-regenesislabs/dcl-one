@@ -19,7 +19,7 @@ export { ShopItemCard, type ShopItemCardProps } from './ShopItemCard'
 export { ShopNameCard, type ShopNameCardProps } from './ShopNameCard'
 export { ShopNameTile, type ShopNameTileProps } from './ShopNameTile'
 export { ShopNames, type ShopNameStatus, type ShopNamesProps, type ShopNamesTab } from './ShopNames'
-export { pressedWith, type PressedWith } from './pressedWith'
+export { pressedWith, type PressedWith } from '@dcl/one-ui'
 export {
   ShopPurchaseDialog,
   shopStepLeave,

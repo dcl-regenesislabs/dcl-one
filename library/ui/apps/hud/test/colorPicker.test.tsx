@@ -62,9 +62,18 @@ describe('ColorPicker', () => {
     expect(dispatchCancelLayer()).toBe(false)
   })
 
-  it('the name colour form is a swatch with the hue bar only', () => {
+  it('the name colour form is a button of the host with the hue bar only', () => {
     const onChange = vi.fn()
-    render(<ColorPicker label="Name color" value="#40eaff" presets={['#a140ff', '#40eaff']} hueOnly swatch onChange={onChange} />)
+    render(
+      <ColorPicker
+        label="Name color"
+        value="#40eaff"
+        presets={['#a140ff', '#40eaff']}
+        hueOnly
+        trigger={(button) => <button type="button" {...button} />}
+        onChange={onChange}
+      />
+    )
     const button = screen.getByRole('button', { name: 'Name color' })
     expect(button).not.toHaveTextContent('COLOR')
     fireEvent.click(button)

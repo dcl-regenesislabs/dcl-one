@@ -6,7 +6,7 @@ import { RenameAsset } from '.';
 vi.mock('../../redux/hooks', () => ({ useAppDispatch: () => vi.fn() }));
 
 describe('when the RenameAsset form is rendered', () => {
-  it('should name the name field "Item name"', async () => {
+  it('should name the name field "Item Name"', async () => {
     render(
       <RenameAsset
         assetId="asset-1"
@@ -14,7 +14,7 @@ describe('when the RenameAsset form is rendered', () => {
       />,
     );
 
-    const input = (await screen.findByLabelText('Item name')) as HTMLInputElement;
+    const input = (await screen.findByLabelText('Item Name')) as HTMLInputElement;
 
     expect(input.tagName).toBe('INPUT');
     expect(input.value).toBe('Magic Cube');

@@ -76,6 +76,8 @@ pub fn ffmpeg_worker(
         let local_path = local_folder.join(Path::new(urlencoding::encode(url).as_ref()));
 
         if std::fs::File::open(&local_path).is_err() {
+            // A blocking download on the decoder thread; the shared builder makes async clients.
+            #[allow(clippy::disallowed_methods)]
             let resp = reqwest::blocking::get(url)?;
             let data = resp.bytes()?;
             std::fs::create_dir_all(&local_folder)?;

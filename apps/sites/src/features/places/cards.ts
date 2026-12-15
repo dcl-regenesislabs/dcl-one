@@ -109,12 +109,22 @@ export function placeCard(place: Destination, platform: DetectedPlatform, profil
 /** The JUMP IN modal's view of a place; `origin` makes the copied link absolute. */
 export function modalPlace(place: Destination, card: PlaceCardData, origin: string): JumpInModalPlace {
   return {
+    id: card.id,
     title: card.title,
     image: card.image,
     ...(place.description ? { description: place.description } : {}),
     ...(card.creator ? { creator: card.creator } : {}),
     ...(card.coords ? { coords: card.coords } : {}),
     ...(card.jumpHref ? { jumpHref: card.jumpHref } : {}),
+    users: place.user_count ?? undefined,
+    visits: place.user_visits,
+    categories: place.categories,
+    parcels: place.positions.length,
+    favorites: place.favorites,
+    updatedAt: place.updated_at,
+    live: card.live,
+    liveName: card.liveEventName,
+    approval: card.rating,
     shareUrl: `${origin}${card.href}`,
   };
 }

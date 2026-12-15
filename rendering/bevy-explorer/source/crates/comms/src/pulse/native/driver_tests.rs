@@ -3,6 +3,16 @@ use tokio::sync::mpsc::error::TryRecvError;
 use super::*;
 use crate::pulse::transport::pulse_channels;
 
+/// `bytes`, as the driver reads them now off the reliable stream.
+fn read(bytes: Vec<u8>) -> PulseInbound {
+    PulseInbound::now(bytes, true)
+}
+
+/// The bytes of the next message the protocol layer would take.
+fn bytes(rx: &mut mpsc::Receiver<PulseInbound>) -> Result<Vec<u8>, TryRecvError> {
+    rx.try_recv().map(|inbound| inbound.bytes)
+}
+
 fn address(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
@@ -31,17 +41,17 @@ fn a_full_queue_holds_reliable_and_drops_unreliable() {
     let (tx, mut rx) = mpsc::channel(2);
     let mut backlog = Backlog::with_caps(8, MAX_HELD_BYTES);
 
-    backlog.deliver(&tx, vec![1], true).unwrap();
-    backlog.deliver(&tx, vec![2], true).unwrap();
+    backlog.deliver(&tx, read(vec![1]), true).unwrap();
+    backlog.deliver(&tx, read(vec![2]), true).unwrap();
     // The queue is full now: the reliable message is held, the unreliable one dropped.
-    backlog.deliver(&tx, vec![3], true).unwrap();
-    backlog.deliver(&tx, vec![4], false).unwrap();
+    backlog.deliver(&tx, read(vec![3]), true).unwrap();
+    backlog.deliver(&tx, read(vec![4]), false).unwrap();
 
-    assert_eq!(rx.try_recv(), Ok(vec![1]));
-    assert_eq!(rx.try_recv(), Ok(vec![2]));
+    assert_eq!(bytes(&mut rx), Ok(vec![1]));
+    assert_eq!(bytes(&mut rx), Ok(vec![2]));
     backlog.flush(&tx);
-    assert_eq!(rx.try_recv(), Ok(vec![3]));
-    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(bytes(&mut rx), Ok(vec![3]));
+    assert_eq!(bytes(&mut rx), Err(TryRecvError::Empty));
 }
 
 #[test]
@@ -49,17 +59,17 @@ fn a_reliable_message_never_overtakes_a_held_one() {
     let (tx, mut rx) = mpsc::channel(1);
     let mut backlog = Backlog::with_caps(8, MAX_HELD_BYTES);
 
-    backlog.deliver(&tx, vec![1], true).unwrap();
-    backlog.deliver(&tx, vec![2], true).unwrap();
-    assert_eq!(rx.try_recv(), Ok(vec![1]));
+    backlog.deliver(&tx, read(vec![1]), true).unwrap();
+    backlog.deliver(&tx, read(vec![2]), true).unwrap();
+    assert_eq!(bytes(&mut rx), Ok(vec![1]));
 
     // There is room again, but the second message is still held, so the third queues behind it.
-    backlog.deliver(&tx, vec![3], true).unwrap();
+    backlog.deliver(&tx, read(vec![3]), true).unwrap();
     backlog.flush(&tx);
-    assert_eq!(rx.try_recv(), Ok(vec![2]));
-    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(bytes(&mut rx), Ok(vec![2]));
+    assert_eq!(bytes(&mut rx), Err(TryRecvError::Empty));
     backlog.flush(&tx);
-    assert_eq!(rx.try_recv(), Ok(vec![3]));
+    assert_eq!(bytes(&mut rx), Ok(vec![3]));
 }
 
 #[test]
@@ -67,10 +77,10 @@ fn holding_past_the_message_cap_is_an_error() {
     let (tx, _rx) = mpsc::channel(1);
     let mut backlog = Backlog::with_caps(1, MAX_HELD_BYTES);
 
-    backlog.deliver(&tx, vec![1], true).unwrap();
-    backlog.deliver(&tx, vec![2], true).unwrap();
+    backlog.deliver(&tx, read(vec![1]), true).unwrap();
+    backlog.deliver(&tx, read(vec![2]), true).unwrap();
 
-    assert_eq!(backlog.deliver(&tx, vec![3], true), Err(BacklogFull));
+    assert_eq!(backlog.deliver(&tx, read(vec![3]), true), Err(BacklogFull));
 }
 
 #[test]
@@ -78,17 +88,42 @@ fn holding_past_the_byte_cap_is_an_error() {
     let (tx, mut rx) = mpsc::channel(1);
     let mut backlog = Backlog::with_caps(8, 4);
 
-    backlog.deliver(&tx, vec![1], true).unwrap();
+    backlog.deliver(&tx, read(vec![1]), true).unwrap();
     // The queue is full now: three bytes are held, and two more would be over the four.
-    backlog.deliver(&tx, vec![2; 3], true).unwrap();
-    assert_eq!(backlog.deliver(&tx, vec![3; 2], true), Err(BacklogFull));
+    backlog.deliver(&tx, read(vec![2; 3]), true).unwrap();
+    assert_eq!(
+        backlog.deliver(&tx, read(vec![3; 2]), true),
+        Err(BacklogFull)
+    );
 
     // Handed over, a held message frees its bytes: with the queue full again, all four can be
     // held at once.
-    assert_eq!(rx.try_recv(), Ok(vec![1]));
+    assert_eq!(bytes(&mut rx), Ok(vec![1]));
     backlog.flush(&tx);
-    assert_eq!(backlog.deliver(&tx, vec![4; 4], true), Ok(()));
-    assert_eq!(rx.try_recv(), Ok(vec![2; 3]));
+    assert_eq!(backlog.deliver(&tx, read(vec![4; 4]), true), Ok(()));
+    assert_eq!(bytes(&mut rx), Ok(vec![2; 3]));
+}
+
+/// A reliable message held for room keeps the time it was read, not the time it was handed over.
+#[test]
+fn a_held_message_keeps_the_time_it_was_read() {
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut backlog = Backlog::with_caps(8, MAX_HELD_BYTES);
+    let read_at = Instant::now()
+        .checked_sub(Duration::from_millis(250))
+        .unwrap();
+
+    backlog.deliver(&tx, read(vec![1]), true).unwrap();
+    let held = PulseInbound {
+        bytes: vec![2],
+        received_at: read_at,
+        reliable: true,
+    };
+    backlog.deliver(&tx, held, true).unwrap();
+    rx.try_recv().unwrap();
+    backlog.flush(&tx);
+
+    assert_eq!(rx.try_recv().unwrap().received_at, read_at);
 }
 
 /// A host on a loopback socket of its own, with the driver's settings.

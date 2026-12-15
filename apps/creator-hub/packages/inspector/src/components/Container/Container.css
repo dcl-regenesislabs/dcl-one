@@ -1,74 +1,113 @@
 .Container {
   display: flex;
   flex-direction: column;
-  background: var(--base-19);
-  border-radius: 4px;
-  border-color: var(--base-19);
 }
 
 .Container.hover {
   background-color: var(--list-item-hover-bg-color);
 }
 
+/* A section header: a 34px row ruled off from the section above it. */
 .Container .title {
   display: flex;
   flex-direction: row;
   align-items: center;
   cursor: pointer;
   user-select: none;
-  gap: 4px;
-  padding: 12px;
-  border-radius: 4px;
+  gap: 10px;
+  min-height: 34px;
+  padding: 2px 10px;
+  border-top: 1px solid var(--white-10);
 }
 
 .Container .title:hover {
-  background-color: var(--header-hover-bg-color);
+  background-color: var(--palette-whiteTransparent-faint);
+}
+
+/* A collapsed section also closes itself off below; the next section then drops its own rule. */
+.Container:not(.open) > .title {
+  border-bottom: 1px solid var(--white-10);
+}
+
+.Container:not(.open) + .Container > .title {
+  border-top-color: transparent;
 }
 
 .Container .title svg.icon {
-  width: 14px;
-  height: 14px;
-  color: var(--neutral-grey-3);
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--palette-neutral-gray4);
 }
 
-.Container .title span {
+.Container .title svg.icon.collapsed {
+  transform: rotate(-90deg);
+}
+
+.Container .title > span:not(.indicator) {
+  flex: 0 1 auto;
+  min-width: 0;
   margin: 0;
-  text-transform: uppercase;
-  color: var(--neutral-grey-3);
-  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--palette-neutral-gray4);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
-  letter-spacing: 2px;
 }
 
 .Container .title .indicator {
   display: flex;
-  align-self: baseline;
-  font-size: 16px;
+  align-self: center;
+  font-size: 12px;
   color: var(--warning-main);
 }
 
 .Container .title .RightContent {
   display: flex;
-  flex-grow: 1;
+  flex: none;
+  margin-left: auto;
   justify-content: flex-end;
   align-items: center;
+  gap: var(--s-1);
 }
 
 .Container > .content {
-  padding: 0 12px 12px;
+  padding: var(--s-1) 10px var(--s-3);
 }
 
 .Container > .content:first-child {
-  padding-top: 12px;
-}
-
-.Container.open > .title {
-  border-radius: 4px 4px 0 0;
-  margin-bottom: 4px;
+  padding-top: var(--s-3);
 }
 
 .MoreOptionsContent.ContainerMenu {
   min-width: 175px;
+}
+
+/* A section nested in another one: the small header, with no rules or padding of its own. */
+.Container .content .Container > .title {
+  min-height: 22px;
+  padding: 0;
+  border: none;
+}
+
+.Container .content .Container > .title:hover {
+  background-color: transparent;
+}
+
+.Container .content .Container > .title > span:not(.indicator) {
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.Container .content .Container > .title:hover > span:not(.indicator) {
+  color: var(--palette-neutral-softWhite);
+}
+
+.Container .content .Container > .content {
+  padding: var(--s-2) 0 0;
 }
 
 /* Minimal style */
@@ -88,7 +127,7 @@
   font-size: 12px;
 }
 
-.Container.minimal .title+.content {
+.Container.minimal .title + .content {
   margin-top: 8px;
 }
 
@@ -104,18 +143,29 @@
 .Container.with-gap > .content {
   display: flex;
   flex-direction: column;
-  row-gap: 8px;
+  row-gap: var(--s-2);
 }
 
+/* A bordered section is a card of its own, wherever it sits. */
 .Container.border {
-  border-radius: 4px;
-  border: 1px solid var(--base-14);
+  border-radius: var(--shape-borderRadius);
+  border: 1px solid var(--white-10);
   width: 100%;
 }
 
+.Container.border > .title,
+.Container .content .Container.border > .title {
+  min-height: 34px;
+  padding: 2px 10px;
+  border: none;
+}
+
+.Container.border > .content,
+.Container .content .Container.border > .content {
+  padding: var(--s-1) 10px var(--s-3);
+}
+
 .Container.border .title span {
-  color: var(--base-09);
-  font-size: 14px;
-  letter-spacing: 0;
-  text-transform: none;
+  font-weight: 400;
+  line-height: 1.5;
 }

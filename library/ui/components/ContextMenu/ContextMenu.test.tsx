@@ -267,6 +267,19 @@ describe('ContextMenu', () => {
     expect(screen.getByRole('menu').className).not.toBe(plain)
   })
 
+  it("takes the user surface, and the list a row opens beside it keeps the default one", () => {
+    const items = [{ kind: 'submenu' as const, label: 'Invite', items: [{ label: 'Pixel Builders' }] }]
+    const view = render(<ContextMenu aria-label="Player" items={items} />)
+    const plain = screen.getByRole('menu', { name: 'Player' }).className
+    view.rerender(<ContextMenu aria-label="Player" surface="user" items={items} />)
+    const user = screen.getByRole('menu', { name: 'Player' }).className
+    expect(user.split(' ')).toHaveLength(plain.split(' ').length + 1)
+    const added = user.split(' ').filter((name) => !plain.split(' ').includes(name))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Invite' }))
+    const list = screen.getByRole('menuitem', { name: 'Pixel Builders' }).closest('[role="menu"]') as HTMLElement
+    expect(list.className.split(' ')).not.toContain(added[0])
+  })
+
   it('fits its rows unless given a width, which it takes in px', () => {
     const view = render(<ContextMenu items={[]} />)
     expect(screen.getByRole('menu')).not.toHaveAttribute('style')

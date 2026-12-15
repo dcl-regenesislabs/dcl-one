@@ -1,12 +1,16 @@
 import { globSync } from 'fs'
 import path from 'path'
+import i18next from 'i18next'
 import type { Entity, LastWriteWinElementSetComponentDefinition } from '@dcl/ecs/dist-cjs'
 import { Composite, Engine, EntityMappingMode } from '@dcl/ecs/dist-cjs'
+import { ReadWriteByteBuffer } from '@dcl/ecs/dist-cjs/serialization/ByteBuffer'
+import { readMessage } from '@dcl/ecs/dist-cjs/serialization/crdt/message'
 import type { EditorComponentsTypes } from '@dcl/inspector'
 import { EditorComponentNames, dumpEngineToCrdtCommands } from '@dcl/inspector'
 
 import type { CliComponents } from '../components'
 import { printError } from './beautiful-logs'
+import { CliError } from './error'
 
 type CompositeComponents = Pick<CliComponents, 'logger' | 'fs'>
 type ScriptComponent = LastWriteWinElementSetComponentDefinition<EditorComponentsTypes['Script']>
@@ -16,12 +20,27 @@ export type Script = ScriptItem & {
 }
 
 const COMPOSITE_FILE_MAX_BYTES = 16 * 1024 * 1024 // 16 MB — sanity cap on hand-authored composites; rejects DoS-shaped inputs without bothering legitimate ones.
-/**
- * The editor's save writes a composite in place, and the watcher rebuilds as soon as the file
- * changes, so a read can catch it half-written. Such a read fails to parse; wait this long and
- * read it once more before reporting the composite as broken.
- */
+/** How long `readComposite` waits before reading a composite once more after a read that fails to parse. */
 const PARTIAL_READ_RETRY_MS = 100
+const MAIN_COMPOSITES = new Set(['main.composite', 'assets/scene/main.composite'])
+
+function isMainComposite(file: string) {
+  return MAIN_COMPOSITES.has(file.split(path.sep).join('/'))
+}
+
+function entityNumber(entity: number) {
+  return (entity & 0xffff) >>> 0
+}
+
+async function maxEntityInCrdt(components: CompositeComponents, crdtFilePath: string): Promise<number> {
+  if (!(await components.fs.fileExists(crdtFilePath))) return 0
+  const buffer = new ReadWriteByteBuffer(await components.fs.readFile(crdtFilePath))
+  let max = 0
+  for (let message = readMessage(buffer); message; message = readMessage(buffer)) {
+    max = Math.max(max, entityNumber(message.entityId))
+  }
+  return max
+}
 
 async function readComposite(
   components: CompositeComponents,
@@ -46,17 +65,28 @@ async function readComposite(
   }
 }
 
+/**
+ * Reads every composite of the scene and writes main.crdt from them.
+ *
+ * A secondary composite that fails to read or instance is left out, and `withErrors` is set.
+ * When the scene's main composite (`main.composite` or `assets/scene/main.composite`) fails, a
+ * one-shot build (`watch: false`) throws `BUNDLE_COMPOSITE_FAILED`, and a watching build keeps
+ * main.crdt as it is, sets `mainCrdtKept`, and counts the kept main.crdt's entities in
+ * `maxCompositeEntity`.
+ */
 export async function getAllComposites(
   components: CompositeComponents,
-  workingDirectory: string
+  workingDirectory: string,
+  { watch }: { watch: boolean }
 ): Promise<{
   watchFiles: string[]
   compositeLines: string[]
   scripts: Map<string, Script[]>
   withErrors: boolean
+  mainCrdtKept: boolean
   maxCompositeEntity: number
 }> {
-  let withErrors = false
+  const failed = new Set<string>()
   const composites: Record<string, Composite.Definition> = {}
   // Discover every composite so build-time recursion (`instanceComposite` →
   // `getCompositeOrNull(childCompositePath)`) can resolve nested references
@@ -76,7 +106,7 @@ export async function getAllComposites(
         `Composite '${file}' can't be read. Please check if is a valid JSON and composite formated.`,
         err
       )
-      withErrors = true
+      failed.add(file)
     }
   }
 
@@ -121,7 +151,7 @@ export async function getAllComposites(
       }
     } catch (err: any) {
       printError(components.logger, `Composite '${compositeSource}' can't be instanced.`, err)
-      withErrors = true
+      failed.add(compositeSource)
     }
   }
 
@@ -130,24 +160,32 @@ export async function getAllComposites(
   for (const composite of Object.values(composites)) {
     for (const component of composite.components) {
       for (const entityId of component.data.keys()) {
-        const entityNumber = (entityId & 0xffff) >>> 0
-        if (entityNumber > maxCompositeEntity) {
-          maxCompositeEntity = entityNumber
-        }
+        maxCompositeEntity = Math.max(maxCompositeEntity, entityNumber(entityId))
       }
     }
   }
 
-  // generate CRDT binary
   const crdtFilePath = path.join(workingDirectory, 'main.crdt')
-  const crdtData = dumpEngineToCrdtCommands(engine as any)
-  await components.fs.writeFile(crdtFilePath, crdtData)
+  const failedMain = [...failed].filter(isMainComposite)
+  if (failedMain.length > 0 && !watch) {
+    throw new CliError(
+      'BUNDLE_COMPOSITE_FAILED',
+      i18next.t('errors.bundle.composite_failed', { composites: failedMain.join(', ') })
+    )
+  }
+  const mainCrdtKept = failedMain.length > 0
+  if (mainCrdtKept) {
+    maxCompositeEntity = Math.max(maxCompositeEntity, await maxEntityInCrdt(components, crdtFilePath))
+  } else {
+    await components.fs.writeFile(crdtFilePath, dumpEngineToCrdtCommands(engine as any))
+  }
 
   return {
     compositeLines,
     watchFiles,
     scripts,
-    withErrors,
+    withErrors: failed.size > 0,
+    mainCrdtKept,
     maxCompositeEntity
   }
 }

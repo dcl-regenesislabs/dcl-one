@@ -161,25 +161,18 @@ describe('review requests under the automated review', () => {
 })
 
 describe('when a committee member approves a linked item', () => {
-  const approved = async (host?: string) => {
+  const approved = async () => {
     signedFetchMock.mockResolvedValue(
       okResponse({ id: 'k1', item_id: 'i1', status: 'approved', content_hash: 'c'.repeat(64) })
     )
-    await updateItemCuration(ADDRESS, 'i1', 'approved', 'c'.repeat(64), host)
+    await updateItemCuration(ADDRESS, 'i1', 'approved', 'c'.repeat(64))
     return signedFetchMock.mock.calls[0][3] as RequestInit
   }
 
   it('should send the content hash it approves with the status to the node that served the page', async () => {
-    expect(await approved('creators.example.org')).toMatchObject({
+    expect(await approved()).toMatchObject({
       method: 'PATCH',
       body: JSON.stringify({ curation: { status: 'approved', contentHash: 'c'.repeat(64) } })
-    })
-  })
-
-  it("should send the status alone to a Decentraland host, whose builder refuses a hash it doesn't name", async () => {
-    expect(await approved('builder.decentraland.org')).toMatchObject({
-      method: 'PATCH',
-      body: JSON.stringify({ curation: { status: 'approved' } })
     })
   })
 })

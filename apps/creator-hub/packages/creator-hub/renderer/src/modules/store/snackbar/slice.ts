@@ -15,11 +15,38 @@ import { actions as placeAnalyticsActions } from '../placeAnalytics';
 import { actions as workspaceActions } from '../workspace';
 import { shouldNotifyUpdates } from '../workspace/utils';
 import { settleRequest } from '../requests';
-import { createCustomNotification, createGenericNotification, sanitizePreviewError } from './utils';
+import {
+  SUCCESS_DURATION_IN_MS,
+  createCustomNotification,
+  createGenericNotification,
+  sanitizePreviewError,
+} from './utils';
 import type { Notification } from './types';
 
 function isSdkSkillsToastFor(notification: Notification, path: string) {
   return notification.type === 'sdk-skills' && notification.project.path === path;
+}
+
+/**
+ * Whether a notice goes when the creator leaves the scene it is about. Notices of work that goes
+ * on after Back stay: a deploy still running, whose notice is the way back to its progress and
+ * cancel, and an update still loading. Notices about the app stay, as does any notice no case
+ * here names.
+ */
+function closesWithScene(notification: Notification): boolean {
+  switch (notification.type) {
+    case 'new-dependency-version':
+    case 'sdk-skills':
+    case 'realm-server-stopped':
+    case 'bevy-unsupported-sdk':
+      return true;
+    case 'deploy':
+      return !notification.running;
+    case 'generic':
+      return notification.scene !== undefined && notification.severity !== 'loading';
+    default:
+      return false;
+  }
 }
 
 function sdkSkillsUpdateId(path: string) {
@@ -55,6 +82,11 @@ export const slice = createSlice({
     },
     removeSnackbar: (state, { payload: id }: PayloadAction<Notification['id']>) => {
       state.notifications = state.notifications.filter($ => $.id !== id);
+    },
+    /** Keeps a notice until it is closed, e.g. while a dialog opened from it is showing. */
+    holdSnackbar: (state, { payload: id }: PayloadAction<Notification['id']>) => {
+      const notification = state.notifications.find($ => $.id === id);
+      if (notification) notification.duration = 0;
     },
   },
   extraReducers: builder => {
@@ -149,6 +181,7 @@ export const slice = createSlice({
             duration: 0,
             // Show only the esbuild diagnostic, not the raw stack/paths/CLI text (#1464).
             description: sanitizePreviewError(payload.error.message),
+            scene: payload.meta.arg.path,
           }),
         );
       })
@@ -238,11 +271,13 @@ export const slice = createSlice({
         // update_sdk RPC). Otherwise it lingers through install and past the success toast (#1474).
         state.notifications = state.notifications.filter($ => $.type !== 'new-dependency-version');
       })
-      .addCase(workspaceActions.updatePackages.fulfilled, state => {
+      .addCase(workspaceActions.updatePackages.fulfilled, (state, { meta }) => {
         state.notifications = state.notifications.filter($ => $.requestId !== 'updatePackages');
         state.notifications.push(
           createGenericNotification('success', t('snackbar.generic.dependencies_updated'), {
             requestId: 'updatePackages',
+            duration: SUCCESS_DURATION_IN_MS,
+            scene: meta.arg.path,
           }),
         );
       })
@@ -266,8 +301,10 @@ export const slice = createSlice({
       .addCase(workspaceActions.runProject.pending, state => {
         state.notifications = state.notifications.filter($ => $.type !== 'sdk-skills');
       })
+      // A notice of the scene closes with it: on the scenes list, or in the next scene, it no
+      // longer applies. A deploy still running keeps its notice, which shows its result when it ends.
       .addCase(editorActions.leaveProject, state => {
-        state.notifications = state.notifications.filter($ => $.type !== 'sdk-skills');
+        state.notifications = state.notifications.filter($ => !closesWithScene($));
       })
       .addCase(
         workspaceActions.checkSdkSkillsUpdate.fulfilled,
@@ -294,6 +331,7 @@ export const slice = createSlice({
           createGenericNotification('loading', t('snackbar.generic.updating_sdk_skills'), {
             duration: 0,
             requestId,
+            scene: meta.arg.path,
           }),
         );
       })
@@ -303,6 +341,8 @@ export const slice = createSlice({
         state.notifications.push(
           createGenericNotification('success', t('snackbar.generic.sdk_skills_updated'), {
             requestId,
+            duration: SUCCESS_DURATION_IN_MS,
+            scene: meta.arg.path,
           }),
         );
       })
@@ -313,6 +353,7 @@ export const slice = createSlice({
           createGenericNotification('error', t('snackbar.generic.sdk_skills_update_failed'), {
             duration: 5000,
             requestId,
+            scene: meta.arg.path,
           }),
         );
       })
@@ -320,14 +361,20 @@ export const slice = createSlice({
         const path = action.meta.arg;
         state.notifications = state.notifications.filter($ => $.requestId !== path);
         state.notifications.push(
-          createCustomNotification({ type: 'deploy', path }, { duration: 0, requestId: path }),
+          createCustomNotification(
+            { type: 'deploy', path, running: true },
+            { duration: 0, requestId: path },
+          ),
         );
       })
       .addCase(deploymentActions.executeDeployment.fulfilled, (state, action) => {
         const path = action.meta.arg;
         state.notifications = state.notifications.filter($ => $.requestId !== path);
         state.notifications.push(
-          createCustomNotification({ type: 'deploy', path }, { duration: 0, requestId: path }),
+          createCustomNotification(
+            { type: 'deploy', path },
+            { duration: SUCCESS_DURATION_IN_MS, requestId: path },
+          ),
         );
       })
       .addCase(deploymentActions.executeDeployment.rejected, (state, action) => {

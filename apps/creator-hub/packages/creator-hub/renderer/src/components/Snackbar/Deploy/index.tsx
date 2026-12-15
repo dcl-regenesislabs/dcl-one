@@ -1,7 +1,4 @@
 import { useCallback, useMemo, useState } from 'react';
-import { CloseIcon } from '/@/atoms/icons-material';
-import Button from '/@/atoms/Button';
-import IconButton from '/@/atoms/IconButton';
 import Spinner from '/@/atoms/Spinner';
 
 import { t } from '/@/modules/store/translation/utils';
@@ -10,9 +7,11 @@ import { useWorkspace } from '/@/hooks/useWorkspace';
 
 import { PublishProject } from '/@/components/Modals/PublishProject';
 
-import { SnackbarAlert } from '../Alert';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 
-export function Deploy({ path, onClose }: { path: string; onClose: () => void }) {
+type Props = { path: string; onClose: () => void; onHold?: () => void };
+
+export function Deploy({ path, onClose, onHold }: Props) {
   const { getDeployment } = useDeploy();
   const deployment = getDeployment(path);
 
@@ -21,7 +20,7 @@ export function Deploy({ path, onClose }: { path: string; onClose: () => void })
     return deployment.info.title;
   }, [deployment]);
 
-  const props = { path, title: sceneTitle, onClose };
+  const props = { path, title: sceneTitle, onClose, onHold };
 
   if (deployment?.status === 'pending') return <Pending {...props} />;
   if (deployment?.status === 'complete') return <Success {...props} />;
@@ -43,26 +42,6 @@ function Pending({ path, title, onClose }: { path: string; title: string; onClos
     setOpen(false);
   }, []);
 
-  const renderActions = useCallback(
-    () => (
-      <>
-        <Button
-          variant="text"
-          onClick={openModal}
-        >
-          {t('snackbar.deploy.pending.actions.view')}
-        </Button>
-        <IconButton
-          aria-label={t('modal.close')}
-          onClick={onClose}
-        >
-          <CloseIcon tone="secondary" />
-        </IconButton>
-      </>
-    ),
-    [onClose],
-  );
-
   if (!project) return null;
 
   return (
@@ -73,11 +52,16 @@ function Pending({ path, title, onClose }: { path: string; title: string; onClos
             <Spinner
               ring="wide"
               role="progressbar"
-              size={20}
+              size={24}
               color="primary"
             />
           }
-          action={renderActions()}
+          action={
+            <SnackbarAction onClick={openModal}>
+              {t('snackbar.deploy.pending.actions.view')}
+            </SnackbarAction>
+          }
+          onClose={onClose}
         >
           {t('snackbar.deploy.pending.title', { title })}
         </SnackbarAlert>
@@ -93,34 +77,26 @@ function Pending({ path, title, onClose }: { path: string; title: string; onClos
   );
 }
 
-function Success({ path, title, onClose }: { path: string; title: string; onClose: () => void }) {
+function Success({
+  path,
+  title,
+  onClose,
+  onHold,
+}: {
+  path: string;
+  title: string;
+  onClose: () => void;
+  onHold?: () => void;
+}) {
   const { projects } = useWorkspace();
   const project = projects.find(p => p.path === path);
   const [open, setOpen] = useState(false);
 
+  // The dialog lives in this notice: the notice timing out would close it under the creator.
   const openModal = useCallback(() => {
+    onHold?.();
     setOpen(true);
-  }, []);
-
-  const renderActions = useCallback(
-    () => (
-      <>
-        <Button
-          variant="text"
-          onClick={openModal}
-        >
-          {t('snackbar.deploy.success.actions.view')}
-        </Button>
-        <IconButton
-          aria-label={t('modal.close')}
-          onClick={onClose}
-        >
-          <CloseIcon tone="secondary" />
-        </IconButton>
-      </>
-    ),
-    [onClose],
-  );
+  }, [onHold]);
 
   if (!project) return null;
 
@@ -129,7 +105,12 @@ function Success({ path, title, onClose }: { path: string; title: string; onClos
       {!open && (
         <SnackbarAlert
           severity="success"
-          action={renderActions()}
+          action={
+            <SnackbarAction onClick={openModal}>
+              {t('snackbar.deploy.success.actions.view')}
+            </SnackbarAction>
+          }
+          onClose={onClose}
         >
           {t('snackbar.deploy.success.title', { title })}
         </SnackbarAlert>
@@ -154,26 +135,6 @@ function Error({ path, title, onClose }: { path: string; title: string; onClose:
     setOpen(true);
   }, []);
 
-  const renderActions = useCallback(
-    () => (
-      <>
-        <Button
-          variant="text"
-          onClick={openModal}
-        >
-          {t('snackbar.deploy.error.actions.retry')}
-        </Button>
-        <IconButton
-          aria-label={t('modal.close')}
-          onClick={onClose}
-        >
-          <CloseIcon tone="secondary" />
-        </IconButton>
-      </>
-    ),
-    [onClose],
-  );
-
   if (!project) return null;
 
   return (
@@ -181,7 +142,12 @@ function Error({ path, title, onClose }: { path: string; title: string; onClose:
       {!open && (
         <SnackbarAlert
           severity="error"
-          action={renderActions()}
+          action={
+            <SnackbarAction onClick={openModal}>
+              {t('snackbar.deploy.error.actions.retry')}
+            </SnackbarAction>
+          }
+          onClose={onClose}
         >
           {t('snackbar.deploy.error.title', { title: `"${title}"` })}
         </SnackbarAlert>

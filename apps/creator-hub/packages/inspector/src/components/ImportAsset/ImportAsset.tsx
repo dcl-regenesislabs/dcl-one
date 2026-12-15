@@ -3,8 +3,7 @@ import { createPortal } from 'react-dom';
 import { useDrop } from 'react-dnd';
 import { NativeTypes } from 'react-dnd-html5-backend';
 import { HiOutlineUpload } from 'react-icons/hi';
-import { VscFolderOpened as FolderIcon } from 'react-icons/vsc';
-import { MdLink as LinkIcon } from 'react-icons/md';
+import { GeneralLink, GeneralLocalAssets } from '@dcl/one-ui';
 import { cx } from '../../lib/utils/cx';
 
 import { getNode, DropTypesEnum, type LocalAssetDrop } from '../../lib/sdk/drag-drop';
@@ -252,7 +251,10 @@ const FieldMode: React.FC<
               onClick={() => setIsUrlModalOpen(true)}
               disabled={disabled}
             >
-              <LinkIcon size={16} />
+              <GeneralLink
+                size={16}
+                aria-hidden
+              />
             </button>
           )}
 
@@ -262,7 +264,10 @@ const FieldMode: React.FC<
               onClick={() => inputRef.current?.click()}
               disabled={disabled}
             >
-              <FolderIcon size={16} />
+              <GeneralLocalAssets
+                size={16}
+                aria-hidden
+              />
             </button>
           )}
         </div>

@@ -5,6 +5,7 @@ import {
   local_audio_track_set_enabled,
   local_audio_track_stop,
   local_participant_can_publish,
+  local_participant_publish_data,
   local_participant_publish_track,
   local_participant_unpublish_track,
   local_track_publication_kind,
@@ -647,4 +648,31 @@ test('page calls the host catches surface failures as throws or empty results', 
   assert.throws(() => local_audio_track_set_enabled({}, true), TypeError);
   assert.equal(local_participant_can_publish({}), true);
   assert.equal(local_participant_can_publish({ permissions: { canPublish: false } }), false);
+});
+
+test('data publishes of one reliability leave in call order', async () => {
+  const sent = [];
+  const participant = {
+    async publishData(data, { reliable }) {
+      // the first reliable packet settles last; nothing queued behind it may overtake it
+      if (reliable && data[0] === 0) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      if (data[0] === 2) {
+        throw new Error('refused');
+      }
+      sent.push(`${reliable ? 'r' : 'l'}${data[0]}`);
+    },
+  };
+  const payload = new Uint8Array([0]);
+  const publishes = [0, 1, 2, 3].map(i => {
+    payload[0] = i;
+    return local_participant_publish_data(participant, payload, true, undefined, []);
+  });
+  const lossy = local_participant_publish_data(participant, new Uint8Array([9]), false, undefined, []);
+  // the bytes were copied at the call
+  payload[0] = 7;
+  await Promise.allSettled([...publishes, lossy]);
+  await assert.rejects(publishes[2], /refused/);
+  assert.deepEqual(sent, ['l9', 'r0', 'r1', 'r3']);
 });

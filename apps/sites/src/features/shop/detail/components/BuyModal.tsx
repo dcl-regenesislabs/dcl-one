@@ -27,7 +27,6 @@ import {
   DialogBody,
   DialogButton,
   DialogCtas,
-  DialogHead,
   DialogLinkButton,
   DialogShell,
   DialogTextButton,
@@ -37,7 +36,7 @@ import {
   NoFundsBody,
   PendingBody,
   ProcessingBody,
-  useDialog,
+  useLeaveHold,
 } from "../../checkout/components/CheckoutDialog";
 import { EnsureQueryClient, ShopServicesProvider, useShopServices } from "../../checkout/services";
 import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
@@ -329,13 +328,9 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
     }
     onClose();
   };
-  // Focus in and back to Buy now, Tab kept inside, Escape, and the browser asking before leaving a purchase being sent.
-  const dialog = useDialog(busy, close);
-  // After the approval step (drawn in the dialog's place), focus comes back in.
-  const approving = !!co.approval || run.kind === "approve";
-  useEffect(() => {
-    if (!approving) dialog.focus();
-  }, [approving, dialog]);
+  // The browser asking before leaving a purchase being sent, held through the approval step drawn in the shell's place.
+  // The shell (`Modal`) moves the focus in, back in after that step, and back to Buy now.
+  useLeaveHold(busy);
 
   // Back from a top-up: the buyer already confirmed, so the purchase goes on as soon as it is priced, once, if it is the
   // same line at no more than the price they agreed to. Anything else waits for a press.
@@ -411,6 +406,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
         auth={co.approval.request.auth}
         step={{ index: co.approval.request.index, total: co.approval.request.total }}
         requiredWei={co.approval.request.requiredWei}
+        direct={co.approval.request.direct}
         grant={co.approval.grant}
         onAuthorized={() => co.approval?.resolve(true)}
         onCancel={() => co.approval?.resolve(false)}
@@ -421,7 +417,18 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   const title = phase === "complete" ? TEXT.titleComplete : phase === "error" ? TEXT.titleError : phase === "nofunds" ? TEXT.titleNoFunds : TEXT.titleBuy;
   const balance = { credits: co.balanceError ? null : (co.balance?.credits ?? 0) };
   return (
-    <DialogShell dialog={dialog} label={`Buy ${display.name || TEXT.itemFallback}`} testId="buy-modal" busy={busy} onClose={close} tall={phase === "processing" || phase === "loading"} phase={phase} method={methodMode}>
+    <DialogShell
+      title={title}
+      subject={display.name || TEXT.itemFallback}
+      balance={balance}
+      testId="buy-modal"
+      busy={busy}
+      onClose={close}
+      tall={phase === "processing" || phase === "loading"}
+      wide={phase === "nofunds"}
+      phase={phase}
+      method={methodMode}
+    >
         {methodMode ? (
           <PaymentMethodStep
             display={display}
@@ -435,6 +442,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
             ready={stepReady && !changed}
             onBuy={buyWith}
             onClose={close}
+            header={false}
             notice={
               priceChanged || stepHeld || slowQuote || changed ? (
                 <span className={styles.notes}>
@@ -450,9 +458,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
               ) : null
             }
           />
-        ) : (
-          <DialogHead title={title} balance={balance} busy={busy} onClose={close} testId="buy-modal" />
-        )}
+        ) : null}
 
         {phase === "loading" ? <LoadingBody /> : null}
 

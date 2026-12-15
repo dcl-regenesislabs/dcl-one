@@ -106,10 +106,10 @@ describe("the item route (a collection item, sold by its creator)", () => {
     expect(screen.queryByTestId("pay-mana")).toBeNull();
     fireEvent.click(screen.getByTestId("cta-buy-now"));
     const dialog = await screen.findByTestId("buy-modal");
-    expect(dialog).toHaveAttribute("aria-label", "Buy Nacho Hat");
+    expect(dialog).toHaveAccessibleName("Buy Item — Nacho Hat");
     await waitFor(() => expect(dialog.querySelector("[data-phase]")?.getAttribute("data-phase")).not.toBe("loading"));
     expect(within(dialog).getByTestId("buy-modal-asset")).toHaveTextContent("Nacho Hat");
-    fireEvent.click(within(dialog).getByTestId("buy-modal-close"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByTestId("buy-modal")).toBeNull();
   });
 
@@ -542,7 +542,7 @@ describe("the item route (a collection item, sold by its creator)", () => {
     const dialog = await screen.findByTestId("buy-modal");
     // Taken: the record cannot reopen it again.
     expect(takeBuyNowReturn(path, BOOK.buyer, "order-1")).toBeNull();
-    fireEvent.click(within(dialog).getByTestId("buy-modal-close"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await act(async () => {});
     expect(screen.queryByTestId("buy-modal")).toBeNull();
   });

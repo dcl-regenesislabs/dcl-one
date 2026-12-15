@@ -47,6 +47,22 @@ function CompositionExample() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const params = new URLSearchParams(window.location.search)
   const geometry = params.has('geometry')
+  const inbox = params.get('inbox')
+  const panel = notificationsOpen ? (
+    <SitesNotificationsDialog
+      presentation={inbox ? 'popover' : 'modal'}
+      onClose={() => setNotificationsOpen(false)}
+      state="ready"
+      rows={Array.from({ length: inbox === 'long' ? 24 : 0 }, (_, i) => ({
+        id: String(i),
+        title: 'Friend request',
+        description: 'Open your profile',
+        time: 'Now',
+        unread: true
+      }))}
+      Link={({ children, ...props }) => <a {...props}>{children}</a>}
+    />
+  ) : null
   const [chipMode, setChipMode] = useState('none')
   const chipStyle = {
     display: 'inline-flex',
@@ -118,8 +134,12 @@ function CompositionExample() {
           balances={{ credits: 8, mana: 2 }}
           accountActions={[{ label: 'Profile', href: '#profile' }]}
           notifications={
-            params.has('portal')
-              ? { count: 1, onSelect: () => setNotificationsOpen(true) }
+            params.has('portal') || inbox
+              ? {
+                  count: 1,
+                  onSelect: () => setNotificationsOpen(true),
+                  panel: inbox ? panel : null
+                }
               : undefined
           }
           balanceAction={
@@ -165,17 +185,7 @@ function CompositionExample() {
           )}
         />
       </header>
-      {notificationsOpen
-        ? createPortal(
-            <SitesNotificationsDialog
-              onClose={() => setNotificationsOpen(false)}
-              state="ready"
-              rows={[]}
-              Link={({ children, ...props }) => <a {...props}>{children}</a>}
-            />,
-            document.body
-          )
-        : null}
+      {!inbox && panel ? createPortal(panel, document.body) : null}
       <main
         style={
           params.has('surface-proof')

@@ -1,0 +1,101 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=perspective&zoom=50&wheelZoom=2&shadow=off&glow=off&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "shadow": "on",
+        "glow": "on"
+      },
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "step": 2,
+      "equals": true
+    },
+    {
+      "step": 4,
+      "alphaZero": [
+        "edges"
+      ]
+    },
+    {
+      "step": 7,
+      "equals": true
+    },
+    {
+      "step": 9,
+      "alphaSome": [
+        "edges"
+      ]
+    },
+    {
+      "step": 9,
+      "differsFrom": 4
+    },
+    {
+      "step": 12,
+      "equals": true
+    },
+    {
+      "step": 14,
+      "alphaZero": [
+        "edges"
+      ]
+    }
+  ]
+}

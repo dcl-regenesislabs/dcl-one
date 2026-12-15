@@ -10,7 +10,8 @@ export interface TextAreaProps extends Omit<React.TextareaHTMLAttributes<HTMLTex
   value?: string
   defaultValue?: string
   onChange?: (value: string) => void
-  variant?: 'dark' | 'light'
+  /** bare: its host draws the box and the focus. */
+  variant?: 'dark' | 'light' | 'bare'
   /** control: the type and corners of the shared Dropdown's control, for a form that has one. */
   size?: 'md' | 'control'
   /** none: a box that stays the size its place gives it, with no grip. */

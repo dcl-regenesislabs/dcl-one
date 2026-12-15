@@ -24,12 +24,14 @@
   line-height: 1.25;
   margin: 0;
 }
-.dialog[data-presentation='popover'] .close:not(:focus-visible) {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
+@media (min-width: 768px) {
+  .dialog[data-presentation='popover'] .close:not(:focus-visible) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
 }
 .list {
   display: grid;
@@ -90,6 +92,9 @@ a.row:focus-visible {
 .copy small {
   color: var(--dcl-text-secondary);
 }
+.dialog[data-presentation='popover'] .list small {
+  color: var(--dcl-text-primary);
+}
 .empty {
   display: grid;
   justify-items: center;
@@ -135,4 +140,30 @@ a.row:focus-visible {
   border-radius: var(--dcl-radius-full);
   background: var(--dcl-action-primary);
   content: '';
+}
+
+@media (max-width: 767px) {
+  .dialog[data-presentation] {
+    position: fixed;
+    inset: var(--dcl-navbar-block-size, var(--dcl-space-64)) 0 auto;
+    width: 100%;
+    max-width: none;
+    height: calc(100dvh - var(--dcl-navbar-block-size, var(--dcl-space-64)));
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding-bottom: max(var(--dcl-space-24), env(safe-area-inset-bottom));
+    -webkit-backdrop-filter: blur(12.5px);
+    backdrop-filter: blur(12.5px);
+  }
+  .dialog .close {
+    background: var(--dcl-transparencies-black-40);
+  }
+  .dialog [role='region'] {
+    overscroll-behavior: contain;
+  }
+  .empty {
+    min-height: 100%;
+  }
 }

@@ -67,9 +67,10 @@ export interface ContextMenuProps {
   onBack?: () => void
   /**
    * `menu` (the default) is the design system's bold/menu surface. `panel` is the Explorer Annex's me-panel: 16px
-   * padding, no border and no shadow, its separators 8px from what they divide.
+   * padding, no border and no shadow, its separators 8px from what they divide. `user` is the Explorer's menu on
+   * another player: 250px wide, its rows 5px apart with a 22px icon, its separators from edge to edge.
    */
-  surface?: 'menu' | 'panel'
+  surface?: 'menu' | 'panel' | 'user'
   /** Drawn under the rows across the surface's full width, outside the rows the arrow keys move between. */
   footer?: ReactNode
 }
@@ -108,7 +109,7 @@ export const FIRST_ROW = '[role^="menuitem"]:not([aria-disabled="true"]):not(:di
  * A stacked menu surface: a header, titles, captions, separators, items, switches, exclusive options and rows that open
  * a list. It is one Tab stop: Up and Down move between its enabled rows and wrap, Home and End go to the first and the
  * last, Right opens a row's list and Left closes it. Those keys go no further, their keyups included, even where one
- * does nothing, so the Explorer HUD's engine page never forwards them as camera keys (react-web/review.md, section 7).
+ * does nothing, so a host that forwards the page's keys elsewhere never receives them.
  */
 export function ContextMenu({
   items,
@@ -126,7 +127,7 @@ export function ContextMenu({
   const [current, setCurrent] = useState<number | null>(null)
   const stop = current != null && items[current] != null && isRow(items[current]) ? current : items.findIndex(isRow)
   const tabIndex = (index: number): number => (index === stop ? 0 : -1)
-  const surfaceClass = classes(styles.ctx, surface === 'panel' && styles.panel, scroll && styles.scroll)
+  const surfaceClass = classes(styles.ctx, surface === 'panel' && styles.panel, surface === 'user' && styles.user, scroll && styles.scroll)
   const surfaceStyle = width != null ? ({ '--menu-width': `${width}px` } as CSSProperties) : undefined
   const menu = (
       <div
@@ -392,7 +393,7 @@ function clipEdges(element: HTMLElement): { right: number; bottom: number } {
 /**
  * A menu row that opens a list beside it, on hover, click or Right. A click from the keyboard or a screen reader, and
  * Right, also move the focus to the list's first item, and Left gives it back to the row as the list closes; a pointer
- * click leaves the focus on neither, so a later key press (in the Explorer HUD, the game's) rings nothing. The list
+ * click leaves the focus on neither, so a later key press rings nothing. The list
  * opens to the right and down, and flips left or up where that side has no room.
  */
 export function Submenu({
@@ -486,6 +487,8 @@ export function Submenu({
         onClick={(event) => {
           if (pressedWith(event) === 'keyboard') return openFromKeyboard()
           fromKeyboard.current = false
+          // The blur comes before the open: the wrapper's blur handler closes the list in the same batch, and this
+          // later open is the one that stands.
           event.currentTarget.blur()
           setOpen(true)
         }}

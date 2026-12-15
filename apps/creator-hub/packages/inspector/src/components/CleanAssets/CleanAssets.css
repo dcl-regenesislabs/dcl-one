@@ -59,25 +59,6 @@
   gap: 8px;
 }
 
-.CleanAssets .LeftPanel .considerations p {
-  color: var(--danger);
-}
-
-.CleanAssets .LeftPanel .considerations > div {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px;
-}
-
-.CleanAssets .LeftPanel .considerations svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  width: 16px;
-  height: 16px;
-  color: var(--danger);
-}
-
 /* Right Panel */
 
 .CleanAssets .RightPanel {

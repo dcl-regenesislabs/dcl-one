@@ -14,7 +14,7 @@
 // | QA case                    | Here                                                             | Class   |
 // | Create a Community         | the form's CREATE stays disabled until name and description are filled; CANCEL asks to discard and closes it, nothing is created. An account with no NAME gets the Get a NAME gate, whose CANCEL closes it | Partial |
 // | Join a community           | Join on a public card makes the account a member (the card says View, My Communities lists it) and the chat's conversations gain the community's tab; leaving restores | Port    |
-// | Private community          | a private card's detail shows its name, Request to Join and no Open chat; the members it lists are reported | Partial |
+// | Private community          | a private card's detail shows its name, Request to Join, no Open chat and no `Community sections` tabs | Partial |
 // | Join a Private Community   | Request to Join turns into Cancel join request; cancelling restores Request to Join | Partial |
 // | Community interaction      | a public community's MEMBERS rows: a member's More options opens their card with View Profile, Chat and Call; View <name>'s profile opens the passport | Partial |
 //
@@ -79,7 +79,6 @@ const PENDING_CARD = /\s*Private\s*·\s*\d+\s*Members\s+Cancel join request$/
 const MEMBER_CARD = /\s*(?:Public|Private)\s*·\s*\d+\s*Members\s+View$/
 /** What names a card whatever its member count and button: its name and owner. */
 const keyOf = (card: string): string => withoutInitial(card).replace(ANY_CARD, '')
-const MEMBER_ROW = /^View (.+)'s profile$/
 
 async function buttons(explorer: Explorer): Promise<string[]> {
   return (await explorer.hud.list('button')).map((button) => button.name)
@@ -97,11 +96,24 @@ async function openCard(explorer: Explorer, card: string): Promise<void> {
   await explorer.hud.wait(DETAIL, { timeoutMs: TEXT_TIMEOUT_MS })
 }
 
+/** Open the detail of a private community the account is not in. It has no `Community sections`
+ *  tabs (a notice stands in their place), so its own Close, one more than the page's, says it is open. */
+async function openPrivateCard(explorer: Explorer, card: string): Promise<void> {
+  const target = await explorer.hud.wait(cardSelector(card), { state: 'actionable', timeoutMs: TEXT_TIMEOUT_MS })
+  assert.ok(target.found, `"${card}" was not found`)
+  const closes = async (): Promise<number> => (await buttons(explorer)).filter((name) => name === 'Close').length
+  const before = await closes()
+  await explorer.clickAt(target.x + target.width / 2, target.y + Math.min(24, target.height / 4))
+  await until(closes, (n) => n > before, { timeoutMs: TEXT_TIMEOUT_MS, what: "the private community's detail" })
+}
+
 /** The detail's own Close: the page's comes first in the document, the popup's last. */
 async function closeDetail(explorer: Explorer): Promise<void> {
   const closes = (await buttons(explorer)).filter((name) => name === 'Close').length
   await explorer.hud.click({ name: 'Close', role: 'button', index: closes - 1 })
   await explorer.hud.waitHidden(DETAIL, CONTROL_TIMEOUT_MS)
+  // a private community's detail has no tabs to wait on: its Close goes with it
+  await until(async () => (await buttons(explorer)).filter((name) => name === 'Close').length, (n) => n < closes, { timeoutMs: CONTROL_TIMEOUT_MS, what: 'the detail to close' })
 }
 
 /** The detail's button of that name: the grid's cards behind the popup carry the same Join,
@@ -214,20 +226,17 @@ scenario("joining a public community makes the account a member and adds the com
   await explorer.keyboardReleased()
 })
 
-scenario("a private community's card shows its name and Request to Join, and no chat", async ({ explorer, t }) => {
+scenario("a private community's card shows its name and Request to Join, and no chat or tabs", async ({ explorer }) => {
   await openFromRail(explorer, 'communities')
   const card = await cardMatching(explorer, PRIVATE_CARD)
   assert.ok(card !== undefined, 'the browse grid should list a private community the account can request to join')
-  await openCard(explorer, card)
+  await openPrivateCard(explorer, card)
   const headings = await until(() => explorer.hud.list('heading'), (list) => list.length > 1, { timeoutMs: TEXT_TIMEOUT_MS, what: "the private community's name" })
   const name = headings.at(-1)!.name
   assert.ok(card.includes(name), `the detail should name the community: card "${card}", detail "${name}"`)
   assert.ok((await buttons(explorer)).includes('Request to Join'), 'a private community should offer Request to Join')
   assert.equal(await explorer.hud.isVisible(OPEN_CHAT), false, 'a non-member should not be offered the community chat')
-  await explorer.hud.click(MEMBERS_TAB)
-  await new Promise((resolve) => setTimeout(resolve, 2000))
-  const rows = (await buttons(explorer)).filter((n) => MEMBER_ROW.test(n)).length
-  t.diagnostic(`the private community lists ${rows} member row(s) to a non-member`)
+  assert.equal(await explorer.hud.isVisible(DETAIL), false, "a non-member should not be shown the private community's tabs")
   await closeDetail(explorer)
   await closePage(explorer, 'communities')
 })
@@ -236,7 +245,7 @@ scenario('Request to Join on a private community sends a request, and cancelling
   await openFromRail(explorer, 'communities')
   const card = await cardMatching(explorer, PRIVATE_CARD)
   assert.ok(card !== undefined, 'the browse grid should list a private community the account can request to join')
-  await openCard(explorer, card)
+  await openPrivateCard(explorer, card)
   const requests = async (): Promise<number> => (await buttons(explorer)).filter((n) => n === 'Request to Join').length
   const cancels = async (): Promise<number> => (await buttons(explorer)).filter((n) => n === 'Cancel join request').length
   const before = { requests: await requests(), cancels: await cancels() }
@@ -255,7 +264,7 @@ scenario('Request to Join on a private community sends a request, and cancelling
       { timeoutMs: TEXT_TIMEOUT_MS, what: `"${key}" to show a pending request` }
     ).catch(() => undefined)
     if (pending !== undefined) {
-      await openCard(explorer, pending)
+      await openPrivateCard(explorer, pending)
       await explorer.hud.click(await detailButton(explorer, 'Cancel join request'))
       await until(() => buttons(explorer), (names) => !names.some((name) => PENDING_CARD.test(name) && keyOf(name) === key), {
         timeoutMs: CONTROL_TIMEOUT_MS,

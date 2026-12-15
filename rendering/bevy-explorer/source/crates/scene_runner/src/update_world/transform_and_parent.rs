@@ -16,10 +16,15 @@ use dcl_types::{
     interface::{ComponentPosition, CrdtType},
 };
 
+use comms::global_crdt::{CrdtContexts, ForeignPlayer};
+
 use crate::{
     initialize_scene::process_scene_lifecycle,
     primary_entities::PrimaryEntities,
-    update_world::{gltf_container::GltfLinkSet, visibility::VisibilityComponent},
+    update_world::{
+        gltf_container::GltfLinkSet, mesh_collider::DisableCollisions,
+        visibility::VisibilityComponent,
+    },
     DeletedSceneEntities, RendererSceneContext, SceneEntity, SceneLoopSchedule, TargetParent,
 };
 use common::sets::SceneLoopSets;
@@ -61,6 +66,11 @@ impl Plugin for TransformAndParentPlugin {
             PostUpdate,
             PostUpdateSets::CameraFit.after(CameraUpdateSystem),
         );
+        // the player's frame goes out once this frame's pose has propagated
+        app.configure_sets(
+            PostUpdate,
+            PostUpdateSets::Broadcast.after(TransformSystem::TransformPropagate),
+        );
 
         app.add_crdt_lww_interface::<DclTransformAndParent>(
             SceneComponentId::TRANSFORM,
@@ -74,7 +84,11 @@ impl Plugin for TransformAndParentPlugin {
             PostUpdate,
             (
                 parent_position_sync::<AvatarAttachStage>,
-                parent_position_sync::<SceneProxyStage>,
+                (
+                    follow_foreign_players,
+                    parent_position_sync::<SceneProxyStage>,
+                )
+                    .chain(),
             )
                 .in_set(PostUpdateSets::AttachSync),
         );
@@ -164,6 +178,8 @@ pub(crate) fn process_transform_and_parent_updates(
             };
 
             match scene_entity {
+                // another player's proxy follows that player, like the local one
+                foreign if SceneEntityId::FOREIGN_PLAYER_RANGE.contains(&foreign.id) => {}
                 SceneEntityId::PLAYER => {
                     // scenes just modify the player transform for fun, so we can't do this...
 
@@ -320,6 +336,59 @@ impl ParentPositionSyncStage for AvatarAttachStage {}
 pub struct SceneProxyStage;
 impl ParentPositionSyncStage for SceneProxyStage {}
 
+/// A scene entity standing for another player: its id is in
+/// [`SceneEntityId::FOREIGN_PLAYER_RANGE`]. [`follow_foreign_players`] syncs it to that player.
+#[derive(Component)]
+pub(crate) struct ForeignPlayerProxy;
+
+/// Sync each scene's proxy of another player to that player's entity, as the local player's
+/// proxy is, once the proxy is spawned or its player arrives. A departed player's proxy is
+/// despawned by the scene's entity lifecycle.
+pub(crate) fn follow_foreign_players(
+    mut commands: Commands,
+    new_proxies: Query<(Entity, &SceneEntity), Added<ForeignPlayerProxy>>,
+    waiting_proxies: Query<
+        (Entity, &SceneEntity),
+        (
+            With<ForeignPlayerProxy>,
+            Without<ParentPositionSync<SceneProxyStage>>,
+        ),
+    >,
+    arrived: Query<(), Added<ForeignPlayer>>,
+    players: Query<(Entity, &ForeignPlayer)>,
+    scenes: Query<&RendererSceneContext>,
+    contexts: Res<CrdtContexts>,
+) {
+    let to_resolve: Vec<(Entity, &SceneEntity)> = if arrived.is_empty() {
+        new_proxies.iter().collect()
+    } else {
+        waiting_proxies.iter().collect()
+    };
+    if to_resolve.is_empty() {
+        return;
+    }
+    let players = players
+        .iter()
+        .map(|(entity, player)| ((player.context, player.scene_id), entity))
+        .collect::<HashMap<_, _>>();
+
+    for (proxy, scene_entity) in to_resolve {
+        // exact id, generation included, in the scene's own crdt context
+        let Some(target) = scenes
+            .get(scene_entity.root)
+            .ok()
+            .and_then(|scene| contexts.try_for_scene_hash(&scene.hash))
+            .and_then(|context| players.get(&(context, scene_entity.id)).copied())
+        else {
+            continue;
+        };
+        commands.entity(proxy).try_insert((
+            ParentPositionSync::<SceneProxyStage>::new(target),
+            DisableCollisions,
+        ));
+    }
+}
+
 pub fn parent_position_sync<T: ParentPositionSyncStage>(
     mut commands: Commands,
     syncees: Query<(
@@ -327,6 +396,7 @@ pub fn parent_position_sync<T: ParentPositionSyncStage>(
         &ParentPositionSync<T>,
         &ChildOf,
         Option<&VisibilityComponent>,
+        Option<&Visibility>,
         Option<&SceneEntity>,
     )>,
     globals: Query<&GlobalTransform>,
@@ -335,12 +405,22 @@ pub fn parent_position_sync<T: ParentPositionSyncStage>(
     mut contexts: Query<&mut RendererSceneContext>,
     mut buf: Local<Vec<u8>>,
 ) {
-    for (ent, sync, parent, maybe_explicit_visibility, maybe_scene_entity) in syncees.iter() {
+    // many syncees share a target (one proxy per scene per player): compute each pose once
+    let mut poses = HashMap::<Entity, Option<GlobalTransform>>::new();
+    let mut pose = |entity: Entity| {
+        *poses
+            .entry(entity)
+            .or_insert_with(|| gt_helper.compute_global_transform(entity, None).ok())
+    };
+
+    for (ent, sync, parent, maybe_explicit_visibility, maybe_visibility, maybe_scene_entity) in
+        syncees.iter()
+    {
         let Ok(parent_transform) = globals.get(parent.parent()) else {
             continue;
         };
 
-        let Ok(gt) = gt_helper.compute_global_transform(sync.sync_to, None) else {
+        let Some(gt) = pose(sync.sync_to) else {
             continue;
         };
 
@@ -358,10 +438,9 @@ pub fn parent_position_sync<T: ParentPositionSyncStage>(
         // unchanged, taken from the scene's own last write rather than the
         // bevy transform so the scene reads back exactly what it set.
         if let (Some(target), Some(scene_entity)) = (sync.translation_target, maybe_scene_entity) {
-            if let (Ok(target_gt), Ok(mut context)) = (
-                gt_helper.compute_global_transform(target, None),
-                contexts.get_mut(scene_entity.root),
-            ) {
+            if let (Some(target_gt), Ok(mut context)) =
+                (pose(target), contexts.get_mut(scene_entity.root))
+            {
                 let (_, anchor_rotation, anchor_translation) = gt.to_scale_rotation_translation();
                 let (_, target_rotation, target_translation) =
                     target_gt.to_scale_rotation_translation();
@@ -398,25 +477,32 @@ pub fn parent_position_sync<T: ParentPositionSyncStage>(
                 );
             }
         }
-        let maybe_override_visibility = if maybe_explicit_visibility.is_some() {
-            None
-        } else {
-            let inherited_visibility = inherited_visibility.get(sync.sync_to).unwrap();
+        // write only on change: a write marks the component changed and sets off propagation
+        if gt_helper
+            .transform_query
+            .get(ent)
+            .is_ok_and(|current| transform.with_scale(current.scale) != *current)
+        {
+            commands
+                .entity(ent)
+                .modify_component(move |t: &mut Transform| *t = transform.with_scale(t.scale));
+        }
 
-            Some(match inherited_visibility.get() {
-                true => Visibility::Visible,
-                false => Visibility::Hidden,
-            })
+        if maybe_explicit_visibility.is_some() {
+            continue;
+        }
+        let Ok(target_visibility) = inherited_visibility.get(sync.sync_to) else {
+            continue;
         };
-
-        commands
-            .entity(ent)
-            .modify_component(move |t: &mut Transform| *t = transform.with_scale(t.scale))
-            .modify_component(move |v: &mut Visibility| {
-                if let Some(override_visibility) = maybe_override_visibility {
-                    *v = override_visibility;
-                }
-            });
+        let override_visibility = match target_visibility.get() {
+            true => Visibility::Visible,
+            false => Visibility::Hidden,
+        };
+        if maybe_visibility.is_some_and(|v| *v != override_visibility) {
+            commands
+                .entity(ent)
+                .modify_component(move |v: &mut Visibility| *v = override_visibility);
+        }
     }
 }
 

@@ -15,6 +15,7 @@ use bevy::{
 use collectibles::{
     urn::CollectibleUrn, wearables::Wearable, CollectibleType, Collectibles, Emote,
 };
+use common::sets::SceneSets;
 use common::structs::{EmoteCommand, EmoteLifecycle, EmoteLifecycleEvent, EmoteMask};
 use dcl_component::proto_components::{
     common::Color3,
@@ -281,6 +282,10 @@ pub enum Command {
     SpringBonePoses {
         id: String,
     },
+    /// Where the drag has left the view (the page's debugging read, `?debug=1`).
+    CameraState {
+        id: String,
+    },
 }
 
 /// What the module reports.
@@ -340,6 +345,16 @@ pub enum Event {
         id: String,
         tips: Vec<[f32; 3]>,
     },
+    /// The answer to `cameraState`: the subject's turn, the camera's pitch and the item's tilt
+    /// (radians), and whether the view shows the item on its own.
+    #[serde(rename_all = "camelCase")]
+    CameraState {
+        id: String,
+        alpha: f32,
+        pitch: f32,
+        tilt: f32,
+        item_view: bool,
+    },
 }
 
 /// Why a metrics request fails when no previewed item has a model in the scene.
@@ -398,10 +413,12 @@ fn item_metrics<M: Eq + std::hash::Hash, T: Eq + std::hash::Hash>(
 
 /// The view's state, applied every frame. As in the Unity preview renderer the camera stays put,
 /// looking at its subject, and the subject turns in front of it under a light fixed in the world:
-/// dragging turns the avatar on yaw only, with inertia (`alpha` is that turn); the item turns on
-/// both axes, the tilt easing back upright; auto-rotation resumes a second after the last drag;
-/// the right button slides the camera within 2 m; the wheel zooms between 1/1.5 and 2 times the
-/// framed distance.
+/// a drag follows the pointer at half a turn a panel height and coasts on briefly after a flick;
+/// sideways it turns the subject (`alpha` is that turn); up and down it tilts the item on its own
+/// (`tilt`, 30 degrees either way) or orbits the camera over the avatar (`lift`, from 10 degrees
+/// below its start to 40 above), and either levels back only while the view turns on its own;
+/// auto-rotation resumes a second after the last drag; the right button slides the camera within
+/// 2 m; the wheel zooms between 1/1.5 and 2 times the framed distance.
 #[derive(Resource, Debug, Clone)]
 pub struct OrbitCamera {
     pub alpha: f32,
@@ -418,7 +435,8 @@ pub struct OrbitCamera {
     pub auto_rotate_speed: f32,
     /// drag, wheel and pan
     pub interactive: bool,
-    /// radians per pixel of horizontal drag
+    /// radians a drag across the panel's height turns the subject (pi, the Unity renderer's
+    /// 180 degrees, in every mode)
     pub drag_speed: f32,
     pub lock_alpha: bool,
     pub lock_radius: bool,
@@ -466,15 +484,20 @@ pub struct OrbitCamera {
     pub boundaries: bool,
     /// the authentication platform is shown under the avatar
     pub platform: bool,
+    /// no vertical drag: neither the item's tilt nor the avatar view's orbit
     pub lock_beta: bool,
+    /// the item's tilt, positive bringing its top towards the camera
     tilt: f32,
+    /// the avatar view's camera raised above its pitch (negative lowers it)
+    lift: f32,
+    /// radians a second of the vertical drag's coast: the tilt's or the lift's, by the view
     tilt_velocity: f32,
     /// a view switch glides from where the camera was: its pivot, distance and pitch then, and
     /// how far through the glide it is (0..1)
     blend: Option<(Vec3, f32, f32, f32)>,
-    /// the framing an instant switch left (which view, turn, zoom, pan), put back by an instant
-    /// switch to that view
-    stash: Option<(bool, f32, f32, Vec2)>,
+    /// the framing an instant switch left (which view, turn, zoom, pan, and the tilt or lift), put
+    /// back by an instant switch to that view
+    stash: Option<(bool, f32, f32, Vec2, f32)>,
     dragging: bool,
     velocity: f32,
     since_drag: f32,
@@ -492,7 +515,7 @@ impl Default for OrbitCamera {
             auto_rotate: false,
             auto_rotate_speed: 0.2,
             interactive: true,
-            drag_speed: 0.5f32.to_radians(),
+            drag_speed: std::f32::consts::PI,
             lock_alpha: false,
             lock_radius: false,
             panning: true,
@@ -520,6 +543,7 @@ impl Default for OrbitCamera {
             platform: false,
             lock_beta: false,
             tilt: 0.0,
+            lift: 0.0,
             tilt_velocity: 0.0,
             blend: None,
             stash: None,
@@ -541,9 +565,30 @@ impl OrbitCamera {
         }
     }
 
-    /// The pitch the camera looks down at its subject from.
+    /// The pitch the camera looks down at its subject from: the avatar view's orbit lifts it.
     pub fn pitch(&self) -> f32 {
-        self.beta
+        if self.item_view {
+            self.beta
+        } else {
+            // never over the top or under the bottom, where the view would flip, whatever the
+            // host's own pitch
+            (self.beta + self.lift).clamp(-MAX_PITCH, MAX_PITCH)
+        }
+    }
+
+    /// The vertical drag's value in this view and its limits: the item's tilt, or the avatar
+    /// view's lift; none in a fixed view (the profile modes) or with `lockBeta`.
+    fn vertical(&mut self) -> Option<(&mut f32, f32, f32)> {
+        if self.lock_beta || (self.fixed && !self.item_view) {
+            None
+        } else if self.item_view {
+            Some((&mut self.tilt, -ITEM_TILT, ITEM_TILT))
+        } else {
+            // within the orbit's limits and, with the host's own pitch, short of the steepest view
+            let low = AVATAR_LIFT.0.max(-MAX_PITCH - self.beta).min(0.0);
+            let high = AVATAR_LIFT.1.min(MAX_PITCH - self.beta).max(0.0);
+            Some((&mut self.lift, low, high))
+        }
     }
 
     /// The point the view orbits.
@@ -564,7 +609,8 @@ impl OrbitCamera {
             return;
         }
         let from = (self.pivot(), self.distance(), self.pitch(), 0.0);
-        let left = (self.item_view, self.alpha, self.zoom, self.pan);
+        let vertical = if self.item_view { self.tilt } else { self.lift };
+        let left = (self.item_view, self.alpha, self.zoom, self.pan, vertical);
         self.item_view = item;
         self.reset_view();
         self.alpha = 0.0;
@@ -572,10 +618,15 @@ impl OrbitCamera {
         let kept = self.stash.take();
         if instant {
             match kept {
-                Some((view, alpha, zoom, pan)) if view == item => {
+                Some((view, alpha, zoom, pan, vertical)) if view == item => {
                     self.alpha = alpha;
                     self.zoom = zoom;
                     self.pan = pan;
+                    if item {
+                        self.tilt = vertical;
+                    } else {
+                        self.lift = vertical;
+                    }
                 }
                 _ => self.stash = Some(left),
             }
@@ -607,12 +658,78 @@ impl OrbitCamera {
         (self.pan + self.offset.truncate() * across).extend(self.offset.z * back)
     }
 
+    /// One frame of the left button: `held`, and the pointer's movement `delta` in pixels of a
+    /// panel `height` pixels tall, over `dt` seconds. The Unity renderer's `DragRotator`: a drag
+    /// turns the subject as far as the pointer travels (`drag_speed` a panel height) and keeps its
+    /// speed, half the last step's and half what it had; once let go, that speed carries it on,
+    /// falling to about a third every `COAST_SECONDS`. A vertical drag tilts the item or lifts the
+    /// avatar view's camera within their limits, a downward one showing the subject from above;
+    /// either levels back to the start only while the view turns on its own.
+    pub fn drag(&mut self, held: bool, delta: Vec2, height: f32, dt: f32) {
+        let per_pixel = self.drag_speed / height.max(1.0);
+        let turns = !self.lock_alpha;
+        let auto_rotating = self.auto_rotate && turns;
+        if held {
+            let yaw = if turns { -delta.x * per_pixel } else { 0.0 };
+            self.alpha += yaw;
+            let pitch = delta.y * per_pixel;
+            let vertical_step = match self.vertical() {
+                Some((value, min, max)) => {
+                    let before = *value;
+                    *value = (*value + pitch).clamp(min, max);
+                    *value - before
+                }
+                None => 0.0,
+            };
+            if dt > 0.0 {
+                // half the last step's speed and half the speed it had, at 60 frames a second, and
+                // as much per second at any other rate
+                let blend = 1.0 - (-dt / DRAG_SMOOTHING_SECONDS).exp();
+                self.velocity += (yaw / dt - self.velocity) * blend;
+                self.tilt_velocity += (vertical_step / dt - self.tilt_velocity) * blend;
+            }
+            self.since_drag = 0.0;
+        } else {
+            let decay = (-dt / COAST_SECONDS).exp();
+            self.velocity *= decay;
+            if turns {
+                self.alpha += self.velocity * dt;
+            } else {
+                self.velocity = 0.0;
+            }
+            if self.velocity.abs() < 1e-3 {
+                self.velocity = 0.0;
+            }
+            self.tilt_velocity *= decay;
+            let coast = self.tilt_velocity * dt;
+            let since_drag = self.since_drag + dt;
+            let mut stopped = false;
+            // only once the view turns on its own again: the turn has settled too
+            let levels = auto_rotating && since_drag > 1.0 && self.velocity == 0.0;
+            if let Some((value, min, max)) = self.vertical() {
+                let moved = *value + coast;
+                *value = moved.clamp(min, max);
+                // the coast stops at a limit, or it keeps arriving after the view has stopped
+                stopped = *value != moved;
+                if levels {
+                    *value *= 1.0 - (2.0 * dt).min(1.0);
+                }
+            }
+            if stopped || self.tilt_velocity.abs() < 1e-3 {
+                self.tilt_velocity = 0.0;
+            }
+            self.since_drag = since_drag;
+        }
+        self.dragging = held && turns;
+    }
+
     /// The view as the camera command last set it, and the controls' drift dropped.
     pub fn reset_view(&mut self) {
         self.zoom = self.zoom_start;
         self.pan = Vec2::ZERO;
         self.velocity = 0.0;
         self.tilt = 0.0;
+        self.lift = 0.0;
         self.tilt_velocity = 0.0;
     }
 }
@@ -620,6 +737,27 @@ impl OrbitCamera {
 /// The preview's camera.
 #[derive(Component)]
 pub struct PreviewCamera;
+
+/// Seconds for a flick's speed to fall to about a third once the drag stops: the Unity renderer's
+/// coast.
+const COAST_SECONDS: f32 = 0.15;
+
+/// The steepest the camera looks down or up at its subject.
+const MAX_PITCH: f32 = 1.4;
+
+/// How fast a held drag's speed follows its steps: half way in a frame at 60 frames a second, as the
+/// Unity renderer blends them each frame.
+const DRAG_SMOOTHING_SECONDS: f32 = 1.0 / 60.0 / std::f32::consts::LN_2;
+
+/// How far the item on its own tilts either way: the Unity renderer's item rotator, 30 degrees.
+const ITEM_TILT: f32 = 30.0 * std::f32::consts::PI / 180.0;
+
+/// How far the avatar view's camera orbits below and above where it starts: the Unity renderer's
+/// -10 and 40 degrees, which keep it above the floor.
+const AVATAR_LIFT: (f32, f32) = (
+    -10.0 * std::f32::consts::PI / 180.0,
+    40.0 * std::f32::consts::PI / 180.0,
+);
 
 /// Where the item view's subject stands, from the avatar: the Unity renderer's wearable offset.
 const ITEM_OFFSET: Vec3 = Vec3::new(-5.0, 0.0, 0.0);
@@ -631,7 +769,7 @@ const UNITY_CAMERA_DISTANCE: f32 = 7.0;
 /// (but the head when `keep_head`), casting no shadow, held in its first pose.
 #[derive(Component)]
 pub struct PreviewItem {
-    keep_head: bool,
+    pub(crate) keep_head: bool,
 }
 
 /// `load` waits until every subject the page asked for is framed: the avatar after an outfit
@@ -714,10 +852,12 @@ impl Plugin for HostPlugin {
             Update,
             (
                 apply_commands,
+                crate::spring_bones::keep_item_bones_still,
                 crate::spring_bones::apply_spring_bone_params,
                 orbit_input,
                 watch_emote,
-                fit_to_bounds,
+                // Queue each pose before the avatar and its props consume the seek in Update.
+                fit_to_bounds.before(SceneSets::PostLoop),
                 fit_item,
                 track_item_scale,
                 prepare_item,
@@ -726,7 +866,8 @@ impl Plugin for HostPlugin {
                 show_subjects,
                 report_load,
                 send_load,
-                report_emotes,
+                // Read playback after the final rewind.
+                report_emotes.after(SceneSets::PostLoop),
                 crate::spring_bones::track_spring_bones_settling,
                 run_captures,
                 crate::spring_bones::answer_spring_bone_poses,
@@ -1021,7 +1162,7 @@ fn apply_commands(
                     orbit.alpha = v;
                 }
                 if let Some(v) = beta {
-                    orbit.beta = v.clamp(-1.4, 1.4);
+                    orbit.beta = v.clamp(-MAX_PITCH, MAX_PITCH);
                 }
                 if let Some(v) = radius {
                     orbit.radius = v.max(0.2);
@@ -1174,6 +1315,8 @@ fn apply_commands(
             }
             Command::Sound { enabled } => sound.enabled = enabled,
             Command::StopEmote => {
+                // the sound stops with the emote, as the Unity renderer stops its audio source
+                sound.stop();
                 for (entity, _, _) in avatars.iter() {
                     commands.entity(entity).insert(EmoteCommand {
                         urn: String::new(),
@@ -1351,6 +1494,13 @@ fn apply_commands(
                 emit(&Event::SpringBones { id });
             }
             Command::SpringBonePoses { id } => pose_requests.0.push(id),
+            Command::CameraState { id } => emit(&Event::CameraState {
+                id,
+                alpha: orbit.alpha,
+                pitch: orbit.pitch(),
+                tilt: orbit.tilt,
+                item_view: orbit.item_view,
+            }),
         }
     }
     if !deferred.is_empty() {
@@ -1451,7 +1601,14 @@ fn orbit_input(
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let dt = time.delta_secs();
-    let delta: Vec2 = motion.read().map(|m| m.delta).sum();
+    // the pointer's movement arrives in the screen's pixels: in the page's, a drag turns as far on any
+    // screen
+    let scale = windows
+        .single()
+        .map(|w| w.scale_factor())
+        .unwrap_or(1.0)
+        .max(0.1);
+    let delta: Vec2 = motion.read().map(|m| m.delta).sum::<Vec2>() / scale;
     let scroll: f32 = wheel
         .read()
         .map(|w| match w.unit {
@@ -1464,51 +1621,15 @@ fn orbit_input(
         orbit.velocity = 0.0;
         return;
     }
-    let turning = buttons.pressed(MouseButton::Left) && !orbit.lock_alpha;
-    if turning {
-        let step = -delta.x * orbit.drag_speed;
-        orbit.alpha += step;
-        if dt > 0.0 && delta.x != 0.0 {
-            orbit.velocity = step / dt;
-        } else if delta.x == 0.0 {
-            orbit.velocity = 0.0;
-        }
-        orbit.since_drag = 0.0;
-    } else {
-        // inertia, decaying to a quarter each second
-        orbit.alpha += orbit.velocity * dt;
-        orbit.velocity *= 0.25f32.powf(dt);
-        if orbit.velocity.abs() < 1e-3 {
-            orbit.velocity = 0.0;
-        }
-        orbit.since_drag += dt;
-    }
-    orbit.dragging = turning;
-
-    // the item view also tilts on a vertical drag, with inertia, and eases back upright a second
-    // after the last drag, as the Unity renderer's item rotator does
-    if orbit.item_view && !orbit.lock_beta {
-        if buttons.pressed(MouseButton::Left) {
-            let step = -delta.y * orbit.drag_speed;
-            orbit.tilt = (orbit.tilt + step).clamp(-1.4, 1.4);
-            orbit.tilt_velocity = if dt > 0.0 { step / dt } else { 0.0 };
-            orbit.since_drag = 0.0;
-        } else {
-            orbit.tilt = (orbit.tilt + orbit.tilt_velocity * dt).clamp(-1.4, 1.4);
-            orbit.tilt_velocity *= 0.25f32.powf(dt);
-            if orbit.since_drag > 1.0 {
-                orbit.tilt *= 1.0 - (2.0 * dt).min(1.0);
-            }
-        }
-    }
+    let height = windows
+        .single()
+        .map(|w| w.height())
+        .unwrap_or(768.0)
+        .max(1.0);
+    orbit.drag(buttons.pressed(MouseButton::Left), delta, height, dt);
 
     // right drag pans 1:1 with the cursor at the framed distance, within 2 m of the target
     if buttons.pressed(MouseButton::Right) && orbit.panning && delta != Vec2::ZERO {
-        let height = windows
-            .single()
-            .map(|w| w.height())
-            .unwrap_or(768.0)
-            .max(1.0);
         let per_pixel =
             2.0 * orbit.distance() * (orbit.fov_degrees.to_radians() / 2.0).tan() / height;
         // on the screen's axes, as the Unity renderer slides its camera: the avatar still turns
@@ -1572,6 +1693,7 @@ fn fit_to_bounds(
         ),
         With<PreviewAvatar>,
     >,
+    playback: Query<(&AnimationPlayer, &AnimationTransitions)>,
     surfaces: Surfaces,
     windows: Query<&Window, With<PrimaryWindow>>,
     (mut reports, mut emote_events): (
@@ -1668,26 +1790,34 @@ fn fit_to_bounds(
             control.duration,
             now,
         );
-        if !settled && now - state.changed_at < 10.0 {
+        // An emote can arrive after the body settles. Its first poses would then
+        // include the idle clip until the animation player finishes blending.
+        let blending = state.emote_wanted
+            && gate.emote_failed.is_none()
+            && playback
+                .get(root)
+                .is_ok_and(|(player, transitions)| clip_is_blending(player, transitions));
+        if (!settled || blending) && now - state.changed_at < 10.0 {
             return;
         }
         // hold the clip and its sound while the pose is stepped through it
         state.restore = Some((control.paused, sound.held));
         sound.held = true;
         state.samples = Some(0);
-        state.wait = 2;
         control.paused = true;
-        control.seek = Some(0.0);
+        state.pose_time = 0.0;
+        control.seek = Some(state.pose_time);
         return;
     }
 
-    // a seek reaches the skeleton a frame later, and the world transforms the frame after
-    if state.wait > 0 {
-        state.wait -= 1;
+    // Do not measure the old pose while a sound or prop delays playback.
+    if state.wait_for_pose(control, gate.emote_failed.is_some()) {
         return;
     }
-    // the avatar turns about the vertical axis through its root, as the Unity renderer's avatar
-    // does: how far anything reaches from that axis matters whichever way it faces the camera
+
+    // PostUpdate applied the previous seek and propagated the joint transforms. Measure
+    // that pose before asking for the next one, one pose per frame.
+    // The avatar turns around its root. Track the farthest reach in any direction.
     let axis = surfaces.origin(root);
     let fields = &mut *state;
     let (seen, reach) = (&mut fields.seen, &mut fields.reach);
@@ -1704,8 +1834,8 @@ fn fit_to_bounds(
     let sample = state.samples.unwrap_or(0) + 1;
     if sample < SAMPLES && control.duration > 0.0 {
         state.samples = Some(sample);
-        state.wait = 2;
-        control.seek = Some(control.duration * sample as f32 / SAMPLES as f32);
+        state.pose_time = control.duration * sample as f32 / SAMPLES as f32;
+        control.seek = Some(state.pose_time);
         return;
     }
 
@@ -2297,8 +2427,8 @@ struct FitState {
     emote_started: bool,
     /// the pose being measured; `None` before measuring starts
     samples: Option<u32>,
-    /// frames left before the pose a seek asked for is in the world transforms
-    wait: u32,
+    pose_time: f32,
+    pose_retries: u8,
     /// the host's pause and sound hold, given back when measuring ends
     restore: Option<(bool, bool)>,
     seen: Option<(Vec3, Vec3)>,
@@ -2308,6 +2438,19 @@ struct FitState {
 }
 
 impl FitState {
+    fn wait_for_pose(&mut self, control: &mut avatar::animate::EmoteControl, failed: bool) -> bool {
+        // play_current_emote reports zero duration when play_slot defers playback.
+        // It can take the seek before discovering the hold. Reissue the same time
+        // for up to two extra frames, then frame what is visible.
+        if !failed && (control.seek.is_some() || control.duration == 0.0) && self.pose_retries < 2 {
+            control.seek = Some(self.pose_time);
+            self.pose_retries += 1;
+            return true;
+        }
+        self.pose_retries = 0;
+        false
+    }
+
     /// What measuring holds of the host's (the clip's pause, the sound hold) goes back to it.
     fn give_back(&mut self, paused: Option<&mut bool>, held: &mut bool) {
         if let Some((was_paused, was_held)) = self.restore.take() {
@@ -2337,7 +2480,7 @@ impl FitState {
         if self.samples.is_some() {
             self.restore = None;
             self.samples = None;
-            self.wait = 0;
+            self.pose_retries = 0;
             self.seen = None;
             self.reach = 0.0;
             self.changed_at = now;
@@ -2385,6 +2528,13 @@ fn fit_settled(
         || (emote_failed && outfit_already_built(built, gate, shape)))
         && (!state.emote_wanted || state.emote_started || emote_failed)
         && (duration > 0.0 || emote_failed)
+}
+
+fn clip_is_blending(player: &AnimationPlayer, transitions: &AnimationTransitions) -> bool {
+    transitions
+        .get_main_animation()
+        .and_then(|clip| player.animation(clip))
+        .is_some_and(|animation| animation.weight() < 1.0)
 }
 
 /// Whether `shape` is what the avatar already shows: its last build reported, none is under way
@@ -2687,6 +2837,7 @@ fn encode_png(image: Image) -> Result<String, String> {
 mod tests {
     use super::*;
     use common::runtime_analytics::AvatarLoadStage;
+    use std::f32::consts::PI;
 
     fn mesh(triangles: usize, material: u32, textures: &[u32]) -> MeshFacts<u32, u32> {
         MeshFacts {
@@ -2703,7 +2854,6 @@ mod tests {
             changed_at: 1.0,
             loaded: Some(1.0),
             samples: Some(5),
-            wait: 1,
             restore: Some((false, false)),
             seen: Some((Vec3::ZERO, Vec3::ONE)),
             reach: 0.4,
@@ -2725,6 +2875,42 @@ mod tests {
         again.samples = None;
         again.outfit_changed(3.0, Some(&mut paused), &mut held);
         assert_eq!((paused, held), (true, true));
+    }
+
+    #[test]
+    fn only_a_deferred_seek_spends_the_pose_retry_budget() {
+        let (mut state, _, _) = measuring();
+        let mut control = avatar::animate::EmoteControl {
+            duration: 1.0,
+            ..default()
+        };
+        assert!(!state.wait_for_pose(&mut control, false));
+        state.pose_time = 0.5;
+        control.duration = 0.0;
+        assert!(state.wait_for_pose(&mut control, false));
+        assert_eq!(control.seek.take(), Some(0.5));
+        control.duration = 1.0;
+        control.elapsed = 0.5;
+        assert!(!state.wait_for_pose(&mut control, false));
+        control.seek = Some(0.5);
+        assert!(state.wait_for_pose(&mut control, false));
+        assert!(state.wait_for_pose(&mut control, false));
+        assert!(!state.wait_for_pose(&mut control, false));
+        assert!(!state.wait_for_pose(&mut control, true));
+    }
+
+    #[test]
+    fn framing_waits_for_the_main_clip_to_reach_full_weight() {
+        let mut player = AnimationPlayer::default();
+        let mut transitions = AnimationTransitions::default();
+        assert!(!clip_is_blending(&player, &transitions));
+        let clip = bevy::animation::graph::AnimationNodeIndex::new(1);
+        transitions
+            .play(&mut player, clip, std::time::Duration::from_millis(200))
+            .set_weight(0.5);
+        assert!(clip_is_blending(&player, &transitions));
+        player.animation_mut(clip).unwrap().set_weight(1.0);
+        assert!(!clip_is_blending(&player, &transitions));
     }
 
     #[test]
@@ -3214,5 +3400,200 @@ mod tests {
         }
         assert_eq!(state.loaded, Some(2.0));
         assert!(state.failed);
+    }
+
+    /// `n` frames of 1/60 s with the left button `held` and the pointer moving `delta` pixels a
+    /// frame, on a panel 640 pixels tall.
+    fn frames(orbit: &mut OrbitCamera, held: bool, delta: Vec2, n: usize) {
+        for _ in 0..n {
+            orbit.drag(held, delta, 640.0, 1.0 / 60.0);
+        }
+    }
+
+    /// A drag held still before the button is let go: no flick.
+    fn slow_drag(orbit: &mut OrbitCamera, delta: Vec2, n: usize) {
+        frames(orbit, true, delta, n);
+        frames(orbit, true, Vec2::ZERO, 30);
+        frames(orbit, false, Vec2::ZERO, 120);
+    }
+
+    #[test]
+    fn a_drag_across_the_panel_height_turns_the_subject_half_a_turn() {
+        // the Unity renderer's rule: 180 degrees a panel height, whatever the mode
+        let mut orbit = OrbitCamera::default();
+        slow_drag(&mut orbit, Vec2::new(16.0, 0.0), 40);
+        assert!((orbit.alpha + PI).abs() < 0.01, "{}", orbit.alpha);
+    }
+
+    #[test]
+    fn a_flick_coasts_on_for_about_a_seventh_of_a_second_of_its_speed() {
+        let mut orbit = OrbitCamera::default();
+        frames(&mut orbit, true, Vec2::new(8.0, 0.0), 10);
+        let at_release = orbit.alpha;
+        // 8 px a frame of 640: 2.25 degrees a frame, 135 degrees a second
+        let speed = 8.0 / 640.0 * PI * 60.0;
+        frames(&mut orbit, false, Vec2::ZERO, 180);
+        let coast = at_release - orbit.alpha;
+        assert!(
+            (coast - speed * 0.15).abs() < speed * 0.15 * 0.2,
+            "coast {coast}, expected about {}",
+            speed * 0.15
+        );
+        assert_eq!(orbit.velocity, 0.0);
+    }
+
+    #[test]
+    fn a_downward_drag_brings_the_items_top_forward_up_to_30_degrees() {
+        let mut orbit = OrbitCamera {
+            item_view: true,
+            ..default()
+        };
+        // a tenth of the panel: 18 degrees, the top towards the camera
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+        assert!(
+            (orbit.tilt - 18f32.to_radians()).abs() < 0.01,
+            "{}",
+            orbit.tilt
+        );
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 40);
+        assert!(
+            (orbit.tilt - 30f32.to_radians()).abs() < 1e-4,
+            "{}",
+            orbit.tilt
+        );
+        slow_drag(&mut orbit, Vec2::new(0.0, -16.0), 80);
+        assert!(
+            (orbit.tilt + 30f32.to_radians()).abs() < 1e-4,
+            "{}",
+            orbit.tilt
+        );
+    }
+
+    #[test]
+    fn the_avatar_views_camera_orbits_from_10_degrees_below_to_40_above_its_start() {
+        let start = OrbitCamera::default().pitch();
+        let mut orbit = OrbitCamera::default();
+        // a downward drag lifts the camera: the avatar seen from above
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+        assert!((orbit.pitch() - start - 18f32.to_radians()).abs() < 0.01);
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 40);
+        assert!((orbit.pitch() - start - 40f32.to_radians()).abs() < 1e-4);
+        slow_drag(&mut orbit, Vec2::new(0.0, -16.0), 80);
+        assert!((orbit.pitch() - start + 10f32.to_radians()).abs() < 1e-4);
+        // the avatar itself stays upright
+        assert_eq!(orbit.tilt, 0.0);
+        // `lockBeta` holds it, and so does the profile modes' fixed camera
+        for (lock_beta, fixed) in [(true, false), (false, true)] {
+            let mut orbit = OrbitCamera {
+                lock_beta,
+                fixed,
+                ..default()
+            };
+            slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+            assert_eq!(orbit.pitch(), start);
+        }
+    }
+
+    #[test]
+    fn a_tilt_holds_where_it_was_left_unless_the_view_turns_on_its_own() {
+        for item_view in [true, false] {
+            let mut orbit = OrbitCamera {
+                item_view,
+                ..default()
+            };
+            slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+            let held = orbit.pitch() + orbit.tilt;
+            frames(&mut orbit, false, Vec2::ZERO, 300);
+            assert_eq!(orbit.pitch() + orbit.tilt, held, "item view {item_view}");
+            // auto-rotation levels it back to where the view started
+            orbit.auto_rotate = true;
+            frames(&mut orbit, false, Vec2::ZERO, 300);
+            assert!(
+                (orbit.pitch() + orbit.tilt - OrbitCamera::default().pitch()).abs() < 1e-3,
+                "item view {item_view}"
+            );
+        }
+    }
+
+    /// The turn a flick leaves to the coast: a pointer moving `per_second` pixels a second for
+    /// 0.2 s at `rate` frames a second, held still for 50 ms, then let go.
+    fn coast_after_flick(rate: f32, per_second: f32) -> f32 {
+        let mut orbit = OrbitCamera::default();
+        let dt = 1.0 / rate;
+        let frames = |n: f32| (n / dt).round() as usize;
+        for _ in 0..frames(0.2) {
+            orbit.drag(true, Vec2::new(per_second * dt, 0.0), 640.0, dt);
+        }
+        for _ in 0..frames(0.05) {
+            orbit.drag(true, Vec2::ZERO, 640.0, dt);
+        }
+        let at_release = orbit.alpha;
+        for _ in 0..frames(3.0) {
+            orbit.drag(false, Vec2::ZERO, 640.0, dt);
+        }
+        at_release - orbit.alpha
+    }
+
+    #[test]
+    fn a_flicks_coast_does_not_depend_on_the_frame_rate() {
+        // rates whose frames fit the hold exactly: the same 50 ms at each
+        let at_60 = coast_after_flick(60.0, 1200.0);
+        assert!(at_60 > 0.0);
+        for rate in [120.0, 240.0] {
+            let other = coast_after_flick(rate, 1200.0);
+            assert!(
+                (other - at_60).abs() < at_60 * 0.1,
+                "{rate}: {at_60} {other}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_avatar_views_camera_never_passes_overhead() {
+        // a host camera already high (`cameraY`), lifted to the orbit's top
+        let mut orbit = OrbitCamera {
+            beta: 1.2,
+            ..default()
+        };
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 40);
+        assert!(orbit.pitch() <= 1.4, "{}", orbit.pitch());
+        // and a drag back up moves it at once: no stretch of the drag where nothing moves
+        let top = orbit.pitch();
+        slow_drag(&mut orbit, Vec2::new(0.0, -16.0), 1);
+        assert!(
+            (top - orbit.pitch() - 4.5f32.to_radians()).abs() < 1e-3,
+            "{}",
+            top - orbit.pitch()
+        );
+    }
+
+    #[test]
+    fn a_tilt_waits_for_the_turn_to_settle_before_levelling() {
+        let mut orbit = OrbitCamera {
+            item_view: true,
+            auto_rotate: true,
+            ..default()
+        };
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+        let tilt = orbit.tilt;
+        // a hard sideways flick: the subject is still coasting more than a second later
+        frames(&mut orbit, true, Vec2::new(60.0, 0.0), 6);
+        frames(&mut orbit, false, Vec2::ZERO, 72);
+        assert!(orbit.velocity != 0.0);
+        assert_eq!(orbit.tilt, tilt);
+    }
+
+    #[test]
+    fn an_instant_switch_back_puts_the_avatar_orbit_back() {
+        let mut orbit = OrbitCamera::default();
+        slow_drag(&mut orbit, Vec2::new(0.0, 16.0), 4);
+        let pitch = orbit.pitch();
+        orbit.switch_view(true, true);
+        orbit.switch_view(false, true);
+        assert_eq!(orbit.pitch(), pitch);
+        // a gliding switch starts the view over
+        orbit.switch_view(true, false);
+        orbit.switch_view(false, false);
+        assert_eq!(orbit.pitch(), OrbitCamera::default().pitch());
     }
 }

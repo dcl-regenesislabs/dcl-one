@@ -1,15 +1,19 @@
 import React from 'react';
-import { IoScanOutline } from 'react-icons/io5';
+
+import {
+  EditorNodeTypeButton,
+  EditorNodeTypeContainer,
+  EditorNodeTypeDropdown,
+  EditorNodeTypeFullScreen,
+  EditorNodeTypeImage,
+  EditorNodeTypeInput,
+  EditorNodeTypeLabel,
+} from '@dcl/one-ui';
 
 import type { UINodeType, WidgetKind, WidgetPreset } from './tree-model';
-import {
-  ButtonIcon,
-  ContainerIcon,
-  DropdownFieldIcon,
-  ImageIcon,
-  InputFieldIcon,
-  LabelFieldIcon,
-} from './widget-icons';
+
+/** The design's editor/node-type-* glyphs, sized to the surrounding text. */
+const NODE_ICON = { size: '1em', 'aria-hidden': true } as const;
 
 export interface WidgetDef {
   id: string;
@@ -34,7 +38,7 @@ export const WIDGET_CATALOG: WidgetCategory[] = [
         id: 'fullscreen',
         type: 'UiEntity',
         label: 'Full Screen',
-        icon: <IoScanOutline />,
+        icon: <EditorNodeTypeFullScreen {...NODE_ICON} />,
         preset: 'fullscreen',
         keywords: ['root', 'wrapper', 'stretch', 'fill', 'screen', 'full'],
       },
@@ -42,14 +46,14 @@ export const WIDGET_CATALOG: WidgetCategory[] = [
         id: 'UiEntity',
         type: 'UiEntity',
         label: 'Container',
-        icon: <ContainerIcon />,
+        icon: <EditorNodeTypeContainer {...NODE_ICON} />,
         keywords: ['box', 'panel', 'div', 'group', 'layout', 'flex'],
       },
       {
         id: 'image',
         type: 'UiEntity',
         label: 'Image',
-        icon: <ImageIcon />,
+        icon: <EditorNodeTypeImage {...NODE_ICON} />,
         preset: 'image',
         keywords: ['picture', 'texture', 'sprite', 'photo'],
       },
@@ -62,14 +66,14 @@ export const WIDGET_CATALOG: WidgetCategory[] = [
         id: 'Label',
         type: 'Label',
         label: 'Label',
-        icon: <LabelFieldIcon />,
+        icon: <EditorNodeTypeLabel {...NODE_ICON} />,
         keywords: ['text', 'caption', 'title'],
       },
       {
         id: 'Button',
         type: 'Button',
         label: 'Button',
-        icon: <ButtonIcon />,
+        icon: <EditorNodeTypeButton {...NODE_ICON} />,
         keywords: ['click', 'action', 'cta'],
       },
     ],
@@ -81,14 +85,14 @@ export const WIDGET_CATALOG: WidgetCategory[] = [
         id: 'Input',
         type: 'Input',
         label: 'Input',
-        icon: <InputFieldIcon />,
+        icon: <EditorNodeTypeInput {...NODE_ICON} />,
         keywords: ['text field', 'form', 'entry'],
       },
       {
         id: 'Dropdown',
         type: 'Dropdown',
         label: 'Dropdown',
-        icon: <DropdownFieldIcon />,
+        icon: <EditorNodeTypeDropdown {...NODE_ICON} />,
         keywords: ['select', 'combo', 'options'],
       },
     ],

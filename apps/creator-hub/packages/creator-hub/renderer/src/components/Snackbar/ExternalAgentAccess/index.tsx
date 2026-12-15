@@ -1,11 +1,9 @@
 import { useCallback } from 'react';
-import { SmartToyOutlinedIcon } from '/@/atoms/icons-material';
-import Button from '/@/atoms/Button';
 
 import { t } from '/@/modules/store/translation/utils';
 import { useSettings } from '/@/hooks/useSettings';
 
-import { SnackbarAlert } from '../Alert';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 
 // An AI agent outside the Hub asked for access to the open scene. It stays up until the
 // creator answers; only "Allow" turns access on.
@@ -19,22 +17,18 @@ export function ExternalAgentAccess({ onClose }: { onClose: () => void }) {
 
   return (
     <SnackbarAlert
-      icon={<SmartToyOutlinedIcon tone="secondary" />}
-      severity="info"
+      severity="warning"
       action={
         <>
-          <Button
-            variant="text"
-            onClick={onClose}
-          >
+          <SnackbarAction onClick={onClose}>
             {t('snackbar.external_agent_access.actions.deny')}
-          </Button>
-          <Button
-            variant="primary"
+          </SnackbarAction>
+          <SnackbarAction
+            primary
             onClick={handleAllow}
           >
             {t('snackbar.external_agent_access.actions.allow')}
-          </Button>
+          </SnackbarAction>
         </>
       }
     >

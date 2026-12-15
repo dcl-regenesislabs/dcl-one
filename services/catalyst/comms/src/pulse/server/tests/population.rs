@@ -159,11 +159,11 @@ impl AvatarAuthority for DenyB {
 }
 
 fn initial_placement(realm: &str) -> Placement {
-    Placement::Initial(PlayerInitialState {
+    Placement::Initial(Box::new(PlayerInitialState {
         state: Some(valid_state(0)),
         realm: realm.into(),
         ..Default::default()
-    })
+    }))
 }
 
 async fn settle_admissions(server: &mut PulseServer, jobs: usize) {

@@ -5,7 +5,6 @@ export {
   COLLECTION_LOCKED_STATUS,
   isOutOfReach,
   isRefusedRequest,
-  servedByUpstream,
   type BoundRefusal
 } from './transport'
 export * from './contents'

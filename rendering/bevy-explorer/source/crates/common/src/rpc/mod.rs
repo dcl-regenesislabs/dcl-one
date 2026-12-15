@@ -5,7 +5,7 @@ mod tests;
 
 use crate::{
     profile::{CompactProfile, SerializedProfile},
-    structs::{EmoteMask, PermissionType},
+    structs::{AvatarDynamicState, EmoteMask, EngineMovementControl, PermissionType},
 };
 use alloy_core::primitives::Address;
 use bevy::{platform::collections::HashMap, prelude::*};
@@ -522,6 +522,61 @@ impl GrantCreditsAnswer {
     }
 }
 
+/// The camera rotation that looks from `from` to `target`, both in the world. What a
+/// `movePlayerTo` `cameraTarget` and a spawn point's `cameraTarget` turn the camera to.
+pub fn camera_facing_toward(from: Vec3, target: Vec3) -> Quat {
+    Transform::IDENTITY
+        .looking_at(target - from, Vec3::Y)
+        .rotation
+}
+
+/// The avatar rotation that faces `target` from `from`, both in the world, level with the ground.
+/// What a `movePlayerTo` `avatarTarget` and a spawn point's `cameraTarget` turn the avatar to.
+pub fn avatar_facing_toward(from: Vec3, target: Vec3) -> Quat {
+    Transform::IDENTITY
+        .looking_at((target - from) * Vec3::new(1.0, 0.0, 1.0), Vec3::Y)
+        .rotation
+}
+
+/// Imposes a facing on the player where they were just placed, and holds the placement: what a
+/// `movePlayerTo` teleport and a landing on a spawn point with a `cameraTarget` both do.
+///
+/// The avatar turns to `rotation` (its velocity turning with it), and the camera to
+/// `camera_rotation` by a `MoveCamera` call from `origin` (a scene's is checked again where the
+/// call is handled). The placement is then held against the scene-driven movement pipeline: any
+/// `AvatarMovement` initiated up to `now` is ignored, giving the controller scene time to read the
+/// new transform. Its velocity was for where the player was, and an imposed facing is held until
+/// the scene echoes it back. Without this, the next movement tick re-applies the scene's stale
+/// orientation and the avatar snaps back (e.g. a keeper placed facing the kicker).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the player's state, the two turns and the clock, each from the caller's own system"
+)]
+pub fn impose_facing(
+    commands: &mut Commands,
+    movement_control: &mut EngineMovementControl,
+    transform: &mut Transform,
+    dynamics: Option<&mut AvatarDynamicState>,
+    origin: RpcOrigin,
+    rotation: Option<Quat>,
+    camera_rotation: Option<Quat>,
+    now: f64,
+) {
+    if let Some(rotation) = rotation {
+        if let Some(dynamics) = dynamics {
+            dynamics.velocity = rotation * transform.rotation.inverse() * dynamics.velocity;
+        }
+        transform.rotation = rotation;
+    }
+    movement_control.accept_movement_after = now;
+    if let Some(facing) = camera_rotation {
+        commands.send_event(RpcCallEvent {
+            origin,
+            call: RpcCall::MoveCamera { facing },
+        });
+    }
+}
+
 impl RpcCall {
     /// The move `movePlayerTo` asks for, from a scene's op and the console's `/move_player_to`
     /// alike: the player to `position`, turned to face `avatar_target` (`camera_target` when there
@@ -541,11 +596,7 @@ impl RpcCall {
             to,
             looking_at: avatar_target.or(camera_target).map(bevy),
             duration,
-            camera_rotation: camera_target.map(|target| {
-                Transform::IDENTITY
-                    .looking_at(bevy(target) - to, Vec3::Y)
-                    .rotation
-            }),
+            camera_rotation: camera_target.map(|target| camera_facing_toward(to, bevy(target))),
             response,
         }
     }

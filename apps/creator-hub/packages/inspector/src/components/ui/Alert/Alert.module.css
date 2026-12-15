@@ -1,0 +1,55 @@
+/* The design system's inline alert: the tone at 10% behind Snow text, a glyph in the tone, 12px text. */
+.root {
+  --alert-tone: var(--dcl-system-blue);
+  --alert-fill: var(--dcl-system-blue);
+
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dcl-space-8);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--dcl-space-12) var(--dcl-space-8);
+  border-radius: var(--dcl-radius-sm);
+  background: color-mix(in srgb, var(--alert-fill) 10%, transparent);
+  color: var(--dcl-neutrals-snow);
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: normal;
+  text-align: start;
+}
+
+.root[data-severity="success"] {
+  --alert-tone: var(--dcl-system-green);
+  --alert-fill: var(--dcl-system-green);
+}
+
+/* The warning glyph is orange on a yellow wash. */
+.root[data-severity="warning"] {
+  --alert-tone: var(--dcl-system-orange);
+  --alert-fill: var(--dcl-brand-yellow);
+}
+
+.root[data-severity="error"] {
+  --alert-tone: var(--dcl-system-red);
+  --alert-fill: var(--dcl-system-red);
+}
+
+.icon {
+  flex: none;
+  color: var(--alert-tone);
+}
+
+.message {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-weight: 600;
+  line-height: 1.25;
+}

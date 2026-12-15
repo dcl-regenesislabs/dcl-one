@@ -15,7 +15,6 @@ use livekit::prelude::Participant;
 use livestream_manager::ActiveVideoCast;
 use prost::Message;
 use system_bridge::VoiceMessage;
-use tokio::sync::mpsc::error::TrySendError;
 
 use crate::livekit::room::UnannouncedParticipants;
 #[cfg(target_arch = "wasm32")]
@@ -31,10 +30,8 @@ use crate::{
             ParticipantDisconnected, ParticipantIndex, ParticipantMetadataChanged,
             ParticipantPayload,
         },
-        plugin::{PlayerUpdateTask, PlayerUpdateTasksMut},
         room::LivekitRoom,
         track::{Camera as CameraTrack, Publishing, Video},
-        LivekitRuntimeRes,
     },
     private_chat::PrivateChatRoom,
     voice_chat::{VoiceRoom, VOICE_CHAT_CHANNEL},
@@ -113,8 +110,6 @@ fn participant_connected(
     locals: Query<&LivekitParticipant, With<Local>>,
     mut indexes: Query<&mut ParticipantIndex>,
     transport_senders: crate::global_crdt::TransportSenders,
-    mut player_update_tasks: PlayerUpdateTasksMut,
-    livekit_runtime: LivekitRuntimeRes,
 ) {
     let ParticipantConnected {
         participant,
@@ -152,22 +147,14 @@ fn participant_connected(
         if let Some(address) = participant.identity().as_str().as_h160() {
             let transport_id = *room_entity;
             if let Some(sender) = transport_senders.get(transport_id) {
-                let task = livekit_runtime.spawn(async move {
-                    sender
-                        .send(
-                            PlayerUpdate {
-                                transport_id,
-                                message: PlayerMessage::Joined,
-                                address,
-                            }
-                            .into(),
-                        )
-                        .await
-                });
-                player_update_tasks.push(PlayerUpdateTask {
-                    runtime: livekit_runtime.clone(),
-                    task,
-                });
+                let _ = sender.send(
+                    PlayerUpdate {
+                        transport_id,
+                        message: PlayerMessage::Joined,
+                        address,
+                    }
+                    .into(),
+                );
             }
         }
     }
@@ -189,8 +176,6 @@ fn participant_disconnected(
     )>,
     participants: Query<&LivekitParticipant>,
     transport_senders: crate::global_crdt::TransportSenders,
-    mut player_update_tasks: PlayerUpdateTasksMut,
-    livekit_runtime: LivekitRuntimeRes,
 ) {
     let ParticipantDisconnected {
         participant,
@@ -222,17 +207,9 @@ fn participant_disconnected(
             // the transport (or its context) may already be torn down; skip only the
             // notification — the participant entity below must still be despawned
             if let Some(sender) = transport_senders.get(transport_id) {
-                let task = livekit_runtime.spawn(async move {
-                    sender
-                        .send(NetworkUpdate::PlayerLeft {
-                            transport_id,
-                            address,
-                        })
-                        .await
-                });
-                player_update_tasks.push(PlayerUpdateTask {
-                    runtime: (*livekit_runtime).clone(),
-                    task,
+                let _ = sender.send(NetworkUpdate::PlayerLeft {
+                    transport_id,
+                    address,
                 });
             }
         }
@@ -437,8 +414,6 @@ fn participant_connection_quality_changed(
 fn participant_payload(
     trigger: Trigger<ParticipantPayload>,
     transport_senders: crate::global_crdt::TransportSenders,
-    mut player_update_tasks: PlayerUpdateTasksMut,
-    livekit_runtime: LivekitRuntimeRes,
     mut rate_limiter: ResMut<InboundRateLimiter>,
     time: Res<Time>,
     private_rooms: Query<(), With<PrivateChatRoom>>,
@@ -497,29 +472,7 @@ fn participant_payload(
         }
         .into()
     };
-
-    // Straight into the channel when every earlier send has completed. A spawned send can land
-    // after this frame's transport update (on the web the runtime only advances in `First`), a
-    // frame late. A finished task has already sent, so it does not count as ahead of this one;
-    // `verify_player_update_tasks` still collects its result. Otherwise fall back to the task,
-    // which keeps the order.
-    let nothing_ahead = player_update_tasks
-        .iter()
-        .all(|pending| pending.task.is_finished());
-    let update = if nothing_ahead {
-        match sender.try_send(update) {
-            Ok(()) => return,
-            Err(TrySendError::Full(u) | TrySendError::Closed(u)) => u,
-        }
-    } else {
-        update
-    };
-    let task = livekit_runtime.spawn(async move { sender.send(update).await });
-
-    player_update_tasks.push(PlayerUpdateTask {
-        runtime: (*livekit_runtime).clone(),
-        task,
-    });
+    let _ = sender.send(update);
 }
 
 /// Withdraws the presence of senders that were never announced (see [`UnannouncedParticipants`]):
@@ -527,9 +480,7 @@ fn participant_payload(
 fn retire_unannounced_participants(
     rooms: Query<(Entity, &mut UnannouncedParticipants)>,
     transport_senders: crate::global_crdt::TransportSenders,
-    mut player_update_tasks: PlayerUpdateTasksMut,
     mut rate_limiter: ResMut<InboundRateLimiter>,
-    livekit_runtime: LivekitRuntimeRes,
     time: Res<Time>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -543,18 +494,10 @@ fn retire_unannounced_participants(
                 return true;
             }
             rate_limiter.windows.remove(&(room, identity.clone()));
-            if let (Some(sender), Some(address)) = (sender.clone(), identity.as_str().as_h160()) {
-                let task = livekit_runtime.spawn(async move {
-                    sender
-                        .send(NetworkUpdate::PlayerLeft {
-                            transport_id: room,
-                            address,
-                        })
-                        .await
-                });
-                player_update_tasks.push(PlayerUpdateTask {
-                    runtime: (*livekit_runtime).clone(),
-                    task,
+            if let (Some(sender), Some(address)) = (&sender, identity.as_str().as_h160()) {
+                let _ = sender.send(NetworkUpdate::PlayerLeft {
+                    transport_id: room,
+                    address,
                 });
             }
             false

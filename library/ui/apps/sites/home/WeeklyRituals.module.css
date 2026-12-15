@@ -1,7 +1,7 @@
 /* The Weekly Rituals section. */
 .root {
   width: 100%;
-  background: radial-gradient(ellipse at 110% 50%, #9425cd 0%, #68149b 100%);
+  background: var(--dcl-bg-surface-brand);
   color: var(--dcl-text-primary);
 }
 
@@ -28,6 +28,10 @@
   text-align: center;
 }
 
+.carousel {
+  --carousel-active-shadow: none;
+}
+
 /* The slide centres the design's web event card, 750px at most. */
 .card {
   display: flex;
@@ -44,10 +48,8 @@
     font-size: var(--dcl-font-size-heading-lg);
   }
 
-  /* The design's desktop row: 750px cards, 24px apart. The track is the element the Carousel marks
-     with data-animated; its slide width and gap are custom properties it reads for its own offset. */
-  .inner [data-animated] {
+  /* The viewport fade and the track offset both depend on the slide width. */
+  .inner .carousel {
     --carousel-slide-width: min(70%, 750px);
-    --carousel-gap: var(--dcl-space-24);
   }
 }

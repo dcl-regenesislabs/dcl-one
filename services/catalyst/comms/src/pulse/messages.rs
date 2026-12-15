@@ -72,6 +72,9 @@ pub mod spec {
     pub const POINT_AT_X: QuantSpec = QuantSpec::new(-3000.0, 3000.0, 17);
     pub const POINT_AT_Y: QuantSpec = QuantSpec::new(0.0, 200.0, 7);
     pub const POINT_AT_Z: QuantSpec = QuantSpec::new(-3000.0, 3000.0, 17);
+    pub const SCENE_ANIMATION_SPEED: QuantSpec = QuantSpec::new(0.0, 7.96875, 8);
+    pub const SCENE_ANIMATION_TRANSITION: QuantSpec = QuantSpec::new(0.0, 3.175, 7);
+    pub const SCENE_ANIMATION_TILT: PowerQuantSpec = PowerQuantSpec::new(90.0, 1.0, 8);
 }
 
 macro_rules! quantized_accessor {

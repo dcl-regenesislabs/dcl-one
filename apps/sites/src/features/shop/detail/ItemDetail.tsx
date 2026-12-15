@@ -63,7 +63,7 @@ import {
 } from "@shop/detail/api";
 import type { LegacyOrderRef } from "@shop/detail/api";
 import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "./builder";
-import ItemPreview from "./components/ItemPreview";
+import ItemPreview, { ItemPreviewSession } from "./components/ItemPreview";
 import NotifyMe from "./components/NotifyMe";
 import { pdpText } from "@shop/detail/lib/copy";
 import PaymentPanel from "./components/PaymentPanel";
@@ -308,7 +308,9 @@ export function ItemDetailRoute() {
   const { pathname } = useLocation();
   return (
     <EnsureQueryClient>
-      <ItemDetail key={pathname} />
+      <ItemPreviewSession>
+        <ItemDetail key={pathname} />
+      </ItemPreviewSession>
     </EnsureQueryClient>
   );
 }

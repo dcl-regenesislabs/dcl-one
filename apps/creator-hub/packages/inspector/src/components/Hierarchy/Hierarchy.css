@@ -31,9 +31,9 @@
 }
 
 .Hierarchy .tree-icon {
+  flex: 0 0 auto;
   width: 16px;
-  height: 14px;
-  margin-right: 4px;
+  height: 16px;
   background-size: 16px 16px;
   background-position: center;
   background-repeat: no-repeat;
@@ -45,6 +45,8 @@
 
 .Hierarchy .camera-icon {
   background-image: url(./icons/camera.svg);
+  /* The design draws the camera at 14px in the 16px slot. */
+  background-size: 14px 14px;
 }
 
 .Hierarchy .custom-icon {

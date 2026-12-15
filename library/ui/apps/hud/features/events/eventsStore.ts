@@ -21,6 +21,9 @@ export interface EventsStore {
    *  then: a reminder set afterwards changes its background, not its size. */
   remindedWhenRead: string[]
   pending: string[]
+  /** The events the open community card lists, in its order. None of the Events page's or the
+   *  lobby's lists reads them. */
+  community: string[]
 }
 
 const idle = (): EventsQueryState => ({ status: 'idle', ids: [] })
@@ -30,7 +33,8 @@ export const emptyEventsStore = (): EventsStore => ({
   queries: { range: idle(), live: idle(), highlighted: idle(), day: idle(), lobby: idle() },
   places: {},
   remindedWhenRead: [],
-  pending: []
+  pending: [],
+  community: []
 })
 
 export type EventsAction =
@@ -41,6 +45,7 @@ export type EventsAction =
   | { type: 'attendingSent'; eventId: string }
   | { type: 'attendingDone'; eventId: string; attending: boolean; failed: boolean }
   | { type: 'places'; places: EventPlace[] }
+  | { type: 'community'; events: EventData[]; append: boolean }
   | { type: 'reset' }
   | { type: 'resetAll' }
 
@@ -74,6 +79,19 @@ export function eventsReducer(store: EventsStore, action: EventsAction): EventsS
       for (const place of action.places) places[place.id] = place
       return { ...store, places }
     }
+    // A community card's events: held by id, so the detail and the reminder work on them, and in
+    // the card's own list. The page's and the lobby's lists, and the sizes their cards were
+    // given, stay as they were read.
+    case 'community': {
+      const ids = action.events.map((e) => e.id)
+      const community = action.append ? [...store.community, ...ids.filter((id) => !store.community.includes(id))] : ids
+      const listed = new Set([...community, ...Object.values(store.queries).flatMap((q) => q.ids)])
+      const byId: Record<string, EventData> = {}
+      // the events of the card before this one go, unless a list still shows them
+      for (const [id, event] of Object.entries(store.byId)) if (listed.has(id) || !store.community.includes(id)) byId[id] = event
+      for (const event of action.events) byId[event.id] = event
+      return { ...store, byId, community }
+    }
     case 'reset':
       return keepLobby(store)
     case 'resetAll':
@@ -81,19 +99,20 @@ export function eventsReducer(store: EventsStore, action: EventsAction): EventsS
   }
 }
 
-/** What the Events page closing leaves: the lobby's list, its events and their places. */
+/** What the Events page closing leaves: the lobby's list and the open community card's, their
+ *  events and their places. */
 function keepLobby(store: EventsStore): EventsStore {
   const lobby = store.queries.lobby
   const empty = emptyEventsStore()
-  if (lobby.status === 'idle') return { ...empty, pending: store.pending }
-  const kept = new Set(lobby.ids)
+  const kept = new Set(lobby.status === 'idle' ? [] : lobby.ids)
   const byId: Record<string, EventData> = {}
-  for (const id of lobby.ids) if (store.byId[id] != null) byId[id] = store.byId[id]
+  for (const id of [...kept, ...store.community]) if (store.byId[id] != null) byId[id] = store.byId[id]
   const places: Record<string, EventPlace> = {}
   for (const id of placeIds(Object.values(byId))) if (store.places[id] != null) places[id] = store.places[id]
   return {
     byId,
     queries: { ...empty.queries, lobby },
+    community: store.community,
     places,
     remindedWhenRead: store.remindedWhenRead.filter((id) => kept.has(id)),
     // a reminder in flight settles after the page closes
@@ -106,6 +125,7 @@ const events = (store: EventsStore, query: EventsQuery): EventData[] => store.qu
 export const highlightedEvents = (store: EventsStore): EventData[] => events(store, 'highlighted')
 export const dayEvents = (store: EventsStore): EventData[] => events(store, 'day')
 export const lobbyEvents = (store: EventsStore): EventData[] => events(store, 'lobby')
+export const communityEvents = (store: EventsStore): EventData[] => store.community.flatMap((id) => (store.byId[id] != null ? [store.byId[id]] : []))
 
 /** The calendar's columns: the range's events under the local day each next starts on, from
  *  `startDay` for `days` days. When the calendar starts today, events live since an earlier day

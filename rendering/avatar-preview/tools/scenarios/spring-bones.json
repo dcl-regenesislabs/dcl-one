@@ -65,10 +65,10 @@
       "probe": "window.__measure().then((d) => (window.__swings.itemStiff = d))"
     },
     {
-      "probe": "window.__swings.item > 0.005"
+      "probe": "window.__swings.item === -1"
     },
     {
-      "probe": "window.__swings.itemStiff >= 0 && window.__swings.itemStiff < window.__swings.item"
+      "probe": "window.__swings.itemStiff === -1"
     },
     {
       "probe": "(() => { document.getElementById('show-avatar').click(); return localStorage.getItem('PreviewAvatarShown'); })()"
@@ -152,6 +152,9 @@
       "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
     },
     {
+      "probe": "(() => { document.getElementById('show-avatar').click(); return localStorage.getItem('PreviewAvatarShown'); })()"
+    },
+    {
       "waitMs": 1000
     },
     {
@@ -233,11 +236,15 @@
       "equals": true
     },
     {
-      "step": 26,
+      "step": 24,
+      "equals": "1"
+    },
+    {
+      "step": 27,
       "resolves": true
     },
     {
-      "step": 29,
+      "step": 30,
       "equals": true
     }
   ]

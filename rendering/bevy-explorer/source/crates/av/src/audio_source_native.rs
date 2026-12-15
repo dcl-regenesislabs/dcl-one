@@ -145,7 +145,7 @@ fn manage_audio_sources(
                     instance
                         .set_playback_rate(emitter.playback_speed as f64, AudioTween::default());
                     instance.set_loop(emitter.r#loop);
-                    if let Some(time) = emitter.seek_time {
+                    if let Some(time) = emitter.seek_time.filter(|_| emitter.seek) {
                         instance.seek_to(time as f64);
                     }
                 }

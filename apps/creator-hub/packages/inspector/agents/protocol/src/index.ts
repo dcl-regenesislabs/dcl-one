@@ -184,13 +184,15 @@ export type AgentToPage =
   // this once its bus is wired so the host can (re)send that state. Also fires
   // after an engine reboot (#1369/#1376), which restarts the agent.
   | { kind: 'editor-ready' }
-  // A Stop/reset (`reset-scene`) finished: the reloaded scene has been re-pinned
-  // and re-frozen (or the agent gave up after its retries — `ok:false`). Until
-  // this arrives the reloaded scene isn't pinned, so unfreeze/play targets nothing
-  // (#1420 false-play) and the editor overrides / animation pause aren't replayed
-  // (#1421 anims run a few frames). The host waits for this to re-enable Play and
+  // A Stop/reset (`reset-scene`) or a hot reload (`reload-scene`) finished: the
+  // reloaded scene has been re-pinned and re-frozen (or the agent gave up after its
+  // retries — `ok:false`). Until this arrives the reloaded scene isn't pinned, so
+  // unfreeze/play targets nothing (#1420 false-play) and the editor overrides /
+  // animation pause aren't replayed (#1421 anims run a few frames). The host waits for this to re-enable Play and
   // to reconcile overrides, instead of guessing with a fixed timeout.
-  | { kind: 'reset-complete'; ok: boolean }
+  // `id`: the `reset-scene` or `reload-scene` it answers. `reloaded: false`: the
+  // scene was not reloaded.
+  | { kind: 'reset-complete'; ok: boolean; id?: number; reloaded?: boolean }
   // The inspected scene logged a runtime error (a throw in main()/a system — the
   // engine records it as a SceneError). The agent polls the scene logs and reports
   // each NEW error so the host can notify the user and stop the scene (#1448).
@@ -324,8 +326,11 @@ export type PageToScene =
   // (leaves the editor-agent portable running), and re-runs the SDK7 code from
   // scratch so anything that moved (a walking NPC) returns to start. Freeze is
   // re-asserted by the inspector afterwards (a fresh scene starts running).
-  | { kind: 'reset-scene' }
-  | { kind: 'reload-scene' }
+  // `reload-scene` is the same restart for a hot reload: it keeps the player where it
+  // stands instead of returning it to the spawn point. Both carry `id`, echoed in
+  // `reset-complete`, and `paused`: the scene lands paused, not stopped.
+  | { kind: 'reset-scene'; id?: number; paused?: boolean }
+  | { kind: 'reload-scene'; id?: number; paused?: boolean }
   // The fly-camera movement keys currently held on the HOST. While the editor
   // camera is free, the inspector swallows WASD / Space / E / Q on the engine window
   // (so the same keys can't also walk the engine's avatar — the engine never sees

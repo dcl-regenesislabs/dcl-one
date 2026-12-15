@@ -13,10 +13,12 @@ import type { ValidationContext, ValidationSource } from '@/data/lib/creators/va
 import { useWallet } from '../../store/wallet'
 
 // ui2 lazy-loads MUI and talks to a real iframe; the page's own behaviour is what's under test.
+const previewRenderers: string[] = []
 vi.mock('../WearablePreview', () => ({
-  WearablePreview: ({ id }: { id: string }) => (
-    <iframe id={id} src="https://wearable-preview.decentraland.zone/?x=1" title="preview" />
-  ),
+  WearablePreview: ({ id, renderer }: { id: string; renderer: string }) => {
+    previewRenderers.push(renderer)
+    return <iframe id={id} src="http://localhost:3000/avatar-preview/?x=1" title="preview" />
+  },
   createWearablePreviewController: vi.fn(() => ({
     emote: {
       events: { on: vi.fn(), off: vi.fn() },
@@ -33,12 +35,13 @@ vi.mock('../WearablePreview', () => ({
 vi.mock('@/data/lib/creators/featureFlags', async () => {
   const actual = await vi.importActual<typeof import('@/data/lib/creators/featureFlags')>('@/data/lib/creators/featureFlags')
   const mock = await import('@/data/lib/creators/test/featureFlags')
-  return { ...actual, getIsFeatureEnabled: mock.getIsFeatureEnabled }
+  return { ...actual, getIsFeatureEnabled: vi.fn(mock.getIsFeatureEnabled) }
 })
 vi.mock('@/data/lib/creators/catalyst', () => ({ fetchBaseWearables: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/data/lib/creators/analytics', () => ({ track: vi.fn(), errorCode: () => 'unknown' }))
 vi.mock('@/data/lib/creators/monitoring', () => ({ captureError: vi.fn(), setMonitoringTags: vi.fn() }))
-vi.mock('@web-core/connection-speed', () => ({ measureDownlinkMbps: () => Promise.resolve(null) }))
+const measureDownlinkMbps = vi.hoisted(() => vi.fn(() => Promise.resolve(null)))
+vi.mock('@web-core/connection-speed', () => ({ measureDownlinkMbps }))
 
 const validate = vi.fn(async (_source: ValidationSource, _ctx: ValidationContext) => ({ issues: [] }))
 vi.mock('@/data/lib/creators/validation', async () => {
@@ -70,6 +73,7 @@ const draft: Collection = {
 vi.mock('../../hooks/useCollections', () => ({ useDraftCollections: () => ({ data: [draft], isLoading: false }) }))
 
 const { LivePreviewPage } = await import('./LivePreviewPage')
+const { FeatureFlag, getIsFeatureEnabled } = await import('@/data/lib/creators/featureFlags')
 
 type Bridge = { version: number; type: 'wearable' | 'emote'; category: string; down?: boolean }
 
@@ -114,6 +118,7 @@ function renderPage(search = '') {
 
 beforeEach(() => {
   addItemsProps.length = 0
+  previewRenderers.length = 0
   validate.mockClear()
   stubMatchMedia(false)
   useWallet.setState({ session: { address: '0xabc' } as unknown as Session, restored: true })
@@ -139,6 +144,17 @@ describe('LivePreviewPage', () => {
     expect(source).toMatchObject({ kind: 'blob', mainFile: 'model.glb' })
     expect(ctx).toMatchObject({ type: 'wearable', category: 'hat', hides: [] })
     expect(screen.getByTestId('live-preview-category')).toHaveTextContent('Hat')
+  })
+
+  it('mounts the Bevy preview at once, reading neither the Unity flag nor the link', async () => {
+    serve({ version: 1, type: 'wearable', category: 'hat' })
+    renderPage()
+    await screen.findByTestId('avatar-preview')
+
+    await waitFor(() => expect(previewRenderers.length).toBeGreaterThan(0))
+    expect(new Set(previewRenderers)).toEqual(new Set(['bevy']))
+    expect(getIsFeatureEnabled).not.toHaveBeenCalledWith(FeatureFlag.UNITY_WEARABLE_PREVIEW)
+    expect(measureDownlinkMbps).not.toHaveBeenCalled()
   })
 
   it('re-validates when the creator overrides the category', async () => {

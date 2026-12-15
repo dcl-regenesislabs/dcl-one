@@ -282,6 +282,9 @@ export function createSandboxHost({
             const entry = sandboxWorkers.get(sid);
             if (entry && entry.worker === sandboxWorker) {
               console.debug(`[Main JS] scene ${sid} worker exited cleanly`);
+              // No timer means terminate hasn't arrived yet. Remember exits from a
+              // scene error, graceful end or early kill flag for that late request.
+              if (entry.timer === undefined) completedScenes.add(sid);
               clearTimeout(entry.timer);
               sandboxWorkers.delete(sid);
             } else if (sid !== undefined && !pendingKills.delete(sid)) {

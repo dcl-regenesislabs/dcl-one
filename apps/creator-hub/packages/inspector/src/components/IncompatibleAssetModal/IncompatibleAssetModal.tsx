@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { IoClose } from 'react-icons/io5';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
+import { Alert } from '../ui';
 import type { IncompatibleComponent } from '../../lib/sdk/operations/add-asset/compatibility';
 
 import './IncompatibleAssetModal.css';
@@ -105,13 +106,15 @@ const IncompatibleAssetModal: React.FC<Props> = ({
             ))}
           </ul>
           {sdkUpdate === 'failed' && (
-            <p
+            <Alert
+              severity="error"
               className="IncompatibleAssetModalError"
-              role="alert"
             >
-              Couldn't update the SDK automatically. Update <strong>@dcl/sdk</strong> in your scene
-              and try again.
-            </p>
+              <span>
+                Couldn't update the SDK automatically. Update <strong>@dcl/sdk</strong> in your
+                scene and try again.
+              </span>
+            </Alert>
           )}
         </div>
       )}

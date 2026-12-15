@@ -1,8 +1,4 @@
-/* The Catch the Vibe section and its hang-out button as decentraland.org draws them. position and isolation keep
-   the decorative glow behind the content. */
 .root {
-  position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -11,22 +7,8 @@
   box-sizing: border-box;
   padding: var(--dcl-space-48) 0;
   overflow: hidden;
-  background-color: #570f88;
+  background: var(--dcl-bg-surface-brand);
   color: var(--dcl-text-primary);
-}
-
-/* Decorative, desktop only, as source. */
-.glow {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: -1;
-  display: none;
-  width: 60%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center left;
-  pointer-events: none;
 }
 
 .title {
@@ -80,10 +62,6 @@
   .root {
     gap: var(--dcl-space-48);
     padding: 80px 20px;
-  }
-
-  .glow {
-    display: block;
   }
 
   .title {

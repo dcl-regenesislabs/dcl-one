@@ -187,9 +187,9 @@ export const FLOWS: BuyFlow[] = [
     scenario: () => ({ session: "web2", entry: ITEM_PAGE, offers: offering((s) => storeMint(s)), mana: { 137: 100n * MANA }, holds: ["relay"] }),
     steps: [
       OPEN,
-      { id: "method", title: "Buy asks how to pay", act: BUY_NOW, shows: ["Choose your payment method"], within: DIALOG },
+      { id: "method", title: "Buy asks how to pay", act: BUY_NOW, shows: ["Buy Item", "Credits Balance:", "Polygon MANA"], within: DIALOG },
       { id: "mana", title: "They pick MANA", act: { click: { role: "checkbox", name: MANA_ROW, within: DIALOG } }, shows: ["Polygon MANA"], within: DIALOG, checked: { role: "checkbox", name: MANA_ROW, within: DIALOG } },
-      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "CollectionStore"], within: DIALOG },
+      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "Decentraland Collection Store"], within: DIALOG },
       { id: "approving", title: "Approve sends the approval", act: { click: { role: "button", name: { pattern: "^approve$", flags: "i" }, within: DIALOG } }, shows: ["Confirm in your wallet…"], within: DIALOG, release: "relay" },
       { id: "processing", title: "The sale is sent", shows: ["Completing your purchase…"], within: DIALOG, release: "relay" },
       { id: "complete", title: "The purchase completes", shows: ["Purchase complete!"], within: DIALOG },
@@ -203,7 +203,7 @@ export const FLOWS: BuyFlow[] = [
     scenario: () => ({ session: "web3", entry: ITEM_PAGE, offers: offering((s) => storeMint(s)), mana: { 137: 100n * MANA }, holds: ["wallet"] }),
     steps: [
       OPEN,
-      { id: "method", title: "Buy asks how to pay, Credits first", act: BUY_NOW, shows: ["Choose your payment method"], within: DIALOG },
+      { id: "method", title: "Buy asks how to pay, Credits first", act: BUY_NOW, shows: ["Buy Item", "Credits Balance:", "Polygon MANA"], within: DIALOG },
       { id: "signing", title: "Buy asks the wallet to sign", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Completing your purchase…"], within: DIALOG, release: "wallet" },
       { id: "complete", title: "The purchase completes", shows: ["Purchase complete!"], within: DIALOG },
     ],
@@ -216,9 +216,9 @@ export const FLOWS: BuyFlow[] = [
     scenario: () => ({ session: "web3", entry: ITEM_PAGE, offers: offering((s) => storeMint(s)), mana: { 137: 100n * MANA }, holds: ["wallet"] }),
     steps: [
       OPEN,
-      { id: "method", title: "Buy asks how to pay", act: BUY_NOW, shows: ["Choose your payment method"], within: DIALOG },
+      { id: "method", title: "Buy asks how to pay", act: BUY_NOW, shows: ["Buy Item", "Credits Balance:", "Polygon MANA"], within: DIALOG },
       { id: "mana", title: "They pick MANA", act: { click: { role: "checkbox", name: MANA_ROW, within: DIALOG } }, shows: ["Polygon MANA"], within: DIALOG, checked: { role: "checkbox", name: MANA_ROW, within: DIALOG } },
-      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "CollectionStore"], within: DIALOG },
+      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "Decentraland Collection Store"], within: DIALOG },
       { id: "approving", title: "Approve asks the wallet", act: { click: { role: "button", name: { pattern: "^approve$", flags: "i" }, within: DIALOG } }, shows: ["Confirm in your wallet…"], within: DIALOG, release: "wallet" },
       { id: "signing", title: "The wallet signs the sale", shows: ["Completing your purchase…"], within: DIALOG, release: "wallet" },
       { id: "complete", title: "The purchase completes", shows: ["Purchase complete!"], within: DIALOG },
@@ -237,8 +237,8 @@ export const FLOWS: BuyFlow[] = [
     scenario: () => ({ session: "web3", entry: ITEM_PAGE, offers: offering((s) => storeMint(s)), mana: { 137: 100n * MANA }, checkout: { balanceCents: 50, handlers: { authorizeCredit: creditPart } }, flags: ["dapps-shop-credits-mana-split"], holds: ["wallet"] }),
     steps: [
       OPEN,
-      { id: "method", title: "Buy offers the Credits with MANA for the rest", act: BUY_NOW, shows: ["Choose your payment method"], within: DIALOG },
-      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "CreditsManager"], within: DIALOG },
+      { id: "method", title: "Buy offers the Credits with MANA for the rest", act: BUY_NOW, shows: ["Buy Item", "Credits Balance:", "Polygon MANA"], within: DIALOG },
+      { id: "approve", title: "Buy asks to approve the MANA", act: { click: { role: "button", name: { pattern: "^buy$", flags: "i" }, within: DIALOG } }, shows: ["Approve MANA spending", "Decentraland Credits"], within: DIALOG },
       { id: "approving", title: "Approve asks the wallet", act: { click: { role: "button", name: { pattern: "^approve$", flags: "i" }, within: DIALOG } }, shows: ["Confirm in your wallet…"], within: DIALOG, release: "wallet" },
       { id: "signing", title: "The wallet signs the sale", shows: ["Completing your purchase…"], within: DIALOG, release: "wallet" },
       { id: "complete", title: "The purchase completes", shows: ["Purchase complete!"], within: DIALOG },

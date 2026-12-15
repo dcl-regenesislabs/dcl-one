@@ -26,24 +26,6 @@
   outline-offset: 2px;
 }
 
-.MainMenuTooltip {
-  background-color: #2d2a33 !important;
-  border-radius: 8px !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-}
-
-/* This tip uses a font list that does not start with Inter, and its own line height. */
-.MainMenuTooltip.tt__tip {
-  font-family: Roboto, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-}
-
-/* The ui3 tip opens 12px below its anchor; this tip is 10px below. */
-.MainMenuTooltip.tt__tip--bottom {
-  margin-top: -2px;
-}
-
 /* The surface of the ui3 Menu. */
 .LogoMenu {
   --overlay-surface: var(--card);

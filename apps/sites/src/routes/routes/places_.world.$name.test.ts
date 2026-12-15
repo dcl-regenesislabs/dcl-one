@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { data } from "react-router";
-import { loadWorldPlace } from "@/data/lib/catalyst/places/destinations";
+import { destination } from "@/data/lib/catalyst/places/destination.fixture";
+import { fetchDestinations, loadWorldPlace } from "@/data/lib/catalyst/places/destinations";
 import { loadPlaceTravel, loadWorldScenes } from "@/data/lib/catalyst/places/world-scenes";
 import { loadLivePlayers } from "@/data/lib/catalyst/places/live-players.server";
 import { loader } from "./places_.world.$name";
 
-vi.mock("@/data/lib/catalyst/places/destinations", () => ({ loadWorldPlace: vi.fn() }));
+vi.mock("@/data/lib/catalyst/places/destinations", () => ({ fetchDestinations: vi.fn(), loadWorldPlace: vi.fn() }));
 vi.mock("@/data/lib/catalyst/places/world-scenes", async (original) => ({
   ...await original<typeof import("@/data/lib/catalyst/places/world-scenes")>(), loadPlaceTravel: vi.fn(), loadWorldScenes: vi.fn(),
 }));
@@ -20,6 +21,7 @@ const open = (name: string, query = "") => loader({ request: new Request(`https:
 describe("when opening a world's page by its name", () => {
   beforeEach(() => {
     vi.mocked(loadWorldPlace).mockResolvedValue(WORLD as never);
+    vi.mocked(fetchDestinations).mockResolvedValue({ data: [destination({ ...WORLD, live: true, live_event_name: "Expo" })], total: 1, copy: null });
     vi.mocked(loadPlaceTravel).mockResolvedValue({ playBase: "/play/", jumpHref: "/play/?realm=sample.dcl.eth&position=0%2C0" });
     vi.mocked(loadWorldScenes).mockResolvedValue([{ entityId: "bafy1", title: "Plaza", base: "0,0" }]);
     vi.mocked(loadLivePlayers).mockResolvedValue(2);
@@ -30,7 +32,7 @@ describe("when opening a world's page by its name", () => {
     const result = await open("Sample.dcl.eth");
     expect(loadWorldPlace).toHaveBeenCalledWith("sample.dcl.eth", expect.anything());
     expect(loadWorldScenes).toHaveBeenCalledWith("sample.dcl.eth", expect.anything());
-    expect(result).toMatchObject({ data: { place: { id: "sample.dcl.eth" }, livePlayers: 2, scenes: [{ entityId: "bafy1" }] }, init: { status: 200 } });
+    expect(result).toMatchObject({ data: { place: { id: "sample.dcl.eth", live: true, live_event_name: "Expo" }, livePlayers: 2, scenes: [{ entityId: "bafy1" }] }, init: { status: 200 } });
   });
 
   it("should answer not found for a name no world has", async () => {

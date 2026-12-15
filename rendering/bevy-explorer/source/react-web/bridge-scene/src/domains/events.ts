@@ -9,9 +9,10 @@ import { destinationsByIds } from '../destinations'
 import type { Ctx } from '../bridge'
 import type { EventData, EventPlace, GetEventsRequest } from '@explorer-core/engine/protocol'
 
-type EventRaw = Partial<EventData> & { id: string }
+/** A row of the events service, as any of its lists carries it. */
+export type EventRaw = Partial<EventData> & { id: string }
 
-function mapEvent(e: EventRaw): EventData {
+export function mapEvent(e: EventRaw): EventData {
   return {
     id: e.id,
     name: e.name ?? '',

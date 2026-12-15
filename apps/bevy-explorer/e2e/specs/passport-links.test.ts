@@ -15,7 +15,7 @@
 // title is run-unique (the dialog takes 15 characters) and is how the link is found again, the link
 // is removed and saved again whatever the outcome, and an account with five links already is
 // skipped, as none can be added.
-// Partial, Edit name color: beside the `Edit name` pencil, a claimed name has a `Name color` swatch
+// Partial, Edit name color: beside the `Edit name` pencil, a claimed name has a `Name color` button
 // (ProfilePassport.tsx) that opens a `Name color` dialog of preset `radio`s named by their hex.
 // The colour is deployed as the passport closes (Passport.tsx), so the scenario picks a preset other
 // than the current one, closes, reopens and finds it checked, then picks the original preset back

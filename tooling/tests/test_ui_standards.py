@@ -1,10 +1,12 @@
 import json
 import importlib.util
 import posixpath
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -345,12 +347,12 @@ class TokensReportTest(unittest.TestCase):
                  'kitchen/Sink.tsx', 'other/Other.tsx']
         self.assertEqual(ui_standards.kit_counts(files, ('kit', 'gone')), {'kit': 2, 'gone': 0})
 
-    def test_kit_ceiling_file_must_map_kits_to_whole_numbers(self):
-        self.assertEqual(ui_standards.read_kit_ceiling('{"kit": 2}'), {'kit': 2})
+    def test_ceiling_file_must_map_paths_to_whole_numbers(self):
+        self.assertEqual(ui_standards.read_ceiling('{"kit": 2}'), {'kit': 2})
         for text in ('[1]', '"kit"', '{"kit": "2"}', '{"kit": 1.5}', '{"kit": true}', '{"kit": -1}', '{"kit": null}',
                      '{'):
             with self.assertRaises(ValueError, msg=text):
-                ui_standards.read_kit_ceiling(text)
+                ui_standards.read_ceiling(text)
 
     def test_raised_ceilings_names_each_value_above_its_limit_and_lets_a_new_kit_pass(self):
         self.assertEqual(ui_standards.raised_ceilings({'kit': 3, 'other': 2}, {'kit': 3, 'other': 1, 'new': 5}), [])
@@ -369,6 +371,88 @@ class TokensReportTest(unittest.TestCase):
         self.assertEqual(ui_standards.kit_issues({}, {'empty': 0}), [])
         self.assertEqual(ui_standards.kit_issues({'removed': 2}, {}), [
             'removed: the ceiling records a kit that is not in KIT_PATHS; run --write-kit-ceiling'])
+
+    def test_control_count_counts_raw_elements_and_widget_roles_outside_comments(self):
+        source = ('// <button> in a comment\n'
+                  '/* <input /> and role="dialog" */\n'
+                  'const a = i < input.length\n'
+                  'const b = <button type="button" />\n'
+                  'const c = <input\n  value="x" />\n'
+                  'const d = <select>{options}</select>\n'
+                  'const e = <textarea/>\n'
+                  'const f = <div role="dialog" />\n'
+                  "const g = <div role={'tab'} />\n"
+                  'const h = <div role="status" />\n'
+                  'const i = <div data-role="tab" />\n'
+                  'const j = <Button /> <buttonish /> <div role="tabs" />\n'
+                  'const k = <div role="button" tabIndex={0} onClick={buy}>Buy</div>\n'
+                  'const l = <div contentEditable role="textbox" />\n')
+        self.assertEqual(ui_standards.control_count(source), 8)
+
+    def test_the_script_compiles_with_warnings_as_errors(self):
+        # An invalid escape in a string, such as a `\/` in the docstring, warns on every run from Python 3.12 and is a
+        # SyntaxError under -W error. The source is compiled here directly, never through an import cache.
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            compile(SCRIPT.read_text(encoding='utf-8'), str(SCRIPT), 'exec')
+
+    def test_control_count_keeps_regex_literals_and_jsx_text_that_look_like_comments(self):
+        # A `//` in a regex literal or a URL in JSX text opens no comment, so the control after it on the line counts.
+        self.assertEqual(ui_standards.control_count('const ok = /^https:\\/\\//.test(u); const b = <button />\n'), 1)
+        self.assertEqual(ui_standards.control_count('const a = <p>See https://decentraland.org</p><button />\n'), 1)
+        # A `/*` in a regex literal opens no comment, so every line after it still counts.
+        self.assertEqual(ui_standards.control_count('const t = s.replace(/\\/*$/, "")\nconst b = <button />\n'
+                                                    'const c = <div role="tab" />\n'), 2)
+        # An apostrophe in JSX text is no string, so a real comment after it is still blanked.
+        self.assertEqual(ui_standards.control_count("const a = <p>Don't</p>{/* <button /> */}<p>It's</p>\n"), 0)
+
+    def test_control_count_blanks_genuine_comments_and_keeps_quoted_literals(self):
+        comments = ('// <button /> on its own line\n'
+                    'const a = buy(); // <input /> after code\n'
+                    'const b = <div>{/* <select /> in JSX */}</div>\n'
+                    'const c = (/* <textarea /> */ 1)\n'
+                    '/*\n  <div role="dialog" />\n*/\n')
+        self.assertEqual(ui_standards.control_count(comments), 0)
+        # A quoted `//` or `/*` opens no comment: the code after it still counts, and a quoted role is a role.
+        literals = ("const u = 'https://example.org'; const b = <button />\n"
+                    'const o = "/*"\nconst c = <input />\n'
+                    'const t = `a // b`; const d = <div role="switch" />\n'
+                    "const e = <div role={'listbox'} />\n")
+        self.assertEqual(ui_standards.control_count(literals), 4)
+
+    def test_control_count_roles_are_the_ones_the_standard_lists(self):
+        # docs/ui-standards.md names the widget roles the count reads; the two lists change together.
+        counted = set(re.search(r'\(\?:([a-z|]+)\)\\1', ui_standards.WIDGET_ROLE.pattern).group(1).split('|'))
+        doc = (ui_standards.ROOT / 'docs' / 'ui-standards.md').read_text(encoding='utf-8')
+        bullet = next(line for line in doc.splitlines() if '--control-ceiling`, the same check' in line)
+        listed = set(re.findall(r'`([a-z]+)`', re.search(r'hand-built widget role \(([^)]*)\)', bullet).group(1)))
+        self.assertEqual(listed, counted)
+
+    def test_control_path_skips_tests_fixtures_stories_and_other_files(self):
+        root = ui_standards.CONTROL_PATHS[0]
+        self.assertEqual(ui_standards.control_path(f'{root}/market/Account.tsx'), root)
+        self.assertEqual(ui_standards.control_path(f'{root}/Menu.jsx'), root)
+        for name in (f'{root}/market/Account.test.tsx', f'{root}/market/account.browser.tsx',
+                     f'{root}/market/Account.stories.tsx', f'{root}/market/Account.spec.jsx',
+                     f'{root}/market/account.ts', f'{root}ping/Cart.tsx', 'apps/sites/src/Home.tsx'):
+            self.assertIsNone(ui_standards.control_path(name), name)
+
+    def test_control_totals_sum_each_path_and_name_the_files_that_gained(self):
+        self.assertEqual(ui_standards.control_totals({'p/a/A.tsx': 2, 'p/B.tsx': 1}, ('p', 'q')), {'p': 3, 'q': 0})
+        before = {'p/A.tsx': 2, 'p/B.tsx': 1}
+        current = {'p/A.tsx': 3, 'p/B.tsx': 0, 'p/C.tsx': 1}
+        self.assertEqual(ui_standards.gained_controls('p', before, current, ('p',)),
+                         ' (p/A.tsx: 3, the base revision 2; p/C.tsx: 1, the base revision 0)')
+        self.assertEqual(ui_standards.gained_controls('p', before, before, ('p',)), '')
+
+    def test_control_ceiling_fails_above_the_ceiling_and_on_an_entry_that_names_no_path(self):
+        self.assertEqual(ui_standards.control_issues({'p': 2}, {'p': 2}, {}, {}, ('p',)), [])
+        self.assertEqual(ui_standards.control_issues({'p': 2}, {'p': 1}, {}, {}, ('p',)), [])
+        self.assertEqual(ui_standards.control_issues({'p': 2}, {'p': 3}, {'p/A.tsx': 2}, {'p/A.tsx': 3}, ('p',)), [
+            'p: 3 raw controls, the ceiling is 2; build them from the @dcl/one-ui components instead'
+            ' (p/A.tsx: 3, the base revision 2)'])
+        self.assertEqual(ui_standards.control_issues({'p': 0, 'gone': 1}, {'p': 0}, {}, {}, ('p',)), [
+            'gone: the ceiling records a path that is not in CONTROL_PATHS; run --write-control-ceiling'])
 
 
 class UiStandardsIntegrationTest(unittest.TestCase):
@@ -764,6 +848,179 @@ class UiStandardsIntegrationTest(unittest.TestCase):
             ui_standards.kit_ceiling('HEAD')
         self.write_ceiling({**dict.fromkeys(ui_standards.KIT_PATHS, 0), ui_standards.KIT_PATHS[0]: 1})
         self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+
+    BUTTON = 'export const Pick = () => <button type="button">Pick</button>\n'
+
+    def shop(self, files, ceiling=None):
+        """Commit these Shop component files (name to source) and, when given, the recorded control ceiling."""
+        shop = self.root / ui_standards.CONTROL_PATHS[0]
+        for name, text in files.items():
+            (shop / name).parent.mkdir(parents=True, exist_ok=True)
+            (shop / name).write_text(text)
+        if ceiling is not None:
+            self.write_control_ceiling(ceiling)
+        self.git('add', '-A')
+        self.commit('shop')
+        return shop
+
+    def write_control_ceiling(self, total):
+        file = self.root / ui_standards.CONTROL_FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({**dict.fromkeys(ui_standards.CONTROL_PATHS, 0), ui_standards.CONTROL_PATHS[0]: total}))
+
+    def test_base_control_sources_read_every_name_at_the_base_and_fail_on_a_missing_blob(self):
+        # One batch by object id: a name with a space, a non-ASCII letter or a newline (not on Windows, which refuses
+        # one) reads as `git show` reads it, and two files with the same bytes read once.
+        files = {'market/With space.tsx': self.BUTTON, 'market/Caf\u00e9.tsx': '<input placeholder="Caf\u00e9" />\n',
+                 'market/Same.tsx': self.BUTTON}
+        if sys.platform != 'win32':
+            files['market/Two\nlines.tsx'] = '<select />\n'
+        # Bytes that are not UTF-8 read as ui_standards.git reads them, with surrogateescape.
+        raw = self.root / ui_standards.CONTROL_PATHS[0] / 'market/Latin.tsx'
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_bytes(b'<textarea title="Caf\xe9" />\n')
+        shop = self.shop(files)
+        (shop / 'market/With space.tsx').write_text('changed after the base\n')
+        read = ui_standards.base_control_sources('HEAD')
+        latin = f'{ui_standards.CONTROL_PATHS[0]}/market/Latin.tsx'
+        self.assertEqual(read, {**{f'{ui_standards.CONTROL_PATHS[0]}/{name}': text for name, text in files.items()},
+                                latin: '<textarea title="Caf\udce9" />\n'})
+        self.assertEqual(read, {name: ui_standards.git('show', f'HEAD:{name}') for name in read})
+        listing = self.git('ls-tree', '-r', '-z', 'HEAD', '--', ui_standards.CONTROL_PATHS[0])
+        gone = listing.replace(listing.split('\t', 1)[0].split()[2], '0' * 40, 1)
+        real = ui_standards.git
+        with patch.object(ui_standards, 'git', lambda *args: gone if args[0] == 'ls-tree' else real(*args)):
+            with self.assertRaisesRegex(ValueError, 'did not return blob 0{40}'):
+                ui_standards.base_control_sources('HEAD')
+
+    def test_base_control_sources_end_lines_as_the_working_tree_reads_them(self):
+        # git() and read_text read with universal newlines: a CRLF or a lone CR ends a line, and a line comment with it.
+        # The batch reads each blob the same way, and the blob after them still starts at its own offset.
+        self.git('config', 'core.autocrlf', 'false')
+        root = ui_standards.CONTROL_PATHS[0]
+        sources = {'market/Crlf.tsx': b'// a note\r\nexport const A = () => <button type="button">A</button>\r\n',
+                   'market/Lone.tsx': b'// a note\rexport const B = () => <button type="button">B</button>\r',
+                   'market/Next.tsx': self.BUTTON.encode()}
+        for name, raw in sources.items():
+            (self.root / root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / root / name).write_bytes(raw)
+        self.write_control_ceiling(3)
+        self.git('add', '-A')
+        self.commit('line ends')
+        read = ui_standards.base_control_sources('HEAD')
+        self.assertEqual(read, {f'{root}/{name}': raw.decode().replace('\r\n', '\n').replace('\r', '\n')
+                                for name, raw in sources.items()})
+        counts = ui_standards.control_file_counts(read)
+        self.assertEqual(counts, ui_standards.control_file_counts(ui_standards.tracked_control_sources()))
+        self.assertEqual(sum(counts.values()), 3)
+        # The tree is the base: nothing gained, nothing to report.
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+
+    def test_base_control_sources_refuse_a_record_the_batch_cuts_short(self):
+        self.shop({'market/Account.tsx': self.BUTTON, 'market/Store.tsx': self.BUTTON.replace('Pick', 'Drop')})
+        listing = self.git('ls-tree', '-r', '-z', 'HEAD', '--', ui_standards.CONTROL_PATHS[0])
+        oids = [entry.split('\t', 1)[0].split()[2] for entry in listing.split('\0') if entry]
+        first = f'{oids[0]} blob 3\nabc\n'.encode()
+        cases = {
+            'a final blob shorter than it declares': (first + f'{oids[1]} blob 50\nabc'.encode(),
+                                                      f'blob {oids[1]} of HEAD: it declares 50 bytes and 3 follow'),
+            'a header with no line end': (first + f'{oids[1]} blob 3'.encode(),
+                                          f'blob {oids[1]} of HEAD: no line end after its header'),
+            'a blob with no line end after it': (first + f'{oids[1]} blob 3\nabc'.encode(),
+                                                 f'blob {oids[1]} of HEAD: no line end after its 3 bytes'),
+        }
+        real = subprocess.run
+        for case, (stdout, message) in cases.items():
+            def batch(args, *rest, **kwargs):
+                if args[:3] == ['git', 'cat-file', '--batch']:
+                    return subprocess.CompletedProcess(args, 0, stdout, b'')
+                return real(args, *rest, **kwargs)
+            with self.subTest(case), patch.object(ui_standards.subprocess, 'run', batch):
+                with self.assertRaisesRegex(ValueError, re.escape(message)):
+                    ui_standards.base_control_sources('HEAD')
+
+    def test_control_ceiling_counts_tracked_files_only_and_skips_tests(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON}, ceiling=1)
+        (shop / 'market/Scratch.tsx').write_text(self.BUTTON)
+        (shop / 'market/Account.test.tsx').write_text(self.BUTTON)
+        self.git('add', str(shop / 'market/Account.test.tsx'))
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+        self.git('add', '-N', str(shop / 'market/Scratch.tsx'))
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [
+            f'{ui_standards.CONTROL_PATHS[0]}: 2 raw controls, the ceiling is 1; build them from the @dcl/one-ui '
+            f'components instead ({ui_standards.CONTROL_PATHS[0]}/market/Scratch.tsx: 1, the base revision 0)'])
+
+    def test_control_ceiling_fails_on_a_ceiling_raised_by_hand_above_the_base(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON}, ceiling=1)
+        (shop / 'seller/Store.tsx').parent.mkdir(parents=True)
+        (shop / 'seller/Store.tsx').write_text(self.BUTTON)
+        self.write_control_ceiling(2)
+        self.git('add', '-A')
+        root = ui_standards.CONTROL_PATHS[0]
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [
+            f'{root}: 2 is above the recorded ceiling of 1; a ceiling is never raised',
+            f'{root}: 2 raw controls, the base revision has 1; raw controls only go down'
+            f' ({root}/seller/Store.tsx: 1, the base revision 0)'])
+
+    def test_control_ceiling_writer_refuses_a_raise_even_after_the_file_is_deleted(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON}, ceiling=1)
+        (shop / 'market/Account.tsx').write_text(self.BUTTON + self.BUTTON.replace('Pick', 'Drop'))
+        file = self.root / ui_standards.CONTROL_FILE
+        self.assertEqual(len(ui_standards.control_ceiling('HEAD', write=True)), 1)
+        file.unlink()
+        self.assertEqual(len(ui_standards.control_ceiling('HEAD', write=True)), 1)
+        self.assertFalse(file.exists())
+
+    def test_control_ceiling_writer_lowers_the_ceiling(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON * 2}, ceiling=2)
+        (shop / 'market/Account.tsx').write_text(self.BUTTON.replace('button', 'Button'))
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+        self.assertEqual(ui_standards.control_ceiling('HEAD', write=True), [])
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+        self.assertEqual(json.loads((self.root / ui_standards.CONTROL_FILE).read_text()), {ui_standards.CONTROL_PATHS[0]: 0})
+
+    def test_control_ceiling_fails_when_controls_grow_back_under_a_ceiling_a_removal_did_not_lower(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON, 'cart/Line.tsx': '<div role="dialog" />\n'}, ceiling=2)
+        (shop / 'cart/Line.tsx').write_text('<Modal />\n')
+        self.git('add', '-A')
+        self.commit('replace the dialog and keep the ceiling')
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+        (shop / 'detail/Notify.tsx').parent.mkdir(parents=True)
+        (shop / 'detail/Notify.tsx').write_text('<input type="email" />\n')
+        self.git('add', '-A')
+        root = ui_standards.CONTROL_PATHS[0]
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [
+            f'{root}: 2 raw controls, the base revision has 1; raw controls only go down'
+            f' ({root}/detail/Notify.tsx: 1, the base revision 0)'])
+
+    def test_control_ceiling_counts_a_hand_built_button_or_text_field_in_a_new_file(self):
+        root = ui_standards.CONTROL_PATHS[0]
+        for name, source in (('Buy.tsx', '<div role="button" tabIndex={0} onClick={buy}>Buy</div>\n'),
+                             ('Note.tsx', '<div contentEditable role="textbox" />\n')):
+            with self.subTest(name=name):
+                shop = self.shop({'market/Account.tsx': self.BUTTON}, ceiling=1)
+                (shop / 'detail' / name).parent.mkdir(parents=True, exist_ok=True)
+                (shop / 'detail' / name).write_text(source)
+                self.git('add', '-A')
+                self.assertEqual(ui_standards.control_ceiling('HEAD'), [
+                    f'{root}: 2 raw controls, the ceiling is 1; build them from the @dcl/one-ui components instead'
+                    f' ({root}/detail/{name}: 1, the base revision 0)'])
+                self.git('rm', '-q', '--cached', str(shop / 'detail' / name))
+                (shop / 'detail' / name).unlink()
+
+    def test_control_ceiling_lets_a_control_move_between_files(self):
+        shop = self.shop({'market/Account.tsx': self.BUTTON, 'market/Sidebar.tsx': ''}, ceiling=1)
+        (shop / 'market/Account.tsx').write_text('')
+        (shop / 'market/Sidebar.tsx').write_text(self.BUTTON)
+        self.git('add', '-A')
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
+
+    def test_control_ceiling_passes_when_the_base_records_none_and_fails_when_the_file_is_missing(self):
+        self.shop({'market/Account.tsx': self.BUTTON})
+        with self.assertRaises(ValueError):
+            ui_standards.control_ceiling('HEAD')
+        self.write_control_ceiling(1)
+        self.assertEqual(ui_standards.control_ceiling('HEAD'), [])
 
     def test_untracked_unicode_styles_fail_then_module_passes(self):
         (self.path / 'Botón.tsx').write_text('export const Button = () => null\n')

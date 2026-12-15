@@ -1028,6 +1028,9 @@ pub enum PermissionType {
     Websocket,
     OpenUrl,
     OpenExplorerUi,
+    /// Sending other players what names the files of a scene served by a local dev server: its
+    /// `b64-` hashes hold each file's absolute path on this machine.
+    SendLocalFilePaths,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]

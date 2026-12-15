@@ -5,9 +5,9 @@
 import figma from 'figma'
 const instance = figma.selectedInstance
 
-// The panel is the list an open light Dropdown draws under its trigger; its rows are the caller's options. The
-// semi-transparent theme and the mobile size have no Dropdown contract yet.
-const theme = instance.getEnum('Theme', { White: '' })
+// The White panel is the list an open `white` Dropdown draws under its trigger; its rows are the caller's options. The
+// semi-transparent theme and the mobile size have no contract on this mapping.
+const theme = instance.getEnum('Theme', { White: ' variant="white"' })
 const viewport = instance.getEnum('Viewport', { Desktop: '' })
 
 export default {

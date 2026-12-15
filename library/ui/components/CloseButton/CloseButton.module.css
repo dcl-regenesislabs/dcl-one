@@ -2,7 +2,8 @@
 /* Figma `CloseCTA` (Property 1=Default|Hover): 46px, radius 12px, black, white at 10% on hover, a
  * 16.6px pearl cross. The 40px filled button has a 10px radius and a 32px close icon. The desktop
  * cover uses the thick cross and Black 60 / Black 40 on hover. The plain button is 32px, radius
- * 8px, no background (white at 20% on hover) with the 24px thin close icon. */
+ * 8px, no background (white at 20% on hover) with the 24px thin close icon. `desktop-cover` is the
+ * cover from 768px; `cover` is the cover at every width. */
 @layer dcl.components {
   .root {
     position: relative;
@@ -37,6 +38,12 @@
 
   .coverIcon {
     display: none;
+  }
+
+  /* The cover at every width: it must stay outside any width query. */
+  .root[data-appearance='cover'] {
+    --filled-close-background: var(--dcl-transparencies-black-60);
+    --filled-close-hover: var(--dcl-transparencies-black-40);
   }
 
   @media (min-width: 768px) {

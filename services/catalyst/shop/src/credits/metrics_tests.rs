@@ -652,7 +652,7 @@ async fn a_job_clears_its_gauges_when_its_lease_ends() {
         None,
     ));
     let jobs = crate::jobs::Jobs::new().with_first_pass_now(true);
-    state.spawn_jobs(&jobs);
+    state.spawn_jobs(&jobs).await;
     wait_for(&handle, "credits_usage_index_ready", 1.0).await;
     assert!(value(&handle, "credits_usage_index_lag_seconds") >= 60.0);
     jobs.shutdown(std::time::Duration::from_secs(5)).await;

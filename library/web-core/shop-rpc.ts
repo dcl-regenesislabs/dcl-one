@@ -19,12 +19,47 @@ export type ChainReader<Chain extends number = number> = {
   call(chainId: Chain, to: string, data: Hex, signal?: AbortSignal): Promise<Hex>;
   receipt(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<TxReceipt | null>;
   balance(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
+  /**
+   * The native balance of `address` as of block `block` (`eth_getBalance` pinned to that number, never "latest"): a node
+   * that doesn't have it yet fails the read. Optional: a reader without it proves no balance as of a block.
+   */
+  balanceAt?(chainId: Chain, address: string, block: bigint, signal?: AbortSignal): Promise<bigint>;
+  /**
+   * The gas `tx` would use as of block `block` (`eth_estimateGas` pinned to that number): the read fails when the call would
+   * fail there, or the node doesn't have that block yet. Optional: a reader without it estimates nothing.
+   */
+  estimateGasAt?(chainId: Chain, tx: { from: string; to: string; data: Hex }, block: bigint, signal?: AbortSignal): Promise<bigint>;
+  /** The node's gas price, in wei (`eth_gasPrice`). Optional: a reader without it prices nothing. */
+  gasPrice?(chainId: Chain, signal?: AbortSignal): Promise<bigint>;
   code(chainId: Chain, address: string, signal?: AbortSignal): Promise<Hex>;
   /**
    * A transaction's sender, target and input (null when the chain doesn't know it): what tells a split's sale apart
    * (purchase/splitEvidence.ts). Optional: a reader without it attributes nothing, and a split it checks stays held.
    */
   transaction?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string | null; to: string | null; input: Hex } | null>;
+  /**
+   * Who sent a transaction and at which nonce, while the chain still knows it (null once it doesn't, or when its answer
+   * is for another hash): kept by a caller as soon as it is seen, since nodes usually forget a replaced transaction.
+   * `chainId` is the one the transaction signed (null for a legacy one that signed none). Optional: a reader without it
+   * proves no replacement.
+   */
+  transactionSender?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string; nonce: bigint; chainId: number | null } | null>;
+  /**
+   * How many transactions `address` had mined as of block `block` (`eth_getTransactionCount` pinned to that number, never
+   * "latest" or "pending"): one whose nonce is below it can never run any more. Optional: a reader without it proves no
+   * replacement.
+   */
+  minedTransactionCount?(chainId: Chain, address: string, block: bigint, signal?: AbortSignal): Promise<bigint>;
+  /**
+   * The newest block number the answering node has (`eth_blockNumber`). Optional: a reader without it proves no read is as
+   * recent as a given block.
+   */
+  blockNumber?(chainId: Chain, signal?: AbortSignal): Promise<bigint>;
+  /**
+   * `call` as of block `block` (`eth_call` pinned to that number, never "latest"): a node that doesn't have it yet fails the
+   * read rather than answering older state. Optional, as `blockNumber`.
+   */
+  callAt?(chainId: Chain, to: string, data: Hex, block: bigint, signal?: AbortSignal): Promise<Hex>;
   /**
    * The chain's finalized block time (unix seconds): what proves a credit can't be spent any more (the CreditsManager
    * refuses one once `block.timestamp >= expiresAt`). Optional: a reader without it proves no expiry, and a split held on
@@ -47,6 +82,23 @@ export class RpcError extends Error {
 type RpcResponse = { result?: unknown; error?: { code?: number; message?: string; data?: unknown } };
 
 let nextId = 1;
+
+const QUANTITY = /^0x[0-9a-f]{1,64}$/i;
+
+/**
+ * An unsigned JSON-RPC quantity ("0x" and up to 64 hex digits), or null: anything else is no number, as `BigInt` would
+ * read "" as 0n and `true` as 1n.
+ */
+function quantity(value: unknown): bigint | null {
+  return typeof value === "string" && QUANTITY.test(value) ? BigInt(value) : null;
+}
+
+/** `value` as a quantity (`quantity`), or a failed read of `method`: never a number made of what isn't one. */
+function amount(value: unknown, method: string): bigint {
+  const n = quantity(value);
+  if (n === null) throw new RpcError(`RPC ${method} answered no quantity`);
+  return n;
+}
 
 export function createRpcReader<Chain extends number>({ url, fetchImpl: transport }: { url(chainId: Chain): string | null; fetchImpl?: typeof fetch }): ChainReader<Chain> {
   const fetchImpl = transport ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
@@ -72,21 +124,55 @@ export function createRpcReader<Chain extends number>({ url, fetchImpl: transpor
 
   return {
     call: (chainId, to, data, signal) => rpc<Hex>(chainId, "eth_call", [{ to, data }, "latest"], signal),
-    async receipt(chainId, txHash, signal) {
-      const raw = await rpc<{ transactionHash: Hex; status: Hex; blockNumber: Hex } | null>(chainId, "eth_getTransactionReceipt", [txHash], signal);
-      if (!raw) return null;
-      return {
-        transactionHash: raw.transactionHash,
-        status: BigInt(raw.status) === 1n ? "success" : "reverted",
-        blockNumber: BigInt(raw.blockNumber),
-      };
+    callAt: (chainId, to, data, block, signal) => rpc<Hex>(chainId, "eth_call", [{ to, data }, `0x${block.toString(16)}`], signal),
+    async blockNumber(chainId, signal) {
+      const block = quantity(await rpc<unknown>(chainId, "eth_blockNumber", [], signal));
+      if (block === null) throw new RpcError("RPC eth_blockNumber answered no block number");
+      return block;
     },
-    balance: async (chainId, address, signal) => BigInt(await rpc<Hex>(chainId, "eth_getBalance", [address, "latest"], signal)),
+    async receipt(chainId, txHash, signal) {
+      const raw = await rpc<{ transactionHash?: unknown; status?: unknown; blockNumber?: unknown } | null>(chainId, "eth_getTransactionReceipt", [txHash], signal);
+      if (!raw) return null;
+      // Only this transaction's mined receipt is an answer: another hash's, one with no block, or a status that is neither
+      // success nor revert is a failed read, never a receipt.
+      const status = quantity(raw.status);
+      const blockNumber = quantity(raw.blockNumber);
+      const own = typeof raw.transactionHash === "string" && raw.transactionHash.toLowerCase() === txHash.toLowerCase();
+      if (!own || blockNumber === null || (status !== 0n && status !== 1n)) throw new RpcError(`RPC eth_getTransactionReceipt answered no receipt of ${txHash}`);
+      return { transactionHash: raw.transactionHash as Hex, status: status === 1n ? "success" : "reverted", blockNumber };
+    },
+    async balance(chainId, address, signal) {
+      return amount(await rpc<unknown>(chainId, "eth_getBalance", [address, "latest"], signal), "eth_getBalance");
+    },
+    async balanceAt(chainId, address, block, signal) {
+      return amount(await rpc<unknown>(chainId, "eth_getBalance", [address, `0x${block.toString(16)}`], signal), "eth_getBalance");
+    },
+    async estimateGasAt(chainId, tx, block, signal) {
+      return amount(await rpc<unknown>(chainId, "eth_estimateGas", [{ from: tx.from, to: tx.to, data: tx.data }, `0x${block.toString(16)}`], signal), "eth_estimateGas");
+    },
+    async gasPrice(chainId, signal) {
+      return amount(await rpc<unknown>(chainId, "eth_gasPrice", [], signal), "eth_gasPrice");
+    },
     code: (chainId, address, signal) => rpc<Hex>(chainId, "eth_getCode", [address, "latest"], signal),
     async transaction(chainId, txHash, signal) {
       const raw = await rpc<{ from?: string | null; to?: string | null; input?: Hex } | null>(chainId, "eth_getTransactionByHash", [txHash], signal);
       if (!raw || typeof raw.input !== "string") return null;
       return { from: raw.from ?? null, to: raw.to ?? null, input: raw.input };
+    },
+    async transactionSender(chainId, txHash, signal) {
+      const raw = await rpc<{ hash?: unknown; from?: unknown; nonce?: unknown; chainId?: unknown } | null>(chainId, "eth_getTransactionByHash", [txHash], signal);
+      if (!raw || typeof raw.hash !== "string" || raw.hash.toLowerCase() !== txHash.toLowerCase() || typeof raw.from !== "string") return null;
+      const nonce = quantity(raw.nonce);
+      // A transaction with no chain id carries none (absent or null); one it carries must be a quantity, never read as none.
+      const unbound = raw.chainId === undefined || raw.chainId === null;
+      const chain = unbound ? null : quantity(raw.chainId);
+      if (nonce === null || (!unbound && chain === null)) return null;
+      return { from: raw.from.toLowerCase(), nonce, chainId: chain === null ? null : Number(chain) };
+    },
+    async minedTransactionCount(chainId, address, block, signal) {
+      const count = quantity(await rpc<unknown>(chainId, "eth_getTransactionCount", [address, `0x${block.toString(16)}`], signal));
+      if (count === null) throw new RpcError("RPC eth_getTransactionCount answered no count");
+      return count;
     },
     async finalizedTime(chainId, signal) {
       const block = await rpc<{ timestamp?: Hex } | null>(chainId, "eth_getBlockByNumber", ["finalized", false], signal);

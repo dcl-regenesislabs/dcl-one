@@ -3,13 +3,47 @@ use super::*;
 /// The most sends in any window of one second: the burst plus a second of refill.
 const MOVEMENT_MAX_SENDS_PER_SECOND: u32 = (MOVEMENT_BURST + MOVEMENT_REFILL_PER_SECOND) as u32;
 
-/// Asks at `now` and records the send when it is allowed.
+/// Asks at `now` for a player in motion and records the send when it is allowed.
 fn ask(pacer: &mut MovementPacer, now: f64, change: Change) -> bool {
+    ask_for(pacer, now, change, false)
+}
+
+/// Asks at `now` for a player at rest and records the send when it is allowed.
+fn ask_at_rest(pacer: &mut MovementPacer, now: f64, change: Change) -> bool {
+    ask_for(pacer, now, change, true)
+}
+
+fn ask_for(pacer: &mut MovementPacer, now: f64, change: Change, at_rest: bool) -> bool {
     let send = pacer.should_send(now, change);
     if send {
-        pacer.record_send(now);
+        pacer.record_send(now, at_rest);
     }
     send
+}
+
+/// The sends of a player at rest with nothing changing, asking every 60 Hz frame after `from` up
+/// to `to`.
+fn sends_at_rest(pacer: &mut MovementPacer, from: f64, to: f64) -> Vec<f64> {
+    let mut sends = Vec::new();
+    let mut now = from + 1.0 / 60.0;
+    while now < to {
+        if ask_at_rest(pacer, now, Change::Idle) {
+            sends.push(now);
+        }
+        now += 1.0 / 60.0;
+    }
+    sends
+}
+
+/// Every send in `sends` falls on the frame of its time in `due`, or the frame after.
+fn assert_sent_at(sends: &[f64], due: &[f64]) {
+    assert_eq!(sends.len(), due.len(), "{sends:?}, due {due:?}");
+    for (sent, due_at) in sends.iter().zip(due) {
+        assert!(
+            *sent > due_at - 1e-6 && *sent < due_at + 1.0 / 60.0,
+            "{sends:?}, due {due:?}"
+        );
+    }
 }
 
 /// The most sends in any window of one second (open at its start) among `sends`.
@@ -247,4 +281,78 @@ fn an_impulse_is_an_edge_and_ordinary_acceleration_is_not() {
 fn without_an_edge_the_change_is_moving_or_idle() {
     assert_eq!(Change::since_last_send(false, 0.0, true), Change::Moving);
     assert_eq!(Change::since_last_send(false, 0.0, false), Change::Idle);
+}
+
+#[test]
+fn a_stop_goes_out_again_after_a_tenth_three_tenths_and_seven_tenths_of_a_second() {
+    let mut pacer = MovementPacer::default();
+    assert!(ask(&mut pacer, 4.9, Change::Moving));
+    assert!(ask_at_rest(&mut pacer, 5.0, Change::Moving), "the stop");
+    // then the keepalive, a second after the last repeat
+    assert_sent_at(&sends_at_rest(&mut pacer, 5.0, 7.0), &[5.1, 5.3, 5.7, 6.7]);
+}
+
+#[test]
+fn a_player_who_has_not_moved_sends_only_the_keepalive() {
+    let mut pacer = MovementPacer::default();
+    assert!(ask_at_rest(&mut pacer, 0.0, Change::Idle));
+    assert_sent_at(&sends_at_rest(&mut pacer, 0.0, 2.5), &[1.0, 2.0]);
+}
+
+#[test]
+fn moving_again_ends_the_repeats_and_the_next_stop_starts_its_own() {
+    let mut pacer = MovementPacer::default();
+    assert!(ask(&mut pacer, 0.9, Change::Moving));
+    assert!(
+        ask_at_rest(&mut pacer, 1.0, Change::Moving),
+        "the first stop"
+    );
+    for step in 1..=5 {
+        let now = 1.0 + step as f64 * 0.1;
+        assert!(ask(&mut pacer, now, Change::Moving), "{now}");
+    }
+    assert!(
+        ask_at_rest(&mut pacer, 1.6, Change::Moving),
+        "the second stop"
+    );
+    // the first stop's repeats (1.1, 1.3, 1.7) are gone: the second's are 1.7, 1.9 and 2.3
+    assert_sent_at(&sends_at_rest(&mut pacer, 1.6, 3.5), &[1.7, 1.9, 2.3, 3.3]);
+}
+
+#[test]
+fn a_send_at_rest_between_repeats_keeps_them_on_the_stops_schedule() {
+    let mut pacer = MovementPacer::default();
+    assert!(ask(&mut pacer, 1.0, Change::Moving));
+    assert!(ask_at_rest(&mut pacer, 1.1, Change::Moving), "the stop");
+    // a head turn at rest 0.15 s after the stop stands for the repeat due at 1.2
+    assert!(
+        ask_at_rest(&mut pacer, 1.25, Change::Moving),
+        "the head turn"
+    );
+    assert_sent_at(&sends_at_rest(&mut pacer, 1.25, 3.0), &[1.4, 1.8, 2.8]);
+}
+
+#[test]
+fn the_repeats_of_stops_stay_inside_the_budget() {
+    // Stop and go every 0.15 s for ten seconds at 120 Hz: each stop asks for its repeats.
+    let mut pacer = MovementPacer::default();
+    let mut server = ServerInputBucket::new(1000);
+    let mut sends = Vec::new();
+    let mut now = 1.0;
+    for frame in 0..1200 {
+        let at_rest = (frame / 18) % 2 == 1;
+        let change = if frame % 18 == 0 {
+            Change::Edge
+        } else if at_rest {
+            Change::Idle
+        } else {
+            Change::Moving
+        };
+        if ask_for(&mut pacer, now, change, at_rest) {
+            assert!(server.accepts((now * 1000.0) as u32), "frame {frame}");
+            sends.push(now);
+        }
+        now += 1.0 / 120.0;
+    }
+    assert!(busiest_second(&sends) <= MOVEMENT_MAX_SENDS_PER_SECOND as usize);
 }

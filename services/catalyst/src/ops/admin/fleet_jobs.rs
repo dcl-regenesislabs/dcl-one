@@ -73,6 +73,9 @@ pub struct FleetReport {
     pub sync_intent: crate::content::operator_control::SyncIntent,
     pub snapshot_intent: crate::content::operator_control::SnapshotIntent,
     pub cache_epoch: i64,
+    /// The place catalogue rebuild requests: requested and completed
+    /// generations (`/admin/api/places/rebuild`).
+    pub place_rebuild_intent: crate::explore::places::derive_control::RebuildIntent,
     /// Latest attempt and success are diagnostics, not permission to clean up.
     pub worlds_cleanup: Option<serde_json::Value>,
 }
@@ -344,9 +347,10 @@ pub async fn read(pool: &PgPool) -> sqlx::Result<FleetReport> {
         let sync_intent = crate::content::operator_control::read_sync(pool).await?;
         let snapshot_intent = crate::content::operator_control::read_snapshot(pool).await?;
         let cache_epoch = crate::content::operator_control::read_cache_epoch(pool).await?;
+        let place_rebuild_intent = crate::explore::places::derive_control::read(pool).await?;
         let worlds_cleanup = sqlx::query_scalar("SELECT to_jsonb(c) FROM worlds.partial_upload_cleanup c WHERE singleton")
             .fetch_optional(pool).await?;
-        Ok(FleetReport { jobs, truncated, observed_at, sync_intent, snapshot_intent, cache_epoch, worlds_cleanup })
+        Ok(FleetReport { jobs, truncated, observed_at, sync_intent, snapshot_intent, cache_epoch, place_rebuild_intent, worlds_cleanup })
     }).await.unwrap_or(Err(sqlx::Error::PoolTimedOut))
 }
 
@@ -585,6 +589,13 @@ mod tests {
         assert!(report.truncated);
         assert_eq!(report.snapshot_intent.requested_generation, 1);
         assert_eq!(report.snapshot_intent.completed_generation, 0);
+        assert_eq!(report.place_rebuild_intent.requested_generation, 0);
+        crate::explore::places::derive_control::request(&mut pool.acquire().await.unwrap())
+            .await
+            .unwrap();
+        let report = read(&pool).await.unwrap();
+        assert_eq!(report.place_rebuild_intent.requested_generation, 1);
+        assert_eq!(report.place_rebuild_intent.completed_generation, 0);
         assert!(report.worlds_cleanup.is_none());
     }
 

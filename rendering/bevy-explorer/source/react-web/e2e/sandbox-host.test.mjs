@@ -62,3 +62,41 @@ test('a sandbox retries on worker takeover and reports unresolved policy failure
   assert.deepEqual(attempts, [true, false, false, false])
   assert.deepEqual(failures, ['policy missing'])
 })
+
+test('a late kill for an exited scene does not arm shutdown on the next use of its ID', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const shutdowns = []
+  let reply
+  globalThis.Worker = class {
+    postMessage({ type, payload }) {
+      if (type === 'SHUTDOWN') {
+        shutdowns.push(this)
+        return
+      }
+      reply = (type, sceneId) => this.onmessage({ data: { type, sceneId, killToken: payload.killToken } })
+      queueMicrotask(() => reply('INIT_COMPLETE'))
+    }
+  }
+  const host = createSandboxHost({ compiledModule: {}, sharedMemory: {}, onWorkerCrash: error => assert.fail(error) })
+  await host.spawn()
+  reply('SCENE_READY', 42n)
+  reply('SHUTDOWN_COMPLETE', 42n)
+  host.terminate(42n)
+
+  // Reusing the ID makes any stale pending kill observable at the host boundary.
+  await host.spawn()
+  reply('SCENE_READY', 42n)
+  t.mock.timers.tick(5000)
+  assert.equal(shutdowns.length, 0)
+
+  // In the opposite order, the exit must not swallow a later kill for the same ID.
+  host.terminate(42n)
+  reply('SHUTDOWN_COMPLETE', 42n)
+
+  // A real kill before readiness must still escalate if the worker stays alive.
+  host.terminate(42n)
+  await host.spawn()
+  reply('SCENE_READY', 42n)
+  t.mock.timers.tick(5000)
+  assert.equal(shutdowns.length, 1)
+})

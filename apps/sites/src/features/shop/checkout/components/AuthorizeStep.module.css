@@ -1,25 +1,133 @@
+/* The approval step on the web modal with its title bar (Modal layout="titled"), in the look of the Shop's buy guides
+   (ShopBuyManaDialog): a centred lead, a box of black at 20% with its rows 12px apart (the contract, its network, the
+   limit and how many times the wallet asks), the wallet's two steps when an earlier approval is cleared first, an alert
+   for what holds it, and body/sm notes. */
 .root {
-  display: grid;
-  gap: 12px;
-  color: var(--dcl-neutrals-snow);
-  font-size: var(--dcl-font-size-body-sm);
-  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+  color: var(--dcl-text-primary);
 }
 
 .root p {
   margin: 0;
 }
 
-.count {
-  color: var(--dcl-transparencies-white-60);
-  font-size: 13px;
+.lead {
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+  text-align: center;
+}
+
+/*
+ * MANA's mark before its name, on the text's line: the box takes its baseline from its words (so they sit on the line's),
+ * and the mark centres on them by itself. No vertical-align nudge, which moves the words too.
+ */
+.mana {
+  display: inline-flex;
+  gap: var(--dcl-space-4);
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.mana > svg {
+  align-self: center;
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: var(--dcl-space-16);
+  border-radius: var(--dcl-radius-lg);
+  background: var(--dcl-transparencies-black-20);
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--dcl-space-12);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 20px;
+}
+
+.row dt {
+  color: var(--dcl-text-secondary-on-brand);
+}
+
+.row dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: end;
+}
+
+/* The contract by its name, in bold, linked to it on the network's explorer (a new tab); its address when it has no name
+   here. */
+.contract {
+  color: var(--dcl-text-primary);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.contract svg {
+  margin-inline-start: var(--dcl-space-4);
+  vertical-align: -2px;
+}
+
+.stepsBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+}
+
+.steps {
+  /* The dialog is a brand surface: a step still to come takes the secondary text of that surface, as before. */
+  --dcl-text-secondary: var(--dcl-text-secondary-on-brand);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.now {
+  margin-inline-start: var(--dcl-space-8);
+  padding: 2px var(--dcl-space-8);
+  border-radius: var(--dcl-radius-full);
+  background: var(--dcl-action-primary-subtle);
+  font-size: var(--dcl-font-size-body-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-8);
 }
 
 .note {
-  color: var(--dcl-transparencies-white-60);
-  font-size: 13px;
+  color: var(--dcl-text-secondary-on-brand);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 20px;
+  text-align: center;
 }
 
-.error {
-  color: var(--dcl-feedback-error);
+.stepsBlock .note {
+  text-align: start;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

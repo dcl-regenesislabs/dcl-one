@@ -17,7 +17,9 @@ afterEach(resetPopups)
 const community = (role: string): Community => ({ id: 'c1', name: 'Builders', description: '', membersCount: 3, role, ownerName: 'Owner', privacy: 'public' })
 const photo = (n: number): GalleryPhoto => ({ id: `ph${n}`, url: `https://img/${n}.png`, thumbnailUrl: `https://img/${n}-t.png`, dateTime: String(1_700_000_000 + n), isPublic: true })
 const held = (list: GalleryPhoto[], over: Partial<CommunityPhotos> = {}): CommunityPhotos => ({ id: 'c1', photos: list, total: list.length, loading: false, loadingMore: false, done: true, failed: false, moreFailed: false, ...over })
-const detailWith = (places: CommunityPlace[]): CommunityDetailMessage => ({ kind: 'communityDetail', id: 'c1', places, events: [] })
+const detailWith = (places: CommunityPlace[]): CommunityDetailMessage => ({ kind: 'communityDetail', id: 'c1', places })
+// read and empty, so the events column shows no loading line of its own
+const NO_EVENTS = { id: 'c1', events: [], total: 0, loading: false, loadingMore: false }
 const place = (id: string): CommunityPlace => ({ id, title: id, positions: '1,2' })
 const world: CommunityPlace = {
   id: 'w-1',
@@ -31,7 +33,7 @@ function renderCard(role: string, { photos = null, places = [], session }: { pho
   const card = (
     <>
       <PopupHost />
-      <CommunityModal community={community(role)} detail={detailWith(places)} photos={photos} {...spies} onJoin={vi.fn()} onRequestToJoin={vi.fn()} onCancelRequest={vi.fn()} onLeave={vi.fn()} onOpenChat={vi.fn()} onClose={vi.fn()} />
+      <CommunityModal community={community(role)} detail={detailWith(places)} photos={photos} events={NO_EVENTS} {...spies} onJoin={vi.fn()} onRequestToJoin={vi.fn()} onCancelRequest={vi.fn()} onLeave={vi.fn()} onOpenChat={vi.fn()} onClose={vi.fn()} />
     </>
   )
   render(session != null ? <SessionProvider value={session}>{card}</SessionProvider> : card)
@@ -137,7 +139,7 @@ describe('community card photos', () => {
     renderCard('member', { photos: null })
     await openTab('PHOTOS')
     expect(screen.queryByText(NO_PHOTOS)).toBeNull()
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument()
   })
 
   it('says a failed read failed, and reads again on RETRY', async () => {

@@ -1,4 +1,6 @@
 import { type InfiniteData, type QueryClient, type QueryKey, isCancelledError, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PlaceDetailProps } from "@dcl/one-ui";
+import { openSignIn } from "../components/auth/signin-store";
 import type { PlaceViewer } from "@web-core/place-view";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { placesKeys, PLACES_STALE_MS } from "@/data/lib/catalyst/places/discover";
@@ -73,4 +75,22 @@ export function usePlaceViewer(identity: AuthIdentity | null, id: string | undef
     else void client.invalidateQueries({ queryKey: key, exact: true });
   }
   return { query, write };
+}
+
+function signInFirst(): Promise<never> {
+  openSignIn();
+  return Promise.reject(new Error("Sign in to rate or save places."));
+}
+
+/** Both Places detail entries read and write for the currently connected account. */
+export function usePlaceDetailViewer(signer: AuthIdentity | null, id: string | undefined): Pick<PlaceDetailProps, "account" | "viewer" | "viewerLoading" | "onViewerRetry" | "onLike" | "onFavorite"> {
+  const { query, write } = usePlaceViewer(signer, id);
+  return {
+    viewer: query.data ?? null,
+    viewerLoading: query.isFetching,
+    onViewerRetry: query.isError && !query.isFetching ? () => void query.refetch() : undefined,
+    account: signer?.signer ?? null,
+    onLike: (_, liked) => signer ? write({ liked }) : signInFirst(),
+    onFavorite: (_, favorite) => signer ? write({ favorite }) : signInFirst(),
+  };
 }

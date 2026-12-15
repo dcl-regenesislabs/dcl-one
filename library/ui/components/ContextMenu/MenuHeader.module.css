@@ -116,14 +116,38 @@
   flex: 1;
 }
 
-/* The Explorer's header on another player (addressLook 'line'): the name (16px) and the wallet (14px, white 30 %)
-   centred, each a button that copies itself beside a 16px copy icon, then the host's action. White 30 % has no token. */
+/* The player's picture, centred over the name. */
+.picture {
+  display: flex;
+  justify-content: center;
+}
+
+/* The Explorer's header on another player (addressLook 'line'): the picture, the name (16px, its tag and the wallet
+   in white 30 %, a 14px badge) and the wallet (14px) centred 2px apart, each a button that copies itself beside a
+   16px copy icon in white 10 %, then the host's action 6px under them. The Explorer blends in linear light, where
+   white 30 % reads as white 50 % here and white 10 % as white 30 %; neither has a token, nor do the 2 and 6px. */
 .profileLine {
-  gap: var(--dcl-space-4);
+  gap: 2px;
+}
+.profileLine .picture {
+  margin-bottom: var(--dcl-space-4);
 }
 .profileLine .profileName {
   height: auto;
   font-size: 16px;
+}
+.profileLine .profileTag {
+  color: rgba(255, 255, 255, 0.5);
+}
+.profileLine .verified {
+  width: 14px;
+  height: 14px;
+}
+/* The name, its tag and its badge as one run: the copy icon's gap follows the run, not each part. */
+.nameRun {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 .copyName,
 .addressLine {
@@ -134,7 +158,7 @@
   min-width: 0;
   max-width: 100%;
   margin: 0 auto;
-  padding: 2px var(--dcl-space-4);
+  padding: 0 var(--dcl-space-4);
   border: 0;
   border-radius: var(--dcl-radius-sm);
   background: none;
@@ -147,6 +171,8 @@
   color: rgba(255, 255, 255, 0.5); /* white 30 % in the Explorer's linear-light blending */
   font-size: 14px;
   font-weight: 400;
+  /* whole pixels, so the rows under the header start on one */
+  line-height: 18px;
   white-space: nowrap;
 }
 .copyName:hover,
@@ -167,10 +193,10 @@
   flex: none;
   width: 16px;
   height: 16px;
-  color: rgba(255, 255, 255, 0.5); /* as the wallet line */
+  color: rgba(255, 255, 255, 0.3); /* white 10 % in the Explorer's linear-light blending */
 }
 .action {
   display: flex;
   flex-direction: column;
-  margin-top: var(--dcl-space-8);
+  margin-top: var(--dcl-space-4);
 }

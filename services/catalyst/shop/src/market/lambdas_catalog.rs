@@ -2012,6 +2012,29 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_short_third_party_urn_drops_only_its_outfit() {
+        let state = super::super::tests::support::state_with_empty_readers(None).await;
+        let base = "urn:decentraland:off-chain:base-avatars:eyes_00";
+        let short = "urn:decentraland:matic:collections-thirdparty:tp:c1:hat";
+        let mut entity = json!({ "metadata": { "outfits": [
+            { "slot": 0, "outfit": { "wearables": [base, short] } },
+            { "slot": 1, "outfit": { "wearables": [base] } }
+        ] } });
+        sanitize_outfits(
+            &state,
+            "0x0000000000000000000000000000000000000001",
+            &mut entity,
+            Some(Default::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            entity["metadata"]["outfits"],
+            json!([{ "slot": 1, "outfit": { "wearables": [base] } }])
+        );
+    }
+
     /// lamb2's third-party checker error is not one `errorHandler` maps: a
     /// failed check (here the mapping read) is the bare 500, not the 502.
     #[tokio::test]

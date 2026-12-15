@@ -1,45 +1,54 @@
 .Pill {
   display: flex;
   align-items: center;
-  padding: 0px 4px;
-  background: var(--base-02);
-  border-radius: 20px;
+  gap: var(--s-2);
+  height: 18px;
+  padding: 0 var(--s-1) 0 var(--s-2);
+  background: var(--white-10);
+  border-radius: var(--r-pill);
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
 }
 
 .Pill > .Content {
-  font-size: 13px;
+  font-size: 12px;
   font-style: normal;
-  font-weight: 500;
-  line-height: normal;
+  font-weight: 400;
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  color: var(--base-21);
-  padding: 2px 0 2px 2px;
+  color: var(--palette-neutral-softWhite);
 }
 
 .Pill > .RemoveButton {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: none;
-  background: none;
-  /* A <button> resets the inherited font, and the icon is sized in em. */
-  font: inherit;
+  border-radius: var(--r-pill);
+  background: var(--white-10);
   cursor: pointer;
-  color: var(--base-12);
+  color: var(--palette-neutral-gray3);
+}
+
+.Pill > .RemoveButton > svg {
+  width: 8.75px;
+  height: 8.75px;
 }
 
 .Pill > .RemoveButton:hover {
-  color: var(--base-16);
+  background: var(--palette-whiteTransparent-soft);
+  color: var(--palette-neutral-softWhite);
 }
 
 .Pill > .RemoveButton:focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: -2px;
-  border-radius: 50%;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }

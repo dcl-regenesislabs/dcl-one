@@ -13,11 +13,16 @@ pub async fn op_comms_send_binary_single(
     state: &WorkerContext,
     message: js_sys::ArrayBuffer,
     recipient: Option<String>,
-) -> Result<(), WasmError> {
+) -> Result<bool, WasmError> {
     let view = js_sys::Uint8Array::new(&message);
     dcl_js::comms::op_comms_send_binary_single(state.rc(), &view.to_vec(), recipient)
         .await
         .map_err(WasmError::from)
+}
+
+#[wasm_bindgen]
+pub fn op_comms_drop_binary(state: &WorkerContext, count: f64) {
+    dcl_js::comms::op_comms_drop_binary(state.rc(), count as u64);
 }
 
 #[wasm_bindgen]

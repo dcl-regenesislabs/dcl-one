@@ -1,8 +1,15 @@
 .Warnings {
   position: absolute;
-  bottom: 5px;
+  bottom: var(--dcl-space-8);
   z-index: 1;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dcl-space-8);
   width: 100%;
+  pointer-events: none;
+}
+
+.Warnings > * {
+  pointer-events: auto;
 }

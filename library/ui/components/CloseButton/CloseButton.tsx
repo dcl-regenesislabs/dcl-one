@@ -23,8 +23,12 @@ export type CloseButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'ch
       }
     | {
         variant: 'filled'
-        /** The 40px cover control above the phone breakpoint. */
-        appearance?: 'desktop-cover'
+        /**
+         * The 40px cover control, the thick cross on Black 60. `desktop-cover` draws it from 768px and the plain
+         * filled button below that; `cover` draws it at every width, for a surface that scales with its window
+         * instead of reflowing.
+         */
+        appearance?: 'desktop-cover' | 'cover'
         size?: never
       }
     | {
@@ -88,6 +92,8 @@ export function CloseButton({
     >
       {variant === 'solid' ? (
         <SolidCross />
+      ) : variant === 'filled' && appearance === 'cover' ? (
+        <GeneralCloseThick className={styles.icon} size={32} focusable="false" aria-hidden="true" />
       ) : variant === 'filled' ? (
         <>
           <GeneralClose className={styles.icon} size={32} focusable="false" aria-hidden="true" />

@@ -5,6 +5,7 @@ import { SelectOption } from '/@/atoms/Select';
 import { Tab, Tabs } from '/@/atoms/Tabs';
 import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import { FileDownloadOutlinedIcon as DownloadIcon } from '/@/atoms/icons-material';
 
@@ -133,13 +134,13 @@ export function AnalyticsDetailPage() {
           {/* Enabled once there is an analytics API to export from. Until then the button stays
               focusable and takes the pointer, so its tip says why it does nothing. */}
           <Tooltip
+            {...LIGHT_REGULAR_TOOLTIP}
             className="ExportAction"
             label={t('analytics.actions.export_unavailable')}
             side="bottom"
             portal
             keepInViewport
             snap
-            tipClassName="AnalyticsTip"
           >
             <Button
               variant="outline"

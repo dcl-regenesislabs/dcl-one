@@ -122,6 +122,15 @@ sol! {
         function revokeCredits(bytes32[] creditHashes) external;
         function isRevoked(bytes32 creditHash) external view returns (bool);
     }
+
+    /// dcl-one's `RegisterNameCrossChainExecutor` (src/credits/name_route).
+    interface INameExecutor {
+        function creditsManager() external view returns (address);
+        function executor() external view returns (address);
+        function mana() external view returns (address);
+        function paused() external view returns (bool);
+        function NAME_PRICE() external view returns (uint256);
+    }
 }
 
 pub fn credits_signer_role() -> B256 {
@@ -156,6 +165,19 @@ pub trait IssuanceGate: Send + Sync {
         signer: Address,
         collection_manager: Address,
     ) -> Result<(), String>;
+
+    /// Whether `manager` executes dcl-one's NAME `executor` as a custom
+    /// external call co-signed by `signer`, and the executor serves `manager`
+    /// through `periphery`, unpaused, at the NAME price (src/credits/name_route).
+    async fn check_name_route(
+        &self,
+        _manager: Address,
+        _signer: Address,
+        _executor: Address,
+        _periphery: Address,
+    ) -> Result<(), String> {
+        Err("this gate does not check NAME routes".to_string())
+    }
 }
 
 /// The gate over a JSON-RPC endpoint of the credits chain.
@@ -164,6 +186,7 @@ pub struct ChainGate {
     chain_id: u64,
     memo: TtlMap<(Address, Address), Result<(), String>>,
     publication_memo: TtlMap<(Address, Address, Address), Result<(), String>>,
+    name_route_memo: TtlMap<(Address, Address, Address, Address), Result<(), String>>,
 }
 
 impl ChainGate {
@@ -173,7 +196,126 @@ impl ChainGate {
             chain_id,
             memo: TtlMap::new(GATE_TTL),
             publication_memo: TtlMap::new(GATE_TTL),
+            name_route_memo: TtlMap::new(GATE_TTL),
         }
+    }
+
+    async fn evaluate_name_route(
+        &self,
+        manager: Address,
+        signer: Address,
+        executor: Address,
+        periphery: Address,
+    ) -> Result<(), String> {
+        let allowed = ICreditsManager::allowedCustomExternalCallsCall {
+            target: executor,
+            selector: EXECUTOR_EXECUTE_SELECTOR.into(),
+        }
+        .abi_encode();
+        if !self
+            .read_bool(
+                manager,
+                allowed,
+                "allowedCustomExternalCalls(NAME executor, execute)",
+            )
+            .await?
+        {
+            return Err(format!(
+                "the manager does not allow execute on the NAME executor {executor:#x} as a custom external call"
+            ));
+        }
+        let role = ICreditsManager::hasRoleCall {
+            role: external_call_signer_role(),
+            account: signer,
+        }
+        .abi_encode();
+        if !self
+            .read_bool(manager, role, "hasRole(EXTERNAL_CALL_SIGNER_ROLE, signer)")
+            .await?
+        {
+            return Err(format!(
+                "the configured external-call signer {signer:#x} does not hold EXTERNAL_CALL_SIGNER_ROLE on the manager"
+            ));
+        }
+        let served = self
+            .read_address(
+                executor,
+                INameExecutor::creditsManagerCall {}.abi_encode(),
+                "the NAME executor's creditsManager()",
+            )
+            .await?;
+        if served != manager {
+            return Err(format!(
+                "the NAME executor serves the manager {served:#x}, not this one"
+            ));
+        }
+        let through = self
+            .read_address(
+                executor,
+                INameExecutor::executorCall {}.abi_encode(),
+                "the NAME executor's executor()",
+            )
+            .await?;
+        if through != periphery {
+            return Err(format!(
+                "the NAME executor forwards to {through:#x}, not the pinned periphery"
+            ));
+        }
+        let mana = self
+            .read_address(
+                executor,
+                INameExecutor::manaCall {}.abi_encode(),
+                "the NAME executor's mana()",
+            )
+            .await?;
+        if mana != crate::credits::name_route::route::POLYGON_TO_ETHEREUM.swap_token {
+            return Err(format!("the NAME executor pulls {mana:#x}, not MANA"));
+        }
+        if self
+            .read_bool(
+                executor,
+                INameExecutor::pausedCall {}.abi_encode(),
+                "the NAME executor's paused()",
+            )
+            .await?
+        {
+            return Err("the NAME executor is paused".to_string());
+        }
+        let price = self
+            .chain
+            .eth_call(executor, &INameExecutor::NAME_PRICECall {}.abi_encode())
+            .await
+            .map_err(|e| {
+                format!(
+                    "the NAME executor's NAME_PRICE() could not be read ({})",
+                    redact(&e.to_string())
+                )
+            })
+            .and_then(|bytes| {
+                U256::abi_decode(&bytes)
+                    .map_err(|_| "the NAME executor's NAME_PRICE() is not a uint256".to_string())
+            })?;
+        if price != crate::credits::name_route::route::NAME_PRICE_WEI {
+            return Err(format!(
+                "the NAME executor's NAME_PRICE() is {price}, not 100 MANA"
+            ));
+        }
+        Ok(())
+    }
+
+    async fn read_address(
+        &self,
+        contract: Address,
+        data: Vec<u8>,
+        what: &str,
+    ) -> Result<Address, String> {
+        let bytes = self
+            .chain
+            .eth_call(contract, &data)
+            .await
+            .map_err(|e| format!("{what} could not be read ({})", redact(&e.to_string())))?;
+        Address::abi_decode(&bytes)
+            .map_err(|_| format!("{what} answered {} bytes, not an address", bytes.len()))
     }
 
     async fn evaluate_publication(
@@ -215,10 +357,15 @@ impl ChainGate {
         Ok(())
     }
 
-    async fn read_bool(&self, manager: Address, data: Vec<u8>, what: &str) -> Result<bool, String> {
+    async fn read_bool(
+        &self,
+        contract: Address,
+        data: Vec<u8>,
+        what: &str,
+    ) -> Result<bool, String> {
         let bytes = self
             .chain
-            .eth_call(manager, &data)
+            .eth_call(contract, &data)
             .await
             .map_err(|e| format!("{what} could not be read ({})", redact(&e.to_string())))?;
         bool::abi_decode(&bytes)
@@ -350,6 +497,25 @@ impl IssuanceGate for ChainGate {
             .await;
         verdict.unwrap_or_else(|_| Err("gate unavailable".to_string()))
     }
+
+    async fn check_name_route(
+        &self,
+        manager: Address,
+        signer: Address,
+        executor: Address,
+        periphery: Address,
+    ) -> Result<(), String> {
+        let verdict: Result<Result<(), String>, ()> = self
+            .name_route_memo
+            .get_or_fetch((manager, signer, executor, periphery), || async {
+                Ok::<_, ()>(
+                    self.evaluate_name_route(manager, signer, executor, periphery)
+                        .await,
+                )
+            })
+            .await;
+        verdict.unwrap_or_else(|_| Err("gate unavailable".to_string()))
+    }
 }
 
 /// No endpoint to read the manager from: issuance stays refused.
@@ -369,6 +535,16 @@ impl IssuanceGate for ClosedGate {
     ) -> Result<(), String> {
         self.check(manager, signer).await
     }
+
+    async fn check_name_route(
+        &self,
+        manager: Address,
+        signer: Address,
+        _executor: Address,
+        _periphery: Address,
+    ) -> Result<(), String> {
+        self.check(manager, signer).await
+    }
 }
 
 /// The tests' gate: a fixed verdict.
@@ -385,6 +561,16 @@ impl IssuanceGate for FixedGate {
         _manager: Address,
         _signer: Address,
         _collection_manager: Address,
+    ) -> Result<(), String> {
+        self.0.clone()
+    }
+
+    async fn check_name_route(
+        &self,
+        _manager: Address,
+        _signer: Address,
+        _executor: Address,
+        _periphery: Address,
     ) -> Result<(), String> {
         self.0.clone()
     }
@@ -1488,6 +1674,128 @@ pub(super) async fn settlement_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the fake chain answers for dcl-one's NAME executor and manager.
+    #[derive(Clone)]
+    struct NameChain {
+        manager: Address,
+        executor: Address,
+        signer: Address,
+        allowed: bool,
+        role: bool,
+        served: Address,
+        through: Address,
+        mana: Address,
+        paused: bool,
+        price: U256,
+    }
+
+    fn name_chain() -> NameChain {
+        let pins = crate::credits::name_route::route::POLYGON_TO_ETHEREUM;
+        let manager = crate::policy_entry::DCL_ONE_POLYGON_MANAGER;
+        NameChain {
+            manager,
+            executor: Address::repeat_byte(0xe1),
+            signer: Address::repeat_byte(0x51),
+            allowed: true,
+            role: true,
+            served: manager,
+            through: pins.periphery,
+            mana: pins.swap_token,
+            paused: false,
+            price: crate::credits::name_route::route::NAME_PRICE_WEI,
+        }
+    }
+
+    /// A JSON-RPC endpoint answering the NAME route's reads from `c`; any
+    /// other call reverts.
+    async fn serve_names(c: NameChain) -> String {
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move |axum::Json(req): axum::Json<serde_json::Value>| {
+                let c = c.clone();
+                async move {
+                    let id = req.get("id").cloned().unwrap_or(serde_json::json!(1));
+                    let to: Address = req["params"][0]["to"].as_str().unwrap_or_default().parse().unwrap_or_default();
+                    let data = hex::decode(req["params"][0]["data"].as_str().unwrap_or("0x").trim_start_matches("0x")).unwrap_or_default();
+                    let on = |contract: Address, selector: [u8; 4]| to == contract && data.starts_with(&selector);
+                    let out: Option<Vec<u8>> = if on(c.manager, ICreditsManager::allowedCustomExternalCallsCall::SELECTOR) {
+                        let call = ICreditsManager::allowedCustomExternalCallsCall::abi_decode(&data).unwrap();
+                        Some((c.allowed && call.target == c.executor && call.selector.0 == EXECUTOR_EXECUTE_SELECTOR).abi_encode())
+                    } else if on(c.manager, ICreditsManager::hasRoleCall::SELECTOR) {
+                        let call = ICreditsManager::hasRoleCall::abi_decode(&data).unwrap();
+                        Some((c.role && call.role == external_call_signer_role() && call.account == c.signer).abi_encode())
+                    } else if on(c.executor, INameExecutor::creditsManagerCall::SELECTOR) {
+                        Some(c.served.abi_encode())
+                    } else if on(c.executor, INameExecutor::executorCall::SELECTOR) {
+                        Some(c.through.abi_encode())
+                    } else if on(c.executor, INameExecutor::manaCall::SELECTOR) {
+                        Some(c.mana.abi_encode())
+                    } else if on(c.executor, INameExecutor::pausedCall::SELECTOR) {
+                        Some(c.paused.abi_encode())
+                    } else if on(c.executor, INameExecutor::NAME_PRICECall::SELECTOR) {
+                        Some(c.price.abi_encode())
+                    } else {
+                        None
+                    };
+                    axum::Json(match out {
+                        Some(out) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": format!("0x{}", hex::encode(out)) }),
+                        None => serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "execution reverted" } }),
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}/")
+    }
+
+    async fn name_route_verdict(c: NameChain) -> Result<(), String> {
+        let url = serve_names(c.clone()).await;
+        let chain = Arc::new(ChainComponent::new(
+            crate::http::Outbound::for_tests(),
+            &url,
+            Duration::from_secs(10),
+        ));
+        let periphery = crate::credits::name_route::route::POLYGON_TO_ETHEREUM.periphery;
+        ChainGate::new(chain, 137)
+            .check_name_route(c.manager, c.signer, c.executor, periphery)
+            .await
+    }
+
+    #[tokio::test]
+    async fn the_gate_reads_the_grant_the_role_and_the_executors_wiring_for_a_name_route() {
+        assert_eq!(name_route_verdict(name_chain()).await, Ok(()));
+        type Case = (fn(&mut NameChain), &'static str);
+        let cases: [Case; 7] = [
+            (
+                |c| c.allowed = false,
+                "does not allow execute on the NAME executor",
+            ),
+            (
+                |c| c.role = false,
+                "does not hold EXTERNAL_CALL_SIGNER_ROLE",
+            ),
+            (
+                |c| c.served = Address::repeat_byte(0x77),
+                "serves the manager",
+            ),
+            (
+                |c| c.through = Address::repeat_byte(0x77),
+                "not the pinned periphery",
+            ),
+            (|c| c.mana = Address::repeat_byte(0x77), "not MANA"),
+            (|c| c.paused = true, "is paused"),
+            (|c| c.price = U256::from(1u8), "not 100 MANA"),
+        ];
+        for (change, why) in cases {
+            let mut c = name_chain();
+            change(&mut c);
+            let refused = name_route_verdict(c).await.unwrap_err();
+            assert!(refused.contains(why), "{why}: {refused}");
+        }
+    }
 
     #[tokio::test]
     async fn a_revoker_refuses_a_negative_chain_id() {

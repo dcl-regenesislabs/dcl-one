@@ -294,13 +294,9 @@
   margin: 0 auto;
 }
 
-.Deploy .publish-warning .content {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  flex-direction: column;
-  gap: 16px;
-  color: var(--dcl-silver);
+.Deploy .publish-warning .content ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
 }
 
 .Deploy .publish-warning .actions {

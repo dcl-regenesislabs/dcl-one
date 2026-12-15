@@ -2570,7 +2570,7 @@ describe('the in-world purchase with MANA', () => {
       expect(relayedTo(w)).toEqual([MANA])
     })
 
-    it('asks for nothing when the relay is off by the time AUTHORIZE is pressed: no signature, post or send', async () => {
+    it('says the relay is off by the time AUTHORIZE is pressed, offers only CLOSE, and asks for nothing: no signature, post or send', async () => {
       const w = world()
       // The rail names no setting of its own: the deployment's decides, on while the purchase is quoted.
       const p = page(w, { services: { rail: () => ({ relayerUrl: 'https://node.test/transactions-api/v1', fetchImpl: w.relay.fetchImpl }) } })
@@ -2579,13 +2579,28 @@ describe('the in-world purchase with MANA', () => {
       ;(window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false }
       try {
         auth.handlers.onAuthorize?.()
-        await vi.waitFor(() => expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed', message: "The authorization didn't go through. Try again." }))
+        await vi.waitFor(() =>
+          expect(p.shown.at(-1)?.view).toMatchObject({
+            step: 'authorize',
+            state: 'failed',
+            retry: false,
+            message: "Fee-free transactions aren't available right now, so nothing was sent and your purchase hasn't been submitted."
+          })
+        )
       } finally {
         delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__
       }
+      // Nothing to press again: a stray AUTHORIZE, the relay on again, asks for nothing and draws nothing new.
+      const drawn = p.shown.length
+      p.shown.at(-1)!.handlers.onAuthorize?.()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(p.shown).toHaveLength(drawn)
       expect(signatures(w)).toHaveLength(0)
       expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
       expect(w.relay.posts).toHaveLength(0)
+      // CLOSE ends the purchase, unsent.
+      p.shown.at(-1)!.handlers.onClose()
+      await vi.waitFor(() => expect(p.events.at(-1)).toMatchObject({ state: 'cancelled' }))
     })
 
     it('goes through the relay its rail names on, the deployment’s off', async () => {
@@ -2617,13 +2632,14 @@ describe('the in-world purchase with MANA', () => {
       expect(relayedTo(w)).toEqual([STORE])
     })
 
-    it('says what an approve that isn’t in place leaves: declined, a relay limit, still confirming, unconfirmed, or not sent', () => {
+    it('says what an approve that isn’t in place leaves: declined, a relay limit, still confirming, unconfirmed, not sent, or the relay off', () => {
       expect(authorizeFailure(Object.assign(new Error('User rejected the request.'), { code: 4001 }))).toBe('You declined the authorization in your wallet.')
       expect(authorizeFailure(new GaslessUnavailableError('quota', 'relayer-rejected', { error: 'quota_reached', quota: 30 }))).toMatch(/^You've used all 30 fee-free transactions/)
       expect(authorizeFailure(new TxPendingError('0x01', 'The authorization'))).toBe("Your authorization is still confirming, and your purchase hasn't been submitted. Try again in a moment.")
       expect(authorizeFailure(new GaslessUnavailableError('lost', 'relayer-unreachable'))).toBe("We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again.")
       expect(authorizeFailure(new GaslessUnavailableError('refused', 'relayer-rejected'))).toBe("The authorization didn't go through. Try again.")
-      expect(authorizeFailure(new GaslessUnavailableError('off', 'disabled'))).toBe("The authorization didn't go through. Try again.")
+      // The relay off says so, and asks for nothing again: not a refusal to try once more.
+      expect(authorizeFailure(new GaslessUnavailableError('off', 'disabled'))).toBe("Fee-free transactions aren't available right now, so nothing was sent and your purchase hasn't been submitted.")
       // The relay's words are never read as the buyer's decline.
       expect(authorizeFailure(new GaslessUnavailableError('Request cancelled', 'relayer-unreachable'))).toBe("We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again.")
       expect(authorizeFailure(new GaslessUnavailableError('Rejected by relay', 'relayer-rejected'))).toBe("The authorization didn't go through. Try again.")

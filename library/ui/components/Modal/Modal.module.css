@@ -1,11 +1,12 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
-/* Figma `MessageModal` (type=info|error, Device=Desktop|Mobile): the brand surface, radius 16px,
+/* Figma `MessageModal` (type=info|error, Device=Desktop|Mobile): the brand surface under the Modal Glow (the
+ * `web-modal` and `explorer-modal` fill), radius 16px, the thick close (general/close-thick),
  * 32px padding and 48px between the illustration, the text and the actions (24px and 32px on a
  * phone); a heading/4 title and body/lg text 12px apart (heading/5 and body/md on a phone); a line
  * 24px above the actions of an error; one 240px action, or two of the same width 12px apart. The
  * width is 560px on a desktop and the screen less 16px a side on a phone. The Explorer modals
- * (`ModalSingleCTA`, `ModalPlusCheckbox`, `Modal&Img`) hold the same parts; their 24px radius,
- * 70 by 60px padding and glow artwork are not drawn. The backdrop and the close button's place are
+ * (`ModalSingleCTA`, `ModalPlusCheckbox`, `Modal&Img`) hold the same parts; their 24px radius and
+ * 70 by 60px padding are not drawn. The backdrop and the close button's place are
  * not in the design. The `drawer` layout is not in Figma: it comes from decentraland.org's places
  * filter drawer. The `detail` and `scene` layouts are not in Figma: they come from
  * decentraland.org's event detail and place card (SceneJumpInModal). */
@@ -39,6 +40,49 @@
 
   .root::backdrop {
     background: var(--dcl-bg-backdrop);
+  }
+
+  /* Not in Figma: a dialog without parts of its own (the Play host's shell dialogs). It covers the viewport, transparent
+   * over a transparent backdrop, and its children draw the scrim and the panel. It fades in as it opens; the 150ms has
+   * no token. */
+  .root[data-layout='bare'] {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+  }
+
+  .root[data-layout='bare'][open] {
+    display: block;
+  }
+
+  .root[data-layout='bare']::backdrop {
+    background: transparent;
+  }
+
+  /* The children lay out against the dialog itself, as if the body around them were not there. */
+  .root[data-layout='bare'] > .body,
+  .root[data-layout='bare'] > .body > .text,
+  .root[data-layout='bare'] > .body > .content {
+    display: contents;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .root[data-layout='bare'][open] {
+      transition: opacity 150ms ease-out;
+    }
+
+    @starting-style {
+      .root[data-layout='bare'][open] {
+        opacity: 0;
+      }
+    }
   }
 
   .root[data-layout='gallery'] {
@@ -343,8 +387,9 @@
     text-align: start;
   }
 
-  /* The Modal Glow surface, shared by the titled and the purchase layouts. */
-  .root:is([data-layout='titled'], [data-layout='purchase']) {
+  /* The Modal Glow surface, shared by the message layout (Figma web-modal and explorer-modal without a title bar,
+   * with or without a `variant`), the titled and the purchase layouts. */
+  .root:is(:not([data-layout]), [data-layout='titled'], [data-layout='purchase']) {
     background:
       radial-gradient(
         62% 45% at 92% -12%,
@@ -605,8 +650,117 @@
       border: 1px solid CanvasText;
     }
 
+    .root[data-layout='bare'] {
+      border: 0;
+    }
+
     .divider {
       background: CanvasText;
     }
+  }
+
+  /* Figma `web-modal/no-title-bar/image/one-button/desktop` (18047:653; image=false 17059:90130, image=true 18047:643):
+   * a 600px card, radius 16px, a 1px line of White 10 along its top edge on the Modal Glow, 48px of padding on top and
+   * 32px at the sides and the bottom, 48px between the image, the text and the action. The caller's image is the 60px
+   * `modal-illustration` or the 262 by 156px `modal-image`. The single action spans the 536px content. */
+  .root[data-variant='web'] {
+    width: min(600px, calc(100vw - var(--dcl-space-32)));
+    padding: var(--dcl-space-48) var(--dcl-space-32) var(--dcl-space-32);
+    border-top: 1px solid var(--dcl-transparencies-white-10);
+  }
+
+  /* Without a close button the title spans the content, as both designs draw it. */
+  .root[data-variant]:not(:has(> .close)) .title:not([data-hidden]) {
+    padding: 0;
+  }
+
+  .root[data-variant] .buttons > :only-child {
+    justify-self: stretch;
+    min-width: 0;
+  }
+
+  /* Figma `explorer-modal/no-title-bar/image/two-buttons/desktop` (17027:82341): a 600px card, radius 24px, on the
+   * Modal Glow, 48px above and below and 64px at the sides. The image sits 16px over the heading/3 title, the body/md
+   * description 32px under it, and the actions 32px plus the row's own 10px under that, 24px apart. */
+  .root[data-variant='explorer'] {
+    width: min(600px, calc(100vw - var(--dcl-space-32)));
+    padding: var(--dcl-space-48) var(--dcl-space-64);
+    border-radius: var(--dcl-radius-xl);
+  }
+
+  .root[data-variant='explorer'][open] {
+    gap: 0;
+  }
+
+  .root[data-variant='explorer'] > .image {
+    margin-bottom: var(--dcl-space-16);
+  }
+
+  .root[data-variant='explorer'] .text {
+    gap: var(--dcl-space-32);
+  }
+
+  .root[data-variant='explorer'] .title {
+    font-size: var(--dcl-font-size-heading-3);
+  }
+
+  .root[data-variant='explorer'] .description {
+    font-size: var(--dcl-font-size-body-md);
+  }
+
+  .root[data-variant='explorer'] > .actions {
+    margin-top: calc(var(--dcl-space-32) + 10px);
+  }
+
+  .root[data-variant='explorer'] .buttons {
+    gap: var(--dcl-space-24);
+  }
+
+  /* A phone keeps the message card's 24px sides; the web card keeps 48px on top. */
+  @media (max-width: 767px) {
+    .root[data-variant='web'] {
+      padding: var(--dcl-space-48) var(--dcl-space-24) var(--dcl-space-24);
+    }
+
+    .root[data-variant='explorer'] {
+      padding: var(--dcl-space-48) var(--dcl-space-24);
+    }
+  }
+
+  /* Two Explorer actions no longer fit side by side under 480px: they stack, the main one last, still full width. */
+  @media (max-width: 479.95px) {
+    .root[data-variant='explorer'] .buttons {
+      grid-auto-flow: row;
+      gap: var(--dcl-space-12);
+    }
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  :global(body[data-mobile-dialog-motion]) .root[open][data-page][data-mobile-navigation] {
+    animation: enterDetail 240ms ease-out;
+  }
+
+  /* A server-rendered dialog moves to the top layer during hydration. Start sliding there. */
+  :global(body[data-mobile-dialog-motion])
+    .root[open][data-page][data-mobile-navigation]:not(:modal) {
+    animation-delay: 600ms;
+    animation-fill-mode: backwards;
+  }
+
+  :global(body[data-mobile-dialog-motion])
+    .root[open][data-page][data-mobile-navigation][data-exiting] {
+    animation: none;
+    pointer-events: none;
+    z-index: 1300;
+  }
+}
+
+@keyframes enterDetail {
+  from {
+    translate: 100vw 0;
+  }
+  to {
+    translate: 0 0;
   }
 }

@@ -25,6 +25,7 @@ use common::sync::MutexExt;
 use std::{
     error::Error,
     fmt::{Display, Formatter},
+    future::Future,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc, Mutex,
@@ -450,19 +451,33 @@ fn send_command(command: LivekitCommand) {
 
 /// Sends the command built for a fresh request id and awaits the page's reply.
 async fn request(command: impl FnOnce(RequestId) -> LivekitCommand) -> RoomResult<Reply> {
-    let Some(host) = HOST.get() else {
-        return Err(RoomError::from("no livekit host".to_owned()));
-    };
-    let request = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-    let (sender, receiver) = oneshot::channel();
-    PENDING.lock_ignore_poison().insert(request, sender);
-    let _pending = PendingGuard(request);
-    if host.commands.unbounded_send(command(request)).is_err() {
-        return Err(RoomError::from("livekit host is gone".to_owned()));
+    send_request(command).await
+}
+
+/// Sends the command built for a fresh request id now, so commands reach the page in call
+/// order, and returns the wait for the page's reply.
+fn send_request(
+    command: impl FnOnce(RequestId) -> LivekitCommand,
+) -> impl Future<Output = RoomResult<Reply>> {
+    let sent = HOST
+        .get()
+        .ok_or_else(|| RoomError::from("no livekit host".to_owned()))
+        .and_then(|host| {
+            let request = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+            let (sender, receiver) = oneshot::channel();
+            PENDING.lock_ignore_poison().insert(request, sender);
+            let pending = PendingGuard(request);
+            if host.commands.unbounded_send(command(request)).is_err() {
+                return Err(RoomError::from("livekit host is gone".to_owned()));
+            }
+            Ok((pending, receiver))
+        });
+    async move {
+        let (_pending, receiver) = sent?;
+        receiver
+            .await
+            .map_err(|_| RoomError::from("livekit host dropped the request".to_owned()))
     }
-    receiver
-        .await
-        .map_err(|_| RoomError::from("livekit host dropped the request".to_owned()))
 }
 
 fn register_room_events(room: RoomId) -> (mpsc::UnboundedReceiver<RoomEvent>, Arc<Mutex<String>>) {

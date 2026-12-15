@@ -1,23 +1,54 @@
 .EntityHeader {
-  font-size: 18px;
-  padding-bottom: 12px;
-  font-weight: 600;
-  text-align: left;
-
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  margin-top: 4px;
+  align-items: stretch;
+  gap: var(--s-3);
+  padding: var(--s-2) 0 var(--s-3);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
 }
 
-.EntityHeader .Title {
-  flex: auto;
+/* The name row: type icon, entity name and its actions. */
+.EntityHeader .TitleWrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 22px;
+  padding: 0 10px;
+}
+
+.EntityHeader .TypeIcon {
+  display: flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--palette-neutral-softWhite);
+}
+
+.EntityHeader .TypeIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.EntityHeader .Title,
+.EntityHeader > .title {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s-1);
+  color: var(--palette-neutral-softWhite);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
   /* Keep consecutive spaces of the entity name visible (#376). */
   white-space: pre-wrap;
+}
+
+.EntityHeader > .title {
+  padding: 0 10px;
 }
 
 .EntityHeader .Title .EditTitleWrapper {
@@ -44,58 +75,75 @@
   color: var(--base-08);
 }
 
-.EntityHeader .TitleWrapper {
-  display: flex;
-  flex-direction: row;
-  width: 100%;
-}
-
 .EntityHeader .Title > svg {
   cursor: pointer;
 }
 
 .EntityHeader .RightContent {
   display: flex;
-  flex-grow: 1;
+  flex: none;
   justify-content: flex-end;
   align-items: center;
-  font-size: 14px;
+  gap: var(--s-2);
+}
+
+/* ADD COMPONENT: a full-width secondary editor button (26px). */
+.EntityHeader .AddComponentRow {
+  display: flex;
+  padding: 0 10px;
+}
+
+.EntityHeader .AddComponentRow > .Dropdown.Trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.EntityHeader .AddComponentRow > .Dropdown.Trigger > .DropdownContainer.AddComponent {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 var(--s-3);
+  border: none;
+  border-radius: var(--shape-borderRadius);
+  background-color: var(--white-10);
+  cursor: pointer;
+}
+
+.EntityHeader .AddComponentRow > .Dropdown.Trigger > .DropdownContainer.AddComponent:hover {
+  background-color: var(--palette-whiteTransparent-soft);
+}
+
+.EntityHeader .AddComponentRow > .Dropdown.Trigger > .DropdownContainer.AddComponent:focus-visible {
+  outline: 1px solid var(--palette-neutral-softWhite);
+  outline-offset: 1px;
+}
+
+.EntityHeader .AddComponentTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--palette-neutral-softWhite);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.EntityHeader .AddComponentTrigger svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
 }
 
 .OptionList.AddComponent {
   min-width: 155px;
   white-space: nowrap;
   max-height: max-content;
-}
-
-.EntityHeader .RightContent > .Dropdown.Trigger > .DropdownContainer.AddComponent {
-  background-color: var(--primary-main);
-  border-color: var(--primary-main);
-  border-radius: 4px;
-  padding: 4px 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: auto;
-}
-
-.EntityHeader .RightContent > .Dropdown.Trigger > .DropdownContainer.AddComponent .AddComponentTrigger {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--white);
-}
-
-.EntityHeader .RightContent > .Dropdown.Trigger > .DropdownContainer.AddComponent .AddComponentTrigger svg {
-  width: 16px;
-  height: 16px;
-  color: var(--white);
-}
-
-.EntityHeader .RightContent > .Dropdown.Trigger > .DropdownContainer.AddComponent:hover {
-  background-color: var(--primary-dark);
-  border-color: var(--primary-dark);
 }
 
 .MoreOptionsContent.EntityHeaderMenu {
@@ -114,55 +162,48 @@
 
 .EntityHeader .subtitle {
   font-size: 12px;
-  color: #999;
+  color: var(--palette-neutral-gray3);
   margin-top: 2px;
 }
 
-.EntityHeader .componentInfo {
-  width: 100%;
-  font-size: 11px;
-  font-weight: 400;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.EntityHeader .componentInfo .content {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.EntityHeader .componentInfo .Chip {
-  font-weight: 500;
-  background-color: var(--base-14);
-  padding: 4px 8px;
-  border-radius: 4px;
+/* "Instance of:" with the custom item it was made from. */
+.EntityHeader .customItemContainer {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 0 10px;
 }
 
-.EntityHeader .componentInfo .customItemContainer {
+.EntityHeader .customItemContainer .InstanceLabel {
+  flex: none;
+  color: var(--palette-neutral-gray4);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.EntityHeader .customItemContainer .Chip {
   display: flex;
-  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
-  gap: 8px;
-  width: 100%;
+  gap: var(--s-2);
+  height: 26px;
+  padding: 0 var(--s-2);
+  border-radius: var(--shape-borderRadius);
+  background-color: var(--palette-neutral-onyx);
+  color: var(--palette-neutral-gray4);
+  line-height: 1.5;
 }
 
-.EntityHeader .componentInfo .tagsContainer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
+.EntityHeader .customItemContainer .Chip svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
-.EntityHeader .componentInfo .tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.EntityHeader .customItemContainer .ChipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

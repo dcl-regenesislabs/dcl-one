@@ -1,8 +1,11 @@
-/* The tip renders in a portal on the body: it gets the tokens of the shared tooltip here. */
-.InfoTooltip {
-  --panel: var(--gray-0);
-  --text: var(--title);
-  --shadow-panel: var(--shadow-tooltip);
+/* The Figma tooltip light-regular: an explanation, so the Onix surface and regular text on the shape and
+   peak of the dark-bold surface. The tip renders in a portal on the body. */
+.tt__tip.InfoTooltip {
+  background: var(--palette-neutral-onyx);
+  font-weight: 400;
+  line-height: 20px;
+  text-align: start;
+  overflow-wrap: break-word;
 }
 
 .InfoTooltip a {

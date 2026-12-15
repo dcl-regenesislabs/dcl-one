@@ -1,96 +1,90 @@
+/* The design system's inline alert: the tone at 10% behind Snow text, a glyph in the tone, 12px text. */
 .root {
-  --alert-tone: var(--alert-info, var(--info));
-  --alert-tone-light: var(--alert-info-light, var(--alert-tone));
+  --alert-tone: var(--dcl-system-blue);
+  --alert-fill: var(--dcl-system-blue);
 
   display: flex;
+  align-items: flex-start;
+  gap: var(--dcl-space-8);
+  width: 100%;
   box-sizing: border-box;
-  padding: 6px 16px;
-  border: 1px solid transparent;
-  border-radius: var(--alert-radius, var(--r-control));
-  background: color-mix(in srgb, var(--alert-tone-light) 10%, black);
-  color: color-mix(in srgb, var(--alert-tone-light) 40%, white);
+  padding: var(--dcl-space-12) var(--dcl-space-8);
+  border-radius: var(--dcl-radius-sm);
+  background: color-mix(in srgb, var(--alert-fill) 10%, transparent);
+  color: var(--dcl-neutrals-snow);
   font-family: var(--font-family);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 400;
-  line-height: 1.43;
-  letter-spacing: 0.01071em;
+  line-height: normal;
+  text-align: start;
 }
 
 .root[data-severity="success"] {
-  --alert-tone: var(--alert-success, var(--success));
-  --alert-tone-light: var(--alert-success-light, var(--alert-tone));
+  --alert-tone: var(--dcl-system-green);
+  --alert-fill: var(--dcl-system-green);
 }
 
+/* The warning glyph is orange on a yellow wash. */
 .root[data-severity="warning"] {
-  --alert-tone: var(--alert-warning, var(--warning));
-  --alert-tone-light: var(--alert-warning-light, var(--alert-tone));
+  --alert-tone: var(--dcl-system-orange);
+  --alert-fill: var(--dcl-brand-yellow);
 }
 
 .root[data-severity="error"] {
-  --alert-tone: var(--alert-error, var(--error));
-  --alert-tone-light: var(--alert-error-light, var(--alert-tone));
-}
-
-.root[data-variant="filled"] {
-  background: var(--alert-tone);
-  color: var(--white, #fff);
-  font-weight: 500;
-}
-
-.root[data-variant="outlined"] {
-  border-color: var(--alert-tone-light);
-  background: none;
+  --alert-tone: var(--dcl-system-red);
+  --alert-fill: var(--dcl-system-red);
 }
 
 .icon {
   display: flex;
   flex: none;
-  margin-right: 12px;
-  padding: 7px 0;
   color: var(--alert-tone);
 }
 
-.root[data-variant="filled"] .icon { color: inherit; }
+.icon svg {
+  width: 16px;
+  height: 16px;
+}
 
 .message {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  padding: 8px 0;
   overflow-wrap: anywhere;
 }
 
 .title {
-  margin: -2px 0 0.35em;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 .action {
   display: flex;
   flex: none;
   align-items: flex-start;
-  margin-right: -8px;
   margin-left: auto;
-  padding: 4px 0 0 16px;
 }
 
 .close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 16px;
+  height: 16px;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 4px;
   background: none;
   color: inherit;
   cursor: pointer;
 }
 
-.close:hover { background: var(--fill-3); }
+.close:hover {
+  background: var(--dcl-transparencies-white-10);
+}
 
 .close:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);

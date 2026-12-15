@@ -30,6 +30,15 @@ impl GltfResolver<'_, '_> {
         gltf_src: &str,
         scene_hash: &str,
     ) -> Result<Option<Handle<Gltf>>, anyhow::Error> {
+        match self.settled_gltf(gltf_src, scene_hash) {
+            None => Ok(None),
+            Some((h_gltf, true)) => Ok(Some(h_gltf)),
+            Some((_, false)) => Err(anyhow!("failed to load gltf for mesh")),
+        }
+    }
+
+    /// The glTF's handle and whether it loaded, or `None` while it loads.
+    fn settled_gltf(&mut self, gltf_src: &str, scene_hash: &str) -> Option<(Handle<Gltf>, bool)> {
         let lookup = format!("{gltf_src}##{scene_hash}");
         let no_render_app = self.no_render_app.is_some();
         let h_gltf = self.prev_pending_gltfs.remove(&lookup).unwrap_or_else(|| {
@@ -51,12 +60,12 @@ impl GltfResolver<'_, '_> {
         match self.ipfas.asset_server().load_state(h_gltf.id()) {
             bevy::asset::LoadState::Loading => {
                 self.pending_gltfs.insert(lookup, h_gltf.clone());
-                Ok(None)
+                None
             }
-            bevy::asset::LoadState::Loaded => Ok(Some(h_gltf)),
+            bevy::asset::LoadState::Loaded => Some((h_gltf, true)),
             bevy::asset::LoadState::NotLoaded | bevy::asset::LoadState::Failed(_) => {
                 warn!("failed to load gltf for mesh");
-                Err(anyhow!("failed to load gltf for mesh"))
+                Some((h_gltf, false))
             }
         }
     }
@@ -92,14 +101,42 @@ impl GltfMeshResolver<'_, '_> {
         scene_hash: &str,
         name: &str,
     ) -> Result<Option<(Handle<Mesh>, bool)>, anyhow::Error> {
-        let Some(gltf) = self
-            .gltf_resolver
-            .resolve_gltf(gltf_src, scene_hash)?
-            .and_then(|h_gltf| self.gltf_resolver.gltfs.get(h_gltf.id()))
-        else {
-            return Ok(None);
-        };
+        self.resolve_mesh_and_gltf(gltf_src, scene_hash, name).0
+    }
 
+    /// The mesh as [`Self::resolve_mesh_with_skin`] gives it, and the glTF's handle once its
+    /// load has ended, with whether it loaded: the file stays loaded while the caller keeps the
+    /// handle. A failed load is warned by the resolver; a mesh missing from the glTF is not.
+    pub(crate) fn resolve_mesh_and_gltf(
+        &mut self,
+        gltf_src: &str,
+        scene_hash: &str,
+        name: &str,
+    ) -> (
+        Result<Option<(Handle<Mesh>, bool)>, anyhow::Error>,
+        Option<(Handle<Gltf>, bool)>,
+    ) {
+        let Some((h_gltf, loaded)) = self.gltf_resolver.settled_gltf(gltf_src, scene_hash) else {
+            return (Ok(None), None);
+        };
+        let mesh = if loaded {
+            match self.gltf_resolver.gltfs.get(h_gltf.id()) {
+                Some(gltf) => self.mesh_in(gltf, gltf_src, name).map(Some),
+                None => Ok(None),
+            }
+        } else {
+            Err(anyhow!("failed to load gltf for mesh"))
+        };
+        (mesh, Some((h_gltf, loaded)))
+    }
+
+    /// `name`'s mesh in `gltf`, and whether a node of the glTF skins it.
+    fn mesh_in(
+        &self,
+        gltf: &Gltf,
+        gltf_src: &str,
+        name: &str,
+    ) -> Result<(Handle<Mesh>, bool), anyhow::Error> {
         let (mesh_index, primitive_index) = name.split_once('/').unwrap_or((name, ""));
         let h_gltf_mesh = match gltf.named_meshes.get(name) {
             Some(h_gm) => h_gm,
@@ -130,7 +167,7 @@ impl GltfMeshResolver<'_, '_> {
         };
 
         let skinned = skinned_by_node(gltf, &self.gltf_nodes, h_gltf_mesh);
-        Ok(Some((primitive.mesh.clone(), skinned)))
+        Ok((primitive.mesh.clone(), skinned))
     }
 }
 

@@ -53,7 +53,7 @@ import { readWallet } from "@/data/lib/auth/wallet-cookie";
 import { browserCatalystBase } from "@/data/lib/catalyst/bases";
 import { isCommitteeMember } from "@/data/lib/catalyst/creator-hub/committee-membership.server";
 import { nodeAbout } from "@/data/lib/catalyst/node-network.server";
-import { followsNodeNetwork, isDecentralandHost } from "@/data/lib/creators/config/env";
+import { followsNodeNetwork } from "@/data/lib/creators/config/env";
 import { intercomAppId } from "@/data/lib/help/config.server";
 import { serverShopApiMode } from "@/data/lib/shop/mode";
 import { homeMeta, notFoundMeta } from "./lib/social-meta";
@@ -87,8 +87,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const shared = context.get(publicResponseContext);
   const wallet = shared ? null : readWallet(request);
   const [about, committee] = await Promise.all([
-    // A local node's lambdas address is the token metadata base its builder accepts, so it is read there too.
-    isDecentralandHost(requestUrl.host) ? undefined : nodeAbout(),
+    // The node's lambdas address is the token metadata base its builder accepts.
+    nodeAbout(),
     wallet && isCreatorPath(requestUrl.pathname)
       ? isCommitteeMember(wallet, request.signal).catch(() => false)
       : false
@@ -139,6 +139,9 @@ let rootNamesNoVisitor = false;
 export function noteRootSid(sid: string | null | undefined): void {
   rootNamesNoVisitor = sid === null;
 }
+
+/** @dcl/one-ui's cascade layers, lowest first: the reset, the foundations (tokens, text styles), the components. */
+const LAYER_ORDER = "@layer dcl.reset, dcl.foundations, dcl.components;";
 
 // Case-insensitive, as React Router matches routes.
 const CREATOR_PATH = /^\/(create|creator-hub)(\/|$)/i;
@@ -224,7 +227,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
   const downloadSuccess = useRouteLoaderData("routes/download_success") as { locale?: SitesLocale } | undefined;
   const locale = downloadSuccess?.locale ?? selectedLocale ?? homeData?.locale ?? data?.locale ?? "en";
-  const localized = useMatches().some(({ handle }) => (handle as SitesLocaleHandle | undefined)?.sitesLocalized === true);
+  const matches = useMatches();
+  const path = matches.at(-1)?.pathname ?? "/";
+  const mobileDialogMotion = !isShopPath(path) && !/^\/play(?:\/|$)/.test(path);
+  const localized = matches.some(({ handle }) => (handle as SitesLocaleHandle | undefined)?.sitesLocalized === true);
   const publicEnv = JSON.stringify({
     thirdwebClientId: data?.thirdwebClientId ?? "",
     walletConnectProjectId: data?.walletConnectProjectId ?? "",
@@ -251,6 +257,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* The shared cascade layer order, before every stylesheet <Links /> adds: the browser orders layers by their
+            first mention, and the bundler decides which chunk a page links first. It changes together with the order
+            @dcl/one-ui's stylesheets state, the capture page's (src/captures/index.html) and their tests
+            (root.layers.browser.test.ts, src/captures/buy.browser.test.ts). */}
+        <style>{LAYER_ORDER}</style>
         <script
           // eslint-disable-next-line react/no-danger
           dangerouslySetInnerHTML={{
@@ -272,7 +283,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Meta />
         <Links />
       </head>
-      <body>
+      <body data-mobile-dialog-motion={mobileDialogMotion || undefined}>
         <SitesLocaleContext.Provider value={{ locale, onSelect: setLocale }}>
           <ThumbnailPublicBase.Provider value={data?.publicPageBase ?? ""}>
             <HolidayDecorationsServerContext.Provider value={!data?.holidayDecorationsOff}>{children}</HolidayDecorationsServerContext.Provider>

@@ -135,6 +135,7 @@ const TextField = React.forwardRef<HTMLInputElement, Props>((props, ref) => {
         <div className="LeftContent">
           <Label
             className="InputLabel"
+            keepCase
             text={leftLabel}
           />
         </div>
@@ -156,6 +157,7 @@ const TextField = React.forwardRef<HTMLInputElement, Props>((props, ref) => {
         <div className="RightContent">
           <Label
             className="InputLabel"
+            keepCase
             text={rightLabel}
           />
         </div>

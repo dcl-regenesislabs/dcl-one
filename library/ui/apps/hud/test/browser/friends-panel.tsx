@@ -26,7 +26,9 @@ const friends: FriendsState = {
   pending: new Set(),
   act: noop,
   mutuals: {},
-  loadMutuals: noop
+  loadMutuals: noop,
+  friendCounts: {},
+  loadFriendCount: noop
 }
 
 document.documentElement.style.setProperty('--ui-scale', '1')

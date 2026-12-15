@@ -10,7 +10,7 @@ import { nativeProfileImage } from '@hud-host'
 import { CategoryIcon } from '../backpack/categoryIcons'
 import { clearArrivalPopups, queueArrivalPopup } from '../notifications/arrivalPopups'
 import styles from './RewardPopup.module.css'
-import { Button } from '@dcl/one-ui'
+import { Button, useInsideModal } from '@dcl/one-ui'
 
 export const REWARD_TYPE = 'reward_in_progress'
 
@@ -63,8 +63,10 @@ export function clearRewardPopups(): void {
 /** The rays-behind-a-column layout reward and gift popups share: rays
  *  in the rarity's colour turn behind the content, which bounces in. */
 export function RaysPopup({ rarity = 'base', labelledBy, children }: { rarity?: string; labelledBy: string; children: React.ReactNode }): React.JSX.Element {
+  // Inside the shared Modal (the /play shell's gift dialog) that dialog is the modal one: the popup is a named group.
+  const inDialog = useInsideModal()
   return (
-    <div className={styles.root} data-rarity={rarity} role="dialog" aria-modal="true" aria-labelledby={labelledBy} onClick={(e) => e.stopPropagation()}>
+    <div className={styles.root} data-rarity={rarity} role={inDialog ? 'group' : 'dialog'} aria-modal={inDialog ? undefined : true} aria-labelledby={labelledBy} onClick={(e) => e.stopPropagation()}>
       <span className={styles.rays} aria-hidden="true" />
       <div className={styles.content}>{children}</div>
     </div>

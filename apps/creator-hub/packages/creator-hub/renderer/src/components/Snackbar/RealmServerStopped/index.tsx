@@ -1,5 +1,4 @@
 import { useCallback } from 'react';
-import Button from '/@/atoms/Button';
 
 import { RENDERER } from '/shared/types/settings';
 
@@ -8,7 +7,7 @@ import { useEditor } from '/@/hooks/useEditor';
 import { useSettings } from '/@/hooks/useSettings';
 import { editor } from '#preload';
 
-import { SnackbarAlert } from '../Alert';
+import { SnackbarAction, SnackbarAlert } from '../Alert';
 
 // The editor realm's Multiplayer Server kept stopping and Creator Hub stopped restarting it.
 // The editor keeps working without it; Retry replaces the realm, which reloads the editor.
@@ -33,18 +32,15 @@ export function RealmServerStopped({ path, onClose }: { path: string; onClose: (
       data-testid="snackbar-realm-server-stopped"
       action={
         <>
-          <Button
-            variant="text"
-            onClick={onClose}
-          >
+          <SnackbarAction onClick={onClose}>
             {t('snackbar.realm_server_stopped.actions.dismiss')}
-          </Button>
-          <Button
-            variant="primary"
+          </SnackbarAction>
+          <SnackbarAction
+            primary
             onClick={handleRetry}
           >
             {t('snackbar.realm_server_stopped.actions.retry')}
-          </Button>
+          </SnackbarAction>
         </>
       }
     >

@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000
+Subject: Keep the compute-generated sky cubemap on the GPU
+Date: 2026-12-13T23:33:04+00:00
+
+---
+diff --git a/src/pipeline.rs b/src/pipeline.rs
+index 3a32023938a2aa5ffe0246ffe250ae473a236249..919e22d60713894671fa2de412c4b4dc5f7608a0 100644
+--- a/src/pipeline.rs
++++ b/src/pipeline.rs
+@@ -102,14 +102,14 @@ impl Plugin for AtmospherePipelinePlugin {
+             None => default(),
+         };
+ 
+-        let mut image = Image::new_fill(
++        // The compute shader writes all six faces. Image::resize warns without CPU pixels.
++        let mut image = Image::new_uninit(
+             Extent3d {
+                 width: settings.resolution,
+                 height: settings.resolution,
+                 depth_or_array_layers: 6,
+             },
+             TextureDimension::D2,
+-            &[0; 4 * 4],
+             TextureFormat::Rgba16Float,
+             RenderAssetUsages::default(),
+         );
+@@ -180,7 +180,7 @@ fn atmosphere_settings_changed(
+                     height: settings.resolution,
+                     depth_or_array_layers: 6,
+                 };
+-                image.resize(size);
++                image.texture_descriptor.size = size;
+                 #[cfg(feature = "dithering")]
+                 if let Some(skybox_material) = material_assets.get_mut(&material.0) {
+                     // `get_mut` tells the material to update, so it's needed anyways
+@@ -208,7 +208,7 @@ fn atmosphere_settings_changed(
+                     height: resolution,
+                     depth_or_array_layers: 6,
+                 };
+-                image.resize(size);
++                image.texture_descriptor.size = size;
+                 let _ = material_assets.get_mut(&material.0); // `get_mut` tells the material to update
+                 atmosphere_image.array_view = None; // drop the previous texture view
+                 trace!("Resized image to {:?}", size);

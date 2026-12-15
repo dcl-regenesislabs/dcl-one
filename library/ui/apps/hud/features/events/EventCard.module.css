@@ -215,6 +215,22 @@
   font-weight: 700;
 }
 
+.remindRow,
+.jumpInRow {
+  flex: none;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: var(--type-14);
+}
+.remindRow {
+  width: 130px;
+}
+.jumpInRow {
+  width: 120px;
+  font-weight: 700;
+}
+
 .jumpInDetail {
   flex: none;
   gap: 8px;

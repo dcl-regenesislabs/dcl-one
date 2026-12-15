@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { IoIosImage } from 'react-icons/io';
+import { NavbarPhotos } from '@dcl/one-ui';
 import { cx } from '../../../../lib/utils/cx';
 
 import { useAssetUrl } from '../../../../hooks/useAssetUrl';
@@ -26,11 +26,32 @@ const GUIDANCE =
 
 const LOAD_ERROR = 'The thumbnail image could not be loaded.';
 
-type Props = {
-  path: string;
+type InfoProps = {
+  /** The loaded image's size, when there is one. */
+  dimensions: ThumbnailDimensions | null;
 };
 
-const ThumbnailPreviewComponent: React.FC<Props> = ({ path }) => {
+/** The info button beside the Thumbnail label: what the image should be, and the current one's size. */
+export const ThumbnailInfo: React.FC<InfoProps> = ({ dimensions }) => (
+  <InfoTooltip
+    text={
+      dimensions
+        ? `${GUIDANCE} This image is ${dimensions.width} × ${dimensions.height}px.`
+        : GUIDANCE
+    }
+    link={DOCS_URL}
+    type="help"
+    label="Thumbnail format"
+  />
+);
+
+type Props = {
+  path: string;
+  /** Called with the image's size once it loads, and with null when there is none. */
+  onDimensionsChange?: (dimensions: ThumbnailDimensions | null) => void;
+};
+
+const ThumbnailPreviewComponent: React.FC<Props> = ({ path, onDimensionsChange }) => {
   const url = useAssetUrl(path || undefined);
   const [dimensions, setDimensions] = useState<ThumbnailDimensions | null>(null);
   const [failed, setFailed] = useState(false);
@@ -46,6 +67,10 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path }) => {
   }, []);
 
   const handleError = useCallback(() => setFailed(true), []);
+
+  useEffect(() => {
+    onDimensionsChange?.(url && !failed ? dimensions : null);
+  }, [url, failed, dimensions, onDimensionsChange]);
 
   const warnings = url ? getThumbnailWarnings(path, dimensions) : [];
   if (failed) warnings.push(LOAD_ERROR);
@@ -69,7 +94,20 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path }) => {
             onError={handleError}
           />
         ) : (
-          <IoIosImage />
+          <>
+            <NavbarPhotos
+              className="ThumbnailPreviewPlaceholder"
+              size={57}
+              aria-hidden
+            />
+            {/* A CSS dashed border cannot set its dash length; the design's is 8px with 8px gaps. */}
+            <svg
+              className="ThumbnailPreviewDashes"
+              aria-hidden
+            >
+              <rect />
+            </svg>
+          </>
         )}
         {showCrop ? (
           <>
@@ -83,15 +121,6 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path }) => {
             />
           </>
         ) : null}
-      </div>
-      <div className="ThumbnailPreviewCaption">
-        <span className="ThumbnailPreviewDimensions">
-          {dimensions && !failed ? `${dimensions.width} × ${dimensions.height}` : null}
-        </span>
-        <InfoTooltip
-          text={GUIDANCE}
-          link={DOCS_URL}
-        />
       </div>
       {warnings.map(warning => (
         <Message

@@ -10,6 +10,7 @@
 // when every expectation holds (see tools/scenarios/); a step that returns a PNG data url (a
 // screenshot) saves it as `<outPrefix>-step<index>.png`. A scenario is
 //   { "query": "<appended to the url>", "steps": [...], "expect": [{ "step": <index>, ... }] }
+// (and an optional `"deviceScaleFactor"`, the screen's pixel ratio, 1 by default)
 // with these steps, each of which has a result that the expectations read:
 //   { "update": { } }                  posts an `update` message; no result
 //   { "update": { }, "blob": "<repo path>", "category": "hat", "id": "<definition id>" }
@@ -18,7 +19,21 @@
 //                                      (default the file's name); with `"emote": true` an emote of
 //                                      that file. `window.__sentAt` is when the update was posted
 //                                      (`performance.now()`), for a probe that times the answer
+//   { "update": { }, "blobs": [{ "file": "<repo path>", "category": "hat", "id": "<id>", "bodyShape": "BaseMale" }] }
+//                                      the same, its `blobs` option one such wearable per entry (for
+//                                      both body shapes unless `bodyShape` names one). A step may
+//                                      have both `blob` and `blobs`; `"broken": true` (on the step
+//                                      for its `blob`, or on an entry, which then needs no `file`)
+//                                      sends bytes that are not a model
+//                                      With `"files": [...]` in place of `blob`'s path, the draft
+//                                      holds every one of those files, its model the `.glb`
+//                                      (an emote and its sound)
 //   { "blobFrom": "<repo path>" }      a `blob:` url in the page for that file's bytes
+//   { "drag": { "from": [x, y], "by": [dx, dy], "steps": 10, "holdMs": 300, "release": true } }
+//                                      a left-button drag over the page: pressed at `from`
+//                                      (fractions of the window), moved by `by` pixels in `steps`
+//                                      moves a frame apart, held still `holdMs`, then let go (a
+//                                      flick when `holdMs` is 0); no result
 //   { "call": [ns, method, ...args] }  a controller request: its result, or the error it rejects with
 //   { "probe": "<expression>" }        the expression's value in the page (it may return a promise)
 //   { "waitMs": <ms> }                 pauses; no result
@@ -109,7 +124,8 @@ ws.onmessage = (m) => {
 };
 await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
 await send('Network.setCacheDisabled', { cacheDisabled: true });
-{ const [w, h] = (process.env.WINDOW || '512,768').split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); }
+// a scenario's `deviceScaleFactor` (default 1) is the screen's pixel ratio
+{ const [w, h] = (process.env.WINDOW || '512,768').split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scenario?.deviceScaleFactor ?? 1, mobile: false }); }
 // INIT_JS runs before the page's own scripts in every document (to hide `navigator.gpu`, say)
 if (process.env.INIT_JS) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_JS });
 await send('Page.navigate', { url });
@@ -155,25 +171,48 @@ async function evaluateStrict(expression) {
 
 // the result of one step: `{ value }`, or `{ error }` for a controller call that rejected
 async function runStep(step) {
-  if ('update' in step && 'blob' in step) {
+  if ('update' in step && ('blob' in step || 'files' in step || 'blobs' in step)) {
     // the update's `blob` option: a wearable whose one file is that repository file, in the shape
     // Sites' creators pages build for a draft (toWearableWithBlobs), its id the file's name, as each
-    // draft has its own, or the step's `id` (an unsaved model file's is `<item id>:<hashes>`)
-    const name = step.blob.split('/').pop();
-    const bytes = readFileSync(resolve(repoRoot, step.blob)).toString('base64');
-    await evaluateStrict(`fetch('data:application/octet-stream;base64,${bytes}').then((r) => r.blob()).then((blob) => {
-      const id = ${JSON.stringify(step.id || name.replace(/\.[^.]*$/, ''))};
-      const representation = { bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'],
-        mainFile: ${JSON.stringify(name)}, contents: [{ key: ${JSON.stringify(name)}, blob }] };
-      const definition = ${step.emote ? 'true' : 'false'}
-        ? { id, name: '', description: '', image: '', thumbnail: '', i18n: [], emoteDataADR74: { category: 'dance', tags: [], loop: false, representations: [representation] } }
-        : { id, name: '', description: '', image: '', thumbnail: '', i18n: [],
-          data: { category: ${JSON.stringify(step.category || 'hat')}, hides: [], replaces: [], removesDefaultHiding: [], tags: [],
-            representations: [{ ...representation, overrideHides: [], overrideReplaces: [] }],
-            blockVrmExport: false, outlineCompatible: true } };
-      window.__sentAt = performance.now();
-      window.postMessage({ type: 'update', payload: { options: { ...${JSON.stringify(step.update)}, blob: definition } } }, '*');
-    })`);
+    // draft has its own, or the step's `id` (an unsaved model file's is `<item id>:<hashes>`); its
+    // `blobs` option several such drafts, worn together. A draft with `"broken": true` has bytes
+    // that are not a model
+    const entryOf = (entry) => {
+      if (entry.files && !entry.files.some((path) => path.endsWith('.glb'))) throw new Error(`a draft's files need a .glb model: ${JSON.stringify(entry.files)}`);
+      const paths = entry.files || [entry.file];
+      const name = (paths.find((path) => path?.endsWith('.glb')) ?? paths[0])?.split('/').pop() ?? 'broken.glb';
+      const bytes = entry.broken ? Buffer.from('glTF this is not a model').toString('base64')
+        : readFileSync(resolve(repoRoot, entry.files ? paths.find((path) => path.endsWith('.glb')) : entry.file)).toString('base64');
+      // the draft's other files (an emote's sound), beside its model
+      const extra = (entry.files || []).filter((path) => !path.endsWith('.glb'))
+        .map((path) => ({ key: path.split('/').pop(), bytes: readFileSync(resolve(repoRoot, path)).toString('base64') }));
+      return { ...entry, name, bytes, extra, id: entry.id || name.replace(/\.[^.]*$/, '') };
+    };
+    const blob = 'blob' in step || 'files' in step
+      ? entryOf({ file: step.blob, files: step.files, category: step.category, id: step.id, emote: step.emote, broken: step.broken }) : null;
+    const blobs = (step.blobs || []).map(entryOf);
+    await evaluateStrict(`(() => {
+      const bytesOf = (b64) => fetch('data:application/octet-stream;base64,' + b64).then((r) => r.blob());
+      const definition = (entry) => Promise.all([bytesOf(entry.bytes), ...(entry.extra || []).map((file) => bytesOf(file.bytes))]).then(([blob, ...others]) => {
+        const representation = { bodyShapes: entry.bodyShape ? ['urn:decentraland:off-chain:base-avatars:' + entry.bodyShape]
+          : ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'],
+          mainFile: entry.name, contents: [{ key: entry.name, blob }, ...(entry.extra || []).map((file, i) => ({ key: file.key, blob: others[i] }))] };
+        return entry.emote
+          ? { id: entry.id, name: '', description: '', image: '', thumbnail: '', i18n: [], emoteDataADR74: { category: 'dance', tags: [], loop: false, representations: [representation] } }
+          : { id: entry.id, name: '', description: '', image: '', thumbnail: '', i18n: [],
+            data: { category: entry.category || 'hat', hides: [], replaces: [], removesDefaultHiding: [], tags: [],
+              representations: [{ ...representation, overrideHides: [], overrideReplaces: [] }],
+              blockVrmExport: false, outlineCompatible: true } };
+      });
+      const blob = ${JSON.stringify(blob)};
+      return Promise.all([blob ? definition(blob) : null, Promise.all(${JSON.stringify(blobs)}.map(definition))]).then(([one, many]) => {
+        const options = { ...${JSON.stringify(step.update)} };
+        if (one) options.blob = one;
+        if (${'blobs' in step}) options.blobs = many;
+        window.__sentAt = performance.now();
+        window.postMessage({ type: 'update', payload: { options } }, '*');
+      });
+    })()`);
     return {};
   }
   if ('update' in step) {
@@ -200,6 +239,21 @@ async function runStep(step) {
     return reply.ok ? { value: reply.result } : { error: reply.error };
   }
   if ('probe' in step) return { value: await evaluateStrict(step.probe) };
+  if ('drag' in step) {
+    const { from = [0.5, 0.5], by = [0, 0], steps = 10, holdMs = 300, release = true } = step.drag;
+    const [w, h] = (process.env.WINDOW || '512,768').split(',').map(Number);
+    const [x0, y0] = [w * from[0], h * from[1]];
+    const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+    await mouse('mouseMoved', x0, y0, { button: 'none' });
+    await mouse('mousePressed', x0, y0, { buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= steps; i++) {
+      await mouse('mouseMoved', x0 + (by[0] * i) / steps, y0 + (by[1] * i) / steps, { buttons: 1 });
+      await sleep(16);
+    }
+    await sleep(holdMs);
+    if (release) await mouse('mouseReleased', x0 + by[0], y0 + by[1], { buttons: 0, clickCount: 1 });
+    return {};
+  }
   if ('waitMs' in step) { await sleep(step.waitMs); return {}; }
   throw new Error(`unknown step ${JSON.stringify(step)}`);
 }

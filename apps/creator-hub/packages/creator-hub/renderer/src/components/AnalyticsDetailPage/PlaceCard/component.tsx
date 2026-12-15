@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import Button from '/@/atoms/Button';
 import Text from '/@/atoms/Text';
 import { Tooltip } from '@dcl/one-ui';
+import { LIGHT_REGULAR_TOOLTIP } from '/@/themes/tooltip';
 
 import {
   ArrowForwardIcon,
@@ -150,12 +151,12 @@ export function PlaceCard({ place }: Props) {
         </Button>
         {/* Enabled once a published Place can be matched to a local scene. */}
         <Tooltip
+          {...LIGHT_REGULAR_TOOLTIP}
           label={t('analytics.detail.actions.edit_scene_unavailable')}
           side="bottom"
           portal
           keepInViewport
           snap
-          tipClassName="AnalyticsTip"
         >
           <Button
             variant="text"

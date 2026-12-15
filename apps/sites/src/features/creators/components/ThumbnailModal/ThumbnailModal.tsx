@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { PreviewProjection, PreviewRenderer } from '@dcl/schemas'
+import { PreviewProjection } from '@dcl/schemas'
 import { Button } from '../Button'
 import { Modal } from '../Modal'
 import {
@@ -11,6 +11,9 @@ import {
 } from '../WearablePreview'
 import { ZoomControls } from '../ZoomControls'
 import { usePreviewRenderer } from '../../hooks/usePreviewRenderer'
+import { useBevyFrameFailures } from '../../hooks/useBevyFrameFailures'
+import { Env, config } from '@/data/lib/creators/config'
+import type { FrameRenderer } from '@/data/lib/creators/pickRenderer'
 import { useTranslation } from '@/data/lib/creators/intl'
 import { BuilderServerError, COLLECTION_LOCKED_STATUS } from '@/data/lib/creators/builder'
 import { MAX_THUMBNAIL_FILE_SIZE, THUMBNAIL_PATH, toMB } from '@/data/lib/creators/itemFiles'
@@ -90,22 +93,30 @@ export function ThumbnailModal({ type, contents, loadError = false, onSave, onCl
   const [error, setError] = useState<string | null>(null)
 
   const renderer = usePreviewRenderer()
+  // The renderer whose preview failed in this modal: its frame gives way to the load-failed state. A Bevy frame that
+  // failed to start also moves the page to the next renderer, which mounts afresh.
+  const [failedRenderer, setFailedRenderer] = useState<FrameRenderer | null>(null)
+  const drawer: FrameRenderer | null = renderer === 'bevy' || renderer === 'unity' ? renderer : null
+  const previewFailed = renderer === 'none' || (drawer !== null && failedRenderer === drawer)
   const isEmote = type === ItemType.EMOTE
   // A new blob reference remounts the preview iframe, so keep it stable across local state changes.
   const blob = useMemo(
-    () => (contents ? (isEmote ? toEmoteWithBlobs(contents) : toWearableWithBlobs(contents)) : null),
+    // An emote plays over and over, so the creator can wait for the frame to capture.
+    () => (contents ? (isEmote ? toEmoteWithBlobs(contents, undefined, { loop: true }) : toWearableWithBlobs(contents)) : null),
     [isEmote, contents]
   )
+  // A Bevy frame that dies after its engine started is mounted again once; a second death is this item's failure.
+  const failures = useBevyFrameFailures(blob)
 
   // One controller, created as soon as the iframe exists and shared with the preview controls: every
   // createController call drops the requests in flight, and a late one (in onLoad, or a control
   // mounting after it) swallows the length EmoteControls asks for on the autoplay PLAY, leaving its
   // play/pause stuck until the emote ends.
-  const isMounted = blob !== null && renderer !== undefined
+  const isMounted = blob !== null && drawer !== null && !previewFailed
   useEffect(() => {
     setController(isMounted ? createWearablePreviewController(PREVIEW_ID) : null)
-    if (!isMounted) setLoaded(false)
-  }, [isMounted])
+    setLoaded(false)
+  }, [isMounted, drawer, failures.attempt])
 
   function errorText(err: unknown): string {
     const { key, params } = getThumbnailErrorMessage(err)
@@ -156,22 +167,29 @@ export function ThumbnailModal({ type, contents, loadError = false, onSave, onCl
     >
       <div className={styles.wrap}>
         <div className={styles.previewArea} data-testid="thumbnail-preview">
-          {!isMounted && !loadError && <span className={styles.spinner} aria-hidden data-testid="thumbnail-loading" />}
-          {loadError && (
+          {!isMounted && !loadError && !previewFailed && (
+            <span className={styles.spinner} aria-hidden data-testid="thumbnail-loading" />
+          )}
+          {(loadError || previewFailed) && (
             <p className={styles.loadError} data-testid="thumbnail-load-error">
               {t('thumbnail_modal.load_failed')}
             </p>
           )}
-          {isMounted && (
+          {isMounted && drawer && (
             <WearablePreview
+              key={`${drawer}-${failures.attempt}`}
               id={PREVIEW_ID}
+              renderer={drawer}
               blob={blob}
-              unity={renderer === PreviewRenderer.UNITY}
+              dev={config.is(Env.DEVELOPMENT)}
               disableBackground
               disableAutoRotate
               projection={PreviewProjection.PERSPECTIVE}
               zoom={50}
               wheelZoom={2}
+              // The capture leaves the floor out; the live view the creator frames it in does too.
+              shadow="off"
+              glow="off"
               {...(isEmote
                 ? {
                     profile: 'default',
@@ -182,6 +200,10 @@ export function ThumbnailModal({ type, contents, loadError = false, onSave, onCl
                   }
                 : {})}
               onLoad={() => setLoaded(true)}
+              onError={() => {
+                if (!failures.dropsError()) setFailedRenderer(drawer)
+              }}
+              onRendererFailed={drawer === 'bevy' ? failures.onRendererFailed : undefined}
             />
           )}
           <div className={styles.frame} aria-hidden data-testid="thumbnail-frame" />

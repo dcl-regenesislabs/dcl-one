@@ -4,10 +4,15 @@ import { CheckboxLabel } from '../CheckboxLabel/CheckboxLabel'
 import type { CheckboxLabelProps } from '../CheckboxLabel/CheckboxLabel'
 import { NavArrow } from '../NavArrow/NavArrow'
 import { CloseButton } from '../CloseButton/CloseButton'
+import { useMobileDialogMotion } from './useMobileDialogMotion'
 import styles from './Modal.module.css'
-import { ModalPortalContext, useOverlayLayer } from '../Tooltip/ModalPortalContext'
+import {
+  InsideModalProvider,
+  ModalPortalContext,
+  useOverlayLayer
+} from '../Tooltip/ModalPortalContext'
 
-export type ModalProps = Omit<
+type ModalCommonProps = Omit<
   DialogHTMLAttributes<HTMLDialogElement>,
   | 'title'
   | 'children'
@@ -19,6 +24,38 @@ export type ModalProps = Omit<
   | 'aria-labelledby'
 > & {
   title: ReactNode
+  /** A closed dialog keeps its children mounted without locking scroll or taking focus. */
+  open?: boolean
+  children?: ReactNode
+  /** Called when the reader closes the dialog. The caller then stops rendering it. */
+  onClose: () => void
+  /**
+   * `false` while the dialog must stay open, for example during a request: Escape, the close button
+   * and a press on the backdrop then do nothing. Defaults to `true`.
+   */
+  dismissible?: boolean
+  /**
+   * `false` keeps the dialog open on a press on the backdrop, so a stray click does not discard a
+   * form; Escape and the close button still close it. Defaults to `true`.
+   */
+  closeOnBackdrop?: boolean
+  /** A checkout approval may require an explicit Cancel from the reader. */
+  closeOnEscape?: boolean
+  /** Where focus goes when the dialog closes. Defaults to the element that had focus when it opened. */
+  returnFocusRef?: RefObject<HTMLElement | null>
+  /** Where focus goes if the opener or designated return element was removed while open. */
+  returnFocusFallbackRef?: RefObject<HTMLElement | null>
+  /** The element that takes focus when the dialog opens. Defaults to the first control inside. */
+  initialFocusRef?: RefObject<HTMLElement | null>
+  /**
+   * Not in Figma: the focus the dialog takes as it opens (`initialFocusRef`'s element, or the first control) draws no
+   * focus ring. For a dialog a pointer press opened where this page could not see it, such as in another frame, so the
+   * browser would take that first focus for the keyboard's. Later focus moves ring as usual.
+   */
+  quietFocus?: boolean
+}
+
+type FramedProps = {
   /**
    * `gallery` fills the screen on a phone and is a centered media surface on a desktop. `drawer`
    * is a side panel at the right edge, full height and up to 360px wide (85% of a phone), its
@@ -41,13 +78,10 @@ export type ModalProps = Omit<
   layout?:
     'message' | 'gallery' | 'drawer' | 'sheet' | 'detail' | 'scene' | 'list' | 'titled' | 'purchase'
   /**
-   * `scene` only: the dialog is the page's main content, such as a place's own page. It is
-   * server-rendered shown, so it paints before the page hydrates, its title is the page's `h1`, and
-   * on a phone (below 600px) it sits in the page flow, without a backdrop or a scroll lock.
+   * For `detail` and `scene`, render the dialog open in the initial document with its title as the
+   * page's h1. A `scene` stays in the page flow below 600px. A `detail` opens modal on every viewport.
    */
   pageContent?: boolean
-  /** A closed dialog keeps its children mounted without locking scroll or taking focus. */
-  open?: boolean
   /** Keeps the title out of view. It still names the dialog. */
   titleHidden?: boolean
   /** The body text. It is the dialog's description. */
@@ -63,7 +97,6 @@ export type ModalProps = Omit<
    * icon=success). It is decorative: the title says what happened.
    */
   titleIcon?: ReactNode
-  children?: ReactNode
   /**
    * A picture or illustration above the title. A decorative one has an empty `alt`. In `detail`
    * and `scene` it is the cover, and may carry the text and actions drawn over it.
@@ -73,20 +106,6 @@ export type ModalProps = Omit<
   /** One or two actions, such as Buttons, the main one last. */
   actions?: ReactNode
   divider?: boolean
-  /** Called when the reader closes the dialog. The caller then stops rendering it. */
-  onClose: () => void
-  /**
-   * `false` while the dialog must stay open, for example during a request: Escape, the close button
-   * and a press on the backdrop then do nothing. Defaults to `true`.
-   */
-  dismissible?: boolean
-  /**
-   * `false` keeps the dialog open on a press on the backdrop, so a stray click does not discard a
-   * form; Escape and the close button still close it. Defaults to `true`.
-   */
-  closeOnBackdrop?: boolean
-  /** A checkout approval may require an explicit Cancel from the reader. */
-  closeOnEscape?: boolean
   /** Shows the close button in the corner. Defaults to `true`; without it an action must close the dialog. */
   closeButton?: boolean
   closeLabel?: string
@@ -94,13 +113,43 @@ export type ModalProps = Omit<
   mobileBackLabel?: string
   /** Uses the desktop cover close. Without a focused trigger, a desktop detail opens with focus on its title. */
   desktopDetailClose?: 'cover'
-  /** Where focus goes when the dialog closes. Defaults to the element that had focus when it opened. */
-  returnFocusRef?: RefObject<HTMLElement | null>
-  /** Where focus goes if the opener or designated return element was removed while open. */
-  returnFocusFallbackRef?: RefObject<HTMLElement | null>
-  /** The element that takes focus when the dialog opens. Defaults to the first control inside. */
-  initialFocusRef?: RefObject<HTMLElement | null>
+  /**
+   * `message` only, opt-in. `web` is Figma's `web-modal` without a title bar: 600px wide (the screen less 32px on a
+   * phone), a 1px White 10 line along its top edge on Brand/Purple Dark under the Modal Glow, 48px of padding on top
+   * and 32px at the sides and the bottom, and a single action that spans the content. `explorer` is Figma's
+   * `explorer-modal` without a title bar: 600px wide, 24px corners on the same glow, 48px above and below and 64px at
+   * the sides, the image 16px over a heading/3 title, the body/md description 32px under it and the actions 42px
+   * under that, two of the same width 24px apart. Without it the message card keeps its 560px size.
+   */
+  variant?: 'web' | 'explorer'
 }
+
+/** A dialog without the framed layouts' parts. */
+type BareProps = {
+  /**
+   * Not in Figma: no surface, title, close button, text or actions of its own. The dialog covers the viewport and is
+   * transparent over a transparent backdrop, so its children draw the scrim and the panel (the Play host's shell
+   * dialogs draw the Explorer HUD's panels at the HUD's scale in it). The title still names the dialog, out of view.
+   * It fades in as it opens, except under reduced motion.
+   */
+  layout: 'bare'
+  pageContent?: never
+  titleHidden?: never
+  description?: never
+  subtitle?: never
+  titleIcon?: never
+  image?: never
+  checkbox?: never
+  actions?: never
+  divider?: never
+  closeButton?: never
+  closeLabel?: never
+  mobileBackLabel?: never
+  desktopDetailClose?: never
+  variant?: never
+}
+
+export type ModalProps = ModalCommonProps & (FramedProps | BareProps)
 
 // The width below which a `pageContent` dialog sits in the page instead of above it. Modal.module.css
 // repeats it for the in-page and pre-hydration styles; change the three together.
@@ -171,6 +220,8 @@ export function Modal({
   returnFocusRef,
   returnFocusFallbackRef,
   initialFocusRef,
+  quietFocus = false,
+  variant,
   className,
   onKeyDown,
   'aria-describedby': describedBy,
@@ -190,13 +241,15 @@ export function Modal({
   const titleRef = useRef<HTMLHeadingElement>(null)
   const descriptionId = useId()
   const dismiss = () => {
-    if (dismissible) onClose()
+    if (dismissible) leave(onClose)
   }
 
   const inPage = pageContent && layout === 'scene'
   const detailed = layout === 'detail' || layout === 'scene'
+  const serverOpen = pageContent && detailed
   const desktopCoverClose = layout === 'detail' && desktopDetailClose === 'cover'
   const titled = layout === 'titled'
+  const bare = layout === 'bare'
   const purchase = layout === 'purchase'
   // The titled layout keeps its actions in the content column, 32px under the rest, as its design does.
   const actionRow =
@@ -207,17 +260,23 @@ export function Modal({
       </div>
     ) : null
   // A page's own card names the page too, so its title is the page's main heading.
-  const Heading = inPage ? 'h1' : 'h2'
+  const Heading = serverOpen ? 'h1' : 'h2'
   const heading = (
     <Heading
       id={titleId}
       ref={desktopCoverClose ? titleRef : undefined}
       className={styles.title}
-      data-hidden={titleHidden || layout === 'gallery' || detailed || undefined}
+      data-hidden={titleHidden || layout === 'gallery' || detailed || bare || undefined}
     >
       {title}
     </Heading>
   )
+
+  // Read as the dialog opens, so a change while it is open does not reopen it.
+  const quiet = useRef(quietFocus)
+  useEffect(() => {
+    quiet.current = quietFocus
+  })
 
   useEffect(() => {
     if (!dialog || !open) return
@@ -243,7 +302,7 @@ export function Modal({
         return
       }
       if (modal) return
-      if (inPage) hide(dialog)
+      if (serverOpen) hide(dialog)
       modal = true
       // The scrollbar's width becomes padding, so hiding it does not shift the page.
       const scrollbar = window.innerWidth - root.clientWidth
@@ -263,9 +322,21 @@ export function Modal({
       if (focusTitle) {
         title.removeAttribute('autofocus')
         if (document.activeElement !== title) title.focus({ preventScroll: true })
-      } else if (initialFocus) {
-        initialFocus.focus()
+        return
       }
+      // Showing moved the focus in already: a quiet first focus takes it again without a ring.
+      const target =
+        initialFocus ??
+        (quiet.current &&
+        document.activeElement instanceof HTMLElement &&
+        dialog.contains(document.activeElement)
+          ? document.activeElement
+          : null)
+      if (!target) return
+      if (quiet.current) {
+        if (document.activeElement === target) target.blur()
+        target.focus({ focusVisible: false } as FocusOptions)
+      } else target.focus()
     }
     place()
     phone?.addEventListener('change', place)
@@ -277,7 +348,7 @@ export function Modal({
       const target = returnTo?.isConnected ? returnTo : returnFocusFallbackRef?.current
       if (target?.isConnected) target.focus()
     }
-  }, [dialog, returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage, open])
+  }, [dialog, returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage, open, serverOpen])
 
   useEffect(() => {
     if (!dialog || !open) return
@@ -297,6 +368,7 @@ export function Modal({
     return () => document.removeEventListener('keydown', dismissFromOutside)
   }, [dialog, open, dismissOverlay, inPage])
 
+  const leave = useMobileDialogMotion(dialog, open, !dismissible)
   const describedByIds = [description != null ? descriptionId : undefined, describedBy]
     .filter(Boolean)
     .join(' ')
@@ -310,12 +382,13 @@ export function Modal({
       ref={setDialog}
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-layout={layout === 'message' ? undefined : layout}
-      data-page={inPage || undefined}
+      data-variant={(layout === 'message' && variant) || undefined}
+      data-page={serverOpen || undefined}
       data-mobile-navigation={(layout === 'detail' && Boolean(mobileBackLabel)) || undefined}
       // The purchase card ends 16px under its actions and 32px under its children without them.
       data-actions={(purchase && actions != null) || undefined}
       // A page dialog is server-rendered shown; the effect then decides between the page and the top layer.
-      open={(open && inPage) || undefined}
+      open={(open && serverOpen) || undefined}
       aria-labelledby={titleId}
       aria-describedby={describedByIds || undefined}
       onKeyDown={(event) => {
@@ -361,7 +434,7 @@ export function Modal({
         if (!open || dialog.open) return
         nativeDialogs.delete(dialog)
         // A forced close that only dismissed an overlay keeps the dialog open.
-        if (!reopen && dismissible && closeOnEscape) onClose()
+        if (!reopen && dismissible && closeOnEscape) dismiss()
         else {
           show(dialog, mobileBackRef.current)
           // Showing again moves focus to the dialog's first control; put it back where it was.
@@ -383,35 +456,18 @@ export function Modal({
       }}
     >
       <ModalPortalContext.Provider value={modal}>
-        {desktopCoverClose ? heading : null}
-        {titled ? (
-          <div className={styles.titleBar}>
-            {hasSubtitle ? (
-              <div className={styles.titleGroup}>
-                {heading}
-                <div className={styles.subtitle}>{subtitle}</div>
-              </div>
-            ) : (
-              heading
-            )}
-            {closeButton ? (
-              <CloseButton
-                variant="thick"
-                aria-label={closeLabel}
-                onClick={dismiss}
-                disabled={!dismissible}
-              />
-            ) : null}
-          </div>
-        ) : purchase ? (
-          <div className={styles.purchaseHeader}>
-            <div className={styles.titleRow}>
-              {titleIcon != null ? (
-                <span className={styles.titleIcon} aria-hidden="true">
-                  {titleIcon}
-                </span>
-              ) : null}
-              {heading}
+        <InsideModalProvider value>
+          {desktopCoverClose ? heading : null}
+          {titled ? (
+            <div className={styles.titleBar}>
+              {hasSubtitle ? (
+                <div className={styles.titleGroup}>
+                  {heading}
+                  <div className={styles.subtitle}>{subtitle}</div>
+                </div>
+              ) : (
+                heading
+              )}
               {closeButton ? (
                 <CloseButton
                   variant="thick"
@@ -421,59 +477,80 @@ export function Modal({
                 />
               ) : null}
             </div>
-            {hasSubtitle ? <div className={styles.subtitle}>{subtitle}</div> : null}
-          </div>
-        ) : closeButton ? (
-          <CloseButton
-            {...(detailed
-              ? ({
-                  variant: 'filled',
-                  appearance: desktopCoverClose ? 'desktop-cover' : undefined
-                } as const)
-              : layout === 'sheet'
-                ? ({ variant: 'thick', size: 'lg' } as const)
-                : ({ variant: 'plain' } as const))}
-            className={styles.close}
-            aria-label={closeLabel}
-            onClick={dismiss}
-            disabled={!dismissible}
-          />
-        ) : null}
-        {layout === 'detail' && mobileBackLabel && closeButton ? (
-          <NavArrow
-            ref={mobileBackRef}
-            direction="left"
-            appearance="none"
-            viewport="mobile"
-            className={styles.mobileBack}
-            aria-label={mobileBackLabel}
-            onClick={dismiss}
-            disabled={!dismissible}
-          />
-        ) : null}
-        {/* A cover carries its own visible title, so the hidden one is read first, before it. */}
-        {detailed && !desktopCoverClose ? heading : null}
-        {image != null ? <div className={styles.image}>{image}</div> : null}
-        <div className={styles.body}>
-          {(detailed || titled || purchase) && description == null ? null : (
-            <div className={styles.text}>
-              {detailed || titled || purchase ? null : heading}
-              {description != null ? (
-                <div id={descriptionId} className={styles.description}>
-                  {description}
-                </div>
-              ) : null}
+          ) : purchase ? (
+            <div className={styles.purchaseHeader}>
+              <div className={styles.titleRow}>
+                {titleIcon != null ? (
+                  <span className={styles.titleIcon} aria-hidden="true">
+                    {titleIcon}
+                  </span>
+                ) : null}
+                {heading}
+                {closeButton ? (
+                  <CloseButton
+                    variant="thick"
+                    aria-label={closeLabel}
+                    onClick={dismiss}
+                    disabled={!dismissible}
+                  />
+                ) : null}
+              </div>
+              {hasSubtitle ? <div className={styles.subtitle}>{subtitle}</div> : null}
             </div>
-          )}
-          {children != null ? <div className={styles.content}>{children}</div> : null}
-          {checkbox ? (
-            <div className={styles.checkbox}>
-              <CheckboxLabel {...checkbox} />
-            </div>
+          ) : closeButton && !bare ? (
+            <CloseButton
+              {...(detailed
+                ? ({
+                    variant: 'filled',
+                    appearance: desktopCoverClose ? 'desktop-cover' : undefined
+                  } as const)
+                : layout === 'sheet'
+                  ? ({ variant: 'thick', size: 'lg' } as const)
+                  : layout === 'message'
+                    ? ({ variant: 'thick' } as const)
+                    : ({ variant: 'plain' } as const))}
+              className={styles.close}
+              aria-label={closeLabel}
+              onClick={dismiss}
+              disabled={!dismissible}
+            />
           ) : null}
-          {titled ? actionRow : null}
-        </div>
-        {titled ? null : actionRow}
+          {layout === 'detail' && mobileBackLabel && closeButton ? (
+            <NavArrow
+              ref={mobileBackRef}
+              direction="left"
+              appearance="none"
+              viewport="mobile"
+              className={styles.mobileBack}
+              aria-label={mobileBackLabel}
+              onClick={dismiss}
+              disabled={!dismissible}
+            />
+          ) : null}
+          {/* A cover carries its own visible title, so the hidden one is read first, before it. */}
+          {detailed && !desktopCoverClose ? heading : null}
+          {image != null ? <div className={styles.image}>{image}</div> : null}
+          <div className={styles.body}>
+            {(detailed || titled || purchase) && description == null ? null : (
+              <div className={styles.text}>
+                {detailed || titled || purchase ? null : heading}
+                {description != null ? (
+                  <div id={descriptionId} className={styles.description}>
+                    {description}
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {children != null ? <div className={styles.content}>{children}</div> : null}
+            {checkbox ? (
+              <div className={styles.checkbox}>
+                <CheckboxLabel {...checkbox} />
+              </div>
+            ) : null}
+            {titled ? actionRow : null}
+          </div>
+          {titled ? null : actionRow}
+        </InsideModalProvider>
       </ModalPortalContext.Provider>
     </dialog>
   )

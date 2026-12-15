@@ -1,48 +1,42 @@
 /* The 2D | 3D mode switcher: a tab band at the top of the LEFT panel, above
-   whichever tree the active mode shows.
-
-   Deliberately the same treatment as the right rail's PROPERTIES | VARIABLES bar
-   (.ui-designer-right-rail-tab) — the Figma uses one TabBar component for both.
-   That includes its documented deviation: the resting label holds at 50% white
-   rather than the design's White 40, which over this band composites to 3.75:1,
-   under the 4.5:1 a tab label needs. */
+   whichever tree the active mode shows. Same tab bar as the right rail's
+   PROPERTIES | LOGIC bar (.ui-designer-right-rail-tab): a 36px band on
+   Neutrals/Shadow with a White 10 hairline, the resting label in Silver and the
+   active one in Pearl, underlined edge to edge. */
 .ModeSwitcher {
   display: flex;
   flex: 0 0 auto;
-  background-color: var(--tree-bg-color);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background-color: var(--base-20);
+  border-bottom: 1px solid var(--white-10);
 }
 
 .ModeSwitcher-tab {
   flex: 1 1 0;
   box-sizing: border-box;
-  min-height: 36px;
-  padding: 9px 4px;
+  min-height: 35px;
+  padding: 10px 4px 8px;
   appearance: none;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--palette-neutral-gray3);
   font-family: var(--font-family);
   font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
   cursor: pointer;
   touch-action: manipulation;
-  transition:
-    color 80ms linear,
-    border-color 80ms linear;
 }
 
 .ModeSwitcher-tab:hover {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--palette-neutral-gray4);
 }
 
 .ModeSwitcher-tab.active {
-  color: var(--ui-designer-text);
-  border-bottom-color: var(--ui-designer-text);
-  font-weight: 600;
+  color: var(--pearl);
+  border-bottom-color: var(--pearl);
 }
 
 .ModeSwitcher-tab:focus-visible {
